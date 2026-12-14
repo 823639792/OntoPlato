@@ -1,3 +1,4 @@
+import { HttpError } from "../../utils/errors";
 import { packageComponentId } from "@ontomato/contracts/component-reference";
 import type { DomainPackageRelease } from "@ontomato/contracts/component-packages";
 import {
@@ -8,12 +9,20 @@ import {
   JAVA_COMPONENT_PACKAGE_PATHS as paths, javaPackagePrepareResponseSchema, type JavaPackageSaveMetadata,
 } from "@ontomato/contracts/java-component-packages";
 import type { FirstPublicationAccess } from "@ontomato/contracts/object-publication";
-import { postStorage } from "../../infrastructure/product-storage-client";
+import { parseProductStorageConflict, postStorage } from "../../infrastructure/product-storage-client";
 import { inspectComponentPackage } from "./release";
 import { requireCompatibleComponentPackage, type CheckComponentPackageUpgrade } from "./store";
 import { checkComponentPackageUpgrade } from "./upgrade";
 
 type DomainActor = Parameters<CheckComponentPackageUpgrade>[2] & { domainId: string; diagnosticsScope: "domain" };
+
+function retainReferenceDetails(error: unknown): never {
+  const conflict = parseProductStorageConflict(error);
+  if (conflict?.kind === "OBJECT_IN_USE") {
+    throw new HttpError(409, conflict.error.message, conflict.kind, { usedBy: conflict.error.usedBy });
+  }
+  throw error;
+}
 
 async function prepare(
   actor: DomainActor, name: string, operation: "install" | "delete", publicationAccess?: FirstPublicationAccess,
@@ -43,7 +52,7 @@ export async function installDomainPackage(actor: DomainActor, request: DomainPa
   for (const [path, bytes] of files) {
     form.append("files", new Blob([Buffer.from(bytes)]), path);
   }
-  const result = await postStorage("package-save", paths.save, form, actor.credentials);
+  const result = await postStorage("package-save", paths.save, form, actor.credentials).catch(retainReferenceDetails);
   return domainPackageSummarySchema.parse(result);
 }
 
@@ -56,5 +65,5 @@ export async function deleteDomainPackage(actor: DomainActor, name: string) {
   await requireCompatibleComponentPackage(current, null, actor, checkComponentPackageUpgrade);
   await postStorage("package-delete", paths.delete, {
     domainId: actor.domainId, name, expectedDigest: current!.digest,
-  }, actor.credentials);
+  }, actor.credentials).catch(retainReferenceDetails);
 }

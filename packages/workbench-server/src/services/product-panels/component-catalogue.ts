@@ -1,3 +1,7 @@
+import type { PanelTemplateComponents } from "@ontomato/contracts/domain-component-runtime";
+import type { PanelUseCollector } from "./member-path";
+import { getStoredProducts } from "../../infrastructure/product-storage-client";
+import { storedRecordToCurrentProductRow } from "../../infrastructure/product-current";
 import { isDomainOwnedComponent, parseComponentReference } from "@ontomato/contracts/component-reference";
 import { componentCatalogueResponseSchema, type ComponentCatalogueResponse } from "@ontomato/contracts/component-catalogue";
 import { domainPackageMembers } from "../component-packages/domain-read";
@@ -24,7 +28,7 @@ import { directReadDeclaration, type PanelRecord } from "@ontomato/contracts/pan
 import { panelReadResultIdSchema } from "@ontomato/contracts/panel-operations";
 import { PANEL_RESULT_FROM_BINDING, panelComponentAcceptsResult } from "@ontomato/contracts/panel-read-results";
 import { SDK_COMPONENT } from "@ontomato/contracts/platform-object-types";
-import { retiredProductReadResultGuidance, type BuiltinProductProjectionInput, type ProductProjectionInput } from "@ontomato/contracts/product-panels";
+import { retiredProductReadResultGuidance, type BuiltinProductProjectionInput, type ProductProjection, type ProductProjectionInput } from "@ontomato/contracts/product-panels";
 import { tForLocale } from "../../i18n";
 import { HttpError } from "../../utils/errors";
 import { readCurrentAppSdkComponents } from "../app-builder/sdk";
@@ -35,6 +39,7 @@ import { contributedPanelReadResultShapes } from "./read-result-shape-catalogue"
 import { localReadRegistration, type RegisteredDataReadRegistration, type RegisteredLocalDataRead } from "./registered-data-read";
 
 export type ComponentScope = {
+  viewerDomainId?: string;
   domainId: string | null;
   credentials: AssistantCredentials;
   client?: Pick<PoolClient, "query">;
@@ -246,7 +251,8 @@ export async function componentCataloguePage(
   owner: ProductOwner, viewer: AssistantCredentials, query: { search?: string; offset: number; limit: number },
 ): Promise<ComponentCatalogueResponse> {
   const catalogue = await readAuthorComponentCatalogue(owner, viewer);
-  const rows = catalogueRecords(catalogue, viewer.locale, query.search);
+  const byId = new Map([...catalogue].sort(([a], [b]) => a.localeCompare(b)));
+  const rows = catalogueRecords(byId, viewer.locale, query.search);
   const items = rows.slice(query.offset, query.offset + query.limit).map(({ primaryKey }) => {
     const { declaration, label } = catalogue.get(primaryKey)!;
     const ref = parseComponentReference(primaryKey);
@@ -318,7 +324,7 @@ function catalogueRecords(
       },
     });
   }
-  matched.sort((left, right) => left.rank - right.rank || left.record.primaryKey.localeCompare(right.record.primaryKey));
+  matched.sort((left, right) => left.rank - right.rank);
   return matched.map(({ record }) => record);
 }
 
@@ -341,7 +347,7 @@ export async function readSdkComponentRecord(
   const panelUsableLabel = word("panelUsableYes");
   const groupLabel = sdkComponentGroupLabel(declaration.group, locale);
   const fields: PanelRecord["fields"] = {
-    componentId: declaration.componentId,
+    componentId: parseComponentReference(componentId).source === "domain-package" ? componentId : declaration.componentId,
     package: packageLabel,
     ...(declaration.module && { module: declaration.module }),
     ...(declaration.exportName && { exportName: declaration.exportName }),
@@ -623,32 +629,70 @@ async function requireScopedDomainComponent(componentId: string, scope?: Compone
   return row;
 }
 
-/** Resolve declared domain components; strict authoring also requires every declaration to resolve. */
+/** Both fixed operations and nested member paths require use of the projection's component. */
+export async function requireProjectionComponentUse(
+  owner: ProductOwner, credentials: AssistantCredentials, projection: ProductProjection,
+  client?: ComponentScope["client"], collectUse?: PanelUseCollector,
+) {
+  const id = projection.componentId;
+  if (!isDomainOwnedComponent(id)) {
+    const target = { id, domainId: null, ownerId: null };
+    if (!collectUse?.("component", target)) await requireCurrentDefinitionUse("component", target, owner.domainId, credentials);
+    return;
+  }
+  const component = await readProjectionComponent(id, undefined, {
+    domainId: projection.domainId, credentials, client,
+    componentUsable: collectUse && (row => collectUse("component", row) ?? undefined),
+  });
+  if (!component) throw new HttpError(404, "The registered component is unavailable", "COMPONENT_UNAVAILABLE");
+  return component;
+}
+
 export async function readPanelDomainComponents(
+  scope: ComponentScope, components: Readonly<Record<string, string>> | undefined, options?: { strict?: boolean },
+): Promise<PanelTemplateComponents | undefined> {
+  const ids = [...new Set(Object.values(components ?? {}))];
+  const packaged = ids.filter(id => !isDomainComponentId(id));
+  const singles = await readPanelSingleComponents(scope, components, options);
+  if (!packaged.length) return singles;
+  const domainId = scope.domainId ?? scope.viewerDomainId;
+  if (!domainId) throw new HttpError(400, "A package component requires a viewing domain", "PANEL_COMPONENT_UNAVAILABLE");
+  const installed: PanelTemplateComponents = { ...singles };
+  const local = packaged.filter(isDomainOwnedComponent);
+  const stored = await getStoredProducts(domainId, "COMPONENT", local);
+  const targets = packaged.flatMap<Pick<CurrentProductRow, "id" | "domainId" | "ownerId">>(id => {
+    if (!isDomainOwnedComponent(id)) return [{ id, domainId: null, ownerId: null }];
+    const row = stored.get(id);
+    return row && scope.domainId ? [storedRecordToCurrentProductRow(row)] : [];
+  });
+  if (options?.strict && targets.length !== packaged.length)
+    throw new HttpError(400, "A package component is unavailable in this domain", "PANEL_COMPONENT_UNAVAILABLE");
+  const { decisions } = await currentDefinitionAccess("component", targets, domainId, scope.credentials, false);
+  const permitted = targets.filter((_, index) => {
+    if (options?.strict) requireAllowed(decisions[index]);
+    return decisions[index].allowed;
+  });
+  const domainIds = permitted.filter(row => row.domainId !== null).map(row => row.id);
+  const members = await domainPackageMembers(domainId, scope.credentials, domainIds);
+  for (const { id } of permitted) {
+    const ref = parseComponentReference(id);
+    if (ref.source !== "domain-package" && ref.source !== "platform-package") continue;
+    const item = ref.source === "domain-package" ? members.get(id) : await readPackagedProjectionComponent(id);
+    if (!item || Object.keys(item.declaration.data ?? {}).length) {
+      if (options?.strict) throw new HttpError(400, `Component '${id}' must be available and have no data bindings for direct placement`, "PANEL_COMPONENT_UNAVAILABLE");
+      continue;
+    }
+    installed[id] = { componentId: id, packageRef: ref.packageRef };
+  }
+  return Object.keys(installed).length ? installed : undefined;
+}
+
+export async function readPanelSingleComponents(
   { domainId, credentials, componentUsable }: ComponentScope,
   components: Readonly<Record<string, string>> | undefined,
   options?: { strict?: boolean },
 ): Promise<Record<string, DomainComponentRuntime> | undefined> {
-  const allIds = [...new Set(Object.values(components ?? {}))];
-  const ids = allIds.filter(isDomainComponentId);
-  const packageIds = allIds.filter(id => !isDomainComponentId(id));
-  if (packageIds.length) {
-    if (!domainId) throw new HttpError(400, "A package component requires a domain", "PANEL_COMPONENT_UNAVAILABLE");
-    const domainIds = packageIds.filter(isDomainOwnedComponent);
-    const installed = await domainPackageMembers(domainId, credentials, domainIds);
-    const sharedIds = packageIds.filter(id => !isDomainOwnedComponent(id));
-    if (sharedIds.length) {
-      const targets = sharedIds.map(id => ({ id, domainId: null, ownerId: null }));
-      const { decisions } = await currentDefinitionAccess("component", targets, domainId, credentials, false);
-      for (const decision of decisions) requireAllowed(decision);
-    }
-    for (const id of packageIds) {
-      const item = isDomainOwnedComponent(id) ? installed.get(id) : await readPackagedProjectionComponent(id);
-      if (!item) throw new HttpError(400, `Package component '${id}' is unavailable`, "PANEL_COMPONENT_UNAVAILABLE");
-      if (Object.keys(item.declaration.data ?? {}).length)
-        throw new HttpError(400, `Use a projection for '${id}' to bind its data`, "INVALID_REQUEST");
-    }
-  }
+  const ids = [...new Set(Object.values(components ?? {}).filter(isDomainComponentId))];
   if (!ids.length) return undefined;
   const rows = domainId === null ? [] : (await Promise.all(
     ids.map(id => domainComponentForProjection(domainId, id)),

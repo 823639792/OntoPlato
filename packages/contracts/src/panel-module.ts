@@ -67,6 +67,21 @@ export async function readModuleFacts(source: string, name?: string) {
   return { imports, exports };
 }
 
+/** Resolve the static argument of new URL(path, import.meta.url) at a lexer-provided import.meta span. */
+export function staticModuleAsset(source: string, start: number, end: number) {
+  const suffix = /^\s*\.url\s*\)/u.exec(source.slice(end));
+  if (!suffix) return;
+  const prefix = source.slice(0, start);
+  const match = /\bnew\s+URL\s*\(\s*(?:"([^"\\]*)"|'([^'\\]*)'|`([^`\\]*)`)\s*,\s*$/u.exec(prefix);
+  if (!match) {
+    if (/\bnew\s+URL\s*\([^;]*,\s*$/u.test(prefix))
+      throw new Error(`Expected a static asset path at offset ${start}`);
+    return;
+  }
+  if (match[3]?.includes("${")) throw new Error(`Expected a static asset path at offset ${match.index}`);
+  return { path: (match[1] ?? match[2] ?? match[3])!, start: match.index, end: end + suffix[0].length };
+}
+
 /** Validate the imports and return the exact spans the direct host can replace with its module URLs. */
 export async function panelModuleImports(source: string) {
   const { imports } = await readModuleFacts(source);

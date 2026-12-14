@@ -10,7 +10,7 @@ import { z } from "zod";
 import { platformErrorBodySchema } from "./error-body";
 import { initialEntryRootSchema } from "./entry-dependencies";
 import { firstPublicationAccessSchema } from "./object-publication";
-import { domainComponentIdSchema, domainComponentRuntimeSchema } from "./domain-component-runtime";
+import { domainComponentRuntimeSchema, panelTemplateComponentsSchema } from "./domain-component-runtime";
 import { runtimeSkillRefSchema } from "./agent-runtime-skills";
 import {
   panelChildObjectIdentitySchema, panelFormTargetSchema, panelManifestSchema, panelMessageKeySchema,
@@ -250,8 +250,8 @@ function validateBuiltinPanel(panel: PanelDefinitionContent, ctx: z.RefinementCt
   for (const [name, state] of Object.entries(panel.manifest.state)) {
     if (state.default !== undefined && containsObjectIdentity(state.default)) reject(["manifest", "state", name, "default"]);
   }
-  for (const name of Object.keys(panel.manifest.components ?? {})) {
-    reject(["manifest", "components", name]);
+  for (const [name, componentId] of Object.entries(panel.manifest.components ?? {})) {
+    if (isDomainOwnedComponent(componentId)) reject(["manifest", "components", name]);
   }
 }
 
@@ -462,7 +462,7 @@ export const productPanelResponseSchema = z.object({
   panel: currentPanelRecordSchema,
   projections: z.record(id, bundledPanelProjectionSchema).optional(),
   /** Author-registered components declared in `panel.manifest.components` for direct template/slot rendering. */
-  domainComponents: z.record(domainComponentIdSchema, domainComponentRuntimeSchema).optional(),
+  domainComponents: panelTemplateComponentsSchema.optional(),
   /** Current published asset manifest for the consuming application, when read in an application context. */
   applicationAssets: applicationAssetManifestSchema.optional(),
 }).strict();

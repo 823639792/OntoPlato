@@ -7,7 +7,7 @@ import {
   componentPackageComponentsSchema, componentPackageManifestSchema, componentPackageResponseSchema,
   type ComponentPackageInstallRequest, type ComponentPackageResponse,
 } from "@ontomato/contracts/component-packages";
-import { readModuleFacts } from "@ontomato/contracts/panel-module";
+import { readModuleFacts, staticModuleAsset } from "@ontomato/contracts/panel-module";
 import { environment } from "../../config/environment";
 import { HttpError } from "../../utils/errors";
 import { readCurrentAppSdkRelease } from "../app-builder/sdk";
@@ -122,12 +122,10 @@ async function validateFiles(files: Files, release: ComponentPackageResponse) {
     parsedModules.set(module, facts);
     for (const { specifier, start, end } of facts.imports) {
       if (specifier === null) {
-        // Bundlers use this form for emitted assets. The lexer identifies the real import.meta token.
-        if (/^\s*\.url\s*\)/u.test(source.slice(end))) {
-          const match = /\bnew\s+URL\s*\(\s*(?:"([^"\\]*)"|'([^'\\]*)')\s*,\s*$/u.exec(source.slice(0, start));
-          const ref = match?.[1] ?? match?.[2];
-          if (ref && !absoluteAsset.test(ref)) link(module, relativeFile(files, ref, module));
-        }
+        let asset;
+        try { asset = staticModuleAsset(source, start, end); }
+        catch (error) { invalid(`${module}: ${String(error)}`); }
+        if (asset && !absoluteAsset.test(asset.path)) link(module, relativeFile(files, asset.path, module));
         continue;
       }
       if (specifier === undefined) invalid(`${module}: cannot verify a computed import`);
