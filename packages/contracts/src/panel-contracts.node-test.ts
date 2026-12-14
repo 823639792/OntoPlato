@@ -4688,3 +4688,14 @@ test("external panel state patches normalize flat object forms atomically and de
     assert.match(prototypeKey.message, /no declared public field 'constructor'/);
   }
 });
+
+test("package asset offsets cover the literal URL expression, including a static template string", async () => {
+  const { readModuleFacts, staticModuleAsset } = await import("./panel-module");
+  const expression = 'new URL(`./icon.svg`, import.meta.url)';
+  const source = "const image = " + expression + ".href;";
+  const { imports } = await readModuleFacts(source);
+  const { start, end } = imports[0]!;
+  const ref = staticModuleAsset(source, start, end)!;
+  assert.equal(ref.path, "./icon.svg");
+  assert.equal(source.slice(ref.start, ref.end), expression);
+});

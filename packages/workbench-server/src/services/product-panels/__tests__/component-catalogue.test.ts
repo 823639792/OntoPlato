@@ -360,3 +360,21 @@ it("checks component use for each viewer before returning source, including a ca
     verb: "USE",
   }], denied.credentials);
 });
+
+it("keeps unavailable installed tags local to that placement when opening a shared panel", async () => {
+  const packages = await import("../../component-packages/store");
+  const read = vi.spyOn(packages, "readComponentPackage").mockResolvedValue({
+    ...(await packages.listComponentPackages())[0]!, name: "@acme/widgets",
+  });
+  const scope = { domainId: null, viewerDomainId: owner.domainId, credentials: { token: "reader" } };
+  const tags = { card: "@acme/widgets:ActionCard", private: "@acme/widgets:Hidden" };
+  try {
+    componentAccess.decide.mockResolvedValue([{ allowed: true }, { allowed: false }]);
+    expect(await readPanelDomainComponents(scope, tags)).toEqual({
+      [tags.card]: { componentId: tags.card, packageRef: "@acme/widgets" },
+    });
+    await expect(readPanelDomainComponents(scope, tags, { strict: true })).rejects.toMatchObject({ status: 403 });
+  } finally {
+    read.mockRestore();
+  }
+});

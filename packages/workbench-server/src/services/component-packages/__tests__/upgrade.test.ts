@@ -102,7 +102,10 @@ it("protects the domain package's direct panel references without exposing hidde
     expect(targetFilter.targetIds).toEqual([id]);
     expect({ domainId, allDomains }).toEqual({ domainId: "alpha", allDomains: false });
     const items = kind === "PANEL" ? [alphaPanel, hiddenPanel].map(panel => ({
-      ...panel, references: [{ usage: "member.component", targetKind: "COMPONENT", targetId: id }],
+      ...panel, definition: {
+        manifest: { components: { "status-pill": id } },
+        content: { html: '<status-pill :value="value"></status-pill>' },
+      },
     })) : [];
     return { items, total: items.length };
   });
@@ -113,4 +116,27 @@ it("protects the domain package's direct panel references without exposing hidde
     component: id, field: "component", before: component.componentId,
     projections: [], projectionIds: [], panels: [alphaPanel], panelIds: [alphaPanel.id], hiddenPanelCount: 1,
   }]);
+});
+
+it("checks direct tag bindings while permitting unused prop changes", async () => {
+  const id = component.componentId;
+  const prop = (name: string, required = false) => ({ name, type: "string", required, description: name });
+  const withPorts = (props: ReturnType<typeof prop>[]) => ({
+    ...previous, components: [{ ...component, ports: { props, events: [], slots: [] } }] as [ComponentPackageComponent],
+  });
+  const before = withPorts([prop("value"), prop("unused")]);
+  mocks.listStoredProducts.mockImplementation(async ({ kind }) => {
+    const items = kind === "PANEL" ? [{
+      ...alphaPanel, definition: {
+        manifest: { components: { "status-pill": id } },
+        content: { html: '<status-pill :value="value"></status-pill>' },
+      },
+    }] : [];
+    return { items, total: items.length };
+  });
+  const actor = { ...caller, diagnosticsScope: "deployment" as const };
+  expect(await checkComponentPackageUpgrade(before, withPorts([prop("value")]), actor)).toEqual([]);
+  const changes = await checkComponentPackageUpgrade(before, withPorts([prop("status", true)]), actor);
+  expect(changes.map(item => item.field)).toEqual(["ports.props.status", "ports.props.value"]);
+  expect(changes.every(item => item.panels[0]?.id === alphaPanel.id)).toBe(true);
 });

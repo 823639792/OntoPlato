@@ -1,3 +1,4 @@
+import { templateComponentBindings, templateUsesPort } from "@ontomato/contracts/panel-module";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import type { RuntimeJsonValue } from "@ontomato/contracts/agent-runtime-values";
@@ -79,6 +80,36 @@ export function declarationChanges(
   return changes;
 }
 
+type DirectPanelUse = {
+  domainId: string | null;
+  id: string;
+  component: string;
+  bindings: ReturnType<typeof templateComponentBindings>;
+};
+
+export function directDeclarationChanges(
+  use: DirectPanelUse, previous: ComponentDeclaration, next: ComponentDeclaration | undefined,
+): DeclarationChange[] {
+  if (!next) return [{ field: "component", before: previous.componentId }];
+  if (Object.keys(next.data ?? {}).length) return [{ field: "data", after: "projection" }];
+  const changes: DeclarationChange[] = [];
+  for (const kind of ["props", "events", "slots"] as const) {
+    for (const port of previous.ports[kind]) {
+      if (!use.bindings.some(binding => templateUsesPort(binding[kind], port.name))) continue;
+      const after = next.ports[kind].find(item => item.name === port.name)?.type;
+      if (after !== port.type) changes.push({ field: `ports.${kind}.${port.name}`, before: port.type, after });
+    }
+  }
+  for (const prop of next.ports.props) {
+    if (!prop.required || prop.default !== undefined) continue;
+    const before = previous.ports.props.find(item => item.name === prop.name);
+    if (before?.required && before.default === undefined) continue;
+    if (use.bindings.some(binding => !templateUsesPort(binding.props, prop.name)))
+      changes.push({ field: `ports.props.${prop.name}`, after: { type: prop.type, required: true } });
+  }
+  return changes;
+}
+
 function compareScopedId(left: { domainId: string | null; id: string }, right: { domainId: string | null; id: string }): number {
   return (left.domainId ?? "").localeCompare(right.domainId ?? "") || left.id.localeCompare(right.id);
 }
@@ -90,7 +121,7 @@ export async function findComponentUsers(componentIds: readonly string[], client
     return {
       rows: [] as Array<{ domainId: string | null; id: string; component: string; definition: unknown }>,
       users: new Map() as Awaited<ReturnType<typeof findProjectionPanelUsers>>,
-      directPanels: [] as Array<{ domainId: string | null; id: string; component: string }>,
+      directPanels: [] as DirectPanelUse[],
     };
   }
   const targetSet = new Set(uniqueComponentIds);
@@ -109,7 +140,7 @@ export async function findComponentUsers(componentIds: readonly string[], client
       allDomains,
       kind: "PANEL",
       targetFilter: { targetKind: "COMPONENT", targetIds: uniqueComponentIds, usage: "member.component" },
-      includeDefinition: false, includeReferences: true,
+      includeDefinition: true,
     }),
   ]);
 
@@ -129,20 +160,19 @@ export async function findComponentUsers(componentIds: readonly string[], client
   }
   rows.sort(compareScopedId);
 
-  const directPanels: Array<{ domainId: string | null; id: string; component: string }> = [];
-  for (const item of storedDirectPanels.items) {
-    for (const ref of item.references!) {
-      if (ref.usage === "member.component" && targetSet.has(ref.targetId))
-        directPanels.push({ domainId: item.domainId, id: item.id, component: ref.targetId });
-    }
+  const directPanels: DirectPanelUse[] = [];
+  function collectDirect(id: string, domainId: string | null, definition: Record<string, unknown>) {
+    const { manifest, content } = definition as { manifest: { components?: Record<string, string> }; content: { html: string } };
+    if (!manifest.components) return;
+    const components = [...new Set(Object.values(manifest.components))].filter(item => targetSet.has(item));
+    if (!components.length) return;
+    const uses = templateComponentBindings(content.html, manifest.components);
+    for (const component of components)
+      directPanels.push({ id, domainId, component, bindings: uses.filter(use => use.componentId === component) });
   }
+  for (const item of storedDirectPanels.items) collectDirect(item.id, item.domainId, item.definition!);
   if (allDomains) {
-    for (const builtin of listBuiltinProducts("panel")) {
-      const manifest = builtin.definition.manifest as { components?: Record<string, string> };
-      for (const component of Object.values(manifest.components ?? {})) {
-        if (targetSet.has(component)) directPanels.push({ domainId: null, id: builtin.id, component });
-      }
-    }
+    for (const builtin of listBuiltinProducts("panel")) collectDirect(builtin.id, null, builtin.definition);
   }
   directPanels.sort(compareScopedId);
 
