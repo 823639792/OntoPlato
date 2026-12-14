@@ -1,5 +1,6 @@
 // Bundle the release's template names without loading browser components in the Node checker.
-import { camelize, capitalize, isHTMLTag, isMathMLTag, isSVGTag } from "@vue/shared";
+import { isCoreComponent, parserOptions } from "@vue/compiler-dom";
+import { camelize, capitalize } from "vue";
 import { parse } from "acorn";
 import { simple } from "acorn-walk";
 import { checkAuthoringTemplate as checkTemplate } from "@ontomato/contracts/panel-check";
@@ -7,7 +8,6 @@ import { checkAuthoringTemplate as checkTemplate } from "@ontomato/contracts/pan
 export * from "@ontomato/contracts/panel-check";
 
 const registered = new Set(import.meta.env.PANEL_TEMPLATE_COMPONENTS);
-const vueTags = new Set(["Component", "Slot", "Template", "KeepAlive", "Teleport", "Suspense", "Transition", "TransitionGroup"]);
 
 // Read static Vue components options without running an author's module.
 function localComponents(source, components) {
@@ -46,9 +46,10 @@ export function checkAuthoringTemplate(template, file, options = {}) {
   return checkTemplate(template, file, {
     ...options,
     isRegisteredTag(name) {
+      if (parserOptions.isNativeTag(name) || isCoreComponent(name) || parserOptions.isBuiltInComponent(name)) return true;
       const camel = camelize(name);
       const pascal = capitalize(camel);
-      return isHTMLTag(name) || isSVGTag(name) || isMathMLTag(name) || vueTags.has(pascal) ||
+      return pascal === "Component" || pascal === "Slot" || pascal === "Template" ||
         registered.has(pascal) || local.has(name) || local.has(camel) || local.has(pascal);
     },
   });
