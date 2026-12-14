@@ -1,3 +1,4 @@
+import { checkDirectSlotComponentCompatibility } from "./component-wiring";
 import { templateComponentBindings, templateUsesPort } from "@ontomato/contracts/panel-module";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
@@ -91,7 +92,7 @@ export function directDeclarationChanges(
   use: DirectPanelUse, previous: ComponentDeclaration, next: ComponentDeclaration | undefined,
 ): DeclarationChange[] {
   if (!next) return [{ field: "component", before: previous.componentId }];
-  if (Object.keys(next.data ?? {}).length) return [{ field: "data", after: "projection" }];
+  if (checkDirectSlotComponentCompatibility(use.component, next)) return [{ field: "data", after: "projection" }];
   const changes: DeclarationChange[] = [];
   for (const kind of ["props", "events", "slots"] as const) {
     for (const port of previous.ports[kind]) {

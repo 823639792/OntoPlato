@@ -19,23 +19,21 @@ import {
 import {
   APPS_SDK_COMPONENT_GROUPS,
   appsSdkComponentCatalogSchema,
-  appsSdkComponentDatum,
   type AppsSdkComponentCatalogEntry,
   type AppsSdkComponentGroup,
 } from "@ontomato/contracts/apps-sdk";
 import type { DirectPanelPortType } from "@ontomato/contracts/panel-manifest";
-import { directReadDeclaration, type PanelRecord } from "@ontomato/contracts/panel-projection";
-import { panelReadResultIdSchema } from "@ontomato/contracts/panel-operations";
-import { PANEL_RESULT_FROM_BINDING, panelComponentAcceptsResult } from "@ontomato/contracts/panel-read-results";
+import type { PanelRecord } from "@ontomato/contracts/panel-projection";
+import { PANEL_RESULT_FROM_BINDING } from "@ontomato/contracts/panel-read-results";
 import { SDK_COMPONENT } from "@ontomato/contracts/platform-object-types";
-import { retiredProductReadResultGuidance, type BuiltinProductProjectionInput, type ProductProjection, type ProductProjectionInput } from "@ontomato/contracts/product-panels";
+import { type BuiltinProductProjectionInput, type ProductProjection, type ProductProjectionInput } from "@ontomato/contracts/product-panels";
 import { tForLocale } from "../../i18n";
 import { HttpError } from "../../utils/errors";
 import { readCurrentAppSdkComponents } from "../app-builder/sdk";
 import { listComponentPackages, readComponentPackage } from "../component-packages/store";
 import { readObjectRanges, requireAllowed } from "../product-governance/authorization";
 import { currentDefinitionAccess, definitionVisibleInRange, requireCurrentDefinitionUse, type DefinitionVisibilityRange } from "./access";
-import { contributedPanelReadResultShapes } from "./read-result-shape-catalogue";
+import { checkDirectSlotComponentCompatibility, checkProjectionComponentCompatibility, componentResultReferenceIssue } from "./component-wiring";
 import { localReadRegistration, type RegisteredDataReadRegistration, type RegisteredLocalDataRead } from "./registered-data-read";
 
 export type ComponentScope = {
@@ -678,7 +676,7 @@ export async function readPanelDomainComponents(
     const ref = parseComponentReference(id);
     if (ref.source !== "domain-package" && ref.source !== "platform-package") continue;
     const item = ref.source === "domain-package" ? members.get(id) : await readPackagedProjectionComponent(id);
-    if (!item || Object.keys(item.declaration.data ?? {}).length) {
+    if (!item || checkDirectSlotComponentCompatibility(id, item.declaration)) {
       if (options?.strict) throw new HttpError(400, `Component '${id}' must be available and have no data bindings for direct placement`, "PANEL_COMPONENT_UNAVAILABLE");
       continue;
     }
@@ -722,34 +720,9 @@ type RenderDependency = string | ComponentDeclaration;
 const renderValidation = new WeakMap<object, { dependency: RenderDependency; runtime: DomainComponentRuntime | undefined }>();
 
 
-function resultReferenceDiagnostics() {
-  const known = new Set<string>(contributedPanelReadResultShapes.map(shape => shape.id));
-  const corrections = new Map<string, string>();
-  for (const shape of contributedPanelReadResultShapes) {
-    for (const retired of shape.replaces ?? []) {
-      corrections.set(retired, `'${retired}' has been retired; use '${shape.id}' and register the component again`);
-    }
-  }
-  for (const [retired, guidance] of Object.entries(retiredProductReadResultGuidance)) corrections.set(retired, guidance);
-  return { known, corrections };
-}
-
-export function validateComponentResultReferences(
-  componentId: string, data: NonNullable<ComponentDeclaration["data"]>,
-  { known, corrections }: ReturnType<typeof resultReferenceDiagnostics> = resultReferenceDiagnostics(),
-) {
-  for (const [datum, declaration] of Object.entries(data)) {
-    if (declaration.results === PANEL_RESULT_FROM_BINDING) continue;
-    for (const result of declaration.results) {
-      const correction = corrections.get(result);
-      if (correction) {
-        throw new HttpError(400, `Component '${componentId}', data.${datum}.results entry '${result}' is invalid: ${correction}`, "PANEL_READ_RESULT_UNDECLARED");
-      }
-      if (!known.has(result)) {
-        throw new HttpError(400, `Component '${componentId}', data.${datum}.results references undeclared result '${result}'`, "PANEL_READ_RESULT_UNDECLARED");
-      }
-    }
-  }
+export function validateComponentResultReferences(componentId: string, data: NonNullable<ComponentDeclaration["data"]>) {
+  const issue = componentResultReferenceIssue(componentId, data);
+  if (issue) throw new HttpError(400, issue.detail, issue.code);
 }
 
 export async function validateProjectionComponent(
@@ -793,27 +766,8 @@ export async function validateProjectionComponent(
   }
   if (!component)
     throw new HttpError(400, `Projection '${id}', componentId '${componentId}' is unavailable to this projection`, "PANEL_COMPONENT_UNAVAILABLE");
-  const { data } = component;
-  if (data === undefined)
-    throw new HttpError(400, `Projection '${id}', componentId '${projection.componentId}' does not declare projection data`, "PANEL_COMPONENT_NOT_PROJECTABLE");
-
-  for (const [name, declaration] of Object.entries(data)) {
-    if (declaration.required && !Object.hasOwn(projection.data, name))
-      throw new HttpError(400, `Projection '${id}', field 'data.${name}' is required by component '${projection.componentId}'`, "PANEL_COMPONENT_DATA_REQUIRED");
-  }
-  validateComponentResultReferences(projection.componentId, data);
-  const reads = Object.entries(projection.data);
-  for (const [name, read] of reads) {
-    const declaration = appsSdkComponentDatum(data, name);
-    if (!declaration)
-      throw new HttpError(400, `Projection '${id}', field 'data.${name}' is not declared by component '${projection.componentId}'`, "PANEL_COMPONENT_DATA_UNKNOWN");
-    const result = directReadDeclaration(projection, read)!.result;
-    if (!panelReadResultIdSchema.safeParse(result).success)
-      throw new HttpError(400, `Projection '${id}', field 'data.${name}' has no declared result schema`, "PANEL_READ_RESULT_UNDECLARED");
-    const { results } = declaration;
-    if (!panelComponentAcceptsResult(results, result))
-      throw new HttpError(400, `Projection '${id}', field 'data.${name}' returns '${result}'; component '${projection.componentId}' accepts ${results === PANEL_RESULT_FROM_BINDING ? "the actual binding result" : results.join(", ")}`, "PANEL_COMPONENT_DATA_RESULT_MISMATCH");
-  }
+  const issue = checkProjectionComponentCompatibility(projection, component);
+  if (issue) throw new HttpError(400, `Projection '${id}', ${issue.detail}`, issue.code);
   if (rendering && dependency !== undefined) renderValidation.set(projection.data, { dependency, runtime });
   return runtime;
 }
