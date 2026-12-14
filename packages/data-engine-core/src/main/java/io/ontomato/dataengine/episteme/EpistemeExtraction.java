@@ -47,6 +47,7 @@ public class EpistemeExtraction {
         reads.requireEgress(document);
         var passages = reads.query(access, "passage", EpistemeReadService.and(EpistemeReadService.eq("version_id", versionId),
             EpistemeReadService.eq("parse_revision", version.get("parse_revision"))), 10000);
+        passages.removeIf(value -> "parent".equals(JSONObject.from(value).getString("kind")));
         String text = String.join("\n", passages.stream().map(JSONObject::from).map(row -> row.getString("text")).toList());
         var candidates = new LinkedHashMap<String, JSONObject>();
         var terms = reads.query(access, "term", EpistemeReadService.eq("space_id", document.get("space_id")), 10000);
