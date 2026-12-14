@@ -17,7 +17,6 @@ BACKEND_CONTAINER=""
 SYNC_CONTAINER=${SYNC_CONTAINER:-datagov-fusion-sync-api}
 SYNC_DOMAINS=()
 SYNC_PROJECT_ID=""
-SYNC_SOCKET_DIR=""
 SYNC_NETWORK=${SYNC_NETWORK:-datagov-4410_datagov-net}
 PLATFORM_URL=${PLATFORM_URL:-http://127.0.0.1:3000}
 MODEL_DOCKER_HOST=${DOCKER_HOST:-unix:///var/run/docker.sock}
@@ -30,8 +29,6 @@ ADMIN_USER="admin"
 ADMIN_PASSWORD="admin123"
 NETWORK_TARGETS=()
 VERIFY_CMD=()
-VERIFY_TK=${VERIFY_TK:-}
-VERIFY_PROJECT_ID=${VERIFY_PROJECT_ID:-}
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -46,11 +43,8 @@ while [ $# -gt 0 ]; do
     --sync-container) SYNC_CONTAINER=$2; shift 2 ;;
     --sync-domain) SYNC_DOMAINS+=("$2"); shift 2 ;;
     --sync-project-id) SYNC_PROJECT_ID=$2; shift 2 ;;
-    --sync-socket-dir) SYNC_SOCKET_DIR=$2; shift 2 ;;
     --sync-network) SYNC_NETWORK=$2; shift 2 ;;
     --platform-url) PLATFORM_URL=$2; shift 2 ;;
-    --verify-tk) VERIFY_TK=$2; shift 2 ;;
-    --verify-project-id) VERIFY_PROJECT_ID=$2; shift 2 ;;
     --model-docker-host) MODEL_DOCKER_HOST=$2; shift 2 ;;
     --network-docker-host) NETWORK_DOCKER_HOST=$2; shift 2 ;;
     --verify) shift; VERIFY_CMD=("$@"); break ;;
@@ -76,7 +70,7 @@ else
   fails=$((fails + 1))
 fi
 
-step "1.5/4 发布 worker 与只读桥接"
+step "1.5/4 发布 worker"
 if [ -n "$SYNC_PROJECT_ID" ] && [ ${#SYNC_DOMAINS[@]} -gt 0 ] && [ -n "$BACKEND_CONTAINER" ]; then
   if DOCKER_HOST="$MODEL_DOCKER_HOST" "$SCRIPT_DIR/ensure_sync_worker.sh" \
     --docker-host "$MODEL_DOCKER_HOST" --api-container "$SYNC_CONTAINER" \
@@ -88,32 +82,6 @@ if [ -n "$SYNC_PROJECT_ID" ] && [ ${#SYNC_DOMAINS[@]} -gt 0 ] && [ -n "$BACKEND_
 else
   echo "  - 未提供 --sync-project-id/--sync-domain/--backend-container，跳过 worker"
 fi
-if [ -n "$SYNC_SOCKET_DIR" ]; then
-  if "$SCRIPT_DIR/ensure_sync_read_bridge.sh" \
-    --docker-host "$MODEL_DOCKER_HOST" --engine-container "$SYNC_CONTAINER" \
-    --platform-url "$PLATFORM_URL" --socket-dir "$SYNC_SOCKET_DIR" --network "$SYNC_NETWORK"; then
-    echo "  ✓ 同步读桥接已就绪（按成员关系解析项目，无需域映射）"
-  else
-    echo "  ✗ 同步读桥接启动失败：数据同步页会显示 0 条记录" >&2; fails=$((fails+1))
-  fi
-else
-  echo "  - 未提供 --sync-socket-dir，跳过同步读桥接"
-fi
-
-if [ -n "$VERIFY_TK" ]; then
-  check_url="$PLATFORM_URL/api/datagov-sync/releases?page=1"
-  [ -n "$VERIFY_PROJECT_ID" ] && check_url="$check_url&projectId=$VERIFY_PROJECT_ID"
-  if response=$(curl -sS -m 20 -H "tk: $VERIFY_TK" "$check_url"); then
-    if printf '%s' "$response" | grep -q '"items"'; then
-      echo "  ✓ 同步记录读取正常"
-    else
-      echo "  ✗ 同步记录读取异常：$response" >&2; fails=$((fails+1))
-    fi
-  else
-    echo "  ✗ 同步记录接口不可达" >&2; fails=$((fails+1))
-  fi
-fi
-
 step "2/4 同步引擎令牌一致性"
 if [ -z "$BACKEND_CONTAINER" ]; then
   echo "  - 未提供 --backend-container，跳过"

@@ -167,9 +167,7 @@ export const productCatalogueTypes: Readonly<Record<string, OwnerObjectDeclarati
   [APPLICATION]: {
     ...describeType("application", "product"),
     reads: {
-      count: countRead,
-      datagovSyncRecords: {
-        source: "type", parameterMode: "fixed", params: { request: "keyword" }, requiredParams: ["request"], result: sdkResults.panelRecord,
+      count: countRead, requiredParams: ["request"], result: sdkResults.panelRecord,
       },
       query: {
         source: "type", parameterMode: "fixed",

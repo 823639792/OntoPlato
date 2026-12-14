@@ -15,9 +15,7 @@
 | `project_platform_model.py` | 从平台读默认模型、解封密钥、幂等写入治理侧通用/轻量配置 |
 | `release_manifest.py` | 发布清单：版本、提交、镜像 id/digest、界面产物校验和、迁移脚本 |
 | `build_release_bundle.sh` | 打离线发布包：清单 + 镜像 tar + 安装说明 + SHA256SUMS（`--skip-images` 可预演） |
-| `serve_sync_read.py` / `sync_read_port.py` | 平台到发布引擎的只读桥（回环 HTTP / Unix socket），校验平台身份、域映射与应用准入 |
 | `ensure_sync_worker.sh` | 幂等拉起同步引擎发布 worker（没有它 ReleaseBatch 永远停在 running） |
-| `ensure_sync_read_bridge.sh` | 幂等拉起「平台 → 同步引擎」只读桥接，并校验域→项目映射；没有它数据同步页显示 0 条记录 |
 | `check_sync_source.py` | 独立来源库的只读预检（原行视图、列类型、权限、关系函数） |
 | `check_gallery_preview.cjs` | 画廊/面板冒烟检查（对着预览源） |
 | `workbench-session-layer/` | 会话路由层的镜像构建上下文（平台侧 `/api/datagov-session`） |
@@ -31,31 +29,13 @@
 Python 3.11（桥与预检不依赖第三方包），Node 20+ 与 Playwright/Chromium（浏览器检查）。环境相关的值（主机、凭据、会话夹具）通过环境变量或挂载文件传入，不入库。
 
 
-## 同步页可见性（所有环境通用）
+## 数据同步页
 
-数据同步页读的是**桥接服务**，不是直接读同步引擎。部署后必须保证两件事，否则页面看起来“没有记录”：
-
-1. **发布 worker 在跑**：只有 API 容器时，批次建出来但没人消费，状态永远 `running`。
-2. **桥接能解析到项目**：桥接把平台身份（`域:用户`）交给治理后端 `/api/v1/platform/projects`，
-   只读取该身份所属项目的批次。项目归属在治理项目 `config.platform_domain_id`，由平台首次访问自动开通时写入。
-
-平台用户第一次打开工作台时，`/api/v1/platform/session?projectId=N` 会幂等创建治理项目 N（id 与平台项目一致），
-因此新项目、新域不需要人工建项目和改映射。若某域已经安装应用但读不到记录，先查该项目的 `platform_domain_id`
-是否等于当前域。
-
-两个脚本都是幂等的，环境差异全部走参数：
+数据同步页现在直接走治理 API（平台 token 换治理会话），不再经过只读桥接。部署只需保证发布 worker 在跑：
 
 ```bash
-# 发布 worker（镜像/环境从 API 容器继承，源库连接从后端 DATABASE_URL 派生）
 ./ensure_sync_worker.sh --docker-host unix:///var/run/docker.sock \
-  --api-container data-sync-backend --backend-container backend \
-  --network datagov-net
-
-# 只读桥接（不再需要域映射）
-./ensure_sync_read_bridge.sh --docker-host unix:///var/run/docker.sock \
-  --engine-container data-sync-backend --platform-url http://platform:3000 \
-  --socket-dir /var/lib/fusion/live-sync-ipc --network datagov-net
+  --api-container data-sync-backend --backend-container backend --network datagov-net
 ```
 
-`post_deploy.sh` 已接入这两步：传 `--backend-container`、`--sync-project-id`、`--sync-domain`（可多次）触发 worker，
-传 `--sync-socket-dir` 触发桥接；未传则跳过。**不要把任何测试机的域 id 写进脚本默认值。**
+`post_deploy.sh` 传 `--sync-project-id`、`--sync-domain`、`--backend-container` 时自动执行；未传则跳过。

@@ -52,7 +52,7 @@
     </a-spin>
     <template #footer>
         <div class="batch-detail-actions">
-          <SyncBatchAction v-if="!fusionReadOnly" :project-id="projectId" :batch="batch" @changed="onChanged" />
+          <SyncBatchAction :project-id="projectId" :batch="batch" @changed="onChanged" />
           <a-button :loading="loading" @click="load()">刷新</a-button>
           <a-button @click="close">关闭</a-button>
         </div>
@@ -64,7 +64,6 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import api from '@/api'
 import SyncBatchAction from './SyncBatchAction.vue'
-import { readFusionSync } from '@/utils/fusionSyncRead.js'
 import SyncOverallProgress from './SyncOverallProgress.vue'
 import { isSyncActive } from '@/utils/syncProgress.js'
 import SyncProgressDetail from './SyncProgressDetail.vue'
@@ -74,7 +73,6 @@ import { runCounts, runSchemaOperationErrors } from '../../utils/syncRunAccounti
 
 const props = defineProps({
   open: { type: Boolean, default: false },
-  fusionReadOnly: Boolean,
   projectId: { type: [Number, String], default: null },
   batchId: { type: [Number, String], default: null },
   typeLabel: { type: String, default: '' },
@@ -156,11 +154,6 @@ async function load(silent = false) {
   const version = ++requestVersion
   if (!silent) loading.value = true
   try {
-    if (props.fusionReadOnly) {
-      const payload = await readFusionSync('detail', String(props.batchId))
-      if (version === requestVersion) batch.value = payload
-      return
-    }
     const args = [props.projectId, props.batchId]
     const update = silent && batch.value ? unwrap(await api.application.getReleaseBatchProgress(...args)) : null
     if (version !== requestVersion) return

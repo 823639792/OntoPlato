@@ -34,7 +34,6 @@ set +a
 : "${SYNC_CONTAINER:?SYNC_CONTAINER is required}"
 : "${BACKEND_CONTAINER:?BACKEND_CONTAINER is required}"
 : "${SYNC_NETWORK:?SYNC_NETWORK is required}"
-: "${SYNC_SOCKET_DIR:?SYNC_SOCKET_DIR is required}"
 : "${PLATFORM_PG:?PLATFORM_PG is required}"
 : "${PLATFORM_ENV_FILE:?PLATFORM_ENV_FILE is required}"
 : "${OPS_DIR:?OPS_DIR is required}"
@@ -52,8 +51,7 @@ step() { echo; echo "== $*"; }
 
 step "安装脚本副本到 $OPS_DIR"
 run mkdir -p "$OPS_DIR/bin" "$OPS_DIR/logs"
-for name in project_platform_model.py sync_platform_models.sh ensure_sync_worker.sh ensure_sync_read_bridge.sh \
-            serve_sync_read.py sync_read_port.py; do
+for name in project_platform_model.py sync_platform_models.sh ensure_sync_worker.sh; do
   run cp "$SOURCE_DIR/$name" "$OPS_DIR/$name"
 done
 run chmod +x "$OPS_DIR"/*.sh
@@ -93,28 +91,6 @@ if [[ "${ENSURE_WORKER:-true}" == "true" ]]; then
   run "$OPS_DIR/ensure_sync_worker.sh" "${args[@]}"
 else
   echo "ENSURE_WORKER=false，跳过"
-fi
-
-step "同步只读桥接"
-if [[ "${ENSURE_BRIDGE:-true}" == "true" ]]; then
-  run "$OPS_DIR/ensure_sync_read_bridge.sh" \
-    --docker-host "$DOCKER_HOST_VALUE" --engine-container "$SYNC_CONTAINER" \
-    --platform-url "$PLATFORM_URL" --socket-dir "$SYNC_SOCKET_DIR" --network "$SYNC_NETWORK"
-else
-  echo "ENSURE_BRIDGE=false，跳过"
-fi
-
-if [[ -n "${VERIFY_TK:-}" ]]; then
-  step "自检：同步记录读取"
-  url="$PLATFORM_URL/api/datagov-sync/releases?page=1"
-  [[ -n "${VERIFY_PROJECT_ID:-}" ]] && url="$url&projectId=$VERIFY_PROJECT_ID"
-  response=$(curl -sS -m 20 -H "tk: $VERIFY_TK" "$url")
-  if printf '%s' "$response" | grep -q '"items"'; then
-    echo "  ✓ 同步记录读取正常"
-  else
-    echo "  ✗ 同步记录读取异常：$response" >&2
-    exit 1
-  fi
 fi
 
 echo

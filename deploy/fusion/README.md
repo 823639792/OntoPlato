@@ -6,7 +6,6 @@
 |---|---|---|
 | 模型投影（`sync_platform_models.sh` + cron） | 读平台 `agent_runtime.model_settings`，投影到治理侧通用/轻量模型 | 对话报“无可用 LLM 配置” |
 | 发布 worker（`ensure_sync_worker.sh`） | 消费 ReleaseBatch | 批次永远停在 `running` |
-| 只读桥接（`ensure_sync_read_bridge.sh`） | 平台 → 同步引擎的只读读取 | 数据同步页显示 0 条记录 |
 
 以上全部幂等，重复执行安全。
 
@@ -24,7 +23,7 @@ sudo ./install_fusion_ops.sh --env ./fusion.env
 
 1. 把运维脚本复制到 `OPS_DIR`；
 2. 按 `MODEL_SYNC_CRON` 写 `/etc/cron.d/ontoplato-model-sync`；
-3. 幂等拉起 worker 与桥接；
+3. 幂等拉起发布 worker；
 4. 配了 `VERIFY_TK` 时自检同步记录读取。
 
 ## 不在这里的部署项
@@ -43,10 +42,8 @@ sudo ./install_fusion_ops.sh --env ./fusion.env
 ## 验收
 
 ```bash
-# worker / 桥接
-docker ps | grep -E 'sync-worker|sync-read-bridge'
+# worker
+docker ps | grep sync-worker
 # 模型投影
 tail -n 5 "$OPS_DIR/logs/model-sync.log"
-# 同步记录
-curl -H "tk: <平台会话>" "$PLATFORM_URL/api/datagov-sync/releases?page=1"
 ```

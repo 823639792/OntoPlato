@@ -17,7 +17,6 @@ import { startModelMigration, stopModelMigration } from "../platform/agent-runti
 import { browserEventsPath } from "@ontomato/contracts/browser-events";
 import { browserEventsRouter } from "../api/routes/browser-events";
 import assistantRouter, { assistantInternalRouter, assistantQualityRouter } from "../api/routes/assistant";
-import { createDatagovSyncRouter } from "../api/routes/datagov-sync";
 import { createDatagovSourcesRouter } from "../api/routes/datagov-sources";
 import { createDatagovSessionRouter } from "../api/routes/datagov-session";
 import { createDomainMembersRouter } from "../api/routes/domain-members";
@@ -237,7 +236,6 @@ export function createWorkbenchApp(): Express {
   app.use("/api/workspaces", workspaceRouter);
   app.use("/api/analysis-tasks", analysisTasksRouter);
   app.use(assistantExecutionMountPath, assistantExecutionRouter);
-  app.use("/api/datagov-sync", createDatagovSyncRouter());
   app.use("/api/datagov-sources", createDatagovSourcesRouter());
   app.use("/api/datagov-session", createDatagovSessionRouter());
   app.use("/api/domain-members", createDomainMembersRouter());
