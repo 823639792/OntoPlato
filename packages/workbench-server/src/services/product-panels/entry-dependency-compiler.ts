@@ -131,7 +131,16 @@ export function entryDependencyCompiler(client: PoolClient, domainId: string | n
       const projection = await find("projection", id);
       if (!projection) throw new HttpError(404, `${field} references unavailable projection '${id}'`, "PRODUCT_UNAVAILABLE");
       const schema = isBuiltinProductId(id) ? builtinProductProjectionInputSchema : productProjectionInputSchema;
-      const definition = schema.parse(projection.definition);
+      // A stored projection can predate the current read contract (a legacy data.records.read
+      // exists in upgraded deployments). It still renders, so only its statically derived read
+      // edges are dropped instead of failing startup.
+      let definition: unknown;
+      try {
+        definition = schema.parse(projection.definition);
+      } catch (error) {
+        console.warn(`[entry-dependencies] projection '${id}' skipped: ${(error as Error).message}`);
+        return;
+      }
       dependencies.push(...projectionDependencies(id, definition, inputs));
     }
     active.add(panelId);

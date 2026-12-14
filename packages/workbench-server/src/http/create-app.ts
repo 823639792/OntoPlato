@@ -249,7 +249,6 @@ export function createWorkbenchApp(): Express {
   app.use("/api/datagov-sync", createDatagovSyncRouter());
   app.use("/api/datagov-sources", createDatagovSourcesRouter());
   app.use("/api/datagov-session", createDatagovSessionRouter());
-  app.use("/api/domain-members", createDomainMembersRouter());
   app.use("/api/assistant", assistantRouter);
   app.use("/api/platform/applications", applicationsRouter);
   app.use("/api/platform/schedule-applications", scheduleApplicationsRouter);
