@@ -175,20 +175,21 @@ test("scanPanelContentAssetReferences flags invalid asset paths and unsupported 
 });
 
 test("package and application CSS share URL scanning but resolve different resource kinds", async () => {
-  const { scanCssAssetReferences, resolvePackageRelativePath } = await import("./asset-references");
+  const { packageStylesheetReferences } = await import("./asset-references");
   const css = [
     '/* url("private.png") */',
     '@import /* theme */ "./colors.css";',
     '.card { content: "url(fake.png)"; background: url("../icon.png?v=2"); }',
     '.logo { background: url(app-asset:assets/logo.png); }',
   ].join("\n");
-  const references = scanCssAssetReferences(css);
+  const references = packageStylesheetReferences(css, "theme/main.css");
   assert.deepEqual(references.map(ref => [ref.kind, css.slice(ref.valueStart, ref.valueEnd)]), [
     ["import", "./colors.css"], ["url", "../icon.png?v=2"], ["url", "app-asset:assets/logo.png"],
   ]);
-  assert.deepEqual(references.map(ref => resolvePackageRelativePath("theme/main.css", ref.value)), [
+  assert.deepEqual(references.map(ref => ref.path), [
     "theme/colors.css", "icon.png", null,
   ]);
+  assert.throws(() => packageStylesheetReferences('@import "https://assets.example.org/theme.css";', "theme.css"), /external CSS/u);
   assert.deepEqual(scanPanelContentAssetReferences({ html: "", style: css }).all.map(ref => ref.raw), [
     "app-asset:assets/logo.png",
   ]);

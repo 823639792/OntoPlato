@@ -189,3 +189,13 @@ export function scanCssAssetReferences(source: string, includeImports = true): C
   }
   return references;
 }
+
+/** Resolve only files owned by the package. External sheets cannot be scoped by the panel host. */
+export function packageStylesheetReferences(source: string, fromPath: string) {
+  return scanCssAssetReferences(source).map(reference => {
+    const path = reference.value ? resolvePackageRelativePath(fromPath, reference.value) : null;
+    if (reference.kind === "import" && !path)
+      throw new Error(`${fromPath} imports external CSS '${reference.value}', which cannot be scoped to the component`);
+    return { ...reference, path };
+  });
+}

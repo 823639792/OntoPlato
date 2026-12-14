@@ -1,4 +1,4 @@
-import { isAbsolutePackageAsset, resolvePackageRelativePath, scanCssAssetReferences } from "@ontomato/contracts/asset-references";
+import { isAbsolutePackageAsset, resolvePackageRelativePath, packageStylesheetReferences } from "@ontomato/contracts/asset-references";
 import AdmZip from "adm-zip";
 import { createHash } from "node:crypto";
 import { posix } from "node:path";
@@ -155,13 +155,23 @@ async function validateFiles(files: Files, release: ComponentPackageResponse) {
       invalid(`Component '${component.componentId}': export '${component.exportName}' is missing from '${component.module}'`);
   }
 
-  for (const path of release.styles ?? []) requireFile(files, path, "Stylesheet");
-  for (const [path, bytes] of files) {
-    if (!path.toLowerCase().endsWith(".css")) continue;
-    for (const { value } of scanCssAssetReferences(Buffer.from(bytes).toString("utf8"))) {
-      if (value && !isAbsolutePackageAsset(value)) link(path, relativeFile(files, value, path));
+  const visitedStyles = new Set<string>();
+  function visitStyle(path: string, through: string[]) {
+    if (through.includes(path)) invalid(`Package '${release.name}' imports its own styles in a cycle: ${[...through, path].join(" → ")}`);
+    if (visitedStyles.has(path)) return;
+    const bytes = requireFile(files, path, "Stylesheet");
+    let references;
+    try { references = packageStylesheetReferences(Buffer.from(bytes).toString("utf8"), path); }
+    catch (error) { invalid(String(error)); }
+    for (const reference of references) {
+      if (!reference.path) continue;
+      requireFile(files, reference.path, path);
+      link(path, reference.path);
+      if (reference.kind === "import") visitStyle(reference.path, [...through, path]);
     }
+    visitedStyles.add(path);
   }
+  for (const path of release.styles ?? []) visitStyle(path, []);
 
   // Shared entry chunks and package styles belong to every member that loads them.
   return Object.fromEntries(release.components.map(component => {
