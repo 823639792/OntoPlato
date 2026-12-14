@@ -236,7 +236,10 @@ export const agentDefinitionDataReadRegistrations: RegisteredDataReadRegistratio
             attachmentImages: agent.attachments.images,
             ...(agent.reportSkill ? { reportSkill: true } : {}),
           };
-          return { ...row, outputs: agent.kind ? { ...outputs, kind: agent.kind } : outputs };
+          const fields = agent.starterPrompts?.length
+            ? { ...row.fields, starterPrompts: agent.starterPrompts }
+            : row.fields;
+          return { ...row, fields, outputs: agent.kind ? { ...outputs, kind: agent.kind } : outputs };
         });
       });
     },

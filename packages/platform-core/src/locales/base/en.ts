@@ -1591,6 +1591,7 @@ export default {
           "skills": "The skill references selected for the agent.",
           "classNames": "The ontology class names in the agent's configured data scope.",
           "enabledMcpServiceIds": "The IDs of MCP services enabled for the agent.",
+          "starterPrompts": "Suggested opening prompts shown on a full-page empty conversation for this agent.",
           "executionUserId": "Default execution user ID for automated/unattended runs, or null. Interactive runs with a logged-in user inherit that user's permissions.",
           "sortOrder": "The position used to order the definition in agent lists."
         }

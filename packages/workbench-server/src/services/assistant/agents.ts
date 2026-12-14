@@ -76,6 +76,7 @@ async function readAssistantAgents(
       // Every workbench agent runs in a runtime session sandbox, so each has a workspace to receive files in.
       attachments: { files: true, images: vision.has(agent.model_selection.modelId ?? options.defaultModel ?? "") },
       ...(reportSkill ? { reportSkill: true } : {}),
+      ...(agent.starter_prompts?.length ? { starterPrompts: agent.starter_prompts } : {}),
     };
   };
   if (!page || !entry) return assistantAgentListSchema.parse({

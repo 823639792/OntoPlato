@@ -118,6 +118,7 @@ export const platformOntologyEn = {
   "platformOntology.typeDetails.agentDefinition.properties.skills": "The skill references selected for the agent.",
   "platformOntology.typeDetails.agentDefinition.properties.classNames": "The ontology class names in the agent's configured data scope.",
   "platformOntology.typeDetails.agentDefinition.properties.enabledMcpServiceIds": "The IDs of MCP services enabled for the agent.",
+  "platformOntology.typeDetails.agentDefinition.properties.starterPrompts": "Suggested opening prompts shown on a full-page empty conversation for this agent.",
   "platformOntology.typeDetails.agentDefinition.properties.executionUserId": "The specified execution user's ID, or null to run as the initiating user.",
   "platformOntology.typeDetails.agentDefinition.properties.sortOrder": "The position used to order the definition in agent lists.",
   "platformOntology.typeDetails.application.definition": "A published unit that makes content available through application entries.",

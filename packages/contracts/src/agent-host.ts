@@ -44,6 +44,7 @@ export const agentHostAgentSchema = z
     attachments: agentAttachmentSupportSchema,
     /** Whether the agent carries the built-in report skill (`ontoplato-report`). */
     reportSkill: z.boolean().optional(),
+    starterPrompts: z.array(z.string().trim().min(1)).optional(),
   })
   .strict();
 export const agentHostAgentListSchema = z

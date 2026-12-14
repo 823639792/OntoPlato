@@ -61,6 +61,7 @@ function storedDefinition(overrides: Partial<AssistantAgentDefinition> = {}): As
     knowledgeSpaceIds: [],
     enabledMcpServiceIds: [],
     delegationTargets: null,
+    starterPrompts: [],
     sortOrder: 0,
     systemPrompt: "Custom prompt",
     ...overrides,
@@ -138,9 +139,14 @@ describe("agent definition form defaultValue rules", () => {
       }
 
       // The shipped preset sets neither switch nor engine, so the form does not invent defaults for them.
-      for (const emptyPath of ["/icon", "/enabled", "/engine", "/enabledMcpServiceIds", "/executionUserId", "/classNames"]) {
+      for (const emptyPath of ["/icon", "/starterPrompts", "/enabled", "/engine", "/enabledMcpServiceIds", "/executionUserId", "/classNames"]) {
         expect(byPath.get(emptyPath)?.defaultValue).toBeUndefined();
       }
+      expect(byPath.get("/starterPrompts")).toMatchObject({
+        section: "basics",
+        control: { kind: "string-array" },
+        required: false,
+      });
     },
   );
 

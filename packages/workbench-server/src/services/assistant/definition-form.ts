@@ -34,7 +34,7 @@ import type { AssistantOwner } from "./store";
 type CurrentValues = Omit<AssistantAgentDefinition, "id" | "sortOrder" | "applicationId">;
 const initialValues: CurrentValues = {
   name: "", description: "", icon: null, enabled: true, systemPrompt: "",
-  ...assistantAgentInputSchema.pick({ engine: true, modelSelection: true, classNames: true, knowledgeSpaceIds: true, enabledMcpServiceIds: true }).parse({}),
+  ...assistantAgentInputSchema.pick({ engine: true, modelSelection: true, classNames: true, knowledgeSpaceIds: true, enabledMcpServiceIds: true, starterPrompts: true }).parse({}),
   skills: [], executionUserId: null, delegationTargets: null,
 };
 type Control = PanelFormField["control"];
@@ -47,6 +47,7 @@ const fields = [
   { key: "name", path: "/name", schema: inputSchema.shape.name, control: { kind: "text" }, section: "basics", placeholder: true },
   { key: "description", path: "/description", schema: inputSchema.shape.description, control: { kind: "text", multiline: true }, section: "basics", placeholder: true },
   { key: "icon", path: "/icon", schema: inputSchema.shape.icon, control: { kind: "avatar" }, section: "basics" },
+  { key: "starterPrompts", path: "/starterPrompts", schema: inputSchema.shape.starterPrompts, control: { kind: "string-array" }, section: "basics", help: true },
   { key: "enabled", path: "/enabled", schema: inputSchema.shape.enabled, control: { kind: "switch" }, section: "basics", help: true },
   { key: "engine", path: "/engine", schema: inputSchema.shape.engine,
     control: { kind: "select", options: assistantEngineSchema.options.map(value => ({ value, label: value === "pi" ? "PI" : "Codex", description: null, disabled: false, disabledReason: null })) }, section: "model" },

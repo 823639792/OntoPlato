@@ -34,6 +34,7 @@ const props = withDefaults(
     display?: () => ConversationDisplay | null;
     pageLinks?: ShellContext["pageLink"];
     collapsed?: boolean;
+    showStarterPrompts?: boolean;
     greeting?: string;
     description?: string;
     entry?: ComposerEntry | null;
@@ -173,6 +174,7 @@ provide(shellContextKey, {
       :sending="conversation.sending"
       :feedback="feedback"
       :collapsed="collapsed"
+      :show-starter-prompts="showStarterPrompts"
       :greeting="greeting"
       :description="description"
       :entry="entry"

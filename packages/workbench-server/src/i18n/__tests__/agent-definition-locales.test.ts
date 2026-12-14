@@ -12,6 +12,9 @@ it.each(Object.entries({ "zh-CN": zhCN, "zh-TW": zhTW, ja, ar, fr, de, it: itali
   (_locale, messages) => {
     for (const key of [
       "platformOntology.typeDetails.agentDefinition.rules",
+      "platformOntology.typeDetails.agentDefinition.properties.starterPrompts",
+      "panels.agentForm.starterPrompts",
+      "panels.agentForm.help.starterPrompts",
       "panels.agentForm.systemReadOnly",
       "panels.agentDefinition.disabledCannotChat",
       "panels.agentDefinition.systemLevelCannotChat",

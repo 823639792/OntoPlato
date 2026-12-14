@@ -608,6 +608,7 @@ export default {
           "skills": "为智能体选定的技能引用。",
           "classNames": "配置的数据范围包含的本体类名。",
           "enabledMcpServiceIds": "为智能体启用的 MCP 服务 ID。",
+          "starterPrompts": "在整页空对话中展示的起手建议列表。",
           "executionUserId": "自动化无人值守场景的默认执行用户 ID，为空时不指定；有登录用户在场时始终继承该登录用户的权限。",
           "sortOrder": "定义在智能体列表中的排序位置。"
         }

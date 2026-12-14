@@ -21,7 +21,7 @@ import {
   type ShellFeedbackPort,
   type ShellLabels,
 } from "@ontomato/agent-shell-ui";
-import type { AgentHostSession } from "@ontomato/contracts/agent-host";
+import { agentHostAgentSchema, type AgentHostSession } from "@ontomato/contracts/agent-host";
 import { agentAttachmentSupportSchema } from "@ontomato/contracts/user-attachments";
 import { panelOperationConfirmationResultSchema } from "@ontomato/contracts/panel-agent";
 import type { RuntimeJsonValue } from "@ontomato/contracts/agent-runtime-values";
@@ -191,18 +191,24 @@ const candidates = computed(() => {
   const answer = candidateData?.value;
   return answer?.status === "ready" ? panelRecordListSchema.safeParse(answer.value) : null;
 });
-const agents = computed<AgentHostAgent[]>(() => (candidates.value?.data ?? []).map(row => ({
-  id: row.primaryKey,
-  name: row.label,
-  description: row.subtitle ?? "",
-  icon: typeof row.fields.icon === "string" ? row.fields.icon || null : null,
-  enabled: true,
-  applicationId: typeof row.outputs?.applicationId === "string" ? row.outputs.applicationId : null,
-  // What the agent can use a message's files and images for: the composer offers only that. A row's outputs are scalars.
-  attachments: agentAttachmentSupportSchema.parse({ files: row.outputs?.attachmentFiles, images: row.outputs?.attachmentImages }),
-  ...(row.outputs?.reportSkill === true ? { reportSkill: true } : {}),
-  ...(typeof row.outputs?.kind === "string" ? { kind: row.outputs.kind } : {}),
-})));
+const agents = computed<AgentHostAgent[]>(() => (candidates.value?.data ?? []).map(row => {
+  const starterPrompts = row.fields.starterPrompts !== undefined
+    ? agentHostAgentSchema.shape.starterPrompts.parse(row.fields.starterPrompts)
+    : undefined;
+  return {
+    id: row.primaryKey,
+    name: row.label,
+    description: row.subtitle ?? "",
+    icon: typeof row.fields.icon === "string" ? row.fields.icon || null : null,
+    enabled: true,
+    applicationId: typeof row.outputs?.applicationId === "string" ? row.outputs.applicationId : null,
+    // What the agent can use a message's files and images for: the composer offers only that. A row's outputs are scalars.
+    attachments: agentAttachmentSupportSchema.parse({ files: row.outputs?.attachmentFiles, images: row.outputs?.attachmentImages }),
+    ...(row.outputs?.reportSkill === true ? { reportSkill: true } : {}),
+    ...(starterPrompts?.length ? { starterPrompts } : {}),
+    ...(typeof row.outputs?.kind === "string" ? { kind: row.outputs.kind } : {}),
+  };
+}));
 const agentRequest = computed<DefaultAgent | null>(() => {
   if (props.agentId) return { kind: "id", id: props.agentId };
   return props.agentKind ? { kind: "preset", agentKind: props.agentKind } : null;
@@ -687,6 +693,7 @@ defineExpose({
           :display="chatHost?.display"
           :page-links="chatHost?.pageLinks"
           :collapsed="collapsed"
+          :show-starter-prompts="Boolean(chatHost?.showStarterPrompts?.())"
           :greeting="greeting"
           :description="description"
           :entry="entry"

@@ -608,6 +608,7 @@ export default {
           "skills": "為智慧體選定的技能參照。",
           "classNames": "設定的資料範圍所包含的本體類別名稱。",
           "enabledMcpServiceIds": "為智慧體啟用的 MCP 服務 ID。",
+          "starterPrompts": "在整頁空對話中展示的起手建議清單。",
           "executionUserId": "自動化無人值守場景的預設執行使用者 ID，為空時不指定；有登入使用者在場時始終繼承該登入使用者的權限。",
           "sortOrder": "定義在智慧體清單中的排序位置。"
         }
