@@ -849,7 +849,10 @@ public class EpistemeActions implements NativeActionExecutor {
             String passageId = required(body, "passage_id");
             authority.require(user, "episteme_passage", passageId);
             var passage = one(domain, "passage", passageId);
-            if (!required(body, "space_id").equals(passage.get("space_id")))
+            authority.require(user, "episteme_document", String.valueOf(passage.get("document_id")));
+            if (spaceAccess != null) spaceAccess.requireEvidenceScope(user, required(body, "space_id"),
+                    String.valueOf(passage.get("document_id")), String.valueOf(passage.get("space_id")));
+            else if (!required(body, "space_id").equals(passage.get("space_id")))
                 throw new IllegalArgumentException("Feedback passage belongs to another space");
             body.put("document_id", passage.get("document_id")); body.put("labels", passage.get("labels"));
         }
