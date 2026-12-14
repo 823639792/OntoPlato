@@ -709,31 +709,33 @@ watch(citationTab, async () => { await nextTick(); scrollToPassage(); });
         <template #empty><KnowledgeEmptyState :description="t('noRecords')" /></template></el-table>
       </div>
     </el-drawer>
-    <el-dialog v-model="agentScopeOpen" :title="text('智能体知识范围', 'Agent knowledge scope')" width="560px" :close-on-click-modal="false">
-      <el-form label-position="top">
+    <el-dialog v-model="agentScopeOpen" :title="text('智能体知识范围', 'Agent knowledge scope')" width="560px" class="episteme-dialog" :close-on-click-modal="false">
+      <el-form label-position="top" class="dialog-stack">
         <el-form-item :label="text('选择智能体', 'Select an agent')"><el-select v-model="agentScopeId" :aria-label="text('选择智能体', 'Select an agent')" filterable @change="selectAgentScope"><el-option v-for="agent in agentOptions" :key="agent.id" :value="agent.id" :label="agent.name" /></el-select></el-form-item>
         <el-form-item :label="text('知识范围', 'Knowledge scope')"><el-select v-model="agentScopeIds" multiple filterable :aria-label="text('知识范围', 'Knowledge scope')"><el-option v-for="item in spaces" :key="item.id" :value="item.id" :label="item.title" /></el-select></el-form-item>
         <p class="form-hint">{{ text('仅列出你可编辑的智能体。保存将替换其知识范围；留空表示使用执行用户可读的全部知识库。', 'Only editable agents are listed. Saving replaces their knowledge scope; an empty selection uses all bases readable by the executing user.') }}</p>
       </el-form>
       <template #footer><el-button @click="agentScopeOpen = false">{{ t('cancel') }}</el-button><el-button type="primary" :disabled="!agentScopeId" :loading="busy" @click="saveAgentScope">{{ t('save') }}</el-button></template>
     </el-dialog>
-    <el-dialog v-model="moveOpen" :title="text('移动到知识库', 'Move to knowledge base')" width="480px" :close-on-click-modal="false">
-      <p class="form-hint">{{ text('移动后，文档及其版本、段落将继承目标知识库的访问权限。', 'The document, versions and passages will inherit the destination access.') }}</p>
-      <el-select v-model="moveTarget" :aria-label="text('目标知识库', 'Destination knowledge base')"><el-option v-for="item in writableSpaces.filter(item => item.id !== selected?.document.space_id)" :key="item.id" :value="item.id" :label="item.title" /></el-select>
+    <el-dialog v-model="moveOpen" :title="text('移动到知识库', 'Move to knowledge base')" width="480px" class="episteme-dialog" :close-on-click-modal="false">
+      <div class="dialog-stack">
+        <p class="form-hint">{{ text('移动后，文档及其版本、段落将继承目标知识库的访问权限。', 'The document, versions and passages will inherit the destination access.') }}</p>
+        <el-select v-model="moveTarget" :aria-label="text('目标知识库', 'Destination knowledge base')"><el-option v-for="item in writableSpaces.filter(item => item.id !== selected?.document.space_id)" :key="item.id" :value="item.id" :label="item.title" /></el-select>
+      </div>
       <template #footer><el-button @click="moveOpen = false">{{ t('cancel') }}</el-button><el-button type="primary" :loading="busy" :disabled="!moveTarget" @click="moveSelectedDocument">{{ t('save') }}</el-button></template>
     </el-dialog>
     <el-dialog v-if="!embedded" :model-value="!!linkReview" :title="t('reviewLink')" width="560px" :close-on-click-modal="false" :close-on-press-escape="!busy" :show-close="!busy" :before-close="beforeDialogClose" class="episteme-overlay" @close="linkReview = undefined">
-      <template v-if="linkReview">
+      <div v-if="linkReview" class="dialog-stack">
         <el-alert :title="t('linkScopeHint')" type="info" :closable="false" />
         <KnowledgeEvidence :link="linkReview" expanded @open="value => showPassageCitation(value.documentId, value.passageId, undefined, value.versionId)" />
         <el-alert v-if="error" :title="error" type="error" :closable="false" />
-        <el-form label-position="top" :disabled="busy"><ObjectPicker v-model:class-name="linkClass" v-model:object-id="linkObject" v-model:property-name="linkProperty" show-property @error="error = $event" /></el-form>
-      </template>
+        <el-form label-position="top" :disabled="busy" class="dialog-stack"><ObjectPicker v-model:class-name="linkClass" v-model:object-id="linkObject" v-model:property-name="linkProperty" show-property @error="error = $event" /></el-form>
+      </div>
       <template #footer><el-button :disabled="busy" @click="discardDialog">{{ t('cancel') }}</el-button><el-button :disabled="busy" @click="run(() => saveLinkReview('rejected'))">{{ t('reject') }}</el-button><el-button type="primary" :loading="busy" :disabled="!linkClass || !linkObject" @click="run(() => saveLinkReview('confirmed'))">{{ t('confirmed') }}</el-button></template>
     </el-dialog>
     <el-dialog v-if="!embedded" :model-value="!!dialog" :title="dialog === 'space' ? (editingSpace ? text('知识库权限与范围', 'Knowledge access and scope') : text('新建知识库', 'New knowledge base')) : dialog === 'upload' ? t(uploadTarget ? 'newVersion' : 'upload') : dialog === 'metadata' ? t('edit') : t(editingTermId ? 'editTerm' : 'addTerm')" width="640px" align-center class="episteme-dialog episteme-overlay" :close-on-click-modal="false" :close-on-press-escape="!busy" :show-close="!busy" :before-close="beforeDialogClose" destroy-on-close>
       <el-alert v-if="error" :title="error" type="error" :closable="false" class="dialog-error" />
-      <el-form label-position="top" :disabled="busy" @submit.prevent="run(saveDialog)">
+      <el-form label-position="top" :disabled="busy" class="dialog-stack" @submit.prevent="run(saveDialog)">
         <KnowledgeSpaceFields v-if="dialog === 'space'" v-model="spaceDraft" :request="request" :existing="!!editingSpace" />
         <template v-else-if="dialog === 'upload'"><el-form-item :label="t('files')" required><label class="file-drop" :class="{ dragging }" @dragover.prevent="dragging = true" @dragleave.prevent="dragging = false" @drop.prevent="drop"><input type="file" :multiple="!uploadTarget" accept=".pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.md,.markdown,.txt,.htm,.html,.png,.jpg,.jpeg,.tif,.tiff,.bmp,.webp" :disabled="busy" @change="pick" /><Upload :size="24" /><strong>{{ t('dropFiles') }}</strong><span>{{ t('formats') }}</span><small>{{ t('fileLimits') }}</small></label><ul v-if="files.length" class="file-list"><li v-for="(file, index) in files" :key="`${file.name}-${file.size}`"><FileText :size="16" /><span>{{ file.name }}</span><small>{{ (file.size / 1024).toFixed(1) }} KB</small><el-button text :aria-label="`${t('removeFile')} ${file.name}`" @click="files.splice(index, 1)"><X :size="14" /></el-button></li></ul></el-form-item><DocumentFields v-model="metadata" upload /><el-collapse class="chunking-settings"><el-collapse-item name="chunking" :title="text('切片设置', 'Chunk settings')"><div class="form-grid"><el-form-item :label="text('切片长度（字符）', 'Chunk length (characters)')"><el-input-number v-model="chunking.maxLength" :min="200" :max="16000" :step="100" :precision="0" /></el-form-item><el-form-item :label="text('重叠长度（字符）', 'Overlap (characters)')"><el-input-number v-model="chunking.overlap" :min="0" :max="Math.min(2000, chunking.maxLength - 1)" :step="50" :precision="0" /></el-form-item></div><p class="form-hint">{{ text('优先保留段落、标题和页码；超长文本按设置拆分，表格和图片保持完整。设置只影响本次上传的新版本。', 'Preserves paragraphs, headings and page references; splits long text while keeping tables and images intact. Applies only to this uploaded version.') }}</p></el-collapse-item></el-collapse><el-form-item><el-switch v-model="activate" :active-text="t('publishAfter')" /><p class="form-hint">{{ t('draftHint') }}</p></el-form-item></template>
         <template v-else-if="dialog === 'metadata'"><el-alert v-if="metadataDocument && documentDeadlines(metadataDocument).length" class="metadata-deadline-hint" :title="t('reviewDates')" :description="t('reviewReminderHint')" type="warning" show-icon :closable="false" /><DocumentFields v-model="metadata" /></template>
@@ -807,7 +809,6 @@ watch(citationTab, async () => { await nextTick(); scrollToPassage(); });
 .page-body { display: flex; flex: 1; flex-direction: column; gap: var(--manager-content-gap, var(--spacing-lg)); min-height: 0; padding-block: var(--manager-content-gap, var(--spacing-lg)) var(--page-content-gap); }
 .deadline-reminder { flex-shrink: 0; }
 .deadline-reminder p { margin: var(--spacing-xs) 0; line-height: var(--leading-base); }
-.metadata-deadline-hint { margin-bottom: var(--spacing-lg); }
 .error-banner { padding-top: 12px; }
 .filter-bar { display: flex; align-items: center; gap: var(--manager-control-gap, var(--spacing-sm)); flex-wrap: wrap; flex-shrink: 0; min-height: var(--control-height-lg); }
 .filter-bar .el-select { width: 148px; }
@@ -895,6 +896,11 @@ watch(citationTab, async () => { await nextTick(); scrollToPassage(); });
 .file-list li > span { flex: 1; overflow-wrap: anywhere; }
 .file-list small { white-space: nowrap; color: var(--el-text-color-secondary); }
 .form-hint { width: 100%; margin: 4px 0 0; line-height: 20px; }
+.dialog-stack { display: flex; flex-direction: column; gap: var(--spacing-lg); min-width: 0; }
+.dialog-stack > .form-hint { margin: 0; }
+.dialog-stack :deep(.el-form-item) { margin-bottom: 0; }
+.chunking-settings :deep(.el-collapse-item__content) { display: flex; flex-direction: column; gap: var(--spacing-lg); }
+.chunking-settings .form-hint { margin: 0; }
 .dialog-error { margin-bottom: 16px; }
 :global(.episteme-dialog) { max-width: calc(100vw - 32px); }
 :global(.episteme-dialog .el-dialog__body) { max-height: min(68vh, calc(100dvh - 180px)); overflow-y: auto; }

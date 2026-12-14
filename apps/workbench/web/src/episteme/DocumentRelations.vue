@@ -50,8 +50,8 @@ async function save(relation?: KnowledgeDocumentRelation) {
     </div>
     <p v-if="!loading && !relations.length" class="relation-empty">{{ text('暂无手动关联，可添加引用、补充、替代或相关文档。', 'No manual links yet. Add references, supplements, replacements or related documents.') }}</p>
     <el-dialog v-model="open" :title="text('添加文档关系', 'Add document relationship')" width="min(520px, 95vw)" append-to-body :close-on-click-modal="false" :close-on-press-escape="!busy" :show-close="!busy">
-      <el-alert v-if="error" :title="error" type="error" :closable="false" />
-      <el-form label-position="top" :disabled="busy" @submit.prevent="save()">
+      <el-form label-position="top" :disabled="busy" class="relation-form" @submit.prevent="save()">
+        <el-alert v-if="error" :title="error" type="error" :closable="false" />
         <el-form-item :label="text('关系类型', 'Relationship type')"><el-select v-model="kind"><el-option v-for="(label, value) in kinds" :key="value" :value="value" :label="label" /></el-select></el-form-item>
         <el-form-item :label="text('目标文档', 'Target document')" required><el-select v-model="target" filterable :placeholder="text('搜索并选择文档', 'Find a document')"><el-option v-for="document in choices" :key="document.id" :value="document.id" :label="document.title" /></el-select></el-form-item>
         <el-form-item :label="text('关系说明', 'Note')"><el-input v-model="note" type="textarea" :rows="3" maxlength="1000" show-word-limit /></el-form-item>
@@ -70,4 +70,7 @@ header p, .relation-empty { color: var(--el-text-color-secondary); font-size: va
 .relation-path { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; font-size: var(--text-sm); }
 .relation-path button { border: 0; padding: 0; background: none; color: var(--el-color-primary); font: inherit; cursor: pointer; overflow-wrap: anywhere; }
 .relation-path p { flex-basis: 100%; margin: 0; color: var(--el-text-color-secondary); font-size: var(--text-xs); white-space: pre-wrap; }
+.relation-form { display: flex; flex-direction: column; gap: var(--spacing-lg); }
+.relation-form :deep(.el-form-item) { margin-bottom: 0; }
+.relation-form .relation-empty { margin: 0; }
 </style>
