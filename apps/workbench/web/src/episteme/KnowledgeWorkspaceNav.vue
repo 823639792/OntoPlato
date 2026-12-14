@@ -23,7 +23,7 @@ const entries = computed(() => [
 </script>
 <template>
   <aside class="knowledge-nav" :aria-label="t('app')">
-    <header class="knowledge-nav-brand"><div class="knowledge-brand-copy"><strong>{{ text('致知', 'Episteme') }}</strong><span>{{ t('app') }}</span></div><span data-application-identity-host="menu" /><button class="nav-close" :aria-label="text('收起导航', 'Close navigation')" @click="emit('close')"><X :size="18" /></button></header>
+    <header class="knowledge-nav-brand"><div class="knowledge-brand-copy"><div class="knowledge-brand-name"><strong>致知</strong><small lang="en">Episteme</small></div><span>{{ t('app') }}</span></div><span data-application-identity-host="menu" /><button class="nav-close" :aria-label="text('收起导航', 'Close navigation')" @click="emit('close')"><X :size="18" /></button></header>
     <button type="button" class="knowledge-new" :class="{ selected: active === 'assistant' && !selectedRecord }" :disabled="busy" @click="emit('new')"><SquarePen :size="16" aria-hidden="true" /><span>{{ text('新问答', 'New inquiry') }}</span></button>
     <div class="knowledge-space"><div class="space-label"><label for="workspace-knowledge-space">{{ text('当前知识库', 'Knowledge space') }}</label><button class="space-create" :disabled="busy" :aria-label="text('新建知识库', 'New knowledge base')" :title="text('新建知识库', 'New knowledge base')" @click="emit('createSpace')"><Plus :size="15" /></button></div><el-select id="workspace-knowledge-space" :model-value="spaceId" :disabled="busy" :aria-label="t('space')" @change="emit('space', $event)"><el-option v-for="item in spaces" :key="item.id" :value="item.id" :label="item.title === '知识空间 / Knowledge space' ? t('space') : item.title" /></el-select></div>
     <div class="knowledge-nav-scroll">
@@ -41,9 +41,11 @@ const entries = computed(() => [
 .knowledge-nav-brand { display: flex; flex-shrink: 0; align-items: center; gap: var(--spacing-sm); padding: var(--spacing-sm) var(--spacing-sm) var(--spacing-xs); margin-bottom: 10px; }
 .knowledge-nav-brand > [data-application-identity-host] { flex: 1; min-width: 0; }
 .knowledge-nav-brand:has(.product-application-identity) > .knowledge-brand-copy { display: none; }
-.knowledge-nav-brand > div { display: flex; align-items: center; gap: var(--spacing-sm); min-width: 0; }
+.knowledge-nav-brand > div { display: flex; flex-direction: column; gap: var(--spacing-xs); min-width: 0; }
+.knowledge-brand-name { display: flex; align-items: baseline; gap: var(--spacing-sm); }
+.knowledge-brand-name small { font-size: var(--text-sm); color: var(--el-text-color-secondary); }
 .knowledge-nav-brand strong { font-size: var(--text-xl); font-weight: var(--font-semibold); line-height: var(--leading-xl); }
-.knowledge-brand-copy > span { border-inline-start: 1px solid var(--el-border-color); padding-inline-start: var(--spacing-sm); font-size: var(--text-xs); color: var(--el-text-color-secondary); }
+.knowledge-brand-copy > span { font-size: var(--text-xs); color: var(--el-text-color-secondary); }
 .knowledge-new { box-sizing: border-box; display: flex; flex-shrink: 0; align-items: center; gap: var(--spacing-sm); width: 100%; height: var(--nav-row-height); padding: 0 10px; border: 0; border-radius: var(--radius-md); background: transparent; font: inherit; text-align: start; color: var(--el-text-color-regular); cursor: pointer; transition: background-color var(--transition-fast); }
 .knowledge-new > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .knowledge-new svg { flex-shrink: 0; color: var(--el-text-color-secondary); }

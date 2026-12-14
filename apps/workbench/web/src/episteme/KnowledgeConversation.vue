@@ -133,11 +133,16 @@ defineExpose({ reset, showRecord, collapse, focus: () => input.value?.focus() })
 <template>
   <section class="knowledge-conversation" :class="{ 'has-turns': turns.length, floating, expanded: floating && expanded }" :aria-label="t('answerMode')">
     <button v-if="floating && !expanded" type="button" class="inquiry-launcher" :aria-label="text('展开知识问答', 'Open knowledge inquiry')" :aria-expanded="false" @click="expand"><MessageSquare :size="20" /><span v-if="loading" class="launcher-working" /></button>
-    <header v-show="visible" class="conversation-heading"><span><MessageSquare :size="15" />{{ text('知识问答', 'Knowledge inquiry') }}</span><div class="conversation-heading-actions"><button class="conversation-space" :title="t('documents')" @click="emit('navigate', 'documents')"><BookOpen :size="14" /><span>{{ spaceTitle }}</span></button><button v-if="floating" type="button" class="inquiry-fold" :aria-label="text('收起知识问答', 'Collapse knowledge inquiry')" :aria-expanded="true" @click="collapse"><ChevronDown :size="18" /></button></div></header>
+    <header v-show="visible" class="conversation-heading"><div class="conversation-heading-title"><span v-if="turns.length && !floating" data-application-identity-host="conversation" /><span><MessageSquare :size="15" />{{ text('知识问答', 'Knowledge inquiry') }}</span></div><div class="conversation-heading-actions"><button class="conversation-space" :title="t('documents')" @click="emit('navigate', 'documents')"><BookOpen :size="14" /><span>{{ spaceTitle }}</span></button><button v-if="floating" type="button" class="inquiry-fold" :aria-label="text('收起知识问答', 'Collapse knowledge inquiry')" :aria-expanded="true" @click="collapse"><ChevronDown :size="18" /></button></div></header>
     <div v-show="visible && (!floating || turns.length > 0)" ref="scroll" class="conversation-scroll" :aria-busy="loading">
       <div v-if="!turns.length && !floating" class="conversation-welcome">
-        <BookOpen class="welcome-mark" :size="28" :stroke-width="1.5" />
-        <p class="welcome-eyebrow">{{ text('从资料到理解', 'FROM SOURCES TO UNDERSTANDING') }}</p>
+        <div class="welcome-brand">
+          <span class="welcome-mark" aria-hidden="true"><BookOpen :size="24" :stroke-width="1.6" /></span>
+          <div class="welcome-brand-copy">
+            <div data-application-identity-host="welcome" class="welcome-identity" />
+            <p class="welcome-eyebrow">{{ t('app') }}</p>
+          </div>
+        </div>
         <h1>{{ text('让知识，成为有据可循的答案', 'Turn knowledge into answers you can verify') }}</h1>
         <p class="welcome-description">{{ text('围绕业务问题查找依据，沿着文档与本体关系探索，回到原文核对每一个结论。', 'Ask a business question, explore connections, and trace every finding back to its source.') }}</p>
         <div class="welcome-scope"><BookOpen :size="14" /><span>{{ spaceTitle }}</span><i /><span>{{ text(`${documentCount} 份生效文档`, `${documentCount} active documents`) }}</span></div>
@@ -216,8 +221,9 @@ defineExpose({ reset, showRecord, collapse, focus: () => input.value?.focus() })
 <style scoped>
 .knowledge-conversation { display: flex; flex: 1; flex-direction: column; min-height: 0; min-width: 0; background: var(--el-bg-color); }
 .conversation-heading { display: flex; align-items: center; justify-content: space-between; gap: var(--spacing-md); padding: var(--spacing-lg) var(--spacing-xl); min-height: 28px; flex-shrink: 0; font-size: var(--text-sm); color: var(--el-text-color-secondary); }
-.conversation-heading > span, .conversation-heading-actions, .conversation-heading-actions > button { display: flex; gap: var(--spacing-sm); align-items: center; min-width: 0; }
-.conversation-heading > span { flex-shrink: 0; }
+.conversation-heading-title, .conversation-heading-title > span, .conversation-heading-actions, .conversation-heading-actions > button { display: flex; gap: var(--spacing-sm); align-items: center; min-width: 0; }
+.conversation-heading-title { flex-wrap: wrap; gap: var(--spacing-md); }
+.conversation-heading-title > [data-application-identity-host="conversation"] { padding: 0; }
 .conversation-heading-actions { max-width: 60%; }
 .conversation-heading-actions > button { border: 0; background: transparent; color: inherit; font: inherit; font-size: var(--text-xs); cursor: pointer; }
 .conversation-space > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -242,9 +248,11 @@ defineExpose({ reset, showRecord, collapse, focus: () => input.value?.focus() })
 .floating .inquiry-answer { margin-top: var(--spacing-md); }
 .conversation-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: var(--spacing-xl); display: flex; flex-direction: column; }
 .conversation-welcome { width: 100%; max-width: 720px; margin: auto; padding-block: var(--spacing-2xl); box-sizing: border-box; }
-.welcome-mark { color: var(--brand-link, var(--el-color-primary)); margin-bottom: var(--spacing-lg); }
-.welcome-eyebrow { font-size: var(--text-xs); color: var(--el-text-color-secondary); letter-spacing: var(--tracking-wide); margin: 0 0 var(--spacing-sm); }
-.conversation-welcome h1 { font-size: var(--text-3xl); font-weight: var(--font-semibold); line-height: 1.4; letter-spacing: var(--tracking-display); margin: 0 0 var(--spacing-lg); text-wrap: balance; }
+.welcome-brand { display: flex; align-items: center; gap: var(--spacing-md); margin-bottom: var(--spacing-xl); }
+.welcome-mark { display: grid; place-items: center; flex: none; width: 48px; height: 48px; border-radius: var(--radius-md); color: var(--el-color-primary); background: var(--el-color-primary-light-9); }
+.welcome-brand-copy { display: flex; flex-direction: column; gap: var(--spacing-xs); min-width: 0; }
+.welcome-eyebrow { font-size: var(--text-xs); line-height: var(--leading-xs); color: var(--el-text-color-secondary); margin: 0; }
+.conversation-welcome h1 { font-size: var(--text-xl); font-weight: var(--font-medium); line-height: var(--leading-xl); margin: 0 0 var(--spacing-md); text-wrap: balance; }
 .welcome-description { max-width: 520px; margin: 0; color: var(--el-text-color-secondary); font-size: var(--text-sm); line-height: var(--leading-reading); }
 .welcome-scope { display: flex; align-items: center; gap: var(--spacing-sm); margin-top: var(--spacing-xl); color: var(--el-text-color-secondary); font-size: var(--text-xs); flex-wrap: wrap; }
 .welcome-scope i { height: 10px; width: 1px; background: var(--el-border-color); }
@@ -326,6 +334,6 @@ defineExpose({ reset, showRecord, collapse, focus: () => input.value?.focus() })
 button:focus-visible, summary:focus-visible { outline: 2px solid var(--el-color-primary); outline-offset: 2px; }
 @keyframes inquiry-pulse { 50% { opacity: .35; } }
 @media (prefers-reduced-motion: reduce) { .working-dot { animation: none; } .inquiry-launcher { transition: none; } .inquiry-launcher:hover { transform: none; } }
-@container (max-width: 900px) { .knowledge-starters { grid-template-columns: 1fr; } .knowledge-starters > button { display: grid; grid-template-columns: 20px 1fr; column-gap: var(--spacing-md); } .knowledge-starters svg { grid-row: span 2; margin: 0; } .conversation-welcome h1 { font-size: var(--text-2xl); } }
+@container (max-width: 900px) { .knowledge-starters { grid-template-columns: 1fr; } .knowledge-starters > button { display: grid; grid-template-columns: 20px 1fr; column-gap: var(--spacing-md); } .knowledge-starters svg { grid-row: span 2; margin: 0; } .conversation-welcome h1 { font-size: var(--text-title); line-height: var(--leading-title); } }
 @container (max-width: 540px) { .answer-footer { flex-direction: column; gap: 6px; } .answer-actions { justify-content: flex-start; } .conversation-heading { padding-inline: var(--spacing-lg); } .conversation-scroll { padding: var(--spacing-lg); } .composer-area { padding-inline: var(--spacing-lg); } .composer-version { display: none; } }
 </style>

@@ -151,6 +151,7 @@ provide(shellContextKey, {
 
 <template>
   <div class="agent-chat" :class="{ collapsed }">
+    <div v-if="!collapsed" data-application-identity-host="conversation" />
     <div v-if="slots['conversation-empty'] && unstarted && !collapsed" class="conversation-empty">
       <slot name="conversation-empty" />
     </div>
