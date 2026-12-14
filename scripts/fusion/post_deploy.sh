@@ -31,6 +31,7 @@ ADMIN_PASSWORD="admin123"
 NETWORK_TARGETS=()
 VERIFY_CMD=()
 VERIFY_TK=${VERIFY_TK:-}
+VERIFY_PROJECT_ID=${VERIFY_PROJECT_ID:-}
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -49,6 +50,7 @@ while [ $# -gt 0 ]; do
     --sync-network) SYNC_NETWORK=$2; shift 2 ;;
     --platform-url) PLATFORM_URL=$2; shift 2 ;;
     --verify-tk) VERIFY_TK=$2; shift 2 ;;
+    --verify-project-id) VERIFY_PROJECT_ID=$2; shift 2 ;;
     --model-docker-host) MODEL_DOCKER_HOST=$2; shift 2 ;;
     --network-docker-host) NETWORK_DOCKER_HOST=$2; shift 2 ;;
     --verify) shift; VERIFY_CMD=("$@"); break ;;
@@ -99,7 +101,9 @@ else
 fi
 
 if [ -n "$VERIFY_TK" ]; then
-  if response=$(curl -sS -m 20 -H "tk: $VERIFY_TK" "$PLATFORM_URL/api/datagov-sync/releases?page=1"); then
+  check_url="$PLATFORM_URL/api/datagov-sync/releases?page=1"
+  [ -n "$VERIFY_PROJECT_ID" ] && check_url="$check_url&projectId=$VERIFY_PROJECT_ID"
+  if response=$(curl -sS -m 20 -H "tk: $VERIFY_TK" "$check_url"); then
     if printf '%s' "$response" | grep -q '"items"'; then
       echo "  ✓ 同步记录读取正常"
     else
