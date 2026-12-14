@@ -25,7 +25,10 @@ const mocks = vi.hoisted(() => ({
   upsertStoredProduct: vi.fn(),
   deleteStoredProduct: vi.fn(),
   readStoredProductUsedBy: vi.fn(),
+  queryKnowledge: vi.fn(),
 }));
+
+vi.mock("../../episteme/service", () => ({ queryKnowledge: mocks.queryKnowledge }));
 
 vi.mock("../../../platform/agent-runtime/model-selection", () => ({
   validateModelSelection: mocks.validateModelSelection,
@@ -67,6 +70,7 @@ import {
   createAgentDefinition,
   deleteAgentDefinition,
   saveAgentDefinition,
+  saveAgentDefinitionSnapshot,
 } from "../definitions";
 import { agentDefinitionOperations } from "../definition-operation-owner";
 
@@ -97,12 +101,12 @@ function agentRecord(id: string, name: string, overrides: Partial<StoredProductR
       modelSelection: { modelId: null },
       skills: [],
       classNames: [],
+      knowledgeSpaceIds: [],
       enabledMcpServiceIds: [],
       delegationTargets: null,
       sortOrder: 0,
       applicationId: "agents",
       executionUserId: null,
-      modelReferenceMigrated: true,
     },
     references: [],
     ...overrides,
@@ -134,6 +138,7 @@ describe("agent definitions via thin product-storage-client stubs", () => {
     mocks.prepareExecutionSetting.mockResolvedValue(undefined);
     mocks.requireAgent.mockResolvedValue(undefined);
     mocks.requireAgentCreation.mockResolvedValue(undefined);
+    mocks.queryKnowledge.mockResolvedValue([]);
     mocks.allowedAgents.mockImplementation(async agents => agents);
     mocks.decideObjects.mockResolvedValue([{ allowed: true }, { allowed: true }]);
     mocks.readAssistantSkillView.mockResolvedValue({
@@ -178,8 +183,10 @@ describe("agent definitions via thin product-storage-client stubs", () => {
       modelSelection: { modelId: null },
       skills: [{ namespace: { kind: "domain" as const, domainId: owner.domainId }, name: "ops-runbook" }],
       classNames: [],
+      knowledgeSpaceIds: [],
       enabledMcpServiceIds: [],
       delegationTargets: [{ providerId: "workbench", agentId: delegateId }],
+      starterPrompts: [],
       sortOrder: 5,
       executionUserId: null,
       publicationAccess: { kind: "domain" as const },
@@ -210,6 +217,69 @@ describe("agent definitions via thin product-storage-client stubs", () => {
     expect(updated.name).toBe("Ops Helper v2");
     expect(updated.enabled).toBe(false);
     expect(stored.get(id)).toMatchObject({ revision: 2, status: "DISABLED", references: [] });
+  });
+
+  it("rejects unreadable knowledge scopes before persisting an agent update", async () => {
+    const id = "11111111-1111-4111-8111-111111111111";
+    stored.set(id, agentRecord(id, "Scoped helper"));
+    mocks.queryKnowledge.mockResolvedValue([{ id: "readable" }]);
+
+    await expect(saveAgentDefinitionSnapshot(id, { values: { knowledgeSpaceIds: ["readable", "private"] }, submittedFields: ["/knowledgeSpaceIds"] }, owner, credentials))
+      .rejects.toMatchObject({ status: 403, code: "KNOWLEDGE_SCOPE_FORBIDDEN" });
+    expect(mocks.upsertStoredProduct).not.toHaveBeenCalled();
+
+    const saved = await saveAgentDefinitionSnapshot(id, { values: { knowledgeSpaceIds: ["readable"] }, submittedFields: ["/knowledgeSpaceIds"] }, owner, credentials);
+    expect(saved.definition.knowledgeSpaceIds).toEqual(["readable"]);
+  });
+
+  it("preserves configured scopes when an older client omits the scope field", async () => {
+    const id = "11111111-1111-4111-8111-111111111111";
+    const record = agentRecord(id, "Scoped helper");
+    record.definition!.knowledgeSpaceIds = ["selected"];
+    stored.set(id, record);
+    mocks.queryKnowledge.mockResolvedValue([{ id: "selected" }]);
+
+    const saved = await saveAgentDefinitionSnapshot(id, { values: { name: "Renamed helper" }, submittedFields: ["/name"] }, owner, credentials);
+    expect(saved.definition.knowledgeSpaceIds).toEqual(["selected"]);
+  });
+
+  it("persists, preserves on omitted update, clears, and rejects blank starterPrompts items", async () => {
+    const id = "11111111-1111-4111-8111-111111111112";
+    stored.set(id, agentRecord(id, "Starter helper"));
+
+    const saved = await saveAgentDefinitionSnapshot(
+      id,
+      { values: { starterPrompts: ["  Summarize revenue by quarter  ", "Compare top 5 regions"] }, submittedFields: ["/starterPrompts"] },
+      owner,
+      credentials,
+    );
+    expect(saved.definition.starterPrompts).toEqual(["Summarize revenue by quarter", "Compare top 5 regions"]);
+
+    // Updating another field preserves existing starterPrompts.
+    const renamed = await saveAgentDefinitionSnapshot(
+      id,
+      { values: { name: "Starter helper v2" }, submittedFields: ["/name"] },
+      owner,
+      credentials,
+    );
+    expect(renamed.definition.starterPrompts).toEqual(["Summarize revenue by quarter", "Compare top 5 regions"]);
+
+    // Blank starter prompt entry fails form validation.
+    await expect(saveAgentDefinitionSnapshot(
+      id,
+      { values: { starterPrompts: ["Valid prompt", "   "] }, submittedFields: ["/starterPrompts"] },
+      owner,
+      credentials,
+    )).rejects.toMatchObject({ status: 400, code: "INVALID_REQUEST" });
+
+    // Explicit empty array clears starterPrompts.
+    const cleared = await saveAgentDefinitionSnapshot(
+      id,
+      { values: { starterPrompts: [] }, submittedFields: ["/starterPrompts"] },
+      owner,
+      credentials,
+    );
+    expect(cleared.definition.starterPrompts).toEqual([]);
   });
 
   it("blocks deleting an agent referenced by visible and hidden projections without leaking unauthorized projection names", async () => {
@@ -275,6 +345,7 @@ describe("agent definitions via thin product-storage-client stubs", () => {
             modelSelection: { modelId: null },
             skills: [],
             classNames: [],
+            knowledgeSpaceIds: [],
             enabledMcpServiceIds: [],
             delegationTargets: null,
             sortOrder: 10,

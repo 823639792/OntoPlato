@@ -33,7 +33,9 @@ whole selection, for example `{"modelId": "deepseek-flash", "reasoningLevel": "l
 send no reasoning parameters, or use `{"modelId": null}`, with no `reasoningLevel`, to follow the domain default model and
 level together.
 
-The page header has Back, the object title, `Chat with this agent` (opening `<chatPath>?agentId=<id>`), and an
+The page header has Back, the object title, `Chat with this agent` (a `trigger-only` `OperationButton` bound to
+`chat.createSession` / `agents.createSession` that disables with the owner's reason when the agent cannot start a
+conversation, and otherwise opens `<chatPath>?agentId=<id>`), and an
 overflow menu for delete. It has no Save
 button. Save and Discard live in the page header draft controls whenever the `form` draft is editable;
 the bar is still backed by `usePanelFormDraft("form")`, so platform leave confirmation and stashed-draft behavior stay

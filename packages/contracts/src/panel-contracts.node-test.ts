@@ -7,7 +7,7 @@ import {
 } from "./component-packages";
 import { panelModuleImports, readModuleFacts } from "./panel-module";
 import {
-  APPROVE_KNOWLEDGE, BUSINESS_KNOWLEDGE, DELETE_KNOWLEDGE, DELETE_SKILL, EXPORT_FEEDBACK, EXPORT_SKILL,
+  APPROVE_KNOWLEDGE, BUSINESS_KNOWLEDGE, DELETE_KNOWLEDGE, DELETE_SKILL, DOWNLOAD_SKILL_FILE, EXPORT_FEEDBACK, EXPORT_SKILL,
   FEEDBACK_RECORD, IMPORT_SKILL, SKILL,
 } from "./panel-client-requests";
 import { DIAGNOSE_FEEDBACK } from "./platform-object-identifiers";
@@ -862,7 +862,7 @@ test("feedback, governance records and the skill library read through their owne
   };
   assert.deepEqual(required(FEEDBACK_RECORD, "counts"), ["by"]);
   assert.deepEqual(required(SKILL, "file"), ["path"]);
-  assert.deepEqual(platformObjectTypes[SKILL].operations, [IMPORT_SKILL, DELETE_SKILL, EXPORT_SKILL]);
+  assert.deepEqual(platformObjectTypes[SKILL].operations, [IMPORT_SKILL, DELETE_SKILL, EXPORT_SKILL, DOWNLOAD_SKILL_FILE]);
   assert.deepEqual(platformObjectTypes[FEEDBACK_RECORD].operations, [EXPORT_FEEDBACK, DIAGNOSE_FEEDBACK]);
 });
 
@@ -1467,6 +1467,13 @@ test("a dispatched success carries the owner's message alongside the result data
   assert.deepEqual(panelHumanOperationDispatchResponseSchema.parse(reply), reply);
   assert.deepEqual(panelOperationOutcomeSchema.parse({ kind: "success", data: {} }), { kind: "success", data: {} });
   assert.equal(panelOperationOutcomeSchema.safeParse({ ...reply.outcome, message: { key: "started" } }).success, false);
+  const refusalWithError = {
+    kind: "refusal",
+    code: "PUBLISH_REFUSED",
+    message: "Request failed. Please try again.",
+    error: { code: "PUBLISH_REFUSED", correlationId: "corr-1", detail: "Raw upstream prose" },
+  };
+  assert.deepEqual(panelOperationOutcomeSchema.parse(refusalWithError), refusalWithError);
 });
 
 test("success receipts carry a strictly shaped created object identity", () => {
@@ -2097,8 +2104,8 @@ test("Workflow definition reads and writes use exact binding requests", () => {
     assert.ok(panelClientReads(workflows).some(read => read.method === "POST" && read.service === "/data-query" && read.path.test(path)));
     assert.ok(clientSends([workflows], "POST", "/data-query", path));
   }
-  assert.ok(clientSends([workflows], "POST", "/data-query", "/workflow/save"));
-  assert.ok(!panelClientReads(workflows).some(read => read.path.test("/workflow/save")));
+  assert.ok(clientSends([workflows], "POST", "/data-query", "/workflow/panel/save"));
+  assert.ok(!panelClientReads(workflows).some(read => read.path.test("/workflow/panel/save")));
   assert.equal(reads.list.result, "panelRecordList");
   assert.equal(reads.query.parameterMode, "fixed");
   assert.deepEqual(reads.query.params, { search: "keyword", cursor: "cursor", size: "size" });
@@ -2624,6 +2631,8 @@ test("knowledge, feedback and skill reads stay at their declared owners", () => 
     [DELETE_SKILL, "DELETE", "", "/skills/skill"],
     [EXPORT_SKILL, "GET", "", "/skills/skill/export"],
     [EXPORT_SKILL, "POST", "", "/panel-operations/read"],
+    [DOWNLOAD_SKILL_FILE, "GET", "", "/skills/skill/file?path=templates%2Fdemo.docx&download=true"],
+    [DOWNLOAD_SKILL_FILE, "POST", "", "/panel-operations/read"],
     [EXPORT_FEEDBACK, "GET", "", "/feedback/export?keyword=sample"],
     [EXPORT_FEEDBACK, "POST", "", "/panel-operations/read"],
   ] as const) {

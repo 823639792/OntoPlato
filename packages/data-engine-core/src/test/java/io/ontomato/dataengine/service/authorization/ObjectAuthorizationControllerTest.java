@@ -56,7 +56,7 @@ class ObjectAuthorizationControllerTest {
 
     @BeforeEach
     void setUp() {
-        var operations = new ManagementOperations(List.of(new AuthorizationPolicies.Operations()));
+        var operations = new ManagementOperations(List.of(new io.ontomato.dataengine.service.authorization.ObjectSave(), new AuthorizationPolicies.Operations()));
         var authorization = new AuthorizationService(subjects, store, operations,
                 mock(MemberCapabilityGrantLookup.class), mock(UserPermissionSvc.class));
         var policies = new AuthorizationPolicies(store, operations, authorization, null, null, null, null, null);
@@ -103,11 +103,9 @@ class ObjectAuthorizationControllerTest {
         when(store.objectKeysByVerb("domain", Kind.PANEL, Set.of(Verb.USE, Verb.EDIT), Set.of()))
                 .thenReturn(Map.of(Verb.EDIT, Set.of("editable")));
         http.perform(rpc(READ_RANGES, input)).andExpect(status().isOk())
-                .andExpect(jsonPath("$.ranges.VIEW.fixed").value(true))
                 .andExpect(jsonPath("$.ranges.VIEW.authorId").value("user"))
                 .andExpect(jsonPath("$.ranges.VIEW.objectIds[0]").value("editable"))
                 .andExpect(jsonPath("$.ranges.VIEW.all").value(false))
-                .andExpect(jsonPath("$.ranges.EDIT.fixed").value(false))
                 .andExpect(jsonPath("$.ranges.EDIT.objectIds[0]").value("editable"));
         verify(subjects).resolveRoles("domain", "user");
         verify(store).objectKeysByVerb("domain", Kind.PANEL, Set.of(Verb.USE, Verb.EDIT), Set.of());
@@ -117,10 +115,10 @@ class ObjectAuthorizationControllerTest {
     @Test
     void resolvesOnceAndIgnoresClaimedUserId() throws Exception {
         objectPolicy();
-        grant(new ObjectTarget("domain", Kind.AGENT, ""), Verb.CREATE, true);
+        when(store.managementOperations("domain", Set.of("test-save-policy"))).thenReturn(Set.of("agents.save"));
         http.perform(rpc(DECIDE_BATCH, """
                 {"userId":"other","requests":[{"target":%s,"verb":"VIEW","ownerFacts":%s},
-                 {"create":"AGENT"},{"target":%s,"verb":"EDIT","ownerFacts":%s}]}
+                 {"save":"AGENT"},{"target":%s,"verb":"EDIT","ownerFacts":%s}]}
                 """.formatted(TARGET, OTHER, TARGET, AUTHOR)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.decisions[0].code").value("OBJECT_FORBIDDEN"))
@@ -132,13 +130,13 @@ class ObjectAuthorizationControllerTest {
     @Test
     void rejectsCrossDomainAndMalformedFactsBeforeResolvingPermissions() throws Exception {
         http.perform(rpc(DECIDE_BATCH, """
-                {"requests":[{"create":"AGENT"},{"target":%s,"verb":"VIEW","ownerFacts":%s}]}
+                {"requests":[{"save":"AGENT"},{"target":%s,"verb":"VIEW","ownerFacts":%s}]}
                 """.formatted(TARGET.replace(":\"domain\"", ":\"foreign\""), OTHER))).andExpect(status().isForbidden());
         http.perform(rpc(DECIDE_BATCH, """
                 {"requests":[{"target":%s,"verb":"VIEW","ownerFacts":{"ownerId":"user"}}]}
                 """.formatted(TARGET))).andExpect(status().isBadRequest());
         http.perform(rpc(DECIDE_BATCH, """
-                {"requests":[{"create":"AGENT","target":%s}]}
+                {"requests":[{"save":"AGENT","target":%s}]}
                 """.formatted(TARGET))).andExpect(status().isBadRequest());
         verifyNoInteractions(subjects, store);
     }
@@ -189,16 +187,16 @@ class ObjectAuthorizationControllerTest {
         when(principals.principalNames(eq("domain"), anyList())).thenReturn(Map.of("user", "Alice"));
 
         var set = """
-                {"kind":"AGENT","id":"agent","action":"setPolicyGrant","policyId":"chosen","level":"VIEW","ownerFacts":%s,"fixedDistribution":false}
+                {"kind":"AGENT","id":"agent","action":"setPolicyGrant","policyId":"chosen","level":"VIEW","ownerFacts":%s}
                 """.formatted(AUTHOR);
         http.perform(rpc(CHANGE, set)).andExpect(status().isForbidden());
         roles(true);
-        // Workbench-owned kinds require ownerFacts and refuse fixedDistribution
+        // Workbench-owned kinds require owner facts and built-in panels cannot be granted EDIT.
         http.perform(rpc(CHANGE, """
                 {"kind":"AGENT","id":"agent","action":"setPolicyGrant","policyId":"chosen","level":"VIEW"}
                 """)).andExpect(status().isBadRequest());
         http.perform(rpc(CHANGE, """
-                {"kind":"AGENT","id":"agent","action":"setPolicyGrant","policyId":"chosen","level":"VIEW","ownerFacts":%s,"fixedDistribution":true}
+                {"kind":"PANEL","id":"builtin-product-frame","action":"setPolicyGrant","policyId":"chosen","level":"EDIT","ownerFacts":%s}
                 """.formatted(AUTHOR))).andExpect(status().isBadRequest());
         http.perform(rpc(CHANGE, set)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.policyId").value("chosen"))
@@ -206,13 +204,13 @@ class ObjectAuthorizationControllerTest {
         verify(store).replaceObjectLevel("chosen", AGENT, Verb.VIEW);
 
         var remove = """
-                {"kind":"AGENT","id":"agent","action":"removePolicyGrant","policyId":"chosen","ownerFacts":%s,"fixedDistribution":false}
+                {"kind":"AGENT","id":"agent","action":"removePolicyGrant","policyId":"chosen","ownerFacts":%s}
                 """.formatted(AUTHOR);
         http.perform(rpc(CHANGE, remove)).andExpect(status().isOk());
         verify(store).replaceObjectLevel("chosen", AGENT, null);
 
         var closeDomain = """
-                {"kind":"AGENT","id":"agent","action":"setDomainWide","enabled":false,"ownerFacts":%s,"fixedDistribution":false}
+                {"kind":"AGENT","id":"agent","action":"setDomainWide","enabled":false,"ownerFacts":%s}
                 """.formatted(AUTHOR);
         http.perform(rpc(CHANGE, closeDomain)).andExpect(status().isOk());
         verify(store).replaceObjectLevel("default", AGENT, null);
@@ -230,7 +228,7 @@ class ObjectAuthorizationControllerTest {
         when(subjects.organizationRoleUsers("domain", Set.of("r1"))).thenReturn(Map.of("r1", Set.of("u2", "u3")));
 
         http.perform(rpc(DETAIL, """
-                {"kind":"AGENT","id":"agent","name":"Sales Agent","ownerFacts":%s,"fixedDistribution":false}
+                {"kind":"AGENT","id":"agent","name":"Sales Agent","ownerFacts":%s}
                 """.formatted(AUTHOR))).andExpect(status().isOk())
                 .andExpect(jsonPath("$.canManage").value(true))
                 .andExpect(jsonPath("$.domainWide.enabled").value(true))
@@ -245,14 +243,13 @@ class ObjectAuthorizationControllerTest {
                 .andExpect(jsonPath("$.kinds").isArray())
                 .andExpect(jsonPath("$.categories.object").exists());
 
-        // Platform built-in fixedDistribution is expressed distinctly and NOT counted as domain-wide enabled.
+        // Built-in metadata is available to governance, while use still requires a grant.
         http.perform(rpc(SUMMARIES, """
-                {"items":[{"kind":"PANEL","id":"builtin-panel","name":"System Panel","ownerFacts":%s,"fixedDistribution":true}]}
+                {"items":[{"kind":"PANEL","id":"builtin-product-panel","name":"System Panel","ownerFacts":%s}]}
                 """.formatted(OTHER))).andExpect(status().isOk())
-                .andExpect(jsonPath("$.items[0].fixedDistribution").value(true))
-                .andExpect(jsonPath("$.items[0].domainWide.supported").value(false))
-                .andExpect(jsonPath("$.items[0].domainWide.enabled").value(false))
-                .andExpect(jsonPath("$.items[0].domainWide.statusLabel").value("Platform built-in"));
+                .andExpect(jsonPath("$.items[0].myPermission.hasAccess").value(false))
+                .andExpect(jsonPath("$.items[0].domainWide.supported").value(true))
+                .andExpect(jsonPath("$.items[0].domainWide.enabled").value(false));
     }
 
     @Test
@@ -271,7 +268,7 @@ class ObjectAuthorizationControllerTest {
                 Map.of("className", "Order", "attrs", List.of(
                         Map.of("name", "id", "enable", true),
                         Map.of("name", "assignee", "enable", true))))));
-        var operations = new ManagementOperations(List.of(new AuthorizationPolicies.Operations()));
+        var operations = new ManagementOperations(List.of(new io.ontomato.dataengine.service.authorization.ObjectSave(), new AuthorizationPolicies.Operations()));
         var authorization = new AuthorizationService(subjects, store, operations,
                 mock(MemberCapabilityGrantLookup.class), mock(UserPermissionSvc.class));
         var policies = new AuthorizationPolicies(store, operations, authorization, actionDao, admin, null, null, null);
@@ -311,7 +308,7 @@ class ObjectAuthorizationControllerTest {
     @Test
     void catalogueRecordsOmitSharingWithoutEditAndExpandLadderForView() {
         objectPolicy();
-        var operations = new ManagementOperations(List.of(new AuthorizationPolicies.Operations()));
+        var operations = new ManagementOperations(List.of(new io.ontomato.dataengine.service.authorization.ObjectSave(), new AuthorizationPolicies.Operations()));
         var authorization = new AuthorizationService(subjects, store, operations,
                 mock(MemberCapabilityGrantLookup.class), mock(UserPermissionSvc.class));
         var policies = new AuthorizationPolicies(store, operations, authorization, null, null, null, null, null);
@@ -346,7 +343,7 @@ class ObjectAuthorizationControllerTest {
     @Test
     void registeredObjectPermissionsAndSummariesReadsReuseTheAdmittedSubject() {
         objectPolicy();
-        var operations = new ManagementOperations(List.of(new AuthorizationPolicies.Operations()));
+        var operations = new ManagementOperations(List.of(new io.ontomato.dataengine.service.authorization.ObjectSave(), new AuthorizationPolicies.Operations()));
         var authorization = new AuthorizationService(subjects, store, operations,
                 mock(MemberCapabilityGrantLookup.class), mock(UserPermissionSvc.class));
         var policies = new AuthorizationPolicies(store, operations, authorization, null, null, null, null, null);
@@ -365,7 +362,7 @@ class ObjectAuthorizationControllerTest {
 
         var panel = new ObjectTarget("domain", Kind.PANEL, "panel");
         var facts = new OwnerFacts("other", DefinitionState.PUBLISHED);
-        Map<String, Object> detailInput = Map.of("kind", "PANEL", "id", "panel", "name", "Sales", "ownerFacts", facts, "fixedDistribution", false);
+        Map<String, Object> detailInput = Map.of("kind", "PANEL", "id", "panel", "name", "Sales", "ownerFacts", facts);
         assertEquals(HttpStatus.FORBIDDEN, assertThrows(ResponseStatusException.class,
                 () -> detailRead.handler().read(subject, detailInput)).getStatusCode());
 
@@ -389,7 +386,7 @@ class ObjectAuthorizationControllerTest {
     @Test
     void skillEditorAccessUsesAgentCreateForDraftAndEditForAnExistingTarget() throws Exception {
         objectPolicy();
-        grant(new ObjectTarget("domain", Kind.AGENT, ""), Verb.CREATE, true);
+        when(store.managementOperations("domain", Set.of("test-save-policy"))).thenReturn(Set.of("agents.save"));
         http.perform(rpc(SKILL_EDITOR_ACCESS, "{\"agentTarget\":\"draft\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.allowed").value(true));
@@ -414,7 +411,7 @@ class ObjectAuthorizationControllerTest {
         var subject = new AuthorizationService.SubjectContext(verified, null, Map.of(), Set.of(), Set.of());
         var controller = new ObjectAuthorizationController(null, identity, authorization, null, null);
         WorkbenchPanelRead read = ReflectionTestUtils.invokeMethod(controller, "skillEditorAccessRead", new ObjectMapper());
-        var create = new AuthorizationService.Create(Kind.AGENT);
+        var create = io.ontomato.dataengine.service.authorization.ObjectSave.request(Kind.AGENT);
         var edit = new AuthorizationService.ObjectAccess(AGENT, Verb.EDIT, new OwnerFacts("owner", DefinitionState.PUBLISHED));
         var allowed = new AuthorizationService.Decision(true, null, null);
         var denied = new AuthorizationService.Decision(false, "OBJECT_FORBIDDEN", "Agent edit denied");
@@ -446,11 +443,53 @@ class ObjectAuthorizationControllerTest {
         verifyNoInteractions(subjects, store);
     }
 
+    @Test
+    void authoredJavaEntriesIncludesAllEntriesOfAuthoredAndCoauthoredDomainAppsOnly() {
+        var applications = mock(io.ontomato.dataengine.applications.ApplicationCatalog.class);
+        var authoredApp = com.alibaba.fastjson2.JSONObject.of(
+                "id", "app-authored", "domainId", "domain", "ownerUserId", "author-1", "coauthorIds", List.of());
+        var coauthoredApp = com.alibaba.fastjson2.JSONObject.of(
+                "id", "app-coauthored", "domainId", "domain", "ownerUserId", "other", "coauthorIds", List.of("author-1"));
+        var othersApp = com.alibaba.fastjson2.JSONObject.of(
+                "id", "app-other", "domainId", "domain", "ownerUserId", "other", "coauthorIds", List.of());
+        var builtinApp = com.alibaba.fastjson2.JSONObject.of(
+                "id", "home", "ownerUserId", "author-1", "coauthorIds", List.of());
+        var mainUse = new io.ontomato.dataengine.applications.ApplicationPanelUse(
+                "main", "main", "p1", "/applications/app-authored/main", null, Map.of("en", "Main"),
+                null, null, null, null, null, null, true);
+        var detailUse = new io.ontomato.dataengine.applications.ApplicationPanelUse(
+                "detail", "detail", "p2", "/applications/app-authored/detail", null, Map.of("en", "Detail"),
+                null, null, null, null, null, null, false);
+        var coUse = new io.ontomato.dataengine.applications.ApplicationPanelUse(
+                "overview", "overview", "p3", "/applications/app-coauthored/overview", null, Map.of("en", "Overview"),
+                null, null, null, null, null, null, true);
+        var otherUse = new io.ontomato.dataengine.applications.ApplicationPanelUse(
+                "main", "main", "p4", "/applications/app-other/main", null, Map.of("en", "Main"),
+                null, null, null, null, null, null, true);
+        var builtinUse = new io.ontomato.dataengine.applications.ApplicationPanelUse(
+                "home", "home", "p5", "/home", null, Map.of("en", "Home"),
+                null, null, null, null, null, null, true);
+        when(applications.entriesInDomain("domain")).thenReturn(List.of(
+                new io.ontomato.dataengine.applications.ApplicationCatalog.ApplicationEntries(authoredApp, List.of(mainUse, detailUse)),
+                new io.ontomato.dataengine.applications.ApplicationCatalog.ApplicationEntries(coauthoredApp, List.of(coUse)),
+                new io.ontomato.dataengine.applications.ApplicationCatalog.ApplicationEntries(othersApp, List.of(otherUse)),
+                new io.ontomato.dataengine.applications.ApplicationCatalog.ApplicationEntries(builtinApp, List.of(builtinUse))));
+
+        var svc = new ObjectPermissionService(null, null, store, subjects, principals,
+                applications, null, null, null, null, null);
+        assertEquals(List.of("app-authored/main", "app-authored/detail", "app-coauthored/overview"),
+                svc.authoredJavaEntries("domain", "author-1"));
+        assertEquals(List.of("app-coauthored/overview", "app-other/main"),
+                svc.authoredJavaEntries("domain", "other"));
+        assertEquals(List.of(), svc.authoredJavaEntries("domain", "outsider"));
+    }
+
     private void objectPolicy() {
         when(subjects.resolveRoles("domain", "user")).thenReturn(
                 new RoleResolution(Set.of("test-role"), Set.of("test-role"), List.of(), Set.of(), Map.of(), false));
         when(store.policies("domain", Set.of("test-role")))
-                .thenReturn(List.of(new PolicyRef("test-role", "test-object-policy", PolicyKind.OBJECT)));
+                .thenReturn(List.of(new PolicyRef("test-role", "test-object-policy", PolicyKind.OBJECT),
+                        new PolicyRef("test-role", "test-save-policy", PolicyKind.MANAGEMENT)));
     }
 
     private void grant(ObjectTarget target, Verb verb, boolean allowed) {

@@ -24,14 +24,23 @@ class CoreAssetProductReferencesTest {
     @BeforeEach
     void ranges() {
         var use = AuthorizationTypes.Verb.USE;
-        when(authorization.readObjectRanges(subject, AuthorizationTypes.Kind.PANEL, Set.of(use)))
-                .thenReturn(Map.of(use, new ObjectVisibilityRange(true, "viewer", Set.of("granted"), false)));
+        grantPanels("granted");
         when(authorization.readObjectRanges(subject, AuthorizationTypes.Kind.PROJECTION, Set.of(use)))
-                .thenReturn(Map.of(use, new ObjectVisibilityRange(true, "viewer", Set.of(), false)));
+                .thenReturn(Map.of(use, new ObjectVisibilityRange("viewer", Set.of(), false)));
+    }
+
+    private void grantPanels(String... ids) {
+        var use = AuthorizationTypes.Verb.USE;
+        when(authorization.readObjectRanges(subject, AuthorizationTypes.Kind.PANEL, Set.of(use)))
+                .thenReturn(Map.of(use, new ObjectVisibilityRange("viewer", Set.of(ids), false)));
     }
 
     @Test
     void expandsDirectProjectionsOnlyOnce() {
+        grantPanels("granted", "direct");
+        var use = AuthorizationTypes.Verb.USE;
+        when(authorization.readObjectRanges(subject, AuthorizationTypes.Kind.PROJECTION, Set.of(use)))
+                .thenReturn(Map.of(use, new ObjectVisibilityRange("viewer", Set.of("builtin-projection"), false)));
         var direct = row(Kind.PANEL, "direct", "Direct", "viewer");
         referrers(TargetKind.READ_FUNCTION, "fn", direct,
                 row(Kind.PROJECTION, "local", "Hidden projection", "other"));
@@ -71,6 +80,11 @@ class CoreAssetProductReferencesTest {
                 .thenReturn(row(Kind.PANEL, "private-detail", "Private detail", "other"));
         var component = references(item(Kind.PANEL, "builtin-detail", "Detail", TargetKind.OBJECT_TYPE, "Unrelated"));
 
+        var hidden = component.find(subject, Asset.OBJECT_TYPE, List.of("Device", "Site"));
+        assertTrue(hidden.objectDetails().isEmpty());
+        assertEquals(2, hidden.hiddenCount());
+
+        grantPanels("builtin-detail");
         var result = component.find(subject, Asset.OBJECT_TYPE, List.of("Device", "Site"));
 
         assertEquals(List.of("Detail (builtin-detail)"),
@@ -98,7 +112,7 @@ class CoreAssetProductReferencesTest {
     }
 
     private CoreAssetProductReferences references(BuiltinProductCatalog.Item... entries) {
-        return new CoreAssetProductReferences(store, new BuiltinProductCatalog(new BuiltinProductCatalog.Catalog(1, List.of(entries))),
+        return new CoreAssetProductReferences(store, new BuiltinProductCatalog(new BuiltinProductCatalog.Catalog(2, List.of(entries))),
                 authorization, mock(CapabilityDefinitions.class), (lang, key) -> switch (key) {
                     case "CoreAssetReferences.functionDelete" -> "Cannot delete function.";
                     case "CoreAssetReferences.hidden" -> "{count} hidden.";
@@ -118,6 +132,6 @@ class CoreAssetProductReferencesTest {
     }
 
     private static BuiltinProductCatalog.Item item(Kind kind, String id, String name, TargetKind target, String targetId) {
-        return new BuiltinProductCatalog.Item(kind, id, name, false, List.of(new Reference(target, targetId, "test")));
+        return new BuiltinProductCatalog.Item(kind, id, name, false, List.of(new Reference(target, targetId, "test")), null);
     }
 }

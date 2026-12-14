@@ -23,6 +23,9 @@ import org.springframework.web.server.ResponseStatusException;
 /** All returned facts pass the ordinary ontology query engine; the index is disposable. */
 @Service
 public class EpistemeReadService {
+    @org.springframework.beans.factory.annotation.Autowired private EpistemeSpaceAccess spaceAccess;
+    @org.springframework.beans.factory.annotation.Autowired private EpistemeAuthority authority;
+    @org.springframework.beans.factory.annotation.Autowired private EpistemeSchema schema;
     private final OntologyQueryService ontology;
     private final EmbeddingService embedding;
     private final JdbcTemplate jdbc;
@@ -46,6 +49,7 @@ public class EpistemeReadService {
     }
 
     public JSONArray query(QueryAccessService.Access access, String kind, JSONObject condition, int limit) {
+        if (spaceAccess != null) condition = spaceAccess.resolveCondition(access.user(), kind, condition);
         String type = "episteme_" + kind;
         var fields = EpistemeSchema.TABLES.get(type);
         if (fields == null || limit < 1 || limit > 10000) throw new IllegalArgumentException("Invalid knowledge query");
@@ -66,6 +70,22 @@ public class EpistemeReadService {
         if (result.getBooleanValue("truncated") || page.getBooleanValue("truncated"))
             throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "Knowledge scope is incomplete");
         var rows = page.getJSONArray("answer");
+        if ("document_relation".equals(kind)) {
+            var visible = new JSONArray();
+            for (Object value : rows) {
+                var row = JSONObject.from(value);
+                try {
+                    one(access, "space", row.getString("space_id"));
+                    var source = one(access, "document", row.getString("document_id"));
+                    var target = one(access, "document", row.getString("target_document_id"));
+                    if (java.util.Objects.equals(source.getString("space_id"), row.getString("space_id"))
+                        && java.util.Objects.equals(target.getString("space_id"), row.getString("space_id"))) visible.add(row);
+                } catch (ResponseStatusException denied) {
+                    if (denied.getStatusCode().value() != 403 && denied.getStatusCode().value() != 404) throw denied;
+                }
+            }
+            return visible;
+        }
         if (List.of("source", "subscription").contains(kind)) {
             var visible = new JSONArray();
             for (Object value : rows) {
@@ -163,6 +183,29 @@ public class EpistemeReadService {
             "term", names.contains("episteme_term"), "search", names.containsAll(List.of("episteme_document", "episteme_passage")),
             "qa", names.contains("episteme_qa"), "article", names.contains("episteme_article"), "evaluation", names.contains("episteme_evaluation"),
             "objectKnowledge", names.containsAll(List.of("episteme_document", "episteme_passage", "episteme_mention", "episteme_assertion")));
+    }
+
+    /** Readable knowledge space choices for the caller, formatted as panel form select options. */
+    public List<JSONObject> readableSpaceOptions(String domainId, String userId) {
+        if (!schema.isInstalled(domainId)) return List.of();
+        var access = authority.access(new QueryAccessService.GrantUser(userId, domainId));
+        var classes = (List<?>) ontology.rule(access).get("classDef");
+        boolean readable = classes != null && classes.stream()
+            .map(JSONObject::from)
+            .anyMatch(item -> "episteme_space".equals(item.getString("className")));
+        if (!readable) return List.of();
+        var options = new ArrayList<JSONObject>();
+        for (Object value : query(access, "space", null, 10000)) {
+            var row = JSONObject.from(value);
+            var option = new JSONObject();
+            option.put("value", row.getString("id"));
+            option.put("label", row.getString("title"));
+            option.put("description", null);
+            option.put("disabled", false);
+            option.put("disabledReason", null);
+            options.add(option);
+        }
+        return options;
     }
 
     /** Only readable terms in model-eligible spaces can inform natural-language queries. */
@@ -669,15 +712,15 @@ public class EpistemeReadService {
         if (!"vector".equals(mode)) {
             var terms = tokenize(query).trim().split("\\s+");
             String tsquery = String.join(" | ", java.util.Arrays.stream(terms).map(term -> term.replaceAll("[^\\p{L}\\p{N}_]", "")).filter(term -> !term.isBlank()).distinct().toList());
-            if (!tsquery.isBlank()) addRanks(scores, jdbc.queryForList("SELECT id FROM " + table + " WHERE space_id=? AND id = ANY(?) AND lexical @@ to_tsquery('simple',?) ORDER BY ts_rank(lexical,to_tsquery('simple',?)) DESC,id LIMIT 250",
-                String.class, space, new org.springframework.jdbc.support.SqlArrayValue("text", ids.toArray()), tsquery, tsquery));
+            if (!tsquery.isBlank()) addRanks(scores, jdbc.queryForList("SELECT id FROM " + table + " WHERE id = ANY(?) AND lexical @@ to_tsquery('simple',?) ORDER BY ts_rank(lexical,to_tsquery('simple',?)) DESC,id LIMIT 250",
+                String.class, new org.springframework.jdbc.support.SqlArrayValue("text", ids.toArray()), tsquery, tsquery));
         }
         if (!"keyword".equals(mode)) {
             documentsForSearch(access, space, state).values().forEach(this::requireEgress);
             var generation = embedding.selection(access.user().getDomainId());
             float[] vector = embedding.embedding(query, access.user().getDomainId());
-            addRanks(scores, jdbc.queryForList("SELECT id FROM " + table + " WHERE space_id=? AND id=ANY(?) AND dimensions=? AND model_ref=? ORDER BY embedding <=> ?::vector,id LIMIT 250",
-                String.class, space, new org.springframework.jdbc.support.SqlArrayValue("text", ids.toArray()), vector.length, generation.getModelId(), new com.pgvector.PGvector(vector)));
+            addRanks(scores, jdbc.queryForList("SELECT id FROM " + table + " WHERE id=ANY(?) AND dimensions=? AND model_ref=? ORDER BY embedding <=> ?::vector,id LIMIT 250",
+                String.class, new org.springframework.jdbc.support.SqlArrayValue("text", ids.toArray()), vector.length, generation.getModelId(), new com.pgvector.PGvector(vector)));
         }
         var result = new JSONArray();
         var valid = new HashMap<String, JSONObject>();

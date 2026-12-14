@@ -292,7 +292,7 @@ describe("data adapter owner operations", () => {
     if (handler?.effect !== "write" || handler.kind !== "action" || handler.batch || !handler.targetLabel) {
       throw new Error("Missing sandbox probe");
     }
-    mockFetch.mockResolvedValueOnce(Response.json({ success: true, data: { sandboxCapability: failedCapability } }));
+    mockFetch.mockResolvedValueOnce(Response.json({ kind: "success", data: { sandboxCapability: failedCapability } }));
 
     await expect(handler.targetLabel(makeHost(), domainTarget)).resolves.toBeTruthy();
     await expect(handler.execute(makeHost(), domainTarget, {}, "intent")).resolves.toEqual({
@@ -318,7 +318,7 @@ describe("data adapter owner operations", () => {
           rows: [{ name: "orders" }] },
       ],
     };
-    mockFetch.mockResolvedValueOnce(Response.json({ success: true, data }));
+    mockFetch.mockResolvedValueOnce(Response.json({ kind: "success", data }));
     const input = { draft: { adapterMode: multiDataSourceType, dataSources: [] }, parameters: { sourceId: "crm" }, bindingId: "trial" };
     await expect(handler.execute(makeHost(), { target: undefined, input })).resolves.toEqual(data);
     expect(mockFetch.mock.calls[0][0]).toBe("/api/data-query/businessConfig/panel/testDataAdapter");
@@ -338,7 +338,7 @@ describe("data adapter owner operations", () => {
     const handler = trialHandler();
     const input = { draft: { adapterMode: multiDataSourceType }, parameters: {} };
     const error = { code: "DATA_SOURCE_REQUIRED", message: "Select a data source to test." };
-    mockFetch.mockResolvedValueOnce(Response.json({ error }, { status: 422 }));
+    mockFetch.mockResolvedValueOnce(Response.json({ kind: "refusal", ...error }, { status: 422 }));
     await expect(handler.execute(makeHost(), { target: domainTarget, input }))
       .rejects.toMatchObject({ status: 422, ...error });
 
@@ -347,7 +347,7 @@ describe("data adapter owner operations", () => {
       .rejects.toMatchObject({ status: 403, code: "FORBIDDEN" });
 
     const upstreamError = { code: "INVALID_TEST_REPORT", message: "The connection returned an invalid report" };
-    mockFetch.mockResolvedValueOnce(Response.json({ error: upstreamError }, { status: 502 }));
+    mockFetch.mockResolvedValueOnce(Response.json({ kind: "failure", ...upstreamError }, { status: 502 }));
     await expect(handler.execute(makeHost(), { target: domainTarget, input }))
       .rejects.toMatchObject({ status: 502, ...upstreamError });
 
@@ -359,7 +359,7 @@ describe("data adapter owner operations", () => {
 describe("built-in data-adapters panel validation", () => {
   it("passes checkBuiltinPanelSource, projection expansion, reference checks, 8-locale parity, and settings.json registration", async () => {
     const repoRoot = resolve(__dirname, "../../../../../..");
-    const { checkBuiltinPanelSource } = await import(resolve(repoRoot, "skills/en/ontoplato-app-builder/scripts/panel-check.mjs"));
+    const { checkBuiltinPanelSource } = await import(resolve(repoRoot, "skills/en/ontoplato-panel-builder/scripts/panel-check.mjs"));
     const { components } = await import(resolve(repoRoot, "packages/apps-sdk/src/catalogue.ts"));
 
     const typeMap = platformTypeEntries();

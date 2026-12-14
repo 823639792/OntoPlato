@@ -2,8 +2,10 @@
 export default {
   conversationResults: {
     "dashboard": "建立儀表板",
+    "ppt": "製作 PPT",
     "pdf": "下載 PDF",
     "dashboardName": "分析儀表板",
+    "pptRequest": "請先重新讀取目前 ontoplato-report 技能，依最新流程重新產生這份報告的 PowerPoint。即使已有 PPT 也請重新產生，保留原有證據與分析範圍，回傳新產生的 .pptx 連結。報告：{source}",
     "dashboardSaved": "已儲存至儀表板，可在儀表板頁面查看。",
     "dashboardSavedWithoutSomeCharts": "儀表板已儲存。未綁定資料來源的圖表未加入。",
     "openDashboardFailed": "儀表板已儲存，但無法開啟，請前往儀表板頁面查看。",
@@ -149,6 +151,7 @@ export default {
     "readerDiffFileModified": "修改",
     "readerDiffFileDeleted": "刪除",
     "readerDiffBinaryChanged": "二進位檔案已變更",
+    "readerBinaryFile": "二進位檔案，可以下載",
     "logTerminalTitle": "終端",
     "logTerminalScrollToBottom": "捲動到底部",
     "logTerminalWaiting": "等待日誌",
@@ -285,11 +288,11 @@ export default {
     "effectivePermissionsSharedData": "共享資料",
     "effectivePermissionsSharedDataHint": "透過組織與職位授權共享給該成員的資料範圍。",
     "effectivePermissionsEntryAndObject": "入口和物件權限",
-    "effectivePermissionsManagementGroups": "介面權限",
-    "effectivePermissionsGroupCount": "{count} 個功能組",
+    "effectivePermissionsManagementOperations": "介面權限",
+    "effectivePermissionsOperationCount": "{count} 項介面操作",
     "effectivePermissionsExpand": "展開",
     "effectivePermissionsCollapse": "收合",
-    "effectivePermissionsSearchGroups": "搜尋功能組",
+    "effectivePermissionsSearchOperations": "搜尋介面操作",
     "effectivePermissionsNone": "無",
     "effectivePermissionsAll": "全部",
     "effectivePermissionsAllRows": "全部列",
@@ -605,6 +608,7 @@ export default {
           "skills": "為智慧體選定的技能參照。",
           "classNames": "設定的資料範圍所包含的本體類別名稱。",
           "enabledMcpServiceIds": "為智慧體啟用的 MCP 服務 ID。",
+          "starterPrompts": "在整頁空對話中展示的起手建議清單。",
           "executionUserId": "自動化無人值守場景的預設執行使用者 ID，為空時不指定；有登入使用者在場時始終繼承該登入使用者的權限。",
           "sortOrder": "定義在智慧體清單中的排序位置。"
         }

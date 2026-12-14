@@ -34,7 +34,6 @@ import io.ontomato.dataengine.dao.sys.*;
 import io.ontomato.dataengine.service.AdminService;
 import io.ontomato.dataengine.service.BusinessConfigService;
 import io.ontomato.dataengine.service.PraxisDomainProvisioner;
-import io.ontomato.dataengine.productstorage.PresetAgentInitializer;
 import io.ontomato.dataengine.service.agent.OntologyAgentStore;
 import io.ontomato.dataengine.service.authorization.JdbcAuthorizationStore;
 import io.ontomato.dataengine.service.authorization.PresetAgentPolicies;
@@ -76,7 +75,8 @@ public class DomainIdentityContractTest {
     private static void loginAndCredentialDomains() throws Exception {
         Fixture f = new Fixture();
         f.request(null, "/sso/doLogin");
-        assertThrows(ServiceException.class, () -> f.loginResponse("alice", "wrong", "A"));
+        var badCredentials = assertThrows(OwnerRefusal.class, () -> f.loginResponse("alice", "wrong", "A"));
+        assertEquals("AUTH_INVALID_CREDENTIALS", badCredentials.code());
         assertFalse(StpUtil.isLogin());
         // An unavailable chosen domain returns the current choices instead of an error.
         var unavailable = f.loginResponse("alice", "pw", "C");
@@ -84,7 +84,8 @@ public class DomainIdentityContractTest {
         assertNull(unavailable.tk());
         assertEquals(Set.of("A", "B"), domainIds(unavailable.domains()));
         assertFalse(StpUtil.isLogin());
-        assertThrows(ServiceException.class, () -> f.loginResponse("superAdmin", "pw", "C"));
+        var forbiddenDomain = assertThrows(OwnerRefusal.class, () -> f.loginResponse("superAdmin", "pw", "C"));
+        assertEquals("AUTH_DOMAIN_NOT_AUTHORIZED", forbiddenDomain.code());
         assertFalse(StpUtil.isLogin());
         var choose = f.loginResponse("alice", "pw", null);
         assertTrue(choose.requiresDomainSelection());
@@ -291,7 +292,7 @@ public class DomainIdentityContractTest {
         assertThrows(ServiceException.class, () -> f.domainSvc.create("BlankPass", "", "blank-admin", ""));
         assertThrows(ServiceException.class,
                 () -> f.domainSvc.create("SpacesPass", "", "spaces-admin", UserEncryptUtil.encrypt("   ")));
-        org.mockito.Mockito.verifyNoInteractions(f.presetAgentInitializer, f.presetRoles, f.authorizationStore);
+        org.mockito.Mockito.verifyNoInteractions(f.entryPolicies, f.presetRoles, f.authorizationStore);
         org.mockito.Mockito.when(f.authorizationStore.domainPolicy(org.mockito.ArgumentMatchers.anyString()))
                 .thenAnswer(call -> f.memberPolicy(call.getArgument(0)));
         SysDomain created = f.domainSvc.create("Created", "", "created-admin", UserEncryptUtil.encrypt("created-admin-pw"));
@@ -307,7 +308,6 @@ public class DomainIdentityContractTest {
         var initOrder = org.mockito.Mockito.inOrder(f.entryPolicies, f.presetRoles);
         initOrder.verify(f.entryPolicies).initializeDomain(created.getId(), userRoles.getFirst().getId(), adminRoles.getFirst().getId());
         initOrder.verify(f.presetRoles).initialize(created.getId(), List.of(retriever.id()));
-        org.mockito.Mockito.verify(f.presetAgentInitializer).initializeDomain(created.getId());
         org.mockito.Mockito.verify(f.praxisProvisioner)
                 .provisionAsync(created.getId());
         List<SysRole> roles = userRoles;
@@ -444,7 +444,6 @@ public class DomainIdentityContractTest {
         final UserPermissionSvcImpl permissions;
         final JdbcAuthorizationStore authorizationStore = org.mockito.Mockito.mock(JdbcAuthorizationStore.class);
         final PresetAgentRolePolicies presetRoles = org.mockito.Mockito.mock(PresetAgentRolePolicies.class);
-        final PresetAgentInitializer presetAgentInitializer = org.mockito.Mockito.mock(PresetAgentInitializer.class);
         final PraxisDomainProvisioner praxisProvisioner = org.mockito.Mockito.mock(PraxisDomainProvisioner.class);
         final io.ontomato.dataengine.service.authorization.ApplicationEntryPolicies entryPolicies =
                 org.mockito.Mockito.mock(io.ontomato.dataengine.service.authorization.ApplicationEntryPolicies.class);
@@ -518,7 +517,7 @@ public class DomainIdentityContractTest {
                     posts.proxy(SysPostDao.class), null, rolePosts.proxy(SysRolePostRltDao.class), null);
             domainSvc = new DomainSvcImpl(domains.proxy(SysDomainDao.class), userDao, roleDao, postSvc,
                     rolePosts.proxy(SysRolePostRltDao.class), roleUsers.proxy(SysRoleUserRltDao.class),
-                    inMemoryCleaner, memberships, memberDao, presetAgentInitializer,
+                    inMemoryCleaner, memberships, memberDao,
                     new PresetAgentPolicies(authorizationStore, presetRoles),
                     entryPolicies);
             field(domainSvc, "adminService", admin);

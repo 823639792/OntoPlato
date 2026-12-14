@@ -2,8 +2,10 @@
 export default {
   conversationResults: {
     "dashboard": "Dashboard erstellen",
+    "ppt": "PPT erstellen",
     "pdf": "PDF herunterladen",
     "dashboardName": "Analyse-Dashboard",
+    "pptRequest": "Lies den aktuellen Skill ontoplato-report erneut und erstelle aus diesem Bericht eine neue PowerPoint-Datei, auch wenn bereits eine PPT existiert. Behalte Belege und Umfang bei und gib den Link zur neuen .pptx-Datei zurück. Bericht: {source}",
     "dashboardSaved": "Unter Ihren Dashboards gespeichert.",
     "dashboardSavedWithoutSomeCharts": "Das Dashboard wurde gespeichert. Diagramme ohne Datenquelle wurden ausgelassen.",
     "openDashboardFailed": "Gespeichert, aber nicht geöffnet. Rufen Sie die Dashboard-Seite auf.",
@@ -149,6 +151,7 @@ export default {
     "readerDiffFileModified": "Geändert",
     "readerDiffFileDeleted": "Gelöscht",
     "readerDiffBinaryChanged": "Binärdatei geändert",
+    "readerBinaryFile": "Binärdatei, zum Herunterladen verfügbar",
     "logTerminalTitle": "Terminal",
     "logTerminalScrollToBottom": "Nach unten",
     "logTerminalWaiting": "Warten auf Protokolle",
@@ -285,11 +288,11 @@ export default {
     "effectivePermissionsSharedData": "Geteilte Daten",
     "effectivePermissionsSharedDataHint": "Datenbereich, der über Organisations- und Positionszuweisungen mit diesem Mitglied geteilt wird.",
     "effectivePermissionsEntryAndObject": "Zugangs- und Objektberechtigungen",
-    "effectivePermissionsManagementGroups": "Schnittstellenberechtigungen",
-    "effectivePermissionsGroupCount": "{count} Funktionsgruppen",
+    "effectivePermissionsManagementOperations": "Schnittstellenberechtigungen",
+    "effectivePermissionsOperationCount": "{count} Schnittstellenvorgänge",
     "effectivePermissionsExpand": "Erweitern",
     "effectivePermissionsCollapse": "Einklappen",
-    "effectivePermissionsSearchGroups": "Funktionsgruppen suchen",
+    "effectivePermissionsSearchOperations": "Schnittstellenvorgänge suchen",
     "effectivePermissionsNone": "Keine",
     "effectivePermissionsAll": "Alle",
     "effectivePermissionsAllRows": "Alle Zeilen",
@@ -605,6 +608,7 @@ export default {
           "skills": "Die für den Agenten ausgewählten Skill-Referenzen.",
           "classNames": "Die Ontologie-Klassennamen im konfigurierten Datenbereich des Agenten.",
           "enabledMcpServiceIds": "Die IDs der für den Agenten aktivierten MCP-Dienste.",
+          "starterPrompts": "Liste der Startvorschläge, die in einem leeren Vollseiten-Gespräch für diesen Agenten angezeigt werden.",
           "executionUserId": "Standard-Ausführungsbenutzer-ID für automatisierte unbeaufsichtigte Läufe oder null. Interaktive Sitzungen übernehmen stets die Berechtigungen des angemeldeten Benutzers.",
           "sortOrder": "Die Position zur Sortierung der Definition in Agentenlisten."
         }

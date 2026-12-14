@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { AGENT_EXECUTION_HEADER } from "@ontomato/contracts/agent-runtime-business-callbacks";
+import { PREVIEW_WRITE_FORBIDDEN } from "@ontomato/contracts/execution-context";
 import type { WorkspaceFile } from "@ontomato/contracts/workspaces";
 import {
   APPLICATION, APPLICATION_CREATE_DRAFT, APPLICATION_DELETE_DRAFT, APPLICATION_PUBLISH_BUILDER_SOURCE,
@@ -33,6 +35,10 @@ import {
 } from "../project-service";
 import { decodeFileText, parseApplicationSource, serializeApplicationSource, type ApplicationSourceManifest } from "../source-codec";
 
+vi.mock("../../product-panels/component-catalogue", async original => ({
+  ...(await original<typeof import("../../product-panels/component-catalogue")>()),
+  readReleasedAuthorComponents: async () => new Map(),
+}));
 vi.mock("../../skills/registry-manager", () => ({ skillRegistryManager: {} }));
 vi.mock("../../../infrastructure/postgres", async original => ({
   ...await original<typeof import("../../../infrastructure/postgres")>(),
@@ -429,6 +435,13 @@ beforeEach(() => {
       });
       return answer({ records });
     }
+    if (url.pathname.endsWith("/entry-dependencies")) {
+      const { candidates } = values as { candidates: Array<{ entryId: string; roots: { panelIds: string[] } }> };
+      return answer({ success: true, data: { entries: candidates.map(({ entryId, roots }) => ({
+        entryKey: entryId,
+        dependencies: roots.panelIds.map(objectKey => ({ objectType: "PANEL", objectKey, verb: "USE" })),
+      })) } });
+    }
     const id = url.pathname.split("/").at(-2)!;
     const registration = values as ApplicationSourceManifest;
     if (url.pathname.endsWith("/entry-resolution")) {
@@ -728,6 +741,43 @@ it("publishes only committed content even while conversations are running and ne
   expect((preparedCall.input.values as Record<string, unknown>).commit).toBe(committed);
   expect(workspace.head).toBe(committed);
   expect(request.mock.calls.some(([path]) => String(path).endsWith("/commit"))).toBe(false);
+});
+
+it("freezes HEAD, publishes, and rolls back when dispatched with App Builder preview execution credentials", async () => {
+  published("app-builder-preview");
+  const project = await ensureMaterializedWorkspace(owner, credentials, "app-builder-preview");
+  const workspace = workspaces.get(project.workspaceId)!;
+  const firstCommit = workspace.head;
+  const secondCommit = nextCommit();
+  workspace.working = [...workspace.working, { path: "notes/v2.md", encoding: "utf8", content: "v2" }];
+  workspace.commits.set(secondCommit, workspace.working);
+  workspace.head = secondCommit;
+
+  const previewCredentials = { ...credentials, executionKind: "preview" as const };
+  const publishOp = panelServerOperation(APPLICATION_PUBLISH_BUILDER_SOURCE);
+  if (publishOp.kind !== "form.save") throw new Error("Expected a form save");
+  const preparedCall = await publishOp.prepareCall!(
+    { initiator: { owner, credentials }, executor: { owner, credentials: previewCredentials }, locale: "en" } as PanelOperationHost,
+    { target: { kind: "draft" }, input: { values: { appId: "app-builder-preview", icon: "box" }, submittedFields: [] } },
+    { agentRun: { runId: randomUUID(), sessionId: randomUUID(), toolCallId: "tc-preview-1" } },
+  );
+  expect((preparedCall.input.values as Record<string, unknown>).commit).toBe(secondCommit);
+
+  const previewAgentCredentials = { ...previewCredentials, headers: { [AGENT_EXECUTION_HEADER]: randomUUID() } };
+  await expect(publishApplicationBuilderSource(owner, previewAgentCredentials, "app-builder-preview", { commit: secondCommit }))
+    .rejects.toMatchObject({ status: 422, code: PREVIEW_WRITE_FORBIDDEN });
+
+  const firstRelease = await publishApplicationBuilderSource(owner, previewCredentials, "app-builder-preview", { commit: firstCommit });
+  const secondRelease = await publishApplicationBuilderSource(owner, previewCredentials, "app-builder-preview", { commit: secondCommit });
+  expect(firstRelease).toMatchObject({ appId: "app-builder-preview", commit: firstCommit });
+  expect(secondRelease).toMatchObject({ appId: "app-builder-preview", commit: secondCommit });
+
+  await expect(rollbackApplicationBuilderRelease(owner, previewAgentCredentials, "app-builder-preview", firstRelease.releaseId))
+    .rejects.toMatchObject({ status: 422, code: PREVIEW_WRITE_FORBIDDEN });
+
+  const rolledBack = await rollbackApplicationBuilderRelease(owner, previewCredentials, "app-builder-preview", firstRelease.releaseId);
+  expect(rolledBack).toMatchObject({ appId: "app-builder-preview", commit: firstCommit });
+  expect(projects.get("app-builder-preview")!.lastSyncedCommit).toBe(firstCommit);
 });
 
 it("publishes a source tree from the CLI as a new commit of the builder project it creates from the live application", async () => {

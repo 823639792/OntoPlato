@@ -2,8 +2,10 @@
 export default {
   conversationResults: {
     "dashboard": "ダッシュボードを作成",
+    "ppt": "PPT を作成",
     "pdf": "PDF をダウンロード",
     "dashboardName": "分析ダッシュボード",
+    "pptRequest": "現在の ontoplato-report スキルを読み直し、このレポートの PowerPoint を最新の手順で再生成してください。既存の PPT があっても再生成し、根拠と分析範囲を保ち、新しい .pptx へのリンクを返してください。レポート：{source}",
     "dashboardSaved": "ダッシュボードに保存しました。ダッシュボードページから確認できます。",
     "dashboardSavedWithoutSomeCharts": "ダッシュボードを保存しました。データソースがないチャートは追加されませんでした。",
     "openDashboardFailed": "保存しましたが開けませんでした。ダッシュボードページから確認してください。",
@@ -149,6 +151,7 @@ export default {
     "readerDiffFileModified": "変更",
     "readerDiffFileDeleted": "削除",
     "readerDiffBinaryChanged": "バイナリファイルが変更されました",
+    "readerBinaryFile": "バイナリファイルです。ダウンロードできます",
     "logTerminalTitle": "ターミナル",
     "logTerminalScrollToBottom": "最下部へ",
     "logTerminalWaiting": "ログ待機中",
@@ -285,11 +288,11 @@ export default {
     "effectivePermissionsSharedData": "共有データ",
     "effectivePermissionsSharedDataHint": "組織および役職の付与を通じてこのメンバーに共有されているデータ範囲です。",
     "effectivePermissionsEntryAndObject": "入口とオブジェクトの権限",
-    "effectivePermissionsManagementGroups": "インターフェース権限",
-    "effectivePermissionsGroupCount": "{count} 個の機能グループ",
+    "effectivePermissionsManagementOperations": "インターフェース権限",
+    "effectivePermissionsOperationCount": "{count} 件のインターフェース操作",
     "effectivePermissionsExpand": "展開",
     "effectivePermissionsCollapse": "折りたたむ",
-    "effectivePermissionsSearchGroups": "機能グループを検索",
+    "effectivePermissionsSearchOperations": "インターフェース操作を検索",
     "effectivePermissionsNone": "なし",
     "effectivePermissionsAll": "すべて",
     "effectivePermissionsAllRows": "すべての行",
@@ -605,6 +608,7 @@ export default {
           "skills": "エージェントに選択されたスキル参照。",
           "classNames": "エージェントのデータ範囲に含まれるオントロジークラス名。",
           "enabledMcpServiceIds": "エージェントで有効化された MCP サービスの ID。",
+          "starterPrompts": "このエージェントのフルページの空の会話に表示される開始プロンプト一覧。",
           "executionUserId": "自動化された無人実行時のデフォルト実行ユーザー ID（null で未指定）。ログインユーザーが利用中の対話では常にそのユーザーの権限を継承します。",
           "sortOrder": "エージェント一覧での並び順。"
         }

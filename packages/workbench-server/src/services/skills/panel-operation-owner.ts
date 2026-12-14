@@ -1,10 +1,13 @@
+import path from "node:path";
 import { z } from "zod";
 import { runtimeJsonObjectSchema } from "@ontomato/contracts/agent-runtime-values";
-import { panelDownloadReceiptSchema } from "@ontomato/contracts/panel-download";
+import { panelDownloadBasenameSchema, panelDownloadReceiptSchema } from "@ontomato/contracts/panel-download";
+import { panelReadParameterSchemas } from "@ontomato/contracts/panel-projection";
 import { panelFileInputSchema } from "@ontomato/contracts/panel-upload";
-import { AGENT_DEFINITION, DELETE_SKILL, EXPORT_SKILL, IMPORT_SKILL, SKILL } from "@ontomato/contracts/platform-object-types";
+import { AGENT_DEFINITION, DELETE_SKILL, DOWNLOAD_SKILL_FILE, EXPORT_SKILL, IMPORT_SKILL, SKILL } from "@ontomato/contracts/platform-object-types";
 import type { SkillWriteRestriction } from "@ontomato/contracts/skills";
 import { workbenchManagement } from "@ontomato/contracts/workbench-management";
+import { formatInvalidSkillPackageMessage } from "../../core/skills/error-message";
 import { InvalidSkillPackageError } from "../../core/skills/manifest";
 import { skillWriteRestriction } from "../../core/skills/types";
 import { HttpError } from "../../utils/errors";
@@ -24,6 +27,9 @@ import type {
 import type { PanelUploadedFile } from "../product-panels/upload-store";
 
 const empty = z.object({}).strict();
+const downloadFileInput = z.object({
+  path: panelReadParameterSchemas.skillFilePath,
+}).strict();
 const importInput = z.object({
   file: panelFileInputSchema,
   overwrite: z.boolean().optional(),
@@ -31,6 +37,13 @@ const importInput = z.object({
 const importResult = z.object({ id: z.string(), title: z.string() }).strict();
 const selectedSkillTarget = selectedTargetSchema(SKILL);
 const loadSkillManager = async () => (await import("./skill-manager")).skillManager;
+
+function downloadSuggestedName(requestedPath: string): string {
+  const base = path.posix.basename(requestedPath).replace(/^\.+/, "");
+  const candidate = base.length > 0 ? base : "download.bin";
+  const parsed = panelDownloadBasenameSchema.safeParse(candidate);
+  return parsed.success ? parsed.data : "download.bin";
+}
 
 function readOnlyReason(restriction: Exclude<SkillWriteRestriction, null>, locale?: string) {
   return restriction.kind === "public"
@@ -122,10 +135,11 @@ function writeRefusal(error: HttpError, locale: string | undefined, defaultCode:
   };
 }
 
-function importRefusal(error: HttpError, { executor: { credentials: { locale } } }: PanelOperationHost) {
+function importRefusal(error: HttpError, host: PanelOperationHost) {
+  const locale = host.locale ?? host.executor.credentials.locale;
   if (error.code === "INVALID_SKILL_PACKAGE") return {
     kind: "refusal" as const, code: error.code,
-    message: text(locale, "panels.skill.invalidPackage", { reason: error.message }),
+    message: error.message,
   };
   if (error.code === "SKILL_EXISTS") {
     const { skillId } = error.details as { skillId: string };
@@ -134,6 +148,14 @@ function importRefusal(error: HttpError, { executor: { credentials: { locale } }
       message: text(locale, "panels.skill.importExists", { skill: skillId }),
     };
   }
+  if (error.code === "SKILL_NAME_UNAVAILABLE") return {
+    kind: "refusal" as const, code: error.code,
+    message: text(locale, "panels.skill.nameUnavailable"),
+  };
+  if (error.code === "SKILL_CONFLICT") return {
+    kind: "refusal" as const, code: error.code,
+    message: text(locale, "panels.skill.importConflict"),
+  };
   return writeRefusal(error, locale, "SKILL_IMPORT_REFUSED");
 }
 
@@ -156,16 +178,18 @@ export const skillOperations: readonly PanelServerOperation[] = [
       return runWithHttpRefusal(async () => {
         const { owner, credentials } = host.executor;
         const { file, overwrite } = input as ImportedSkillInput;
+        const locale = host.locale ?? credentials.locale;
         const manager = await loadSkillManager();
         let data: z.infer<typeof importResult>;
         try {
           const { id, title } = await manager.importSkill(owner.domainId, file.bytes, credentials, overwrite === true, owner.userId);
           data = importResult.parse({ id, title });
         } catch (error) {
-          if (error instanceof InvalidSkillPackageError) throw new HttpError(error.status, error.message, error.code);
+          if (error instanceof InvalidSkillPackageError) {
+            throw new HttpError(error.status, formatInvalidSkillPackageMessage(error, locale), error.code);
+          }
           throw error;
         }
-        const locale = host.locale ?? credentials.locale;
         return {
           kind: "success",
           data,
@@ -232,6 +256,31 @@ export const skillOperations: readonly PanelServerOperation[] = [
       const { primaryKey } = call.target as PanelRecordTarget;
       const bytes = await (await loadSkillManager()).exportSkill(owner.domainId, primaryKey, credentials);
       return { kind: "file", bytes: new Uint8Array(bytes), suggestedName: `${primaryKey}.zip`, mime: "application/zip" };
+    },
+  },
+  {
+    handlerRef: DOWNLOAD_SKILL_FILE,
+    binding: { kind: "PlatformOperation", id: DOWNLOAD_SKILL_FILE },
+    labelKey: "panels.skill.downloadFile",
+    kind: "action",
+    effect: "read",
+    batch: false,
+    target: { source: "input", input: "skill" },
+    targetType: SKILL,
+    targetSchema: selectedSkillTarget,
+    managementPermissions: [workbenchManagement.skillLibraryRead.id],
+    inputSchema: downloadFileInput,
+    resultSchema: panelDownloadReceiptSchema,
+    async execute({ executor: { owner, credentials } }, call) {
+      const { primaryKey } = call.target as PanelRecordTarget;
+      const { path: filePath } = downloadFileInput.parse(call.input);
+      const bytes = await (await loadSkillManager()).readSkillFileBytes(owner.domainId, primaryKey, filePath, credentials);
+      return {
+        kind: "file",
+        bytes: new Uint8Array(bytes),
+        suggestedName: downloadSuggestedName(filePath),
+        mime: "application/octet-stream",
+      };
     },
   },
 ];

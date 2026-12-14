@@ -8,8 +8,8 @@ import { editableDefinitionFields } from "../src/product-catalogue-values.ts";
 import { productPanelInputSchema, productProjectionInputSchema } from "../src/product-panels.ts";
 
 const guides = [
-  new URL("../../../skills/zh/ontoplato-app-builder/references/panel-authoring/FIELDS.md", import.meta.url),
-  new URL("../../../skills/en/ontoplato-app-builder/references/panel-authoring/FIELDS.md", import.meta.url),
+  new URL("../../../skills/zh/ontoplato-panel-builder/references/panel-authoring/FIELDS.md", import.meta.url),
+  new URL("../../../skills/en/ontoplato-panel-builder/references/panel-authoring/FIELDS.md", import.meta.url),
 ];
 
 /** Each table documents exactly the keys its contract accepts. */

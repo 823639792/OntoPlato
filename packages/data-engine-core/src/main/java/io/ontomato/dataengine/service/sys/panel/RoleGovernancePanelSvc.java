@@ -68,7 +68,7 @@ import io.ontomato.dataengine.service.authorization.AuthorizationTypes.PolicyKin
 import io.ontomato.dataengine.service.authorization.AuthorizationTypes.PolicyRef;
 import io.ontomato.dataengine.service.authorization.AuthorizationTypes.SubjectAttribution;
 import io.ontomato.dataengine.service.authorization.AuthorizationTypes.Verb;
-import io.ontomato.dataengine.service.authorization.ManagementOperations;
+import io.ontomato.dataengine.service.authorization.AuthorizationPolicies;
 import io.ontomato.dataengine.service.sys.RoleSvc;
 import io.ontomato.dataengine.service.sys.bean.permission.FieldPermission;
 import io.ontomato.dataengine.service.sys.bean.permission.RowPermission;
@@ -118,7 +118,7 @@ public class RoleGovernancePanelSvc {
     private final SysUserDao userDao;
     private final SysPostDao postDao;
     private final TransactionTemplate transactions;
-    private final ManagementOperations managementOperations;
+    private final AuthorizationPolicies authorizationPolicies;
     private final WorkflowStepGrantDao workflowStepGrantDao;
     private final WorkflowDao workflowDao;
     private final JdbcAuthorizationStore authorizationStore;
@@ -239,13 +239,13 @@ public class RoleGovernancePanelSvc {
         Map<String, SysPost> postsById = postIds.isEmpty() ? Map.of() : postDao.getByIds(postIds).stream()
                 .filter(p -> Objects.equals(domainId, p.getDomainId()))
                 .collect(Collectors.toMap(SysPost::getId, p -> p));
-        String reservedPolicyId = reservedPolicyId(domainId);
+        Set<String> reservedPolicyIds = reservedPolicyIds(domainId);
         JSONArray policyRefs = new JSONArray();
         for (String pid : postIds) {
             SysPost post = postsById.get(pid);
             if (post != null) {
                 policyRefs.add(ref(POLICY_TYPE, post.getId(),
-                        DomainMemberPolicy.displayName(Objects.equals(post.getId(), reservedPolicyId), post.getPostName(), copy)));
+                        DomainMemberPolicy.displayName(reservedPolicyIds.contains(post.getId()), post.getPostName(), copy)));
             }
         }
 
@@ -319,17 +319,17 @@ public class RoleGovernancePanelSvc {
                 .collect(Collectors.toMap(SysRole::getId, role -> role));
         Map<String, Long> dataRules = dataPermissionDao.queryList(CSysDataPermission.builder().postIds(policyIds).build()).stream()
                 .collect(Collectors.groupingBy(SysDataPermission::getPostId, Collectors.counting()));
-        Map<String, Long> managementGroups = authorizationStore.countManagementGroupsByPolicy(domainId, policyIds);
+        Map<String, Long> managementOperations = authorizationStore.countManagementOperationsByPolicy(domainId, policyIds);
         Map<String, String> labels = new LinkedHashMap<>();
         labels.put("policyName", copy.get("policy.field.postName"));
         labels.put("policyType", copy.get("policy.field.postType"));
         labels.put("grantSummary", copy.get("role.field.grantSummary"));
         labels.put("otherRoles", copy.get("role.field.otherRolesUsing"));
-        String reservedPolicyId = reservedPolicyId(domainId);
+        Set<String> reservedPolicyIds = reservedPolicyIds(domainId);
         JSONArray rows = new JSONArray();
         for (String policyId : policyIds) {
             SysPost policy = policiesById.get(policyId);
-            String policyName = DomainMemberPolicy.displayName(Objects.equals(policyId, reservedPolicyId), policy.getPostName(), copy);
+            String policyName = DomainMemberPolicy.displayName(reservedPolicyIds.contains(policyId), policy.getPostName(), copy);
             int type = PolicyTypeLabels.type(policy.getPostType());
             JSONArray otherRoles = new JSONArray();
             for (SysRolePostRlt link : allLinks) {
@@ -343,7 +343,7 @@ public class RoleGovernancePanelSvc {
             putText(fields, "policyType", PolicyTypeLabels.label(type, copy));
             fields.put("grantSummary", grantSummary(
                     domainId, policy, type,
-                    managementGroups.getOrDefault(policyId, 0L),
+                    managementOperations.getOrDefault(policyId, 0L),
                     dataRules.getOrDefault(policyId, 0L),
                     copy));
             fields.put("otherRoles", otherRoles);
@@ -388,15 +388,15 @@ public class RoleGovernancePanelSvc {
         Set<String> candidateIds = candidates.stream().map(SysPost::getId).collect(Collectors.toCollection(LinkedHashSet::new));
         Map<String, Long> dataRules = dataPermissionDao.queryList(CSysDataPermission.builder().postIds(candidateIds).build()).stream()
                 .collect(Collectors.groupingBy(SysDataPermission::getPostId, Collectors.counting()));
-        Map<String, Long> managementGroups = authorizationStore.countManagementGroupsByPolicy(domainId, candidateIds);
+        Map<String, Long> managementOperations = authorizationStore.countManagementOperationsByPolicy(domainId, candidateIds);
         Map<String, String> labels = new LinkedHashMap<>();
         labels.put("policyName", copy.get("policy.field.postName"));
         labels.put("policyType", copy.get("policy.field.postType"));
         labels.put("grantSummary", copy.get("role.field.grantSummary"));
-        String reservedPolicyId = reservedPolicyId(domainId);
+        Set<String> reservedPolicyIds = reservedPolicyIds(domainId);
         JSONArray rows = new JSONArray();
         for (SysPost policy : candidates) {
-            String policyName = DomainMemberPolicy.displayName(Objects.equals(policy.getId(), reservedPolicyId), policy.getPostName(), copy);
+            String policyName = DomainMemberPolicy.displayName(reservedPolicyIds.contains(policy.getId()), policy.getPostName(), copy);
             int type = PolicyTypeLabels.type(policy.getPostType());
             String typeLabel = PolicyTypeLabels.label(type, copy);
             JSONObject fields = new JSONObject();
@@ -404,7 +404,7 @@ public class RoleGovernancePanelSvc {
             putText(fields, "policyType", typeLabel);
             fields.put("grantSummary", grantSummary(
                     domainId, policy, type,
-                    managementGroups.getOrDefault(policy.getId(), 0L),
+                    managementOperations.getOrDefault(policy.getId(), 0L),
                     dataRules.getOrDefault(policy.getId(), 0L),
                     copy));
             rows.add(GovernancePanelFormHelper.record(
@@ -480,11 +480,11 @@ public class RoleGovernancePanelSvc {
             String domainId,
             SysPost policy,
             int type,
-            long managementGroupCount,
+            long managementOperationCount,
             long dataRuleCount,
             GovernancePanelCopy copy) {
         if (type == io.ontomato.dataengine.service.authorization.PolicyTypes.MANAGEMENT) {
-            return copy.format("role.policySummary.management", Map.of("count", managementGroupCount));
+            return copy.format("role.policySummary.management", Map.of("count", managementOperationCount));
         }
         if (type == io.ontomato.dataengine.service.authorization.PolicyTypes.BUSINESS_DATA) {
             return copy.format("role.policySummary.data", Map.of("count", dataRuleCount));
@@ -515,12 +515,12 @@ public class RoleGovernancePanelSvc {
         Map<String, String> labels = new LinkedHashMap<>();
         labels.put("policyName", copy.get("policy.field.postName"));
         labels.put("policyType", copy.get("policy.field.postType"));
-        String reservedPolicyId = reservedPolicyId(domainId);
+        Set<String> reservedPolicyIds = reservedPolicyIds(domainId);
         JSONArray rows = new JSONArray();
         for (String policyId : policyIds) {
             SysPost policy = policiesById.get(policyId);
             if (policy == null) continue;
-            String policyName = DomainMemberPolicy.displayName(Objects.equals(policy.getId(), reservedPolicyId), policy.getPostName(), copy);
+            String policyName = DomainMemberPolicy.displayName(reservedPolicyIds.contains(policy.getId()), policy.getPostName(), copy);
             int policyType = PolicyTypeLabels.type(policy.getPostType());
             JSONObject fields = new JSONObject();
             putText(fields, "policyName", policyName);
@@ -653,17 +653,17 @@ public class RoleGovernancePanelSvc {
             throw new GovernancePanelRefusal("INVALID_CATEGORY", copy.get("effectiveAccess.error.invalidCategory"));
         }
         Map<String, SysPost> policiesById = policiesById(domainId, attribution);
-        String reservedPolicyId = reservedPolicyId(domainId);
+        Set<String> reservedPolicyIds = reservedPolicyIds(domainId);
         List<AccessRow> rows = new ArrayList<>();
         if (filter == null || CATEGORY_ENTRY.equals(filter)) {
-            rows.addAll(entryRows(attribution, rolesById, policiesById, reservedPolicyId, domainId, copy));
+            rows.addAll(entryRows(attribution, rolesById, policiesById, reservedPolicyIds, domainId, memberUserId, copy));
         }
         if (filter == null || CATEGORY_SYSTEM_INTERFACE.equals(filter)) {
-            rows.addAll(systemInterfaceRows(attribution, rolesById, policiesById, reservedPolicyId, copy));
+            rows.addAll(systemInterfaceRows(attribution, rolesById, policiesById, reservedPolicyIds, copy));
         }
         JSONObject objectCatalog = "".equals(category) || Objects.equals(category, filter) ? workbenchCatalog : null;
         if (filter == null || CATEGORY_OBJECT.equals(filter)) {
-            rows.addAll(objectRows(attribution, rolesById, policiesById, reservedPolicyId, viewer, objectCatalog,
+            rows.addAll(objectRows(attribution, rolesById, policiesById, reservedPolicyIds, viewer, objectCatalog,
                     memberUserId, memberLoginCode, copy));
         }
         if (filter == null || CATEGORY_BUSINESS_DATA.equals(filter)) {
@@ -689,7 +689,7 @@ public class RoleGovernancePanelSvc {
             String memberLoginCode,
             JSONObject workbenchCatalog,
             GovernancePanelCopy copy) {
-        long entryCount = countEntryGrants(attribution);
+        long entryCount = countEntryGrants(domainId, attribution, memberUserId);
         long systemInterfaceCount = countSystemInterfaces(attribution);
         long objectCount = countObjectTargets(domainId, attribution, memberUserId, memberLoginCode, workbenchCatalog, copy);
         long businessDataCount = dataPermission.isFullData() ? 1L : dataClassNames(dataPermission).size();
@@ -722,11 +722,11 @@ public class RoleGovernancePanelSvc {
         List<PolicyAttribution> policies = new ArrayList<>();
         for (String policyId : managementPolicies.stream().sorted().toList()) {
             policies.add(new PolicyAttribution(policyId, List.copyOf(roleIdsByPolicy.get(policyId)),
-                    authorizationStore.managementGroups(domainId, Set.of(policyId)), List.of()));
+                    authorizationStore.managementOperations(domainId, Set.of(policyId)), List.of()));
         }
         for (String policyId : objectPolicies.stream().sorted().toList()) {
             policies.add(new PolicyAttribution(policyId, List.copyOf(roleIdsByPolicy.get(policyId)),
-                    Map.of(), authorizationStore.policyObjectGrants(domainId, policyId)));
+                    Set.of(), authorizationStore.policyObjectGrants(domainId, policyId)));
         }
         return new SubjectAttribution(Objects.equals(1, role.getRoleType()), policies);
     }
@@ -783,10 +783,10 @@ public class RoleGovernancePanelSvc {
     }
 
     private static List<AccessSource> sourcesOf(PolicyAttribution policy, Map<String, SysRole> rolesById,
-            Map<String, SysPost> policiesById, String reservedPolicyId, GovernancePanelCopy copy) {
+            Map<String, SysPost> policiesById, Set<String> reservedPolicyIds, GovernancePanelCopy copy) {
         SysPost stored = policiesById.get(policy.policyId());
         String policyName = stored == null ? policy.policyId()
-                : DomainMemberPolicy.displayName(Objects.equals(policy.policyId(), reservedPolicyId), stored.getPostName(), copy);
+                : DomainMemberPolicy.displayName(reservedPolicyIds.contains(policy.policyId()), stored.getPostName(), copy);
         List<AccessSource> result = new ArrayList<>();
         for (String roleId : policy.roleIds()) {
             SysRole role = rolesById.get(roleId);
@@ -850,24 +850,27 @@ public class RoleGovernancePanelSvc {
         return GovernancePanelFormHelper.record(row.key(), null, row.object(), null, fields, labels, null, null);
     }
 
-    private long countEntryGrants(SubjectAttribution attribution) {
+    List<String> effectiveEntryIds(String domainId, String memberUserId, Collection<AuthorizationTypes.ObjectGrant> grants) {
         Set<String> entryIds = new LinkedHashSet<>();
-        for (PolicyAttribution policy : attribution.policies()) {
-            for (var grant : policy.objectGrants()) {
-                if (grant.target().kind() == Kind.ENTRY) entryIds.add(grant.target().id());
-            }
+        for (var grant : grants) {
+            if (grant.target().kind() == Kind.ENTRY) entryIds.add(grant.target().id());
         }
-        return entryIds.size();
+        if (memberUserId != null && objectPermissionService != null) {
+            entryIds.addAll(objectPermissionService.authoredJavaEntries(domainId, memberUserId));
+        }
+        return entryIds.stream().sorted().toList();
+    }
+
+    private long countEntryGrants(String domainId, SubjectAttribution attribution, String memberUserId) {
+        List<AuthorizationTypes.ObjectGrant> allGrants = attribution.policies().stream()
+                .flatMap(policy -> policy.objectGrants().stream())
+                .toList();
+        return effectiveEntryIds(domainId, memberUserId, allGrants).size();
     }
 
     private long countSystemInterfaces(SubjectAttribution attribution) {
-        List<ManagementOperations.Group> catalog = managementOperations.groups();
-        if (attribution.administrator()) return catalog.size();
-        Set<String> granted = new LinkedHashSet<>();
-        for (PolicyAttribution policy : attribution.policies()) {
-            granted.addAll(policy.managementGroups().keySet());
-        }
-        return catalog.stream().filter(group -> granted.contains(group.groupId())).count();
+        if (attribution.administrator()) return authorizationPolicies.managementOperationCount();
+        return attribution.policies().stream().flatMap(policy -> policy.managementOperations().stream()).distinct().count();
     }
 
     private long countObjectTargets(String domainId, SubjectAttribution attribution,
@@ -903,35 +906,24 @@ public class RoleGovernancePanelSvc {
     }
 
     private List<AccessRow> systemInterfaceRows(SubjectAttribution attribution, Map<String, SysRole> rolesById,
-            Map<String, SysPost> policiesById, String reservedPolicyId, GovernancePanelCopy copy) {
-        Map<String, ManagementOperations.Access> accessByGroup = new LinkedHashMap<>();
-        Map<String, List<AccessSource>> sourcesByGroup = new LinkedHashMap<>();
-        if (attribution.administrator()) {
-            AccessSource administrator = administratorSource(rolesById);
-            for (ManagementOperations.Group group : managementOperations.groups()) {
-                accessByGroup.put(group.groupId(), group.highestAccess());
-                sourcesByGroup.put(group.groupId(), List.of(administrator));
-            }
-        } else {
-            for (PolicyAttribution policy : attribution.policies()) {
-                List<AccessSource> sources = sourcesOf(policy, rolesById, policiesById, reservedPolicyId, copy);
-                policy.managementGroups().forEach((groupId, access) -> {
-                    accessByGroup.merge(groupId, access, ManagementOperations.Access::max);
-                    sourcesByGroup.computeIfAbsent(groupId, key -> new ArrayList<>()).addAll(sources);
-                });
+            Map<String, SysPost> policiesById, Set<String> reservedPolicyIds, GovernancePanelCopy copy) {
+        Map<String, List<AccessSource>> sourcesByOperation = new LinkedHashMap<>();
+        List<AccessSource> administrator = attribution.administrator()
+                ? List.of(administratorSource(rolesById)) : List.of();
+        for (PolicyAttribution policy : attribution.policies()) {
+            List<AccessSource> sources = sourcesOf(policy, rolesById, policiesById, reservedPolicyIds, copy);
+            for (String id : policy.managementOperations()) {
+                sourcesByOperation.computeIfAbsent(id, key -> new ArrayList<>()).addAll(sources);
             }
         }
-        return managementOperations.groups().stream()
-                .filter(group -> accessByGroup.containsKey(group.groupId()))
-                .sorted(Comparator.comparing(group -> PermissionPolicyObjectForm.managementGroupLabel(group.groupId(), copy),
-                        String.CASE_INSENSITIVE_ORDER))
-                .map(group -> new AccessRow(
-                        CATEGORY_SYSTEM_INTERFACE + ":" + group.groupId(),
-                        CATEGORY_SYSTEM_INTERFACE,
-                        PermissionPolicyObjectForm.managementGroupLabel(group.groupId(), copy),
-                        PermissionPolicyObjectForm.managementGroupAccessLabel(group, accessByGroup.get(group.groupId()), copy),
-                        "", "", "",
-                        distinctSources(sourcesByGroup.get(group.groupId()))))
+        return authorizationPolicies.managementOperationCatalog(copy).groups().stream()
+                .flatMap(group -> group.operations().stream()
+                        .filter(operation -> attribution.administrator() || sourcesByOperation.containsKey(operation.id()))
+                        .map(operation -> new AccessRow(
+                                CATEGORY_SYSTEM_INTERFACE + ":" + operation.id(), CATEGORY_SYSTEM_INTERFACE,
+                                operation.label(), operation.accessLabel(), group.label(), "", "",
+                                attribution.administrator() ? administrator
+                                        : distinctSources(sourcesByOperation.get(operation.id())))))
                 .toList();
     }
 
@@ -942,13 +934,20 @@ public class RoleGovernancePanelSvc {
     }
 
     private List<AccessRow> entryRows(SubjectAttribution attribution, Map<String, SysRole> rolesById,
-            Map<String, SysPost> policiesById, String reservedPolicyId, String domainId, GovernancePanelCopy copy) {
+            Map<String, SysPost> policiesById, Set<String> reservedPolicyIds, String domainId, String memberUserId,
+            GovernancePanelCopy copy) {
         Map<String, List<AccessSource>> sourcesByEntry = new LinkedHashMap<>();
         for (PolicyAttribution policy : attribution.policies()) {
-            List<AccessSource> sources = sourcesOf(policy, rolesById, policiesById, reservedPolicyId, copy);
+            List<AccessSource> sources = sourcesOf(policy, rolesById, policiesById, reservedPolicyIds, copy);
             for (var grant : policy.objectGrants()) {
                 if (grant.target().kind() != Kind.ENTRY) continue;
                 sourcesByEntry.computeIfAbsent(grant.target().id(), key -> new ArrayList<>()).addAll(sources);
+            }
+        }
+        if (memberUserId != null && objectPermissionService != null) {
+            for (String entryId : objectPermissionService.authoredJavaEntries(domainId, memberUserId)) {
+                sourcesByEntry.computeIfAbsent(entryId, key -> new ArrayList<>())
+                        .add(AccessSource.plain(copy.get("objectPerm.author")));
             }
         }
         if (sourcesByEntry.isEmpty()) return List.of();
@@ -969,7 +968,7 @@ public class RoleGovernancePanelSvc {
                 .toList();
     }
 
-    private record WorkbenchSpecialItem(Kind kind, String id, String label, boolean authored, boolean fixedDistribution) {}
+    private record WorkbenchSpecialItem(Kind kind, String id, String label, boolean authored) {}
 
     private static List<WorkbenchSpecialItem> workbenchSpecialItems(
             JSONObject workbenchCatalog, String memberUserId, String memberLoginCode) {
@@ -988,19 +987,18 @@ public class RoleGovernancePanelSvc {
                 String id = map.get("id") instanceof String s ? nonBlank(s) : null;
                 if (id == null) continue;
                 String ownerId = map.get("ownerId") instanceof String s ? nonBlank(s) : null;
-                boolean fixed = Boolean.TRUE.equals(map.get("fixedDistribution"));
                 boolean authored = ownerId != null
                         && (memberUserId.equals(ownerId) || (memberLoginCode != null && memberLoginCode.equals(ownerId)));
-                if (!authored && !fixed) continue;
+                if (!authored) continue;
                 String label = map.get("label") instanceof String s && nonBlank(s) != null ? s.trim() : id;
-                items.add(new WorkbenchSpecialItem(entry.getValue(), id, label, authored, fixed));
+                items.add(new WorkbenchSpecialItem(entry.getValue(), id, label, authored));
             }
         }
         return items;
     }
 
     private List<AccessRow> objectRows(SubjectAttribution attribution, Map<String, SysRole> rolesById,
-            Map<String, SysPost> policiesById, String reservedPolicyId, SubjectContext viewer, JSONObject workbenchCatalog,
+            Map<String, SysPost> policiesById, Set<String> reservedPolicyIds, SubjectContext viewer, JSONObject workbenchCatalog,
             String memberUserId, String memberLoginCode, GovernancePanelCopy copy) {
         Set<Kind> objectKinds = PermissionPolicyGrantVocabulary.inTab(PermissionPolicyGrantVocabulary.Tab.OBJECT).stream()
                 .map(PermissionPolicyGrantVocabulary.KindGrant::kind).collect(Collectors.toSet());
@@ -1010,13 +1008,12 @@ public class RoleGovernancePanelSvc {
         Map<String, Set<String>> scopesByTarget = new LinkedHashMap<>();
         Map<String, List<AccessSource>> sourcesByTarget = new LinkedHashMap<>();
         Set<String> authoredTargets = new LinkedHashSet<>();
-        Set<String> builtinTargets = new LinkedHashSet<>();
 
         SubjectContext memberSubject = memberUserId != null && objectPermissionService != null
                 ? objectPermissionService.resolveMemberSubject(viewer.identity().domainId(), memberUserId) : null;
 
         for (PolicyAttribution policy : attribution.policies()) {
-            List<AccessSource> policySources = sourcesOf(policy, rolesById, policiesById, reservedPolicyId, copy);
+            List<AccessSource> policySources = sourcesOf(policy, rolesById, policiesById, reservedPolicyIds, copy);
             for (var grant : policy.objectGrants()) {
                 Kind kind = grant.target().kind();
                 if (!objectKinds.contains(kind)) continue;
@@ -1058,12 +1055,6 @@ public class RoleGovernancePanelSvc {
                     sourcesByTarget.computeIfAbsent(targetKey, key -> new ArrayList<>())
                             .add(AccessSource.plain(copy.get("objectPerm.author")));
                 }
-                if (wbItem.fixedDistribution()) {
-                    builtinTargets.add(targetKey);
-                    verbsByTarget.computeIfAbsent(targetKey, key -> new LinkedHashSet<>()).add(Verb.USE);
-                    sourcesByTarget.computeIfAbsent(targetKey, key -> new ArrayList<>())
-                            .add(AccessSource.plain(copy.get("objectPerm.platformBuiltin")));
-                }
             }
         }
 
@@ -1072,29 +1063,12 @@ public class RoleGovernancePanelSvc {
             Kind kind = kindByTarget.get(targetKey);
             String id = targetKey.substring(kind.name().length() + 1);
             String kindLabel = ObjectPermissionVocabulary.kindLabel(kind, copy);
-            String object;
-            String permission;
-            if (id.isEmpty()) {
-                object = kindLabel;
-                permission = ObjectPermissionVocabulary.verbLabel(Verb.CREATE, copy);
-            } else {
-                String resolvedName = nameByTarget.containsKey(targetKey)
-                        ? nameByTarget.get(targetKey)
-                        : objectForm.objectName(viewer, kind, id, workbenchCatalog, copy);
-                object = kindLabel + " · " + resolvedName;
-                boolean onlyBuiltin = builtinTargets.contains(targetKey)
-                        && !authoredTargets.contains(targetKey)
-                        && verbs.size() == 1 && verbs.contains(Verb.USE)
-                        && sourcesByTarget.get(targetKey).stream()
-                                .allMatch(s -> copy.get("objectPerm.platformBuiltin").equals(s.plainLabel()));
-                if (onlyBuiltin) {
-                    permission = copy.get("objectPerm.platformBuiltinLevel");
-                } else if (kind == Kind.ACTION && authoredTargets.contains(targetKey) && !verbs.contains(Verb.EXECUTE)) {
-                    permission = ObjectPermissionVocabulary.authorLevelLabel(Kind.ACTION, copy);
-                } else {
-                    permission = ObjectPermissionVocabulary.grantLevelLabel(kind, verbs, List.of(), copy);
-                }
-            }
+            String resolvedName = nameByTarget.containsKey(targetKey)
+                    ? nameByTarget.get(targetKey) : objectForm.objectName(viewer, kind, id, workbenchCatalog, copy);
+            String object = kindLabel + " · " + resolvedName;
+            String permission = kind == Kind.ACTION && authoredTargets.contains(targetKey) && !verbs.contains(Verb.EXECUTE)
+                    ? ObjectPermissionVocabulary.authorLevelLabel(Kind.ACTION, copy)
+                    : ObjectPermissionVocabulary.grantLevelLabel(kind, verbs, List.of(), copy);
             String scope = String.join(" · ",
                     new LinkedHashSet<>(scopesByTarget.getOrDefault(targetKey, Set.of())));
             rows.add(new AccessRow(CATEGORY_OBJECT + ":" + targetKey, CATEGORY_OBJECT, object, permission, "", scope, "",
@@ -1300,12 +1274,12 @@ public class RoleGovernancePanelSvc {
         }
 
         List<SysPost> domainPolicies = domainPolicies(domainId);
-        String reservedPolicyId = reservedPolicyId(domainId);
+        Set<String> reservedPolicyIds = reservedPolicyIds(domainId);
         JSONArray policyOptions = new JSONArray();
         for (SysPost post : domainPolicies) {
             String typeLabel = PolicyTypeLabels.label(PolicyTypeLabels.type(post.getPostType()), copy);
             policyOptions.add(option(post.getId(),
-                    DomainMemberPolicy.displayName(Objects.equals(post.getId(), reservedPolicyId), post.getPostName(), copy),
+                    DomainMemberPolicy.displayName(reservedPolicyIds.contains(post.getId()), post.getPostName(), copy),
                     typeLabel, null));
         }
 
@@ -1337,24 +1311,29 @@ public class RoleGovernancePanelSvc {
                 "postIds", PanelFormFields.arraySchema(PanelFormFields.schema("string")));
 
         if (isAdminRole) {
-            List<ManagementOperations.Group> catalog = managementOperations == null ? List.of() : managementOperations.groups();
-            JSONArray fixedGroupOptions = PermissionPolicyObjectForm.managementGroupOptions(catalog, copy);
-            List<String> fixedGroupIds = catalog.stream().map(ManagementOperations.Group::groupId).toList();
+            JSONArray fixedOperationOptions = new JSONArray();
+            List<String> fixedOperationIds = new ArrayList<>();
+            for (var group : authorizationPolicies.managementOperationCatalog(copy).groups()) {
+                for (var operation : group.operations()) {
+                    fixedOperationIds.add(operation.id());
+                    fixedOperationOptions.add(option(operation.id(), operation.label(), operation.accessLabel(), null));
+                }
+            }
             JSONObject fixedControl = JSONObject.of(
                     "kind", "select",
-                    "options", fixedGroupOptions,
+                    "options", fixedOperationOptions,
                     "multiple", true,
                     "presentation", "checklist");
             fields.add(field(
-                    "/fixedManagementGroups",
-                    copy.get("role.field.fixedManagementGroups"),
+                    "/fixedManagementOperations",
+                    copy.get("role.field.fixedManagementOperations"),
                     fixedControl,
                     PanelFormFields.arraySchema(PanelFormFields.schema("string")),
                     false, true, copy.get("role.readonly.adminFixedManagement"),
-                    copy.format("role.adminFixedManagement.help", Map.of("count", fixedGroupIds.size())),
+                    copy.format("role.adminFixedManagement.help", Map.of("count", fixedOperationIds.size())),
                     null, null, null, false));
-            values.put("fixedManagementGroups", fixedGroupIds);
-            bodyProperties.put("fixedManagementGroups", PanelFormFields.arraySchema(PanelFormFields.schema("string")));
+            values.put("fixedManagementOperations", fixedOperationIds);
+            bodyProperties.put("fixedManagementOperations", PanelFormFields.arraySchema(PanelFormFields.schema("string")));
         }
 
         List<ObjectNode> errors = draft == null
@@ -1491,8 +1470,8 @@ public class RoleGovernancePanelSvc {
         if (isDomainMember) {
             fields.put("domainMemberNotice", copy.get("role.readonly.domainMemberManaged"));
         }
-        if (isAdmin && managementOperations != null) {
-            fields.put("fixedManagementGroupCount", managementOperations.groups().size());
+        if (isAdmin && authorizationPolicies != null) {
+            fields.put("fixedManagementOperationCount", authorizationPolicies.managementOperationCount());
             fields.put("fixedManagementSource", copy.get("role.readonly.adminFixedManagement"));
         }
         fields.put("memberCount", memberCount);
@@ -1541,14 +1520,22 @@ public class RoleGovernancePanelSvc {
                 "postIds", postIds);
     }
 
-    private String reservedPolicyId(String domainId) {
-        if (authorizationStore == null) return null;
+    private Set<String> reservedPolicyIds(String domainId) {
+        if (authorizationStore == null) return Set.of();
+        Set<String> result = new LinkedHashSet<>();
+        try {
+            Set<String> ids = authorizationStore.reservedPolicyIds(domainId);
+            if (ids != null) result.addAll(ids);
+        } catch (RuntimeException ignored) {
+            // Mocked authorization stores may only stub domainPolicy(domainId).
+        }
         try {
             var policy = authorizationStore.domainPolicy(domainId);
-            return policy == null ? null : policy.policyId();
+            if (policy != null && policy.policyId() != null) result.add(policy.policyId());
         } catch (RuntimeException ignored) {
-            return null;
+            // Ignore when the domain has no reserved policy in unit tests.
         }
+        return result;
     }
 
     private List<ObjectNode> validateForm(

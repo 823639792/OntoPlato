@@ -1,6 +1,6 @@
 # OntoPlato Agent Skills
 
-This directory is the single canonical source of OntoPlato's 20 official Agent Skills, maintained with strict Chinese (`skills/zh/`) and English (`skills/en/`) parity. Both the platform runtime (`workbench-server`) and external Agent Skills clients consume this same tree.
+This directory is the single canonical source of OntoPlato's 22 official Agent Skills, maintained with strict Chinese (`skills/zh/`) and English (`skills/en/`) parity. Both the platform runtime (`workbench-server`) and external Agent Skills clients consume this same tree.
 
 ## Installing Skills
 
@@ -23,7 +23,7 @@ Inside a running OntoPlato deployment, open **Ontology Manager → Skills** (`/o
 
 > Note: `ontoplato-report` ships its Markdown report workflow in git; its heavy PPTX rendering binaries (`scripts/render.cjs`, `vendor/`, `licenses/`) are built into the container image and included automatically when exported from Ontology Manager.
 
-## Skill Catalog (20 Official Skills)
+## Skill Catalog (22 Official Skills)
 
 | Skill ID | Chinese Title | English Title | Layer / Purpose | Host Callbacks / Scope (`ontoplato.json`) |
 | --- | --- | --- | --- | --- |
@@ -31,22 +31,24 @@ Inside a running OntoPlato deployment, open **Ontology Manager → Skills** (`/o
 | `ontoplato-analyst` | 数据分析 | OntoPlato Analyst | Delegate data retrieval, reuse metrics, and present evidence-backed answers | — |
 | `ontoplato-data-retrieval` | 数据提取 | OntoPlato Data Retrieval | Deliver verified `.dataset.json` files from DSL or Python packages | `callbacks: ["retrieval-session"]` (the retriever's own session; runs that cannot provide it do not load the skill), `selectionScope: "system-only"` |
 | `ontoplato-chart` | 图表制作 | OntoPlato Chart | Generate `.chart.json` charts, WGS-84 point maps, and China province choropleths | — |
-| `ontoplato-report` | 分析报告 | OntoPlato Report | Produce evidence-based Markdown reports and on-demand PPTX decks | `shortcuts: [create-ppt]` |
+| `ontoplato-report` | 分析报告 | OntoPlato Report | Produce evidence-based Markdown reports and on-demand PPTX decks | — |
 | `ontoplato-knowledge-submit` | 知识提交 | OntoPlato Knowledge Submit | Submit user-confirmed business scope as pending business knowledge | `callbacks: ["knowledge-submit"]`, `selectionScope: "all"` |
 | `ontoplato-knowledge-governance` | 知识治理 | OntoPlato Knowledge Governance | Audit ontology/knowledge, extract source-backed knowledge, and track work records | `callbacks: ["governance"]`, `selectionScope: "all"` |
 | `ontoplato-model-builder` | 本体建模 | OntoPlato Model Builder | Connect data sources, build/update ontomap definitions, and import business/vector data | — |
 | `ontoplato-book-modeling` | 文献建模 | OntoPlato Book Modeling | Build sourced book/document ontologies (Excel, Markdown guide, import package) | — |
-| `ontoplato-capability-builder` | 动作与指标开发 | OntoPlato Capability Builder | Author, sandbox-test, explain, and quality-check Action & MetricView packages | `callbacks: []`, `selectionScope: "system-only"` |
-| `ontoplato-workflow-admin` | 流程编排 | OntoPlato Workflow Admin | Maintain domain conceptual components, org/roles, Actions, Workflows, and Praxis multiSource | — |
+| `ontoplato-capability-builder` | 动作与指标开发 | OntoPlato Capability Builder | Author, trial, explain, publish, and quality-check Action, MetricView, and Function packages | `callbacks: []`, `selectionScope: "system-only"` |
+| `ontoplato-workflow-admin` | 流程编排 | OntoPlato Workflow Admin | Orchestrate and activate Workflow v2 graphs, Cases, Praxis multiSource ledgers, and Triggers | — |
 | `ontoplato-workflow-operator` | 业务办理 | OntoPlato Workflow Operator | Discover and execute assigned workflow steps/Actions or temporary workflows | — |
 | `ontoplato-permission` | 权限配置 | OntoPlato Permission | Configure users, organizations, roles, row/column policies, API keys, and directory sync | — |
 | `ontoplato-domain-config` | 域配置迁移 | OntoPlato Domain Config | Export, copy, publish, and restore the 20 domain configuration tables across domains | — |
-| `ontoplato-app-builder` | 应用构建 | OntoPlato App Builder | Compose, check, and register SDK panel applications and design guidelines | `callbacks: []`, `selectionScope: "system-only"` |
+| `ontoplato-app-builder` | 应用构建 | OntoPlato App Builder | Decompose requirements across layers, coordinate atomic skills, and assemble/preview/publish applications | `callbacks: []`, `selectionScope: "system-only"` |
+| `ontoplato-panel-builder` | 面板构建 | OntoPlato Panel Builder | Select SDK base components, author custom domain components, projections, and panels, and run `panel check` | `callbacks: []`, `selectionScope: "system-only"` |
 | `ontoplato-page-operator` | 页面操作 | OntoPlato Page Operator | Discover live pages, read projections, fill forms, and run declared page operations | `callbacks: ["page-control"]`, `selectionScope: "all"` |
 | `ontoplato-agent-builder` | 智能体配置 | OntoPlato Agent Builder | Create and edit agent definitions via live page tools or direct CLI | — |
 | `ontoplato-dashboard` | 仪表盘管理 | OntoPlato Dashboard | Headless CLI for reading, linking, creating, and updating saved dashboards | — |
 | `ontoplato-ops-diagnosis` | 质量诊断 | OntoPlato Quality Diagnosis | Diagnose service or Q&A faults using authorized read-only evidence | `callbacks: ["diagnosis-evidence"]`, `selectionScope: "system-only"` |
 | `ontoplato-adapter-builder` | 适配器开发 | OntoPlato Adapter Builder | Develop and test standalone data-adapter plugins against the DataAdapter contract | — |
+| `ontoplato-demo` | 示例演练 | OntoPlato Demo | Generate and populate domain demonstration datasets and scenarios | — |
 
 ## Maintenance and Parity Checks
 

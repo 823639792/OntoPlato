@@ -1,16 +1,17 @@
 package io.ontomato.dataengine.service.impl;
 
+import io.ontomato.dataengine.service.authorization.ObjectSave;
 import io.ontomato.dataengine.productstorage.CoreAssetProductReferences;
 import io.ontomato.dataengine.productstorage.CoreAssetProductReferences.Asset;
 import io.ontomato.dataengine.service.authorization.CapabilityDefinitions;
 import io.ontomato.dataengine.service.sys.panel.GovernancePanelCopy;
 import io.ontomato.dataengine.service.authorization.AuthorizationPolicies;
 import io.ontomato.dataengine.service.authorization.AuthorizationPolicies.Selection;
-import io.ontomato.dataengine.service.authorization.AuthorizationService.Create;
 import io.ontomato.dataengine.service.authorization.AuthorizationService.ObjectAccess;
 import io.ontomato.dataengine.service.authorization.AuthorizationService.SubjectContext;
 import io.ontomato.dataengine.service.authorization.AuthorizationTypes.Kind;
 import io.ontomato.dataengine.service.authorization.AuthorizationTypes.DefinitionState;
+import io.ontomato.dataengine.service.authorization.AuthorizationTypes.ObjectTarget;
 import io.ontomato.dataengine.service.authorization.AuthorizationTypes.OwnerFacts;
 import io.ontomato.dataengine.service.authorization.AuthorizationTypes.Verb;
 import static io.ontomato.dataengine.service.authorization.CapabilityDefinitions.access;
@@ -161,7 +162,7 @@ public class MetricViewServiceImpl implements MetricViewService {
   public MetricView generateFromNatureLanguage(
       String question, String lang, String domainId, boolean persistence, Selection publication) throws Exception {
     var subject = definitions.current();
-    definitions.require(subject, new Create(Kind.METRIC));
+    definitions.require(subject, ObjectSave.request(Kind.METRIC));
     if (persistence) firstPublication.validateFirstPublication(subject, publication);
     Map<String, Object> jsonRule = generationService.authorizedRule(adminService.getJSONRule(domainId), domainId);
     List<Map<String, Object>> classDefs = (List<Map<String, Object>>) jsonRule.get("classDef");
@@ -311,7 +312,7 @@ public class MetricViewServiceImpl implements MetricViewService {
     Function stored = function.getId() == null ? null : functionDao.queryById(function.getId());
     List<MetricView> sharing = function.getId() == null ? List.of() : queryList(null, function.getId(), null, domain);
     if (!explanationRequiredForPublish(metric, previous, stored, sharing)) return;
-    definitions.require(actor, previous == null ? new Create(Kind.METRIC) : access(previous, Verb.EDIT));
+    definitions.requireSave(actor, Kind.METRIC, previous == null ? null : access(previous, Verb.EDIT));
     function.setDomainId(domain);
     function.setFiles(acceptFiles(function, lang));
     if (!FunctionPackage.isPureDsl(function.getFiles(), function.getParameters())) explanations.ensure(function, lang);
@@ -362,6 +363,8 @@ public class MetricViewServiceImpl implements MetricViewService {
     String domain = Objects.requireNonNull(metric.getDomainId(), "Current domain is required");
     MetricView previous = null;
     if (kind == WriteKind.DOMAIN_CONFIG) {
+      if (MetricView.ORIGIN_SYSTEM.equals(metric.getOrigin()))
+        throw new OwnerRefusal("METRIC_VIEW_SYSTEM", "Cannot import a system MetricView");
       if (metricViewDao.exists(metric.getId()))
         throw new IllegalArgumentException("MetricView ID is already in use");
     } else if (metric.getId() != null) {
@@ -369,11 +372,11 @@ public class MetricViewServiceImpl implements MetricViewService {
       previous = queryById(metric.getId(), domain);
       if (previous == null && (kind != WriteKind.IMPORT || metricViewDao.exists(metric.getId())))
         throw new OwnerRefusal("METRIC_VIEW_NOT_FOUND", langService.get(lang, "MetricView.notFound"));
-      if (previous != null && actor != null) definitions.require(actor, access(previous, Verb.EDIT));
+      if (previous != null && actor != null) definitions.requireSave(actor, Kind.METRIC, access(previous, Verb.EDIT));
       if (previous != null && MetricView.ORIGIN_SYSTEM.equals(previous.getOrigin()))
         throw new OwnerRefusal("METRIC_VIEW_SYSTEM", "Cannot modify a system MetricView");
     }
-    if (previous == null && actor != null) definitions.require(actor, new Create(Kind.METRIC));
+    if (previous == null && actor != null) definitions.require(actor, ObjectSave.request(Kind.METRIC));
     boolean published = MetricView.STATUS_PUBLISHED.equals(metric.getStatus());
     if (previous != null && (kind == WriteKind.STATUS || kind == WriteKind.SAVE)
         && ((MetricView.STATUS_UNUSED.equals(metric.getStatus())
@@ -736,6 +739,7 @@ public class MetricViewServiceImpl implements MetricViewService {
       functionDao.lock(functionId);
     }
     metricViewDao.delete(id, domainId);
+    retireObject(domainId, Kind.METRIC, id);
     if (functionId == null || functionId.isBlank()) return;
     Function storedFunction = functionDao.queryById(functionId);
     if (storedFunction == null
@@ -746,6 +750,13 @@ public class MetricViewServiceImpl implements MetricViewService {
     }
     if (isFunctionReferenced(domainId, functionId)) return;
     functionDao.delete(functionId);
+    retireObject(domainId, Kind.READ_FUNCTION, functionId);
+  }
+
+  private void retireObject(String domainId, Kind kind, String id) {
+    if (firstPublication != null && domainId != null && !domainId.isBlank() && id != null && !id.isBlank()) {
+      firstPublication.retireObject(new ObjectTarget(domainId, kind, id));
+    }
   }
 
   private boolean isFunctionReferenced(String domainId, String functionId) {
@@ -890,7 +901,7 @@ public class MetricViewServiceImpl implements MetricViewService {
       definitions.requireRead(subject, access(metric, Verb.USE));
       existing = true;
     } else if ("draft".equals(kind)) {
-      definitions.require(subject, new Create(Kind.METRIC));
+      definitions.require(subject, ObjectSave.request(Kind.METRIC));
       metric = MetricViewForm.defaults().to(MetricView.class);
       metric.setDomainId(domainId);
       metric.getFunction().setDomainId(domainId);
@@ -1177,8 +1188,7 @@ private MetricViewContent generateContent(JSONArray rows, PythonExecuteResult ex
 
   private void requireTrial(User user, MetricView stored) {
     var subject = definitions.subject(user);
-    if (stored == null) definitions.require(subject, new Create(Kind.METRIC));
-    else definitions.require(subject, access(stored, Verb.EDIT));
+    definitions.requireSave(subject, Kind.METRIC, stored == null ? null : access(stored, Verb.EDIT));
   }
 
   private Object[] executeDefinition(MetricView metric, String bindingId, JSONObject param, String lang, User user,

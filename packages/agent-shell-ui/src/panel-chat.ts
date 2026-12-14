@@ -20,6 +20,8 @@ export interface PanelChatHost {
   shown?: () => boolean;
   /** Optional application entry default agent used when a projection declares `agent: "page-default"`. */
   defaultAgent?: DefaultAgent;
+  /** Returns true only while hosted in a full-page conversation (not beside a paired page, embedded, or in a drawer). */
+  showStarterPrompts?: () => boolean;
   /**
    * Claim the page's composer surface while an embedded `AgentChat` is mounted so the host hides its bottom
    * `PageComposer` and never shows two places to ask on the same page. Returns a release function called on unmount.

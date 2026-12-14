@@ -416,6 +416,20 @@ function structuredRefusalProblems(details: RuntimeJsonObject | undefined): Plat
 
 export class FormSaveCancelled extends Error {}
 
+const formSurfacedErrorKey = Symbol.for("ontomato.panelRuntime.formSurfacedError");
+
+/** Marks an error already rendered on a form or top toast by `ObjectForm` so wrapping triggers do not render it twice. */
+export function markFormSurfacedError(error: unknown): void {
+  if (error !== null && typeof error === "object") {
+    Reflect.set(error, formSurfacedErrorKey, true);
+  }
+}
+
+/** Whether `ObjectForm` has already surfaced this error to the reader. */
+export function isFormSurfacedError(error: unknown): boolean {
+  return error !== null && typeof error === "object" && Reflect.get(error, formSurfacedErrorKey) === true;
+}
+
 export function resolveFormSaveAnswer(
   answer: { readonly decision: "confirm" | "cancel"; readonly response?: import("@ontomato/contracts/panel-agent").PanelHumanOperationDispatchResponse },
   target: PanelFormTarget,
@@ -437,7 +451,9 @@ export function resolveFormSaveAnswer(
   if (outcome.kind === "refusal" || outcome.kind === "failure") {
     // Structured problem lists are carried explicitly on `outcome.details.problems`, never synthesized from plain field errors.
     const details = structuredRefusalProblems(outcome.details);
-    throw new PlatformObjectRefusal(outcome.message, fieldMessages(outcome.errors), undefined, outcome.savedFields, details, outcome.code);
+    throw new PlatformObjectRefusal(
+      outcome.message, fieldMessages(outcome.errors), undefined, outcome.savedFields, details, outcome.code, outcome.error,
+    );
   }
   if (outcome.kind === "batch") throw new Error("A form's save is one call, not a batch");
   throw new Error(outcome.message);

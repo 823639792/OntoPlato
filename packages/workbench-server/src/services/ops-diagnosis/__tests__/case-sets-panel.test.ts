@@ -635,7 +635,7 @@ describe("AutotestCaseSet panel reads and operations", () => {
   it("validates ops-autotest-cases builtin panel source with TestcaseWorkbench, local draft persistence, and 8-locale parity", async () => {
     const repoRoot = path.resolve(__dirname, "../../../../../..");
     const { checkBuiltinPanelSource } = await import(
-      path.resolve(repoRoot, "skills/en/ontoplato-app-builder/scripts/panel-check.mjs")
+      path.resolve(repoRoot, "skills/en/ontoplato-panel-builder/scripts/panel-check.mjs")
     );
     const dir = builtinPanelDir("ops-autotest-cases");
     await checkBuiltinPanelSource(dir, { ...panelCheck, draftReadOperationIds: [] });

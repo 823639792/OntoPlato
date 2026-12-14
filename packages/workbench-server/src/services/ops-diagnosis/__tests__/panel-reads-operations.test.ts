@@ -191,13 +191,13 @@ function makeHost(domainId = "domain-a", locale = "en"): PanelOperationHost {
 
 it("validates the registered conversation panel and its application-provided diagnosis destination", async () => {
   const root = path.resolve(__dirname, "../../../../../..");
-  const { checkBuiltinPanelSource } = await import(path.resolve(root, "skills/en/ontoplato-app-builder/scripts/panel-check.mjs"));
+  const { checkBuiltinPanelSource } = await import(path.resolve(root, "skills/en/ontoplato-panel-builder/scripts/panel-check.mjs"));
   await checkBuiltinPanelSource(builtinPanelDir("agents-conversation"),
     { ...panelCheck, draftReadOperationIds: [] });
-  const { workbenchApplications } = await import("../../applications/builtins");
-  const doctorEntry = workbenchApplications.find(app => app.id === "operations")!.declaration.panelUses!
+  const { readBuiltinApplication } = await import("../../applications/__tests__/fixtures");
+  const doctorEntry = readBuiltinApplication("operations").declaration.panelUses!
     .find(use => use.id === "ops-diagnosis")!;
-  const conversation = workbenchApplications.find(app => app.id === "agents")!.declaration.panelUses!.find(use => use.id === "agents");
+  const conversation = readBuiltinApplication("agents").declaration.panelUses!.find(use => use.id === "agents");
   expect(conversation).toMatchObject({ panelId: "builtin-product-agents-conversation", inputs: { diagnosisPath: { literal: doctorEntry.path } } });
 });
 
@@ -326,8 +326,9 @@ it.each([
   { name: "unreadable source", doctor: true, enabled: true, use: true, entry: true, readable: false, available: false },
 ])("admits the registered diagnosis action for $name", async scenario => {
   const { assistantStore } = await import("../../assistant/store");
-  const { workbenchApplications, opsDiagnosisPath } = await import("../../applications/builtins");
-  const ops = workbenchApplications.find(app => app.id === "operations")!;
+  const { opsDiagnosisPath } = await import("../../applications/builtins");
+  const { readBuiltinApplication } = await import("../../applications/__tests__/fixtures");
+  const ops = readBuiltinApplication("operations");
   const host = makeHost();
   const { owner, credentials } = host.executor;
   const target = { kind: "object" as const, objectType: AGENT_SESSION, primaryKey: "source" };
@@ -336,7 +337,7 @@ it.each([
   } as NonNullable<Awaited<ReturnType<typeof assistantStore.opsDiagnosis>>> : undefined);
   const readable = vi.spyOn(assistantStore, "readableSessions").mockResolvedValue(new Set(scenario.readable ? ["source"] : []));
   try {
-    const visibility = { AGENT: { USE: { all: false, authorId: null, fixed: false, objectIds: scenario.use ? ["doctor"] : [] } } };
+    const visibility = { AGENT: { USE: { all: false, authorId: null, objectIds: scenario.use ? ["doctor"] : [] } } };
     const { refusals, reads } = await refusalsOf(objectWrite("agentSessions.diagnoseTurn"), [target], () =>
       ready([{ ...ops, ...ops.declaration, releaseId: null, entryPaths: scenario.entry ? [opsDiagnosisPath] : [] }], visibility),
       { context: { owner, credentials, locale: "en" } });
@@ -918,7 +919,7 @@ describe("Observe and Autotest panel owner reads and operations", () => {
 
   it("validates ops-dsl-console builtin panel source with real draftReadOperationIds and 8-locale parity", async () => {
     const repoRoot = path.resolve(__dirname, "../../../../../..");
-    const { checkBuiltinPanelSource } = await import(path.resolve(repoRoot, "skills/en/ontoplato-app-builder/scripts/panel-check.mjs"));
+    const { checkBuiltinPanelSource } = await import(path.resolve(repoRoot, "skills/en/ontoplato-panel-builder/scripts/panel-check.mjs"));
     const typeMap = platformTypeEntries();
     const draftReadOperationIds = [...typeMap.values()].flatMap(({ operations = [] }) =>
       operations.filter((op) => op.effect === "read" && op.target.source === "draft").map((op) => op.id),

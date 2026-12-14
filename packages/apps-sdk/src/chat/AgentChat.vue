@@ -21,7 +21,7 @@ import {
   type ShellFeedbackPort,
   type ShellLabels,
 } from "@ontomato/agent-shell-ui";
-import { agentSkillShortcutSchema, type AgentHostSession } from "@ontomato/contracts/agent-host";
+import { agentHostAgentSchema, type AgentHostSession } from "@ontomato/contracts/agent-host";
 import { agentAttachmentSupportSchema } from "@ontomato/contracts/user-attachments";
 import { panelOperationConfirmationResultSchema } from "@ontomato/contracts/panel-agent";
 import type { RuntimeJsonValue } from "@ontomato/contracts/agent-runtime-values";
@@ -192,10 +192,8 @@ const candidates = computed(() => {
   return answer?.status === "ready" ? panelRecordListSchema.safeParse(answer.value) : null;
 });
 const agents = computed<AgentHostAgent[]>(() => (candidates.value?.data ?? []).map(row => {
-  const rawShortcuts = row.fields.shortcuts;
-  const shortcuts = rawShortcuts && typeof rawShortcuts === "object" && !Array.isArray(rawShortcuts)
-    && "kind" in rawShortcuts && rawShortcuts.kind === "json"
-    ? agentSkillShortcutSchema.array().parse(rawShortcuts.value)
+  const starterPrompts = row.fields.starterPrompts !== undefined
+    ? agentHostAgentSchema.shape.starterPrompts.parse(row.fields.starterPrompts)
     : undefined;
   return {
     id: row.primaryKey,
@@ -206,7 +204,8 @@ const agents = computed<AgentHostAgent[]>(() => (candidates.value?.data ?? []).m
     applicationId: typeof row.outputs?.applicationId === "string" ? row.outputs.applicationId : null,
     // What the agent can use a message's files and images for: the composer offers only that. A row's outputs are scalars.
     attachments: agentAttachmentSupportSchema.parse({ files: row.outputs?.attachmentFiles, images: row.outputs?.attachmentImages }),
-    ...(shortcuts?.length ? { shortcuts } : {}),
+    ...(row.outputs?.reportSkill === true ? { reportSkill: true } : {}),
+    ...(starterPrompts?.length ? { starterPrompts } : {}),
     ...(typeof row.outputs?.kind === "string" ? { kind: row.outputs.kind } : {}),
   };
 }));
@@ -440,6 +439,7 @@ if (chat) {
   useMemberOutput("sessionId", () => currentSessionId.value);
   useMemberOutput("busy", () => innerBusy.value);
   useMemberOutput("cancelRunId", () => chat.cancelRun.value);
+  useMemberOutput("reportSkill", () => activeAgent.value?.reportSkill === true);
 }
 
 function handleArtifactUpdate(target: AgentArtifactTarget | null) {
@@ -460,6 +460,7 @@ async function reset() {
     draftScopeRevision++;
     draftRevision++;
     createdSessionForDraft = null;
+    if (currentArtifact.value !== null) handleArtifactUpdate(null);
     prefill("");
     return true;
   } catch (reason) {
@@ -692,6 +693,7 @@ defineExpose({
           :display="chatHost?.display"
           :page-links="chatHost?.pageLinks"
           :collapsed="collapsed"
+          :show-starter-prompts="Boolean(chatHost?.showStarterPrompts?.())"
           :greeting="greeting"
           :description="description"
           :entry="entry"

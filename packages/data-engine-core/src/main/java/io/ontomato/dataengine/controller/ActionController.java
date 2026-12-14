@@ -1,5 +1,7 @@
 package io.ontomato.dataengine.controller;
 
+import io.ontomato.dataengine.service.authorization.ObjectSave;
+import io.ontomato.dataengine.service.authorization.ManagementEndpoint;
 import io.ontomato.dataengine.productstorage.CoreAssetProductReferences;
 import io.ontomato.dataengine.productstorage.CoreAssetProductReferences.Asset;
 import io.ontomato.dataengine.service.authorization.ManagementRequestAccess.Owned;
@@ -145,6 +147,7 @@ public class ActionController {
 	@Autowired
 	private ObjectMapper objectMapper;
 	
+	@ManagementEndpoint(value = ObjectSave.ACTION, enforced = false)
 	@PostMapping("/action/generateFromNatureLanguage")
     @ResponseBody
     public JSONObject generateFromNatureLanguage(@RequestHeader(ControllerConst.LANG_HEADER_KEY) String lang, @RequestBody JSONObject param) {
@@ -178,7 +181,7 @@ public class ActionController {
 		JSONObject ret = new JSONObject();
 		try {
 			User user = SystemUtils.getCurUser();
-			authorization.requireCreate(authorization.subject(user));
+			authorization.requireSave(authorization.subject(user));
 			List<String> examples = actionService.exampleRequests(lang, user.getDomainId());
 			ret.put("success", true);
 			ret.put("data", JSONObject.of("examples", examples));
@@ -216,6 +219,7 @@ public class ActionController {
 		return values;
 	}
 
+	@ManagementEndpoint(value = ObjectSave.ACTION, enforced = false)
 	@PostMapping("/action/save")
     @ResponseBody
     public JSONObject save(@RequestHeader(ControllerConst.LANG_HEADER_KEY) String lang, @RequestBody JSONObject request) {
@@ -258,7 +262,7 @@ public class ActionController {
 	@GetMapping("/action/creationAgent")
     @ResponseBody
     public JSONObject creationAgent() {
-        authorization.requireCreate(authorization.subject(SystemUtils.getCurUser()));
+        authorization.requireSave(authorization.subject(SystemUtils.getCurUser()));
 		return JSONObject.of("success", true, "data", JSONObject.of("agentId", ActionCreationService.AGENT));
 	}
 
@@ -289,6 +293,7 @@ public class ActionController {
 	}
 
 	/** Saves the snapshot as a pending draft, with explanation work done outside the request. */
+	@ManagementEndpoint(value = ObjectSave.ACTION, enforced = false)
 	@PostMapping("/action/saveDraft")
     @ResponseBody
     public JSONObject saveDraft(@RequestHeader(ControllerConst.LANG_HEADER_KEY) String lang, @RequestBody JSONObject param) {
@@ -529,9 +534,20 @@ public class ActionController {
 
 	@Bean
 	WorkbenchPanelRead actionPanelDeleteRefusal() {
-		return new WorkbenchPanelRead("platform:Action", "deleteRefusal", (subject, parameters) ->
-				JSONObject.of("reason", actionService.deleteRefusal((String) parameters.get("primaryKey"),
-						LocaleContextHolder.getLocale().toLanguageTag(), subject)));
+		return new WorkbenchPanelRead("platform:Action", "deleteRefusal", (subject, parameters) -> {
+			var keys = WorkbenchPanelRead.availabilityPrimaryKeys(parameters);
+			String lang = LocaleContextHolder.getLocale().toLanguageTag();
+			var reasons = new ArrayList<String>(keys.size());
+			for (String key : keys) {
+				try {
+					reasons.add(actionService.deleteRefusal(key, lang, subject));
+				} catch (OwnerRefusal refusal) {
+					if ("ACTION_NOT_FOUND".equals(refusal.code())) reasons.add(refusal.getMessage());
+					else throw refusal;
+				}
+			}
+			return reasons;
+		});
 	}
 
 	@Bean

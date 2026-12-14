@@ -100,7 +100,7 @@ beforeAll(async () => {
       : allowed(id, verb === "USE" ? "use" : "edit", caller);
   app.post(objectRoute + "/decide-batch", (req, res) => {
     res.json(objectDecisions(req.body, decision => {
-      if ("create" in decision) return ["PANEL", "PROJECTION"].includes(decision.create);
+      if ("save" in decision) return ["PANEL", "PROJECTION"].includes(decision.save);
       checkDefinition(req, decision);
       const caller = req.get("tk")!;
       return (decision.verb !== "VIEW" || decision.target.kind === "PANEL") &&
@@ -413,7 +413,7 @@ it("filters projections across the full catalog before paging by componentId and
   expect((await request("product-panels?objectType=Student")).status).toBe(400);
 
   // Skill CLI uses the same owner read with identical filter params
-  const cliPath = join(process.cwd(), "../../skills/en/ontoplato-app-builder/scripts/ontomato.mjs");
+  const cliPath = join(process.cwd(), "../../skills/en/ontoplato-panel-builder/scripts/ontomato.mjs");
   const { stdout } = await execFileAsync(process.execPath, [
     cliPath, "panel", "projections",
     "--component", "@ontomato/sdk:ObjectList",

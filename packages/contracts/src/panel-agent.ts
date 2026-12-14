@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { platformErrorBodySchema } from "./error-body";
 import { agentExecutionRefSchema, agentSessionRefSchema } from "./agent-channel";
 import { agentQuestionAnswerReceiptSchema } from "./agent-user-questions";
 import { formFieldErrorSchema } from "./form-fields";
@@ -199,8 +200,10 @@ export type PanelSecretDelivery = z.infer<typeof panelSecretDeliverySchema>;
 export const panelOwnerReceiptSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("success"), data: runtimeJsonObjectSchema, message: z.string().min(1).optional() }).strict(),
   z.object({ kind: z.literal("refusal"), code: key, message: z.string(), details: runtimeJsonObjectSchema.optional(),
+    error: platformErrorBodySchema.optional(),
     errors: rejectedFormFields.errors, savedFields: rejectedFormFields.savedFields }).strict(),
   z.object({ kind: z.literal("failure"), code: key, message: z.string(), details: runtimeJsonObjectSchema.optional(),
+    error: platformErrorBodySchema.optional(),
     errors: rejectedFormFields.errors, savedFields: rejectedFormFields.savedFields }).strict(),
 ]);
 

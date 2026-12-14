@@ -1,11 +1,24 @@
 import { z } from "zod";
+import { HttpError } from "../../utils/errors";
 import { knowledgeCapabilities, type KnowledgeCapability } from "./capabilities";
 import { epistemePost, queryKnowledge, type EpistemeCaller } from "./service";
 
 /** Read-only tools use the active run's execution identity, never a saved administrator token. */
-export async function agentKnowledgeTools(caller: EpistemeCaller): Promise<KnowledgeCapability[]> {
+export async function agentKnowledgeTools(caller: EpistemeCaller, selectedSpaces: readonly string[] = []): Promise<KnowledgeCapability[]> {
   const visible = await epistemePost(caller, "read-capabilities", {});
   if (!visible.search) return [];
+  const restricted = selectedSpaces.length > 0;
+  const scopes = async () => restricted ? (await queryKnowledge(caller, "space")).filter(row => selectedSpaces.includes(String(row.id))) : [];
+  async function requireDocument(documentId: string) {
+    if (!restricted) return;
+    for (const space of await scopes()) {
+      const docs = await queryKnowledge(caller, "document", { operator: "logic", and: [
+        { field: "space_id", operator: "=", value: space.id }, { field: "id", operator: "=", value: documentId },
+      ] });
+      if (docs.length) return;
+    }
+    throw new HttpError(403, "Document is outside the agent's knowledge scope");
+  }
   async function cite(rows: Record<string, unknown>[]) {
     const ids = [...new Set(rows.map(row => String(row.document_id ?? row.id)))];
     const documents = ids.length ? await queryKnowledge(caller, "document", { field: "id", operator: "in", value: ids }) : [];
@@ -21,6 +34,14 @@ export async function agentKnowledgeTools(caller: EpistemeCaller): Promise<Knowl
   }
   const tools = knowledgeCapabilities(caller, visible, {}).map(tool => ({ ...tool,
     execute: async (input: Record<string, unknown>) => {
+      if (restricted && "space_id" in input && !(await scopes()).some(space => space.id === input.space_id))
+        throw new HttpError(403, "Knowledge space is outside the agent's scope");
+      if (tool.name === "get_document") await requireDocument(String(input.id));
+      if (tool.name === "get_passage" && restricted) {
+        const [passage] = await queryKnowledge(caller, "passage", { field: "id", operator: "=", value: input.id });
+        if (!passage) throw new HttpError(404, "Passage unavailable");
+        await requireDocument(String(passage.document_id));
+      }
       const result = await tool.execute(input);
       if (["search_knowledge", "get_passage", "get_document"].includes(tool.name) && Array.isArray(result)) return cite(result);
       if (tool.name === "get_document" && result && typeof result === "object" && "document" in result
@@ -47,7 +68,7 @@ export async function agentKnowledgeTools(caller: EpistemeCaller): Promise<Knowl
     },
   }));
   tools.push({ name: "list_knowledge_spaces", title: "List readable document knowledge spaces", input: z.object({}).strict(),
-    execute: async () => (await queryKnowledge(caller, "space")).map(row => ({ id: row.id, title: row.title })) });
+    execute: async () => (restricted ? await scopes() : await queryKnowledge(caller, "space")).map(row => ({ id: row.id, title: row.title })) });
   if (visible.objectKnowledge) {
     tools.push({ name: "list_knowledge_object_types", title: "List readable business object types", input: z.object({}).strict(),
       execute: () => epistemePost(caller, "object-types", {}) });

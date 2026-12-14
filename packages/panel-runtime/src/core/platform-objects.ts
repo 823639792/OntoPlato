@@ -160,6 +160,7 @@ export class PlatformObjectRefusal extends Error {
     readonly savedFields: Readonly<Record<string, RuntimeJsonValue>> = {},
     details?: readonly PlatformObjectRefusalDetail[],
     readonly code?: string,
+    readonly problem?: PlatformErrorBody,
   ) {
     super(message, options);
     this.name = "PlatformObjectRefusal";

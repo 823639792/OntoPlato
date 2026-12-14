@@ -3,6 +3,9 @@ package io.ontomato.dataengine.service.impl;
 import io.ontomato.dataengine.productstorage.CoreAssetProductReferences;
 import io.ontomato.dataengine.productstorage.CoreAssetProductReferences.Asset;
 import io.ontomato.dataengine.service.authorization.ActionAuthorization;
+import io.ontomato.dataengine.service.authorization.AuthorizationPolicies;
+import io.ontomato.dataengine.service.authorization.AuthorizationTypes.Kind;
+import io.ontomato.dataengine.service.authorization.AuthorizationTypes.ObjectTarget;
 import io.ontomato.dataengine.service.authorization.AuthorizationService.ActionPath;
 import io.ontomato.dataengine.service.authorization.AuthorizationService.Standalone;
 import io.ontomato.dataengine.service.authorization.AuthorizationService.SubjectContext;
@@ -125,6 +128,7 @@ public class ActionServiceImpl implements ActionService, ActionRuntimeGrant.Owne
   @Autowired private ActionPreconditionService preconditions;
 
   @Autowired private ActionAuthorization authorization;
+  @Autowired(required = false) private AuthorizationPolicies authorizationPolicies;
   @Autowired private OntologyQueryService queries;
   @Autowired private UserPermissionSvc dataPermissions;
 
@@ -251,7 +255,7 @@ public class ActionServiceImpl implements ActionService, ActionRuntimeGrant.Owne
       JSONObject structuredSpec)
       throws Exception {
     var creator = SystemUtils.getCurUser();
-    authorization.requireCreate(authorization.subject(domainId, creator.getId()));
+    authorization.requireSave(authorization.subject(domainId, creator.getId()));
     String businessId = UUID.randomUUID().toString();
     Map<String, Object> jsonRule = generationService.authorizedRule(adminService.getJSONRule(domainId), domainId);
     List<Map<String, Object>> classDefs = (List<Map<String, Object>>) jsonRule.get("classDef");
@@ -327,13 +331,13 @@ public class ActionServiceImpl implements ActionService, ActionRuntimeGrant.Owne
     ActionForm.requireValidLengths(action, lang, langService);
     requireActionFunction(action.getFunction(), lang);
     var subject = authorization.subject(owner.domainId(), owner.userId());
-    if (action.getId() == null) authorization.requireCreate(subject);
+    if (action.getId() == null) authorization.requireSave(subject);
     Action saved = store.transaction(() -> {
       Action previous = null;
       if (action.getId() != null) {
         actionDao.lock(action.getId(), action.getDomainId());
         previous = requireOwnedAction(action.getId(), owner.domainId(), lang);
-        authorization.requireEdit(subject, previous);
+        authorization.requireSave(subject, previous);
         if (action.getCoauthorIds() != null && !Objects.equals(action.getCoauthorIds(), previous.getCoauthorIds())
             && !owner.userId().equals(previous.getCreatedBy()))
           throw new ActionAuthorization.Denied("ACTION_COAUTHORS_FORBIDDEN", "Only the author can change coauthors.");
@@ -429,6 +433,9 @@ public class ActionServiceImpl implements ActionService, ActionRuntimeGrant.Owne
 
   @Override
   public Action insertDomainConfig(Action action, String brief, String vector, String lang) {
+    if (Action.ORIGIN_SYSTEM.equals(action.getOrigin()))
+      throw new OwnerFieldRefusal("ACTION_SYSTEM_OWNED", "/origin", "read_only",
+          "System-owned Actions are managed by their own installer");
     if (!ActionForm.isStoredStatus(action.getStatus()))
       throw new OwnerFieldRefusal("ACTION_STATUS_INVALID", "/status", "invalid_option", INVALID_STORED_STATUS);
     Function function = action.getFunction();
@@ -615,6 +622,7 @@ public class ActionServiceImpl implements ActionService, ActionRuntimeGrant.Owne
       functionDao.lock(functionId);
     }
     actionDao.delete(id);
+    retireObject(domainId, Kind.ACTION, id);
     if (functionId == null || functionId.isBlank()) return;
     Function storedFunction = functionDao.queryById(functionId);
     if (storedFunction == null
@@ -625,6 +633,13 @@ public class ActionServiceImpl implements ActionService, ActionRuntimeGrant.Owne
     }
     if (isFunctionReferenced(domainId, functionId)) return;
     functionDao.delete(functionId);
+    retireObject(domainId, Kind.WRITE_FUNCTION, functionId);
+  }
+
+  private void retireObject(String domainId, Kind kind, String id) {
+    if (authorizationPolicies != null && domainId != null && !domainId.isBlank() && id != null && !id.isBlank()) {
+      authorizationPolicies.retireObject(new ObjectTarget(domainId, kind, id));
+    }
   }
 
   private boolean isFunctionReferenced(String domainId, String functionId) {
@@ -754,11 +769,11 @@ public class ActionServiceImpl implements ActionService, ActionRuntimeGrant.Owne
         Supplier<Action> work = () -> {
           if (id != null) actionDao.lock(id, domainId);
           Action previous = id == null ? null : queryById(id);
-          if (previous == null) authorization.requireCreate(subject);
+          if (previous == null) authorization.requireSave(subject);
           else {
             if (!domainId.equals(previous.getDomainId()))
               throw new OwnerRefusal("ACTION_NOT_FOUND", langService.get(lang, "Action.notFound"));
-            authorization.requireEdit(subject, previous);
+            authorization.requireSave(subject, previous);
             var refusal = systemDeletionRefusal(previous, lang);
             if (refusal != null) throw refusal;
           }
@@ -1211,7 +1226,7 @@ public class ActionServiceImpl implements ActionService, ActionRuntimeGrant.Owne
       authorization.requireEdit(subject, action);
       existing = true;
     } else if ("draft".equals(kind)) {
-      authorization.requireCreate(subject);
+      authorization.requireSave(subject);
       action = ActionForm.defaultValues().to(Action.class);
       action.setDomainId(domainId);
       existing = false;

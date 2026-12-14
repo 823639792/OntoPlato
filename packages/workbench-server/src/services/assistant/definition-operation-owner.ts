@@ -1,3 +1,4 @@
+import { workbenchManagement } from "@ontomato/contracts/workbench-management";
 import { z } from "zod";
 import { agentHostCreateSessionResponseSchema, agentHostCreateSessionSchema, agentHostErrorSchema } from "@ontomato/contracts/agent-host";
 import { runtimeIdSchema, runtimeJsonObjectSchema } from "@ontomato/contracts/agent-runtime-values";
@@ -10,7 +11,8 @@ import { RETRIEVAL_AGENT_ID } from "@ontomato/contracts/product-governance";
 import { readStoredProductUsedBy } from "../../infrastructure/product-storage-client";
 import { tForLocale as agentDefinitionOperationText } from "../../i18n";
 import { HttpError } from "../../utils/errors";
-import { requireAgent } from "./authorization";
+import { agentInVisibilityRange, requireAgent } from "./authorization";
+import type { ObjectVisibilityRange } from "../product-governance/authorization";
 import { assistantName } from "./labels";
 import { assistantStore, type AgentRow } from "./store";
 import {
@@ -147,6 +149,52 @@ const deleteAvailability: PanelOperationAvailability<undefined, AgentDeletionFac
   },
 };
 
+type AgentChatAvailabilityFacts =
+  | { kind: "available" }
+  | { kind: "disabled" }
+  | { kind: "system-level" }
+  | { kind: "forbidden" }
+  | { kind: "missing" };
+
+/** Whether the reader can start a conversation with this agent: enabled, within AGENT/USE, and not system-level retriever. */
+const createSessionAvailability: PanelOperationAvailability<ObjectVisibilityRange, AgentChatAvailabilityFacts> = {
+  shared: {
+    reads: [{ visibleKinds: [{ kind: "AGENT", verbs: ["USE"] }] }],
+    facts([result]) {
+      const use = readyPayload(result!).visibility?.AGENT?.USE;
+      if (!use) throw new HttpError(502, "Missing AGENT/USE visibility for createSession", "PANEL_READ_OWNER_RESPONSE_INVALID");
+      return use;
+    },
+  },
+  async local(targets, { owner }, useRange) {
+    const ids = targets.flatMap(target => target && target.primaryKey !== RETRIEVAL_AGENT_ID ? [target.primaryKey] : []);
+    const stored = ids.length ? await assistantStore.findAgentsByIds(owner.domainId, ids) : new Map<string, AgentRow>();
+    return targets.map((target): AgentChatAvailabilityFacts => {
+      if (!target) return { kind: "missing" };
+      if (target.primaryKey === RETRIEVAL_AGENT_ID) return { kind: "system-level" };
+      const agent = stored.get(target.primaryKey);
+      if (!agent) return { kind: "missing" };
+      if (!agentInVisibilityRange(agent, useRange, owner.domainId)) return { kind: "forbidden" };
+      if (!agent.enabled) return { kind: "disabled" };
+      return { kind: "available" };
+    });
+  },
+  refuse: ({ facts, locale }) => {
+    switch (facts.kind) {
+      case "available":
+        return undefined;
+      case "disabled":
+        return { reason: agentDefinitionOperationText(locale, "panels.agentDefinition.disabledCannotChat") };
+      case "system-level":
+        return { reason: agentDefinitionOperationText(locale, "panels.agentDefinition.systemLevelCannotChat") };
+      case "forbidden":
+        return { reason: agentDefinitionOperationText(locale, "panels.agentDefinition.useForbidden") };
+      case "missing":
+        return { reason: agentDefinitionOperationText(locale, "panels.agentDefinition.notFound") };
+    }
+  },
+};
+
 const saveId = `${AGENT_DEFINITION}.save`;
 
 async function saveDefinition(host: PanelOperationHost, target: PanelOperationTarget, input: Record<string, unknown>,
@@ -207,6 +255,7 @@ export const agentDefinitionOperations: readonly PanelWriteServerOperation[] = [
     labelKey: "panels.agentDefinition.save",
     kind: "form.save",
     effect: "write",
+    managementPermissions: [workbenchManagement.agentSave.id],
     batch: false,
     create: true,
     targetType: AGENT_DEFINITION,
@@ -278,6 +327,7 @@ export const agentDefinitionOperations: readonly PanelWriteServerOperation[] = [
     targetInput: "agent",
     targetSchema: agentTargetSchema,
     targetLabel: admittedAgentLabel,
+    availability: createSessionAvailability,
     inputSchema: createSessionInput,
     resultSchema: createSessionResult,
     execute(host, target, input, intentId) {

@@ -77,10 +77,10 @@
             "agentId": "dd3b91b9-9214-4aa6-9937-fb07fd37b232"
           }
         ],
+        "starterPrompts": [],
         "sortOrder": 0,
         "applicationId": "agents",
-        "executionUserId": null,
-        "modelReferenceMigrated": true
+        "executionUserId": null
       },
       "references": []
     },
@@ -146,10 +146,10 @@
             "agentId": "dd3b91b9-9214-4aa6-9937-fb07fd37b232"
           }
         ],
+        "starterPrompts": [],
         "sortOrder": 1,
         "applicationId": "agents",
-        "executionUserId": null,
-        "modelReferenceMigrated": true
+        "executionUserId": null
       },
       "references": []
     },
@@ -202,10 +202,10 @@
         "classNames": [],
         "enabledMcpServiceIds": [],
         "delegationTargets": [],
+        "starterPrompts": [],
         "sortOrder": 2,
         "applicationId": "agents",
-        "executionUserId": null,
-        "modelReferenceMigrated": true
+        "executionUserId": null
       },
       "references": []
     },
@@ -229,10 +229,10 @@
         "classNames": [],
         "enabledMcpServiceIds": [],
         "delegationTargets": [],
+        "starterPrompts": [],
         "sortOrder": 3,
         "applicationId": "app-builder",
-        "executionUserId": null,
-        "modelReferenceMigrated": true
+        "executionUserId": null
       },
       "references": []
     },
@@ -278,10 +278,10 @@
         "classNames": [],
         "enabledMcpServiceIds": [],
         "delegationTargets": [],
+        "starterPrompts": [],
         "sortOrder": 4,
         "applicationId": "operations",
-        "executionUserId": null,
-        "modelReferenceMigrated": true
+        "executionUserId": null
       },
       "references": []
     }

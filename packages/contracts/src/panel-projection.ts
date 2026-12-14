@@ -166,6 +166,8 @@ export const panelObjectListRowActionItemSchema = z.discriminatedUnion("kind", [
     kind: z.literal("local"),
     id: z.string().min(1),
     to: z.string().min(1).optional(),
+    /** Optional platform operation reference (`"<member>.<operation>"`) whose owner availability disables and explains this local action. */
+    availabilityOperation: z.string().regex(/^[^.\s]+\.[^.\s]+$/u).optional(),
     openEntryPath: z.string().min(1).optional(),
     ...rowActionBaseFields,
   }).strict(),
@@ -352,6 +354,7 @@ export const panelReadParameterSchemas = {
   layers: platformOntologyNeighborsRequestSchema.shape.layers.unwrap(),
   ontologyType: platformOntologyObjectsRequestSchema.shape.type,
   className: panelObjectRefSchema.shape.className,
+  modelLayer: z.enum(["all", "business", "knowledge"]),
   neighborsLimit: platformOntologyNeighborsRequestSchema.shape.limit.unwrap(),
   neighborDirection: platformOntologyNeighborsRequestSchema.shape.direction.unwrap(),
   nonNegativeInt: platformOntologyNeighborsRequestSchema.shape.offset.unwrap(),
@@ -407,6 +410,7 @@ export function panelReadInputMatches(parameter: PanelReadParameterId, input: Re
     case "workspaceDiffTarget":
     case "ontologyType":
     case "className":
+    case "modelLayer":
     case "neighborDirection":
     case "cursor":
     case "scheduledRunId":

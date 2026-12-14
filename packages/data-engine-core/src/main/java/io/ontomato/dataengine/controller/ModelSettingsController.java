@@ -1,7 +1,10 @@
 package io.ontomato.dataengine.controller;
 
+import io.ontomato.dataengine.service.authorization.ManagementEndpoint;
+import io.ontomato.dataengine.service.authorization.ObjectSave;
 import com.alibaba.fastjson2.JSONObject;
 import io.ontomato.dataengine.applications.ApplicationCatalog;
+import io.ontomato.dataengine.episteme.EpistemeReadService;
 import io.ontomato.dataengine.panelreads.WorkbenchPanelRead;
 import io.ontomato.dataengine.service.ModelSettingsPanelCopy;
 import io.ontomato.dataengine.service.OwnerRefusal;
@@ -10,7 +13,6 @@ import io.ontomato.dataengine.service.authorization.AuthorizationService;
 import io.ontomato.dataengine.service.sys.panel.GovernancePanelCopy;
 import io.ontomato.dataengine.service.authorization.AuthorizationPolicies;
 import io.ontomato.dataengine.service.authorization.JdbcAuthorizationStore;
-import io.ontomato.dataengine.service.authorization.AuthorizationService.Create;
 import io.ontomato.dataengine.service.authorization.AuthorizationService.ObjectAccess;
 import io.ontomato.dataengine.service.authorization.AuthorizationTypes.DefinitionState;
 import io.ontomato.dataengine.service.authorization.AuthorizationTypes.Kind;
@@ -95,6 +97,7 @@ public class ModelSettingsController {
 
   private JSONObject success(Object data) { return JSONObject.of("success", true, "data", data); }
 
+  @ManagementEndpoint(value = READ, enforced = false)
   @GetMapping("/model-settings")
   @Owned
   public Object read() throws Exception {
@@ -172,12 +175,14 @@ public class ModelSettingsController {
     });
   }
 
+  @ManagementEndpoint(value = DISCOVER, enforced = false)
   @PostMapping("/model-settings/discover")
   @Owned
   public Object discover(@RequestBody JSONObject body) throws Exception {
     return success(runtime.json(management.require(DISCOVER).getDomainId(), "model-discovery", "/v1/models/discover", "POST", body, null));
   }
 
+  @ManagementEndpoint(value = CHANGE, enforced = false)
   @PostMapping("/model-settings/save")
   @Owned
   public Object save(@RequestBody JSONObject body) throws Exception {
@@ -198,24 +203,26 @@ public class ModelSettingsController {
     return runtime.json(domain, "model-options", "/v1/models/options", "GET", null, null);
   }
 
+  @ManagementEndpoint(value = TEST, enforced = false)
   @PostMapping("/model-settings/test")
   @Owned
   public DeferredResult<Object> test(@RequestBody JSONObject body) {
-    return testModel(body, Function.identity(), this::failure);
+    return testModel(body, this::success, this::failure);
   }
 
-  private DeferredResult<Object> testModel(JSONObject body, Function<JSONObject, ?> present, Function<Throwable, ?> refuse) {
+  private DeferredResult<Object> testModel(JSONObject body, Function<JSONObject, ?> ok, Function<Throwable, ?> refuse) {
     var upstream = runtime.testModel(management.require(TEST).getDomainId(), body);
     var result = new DeferredResult<Object>(0L);
     result.onCompletion(() -> upstream.cancel(true));
     result.onError(error -> upstream.cancel(true));
     upstream.whenComplete((value, error) -> {
-      if (error == null) result.setResult(success(present.apply(value)));
+      if (error == null) result.setResult(ok.apply(value));
       else result.setResult(refuse.apply(error));
     });
     return result;
   }
 
+  @ManagementEndpoint(value = AGENTS_READ, enforced = false)
   @GetMapping("/ontology/ai/agent-models")
   @Owned
   public Object agents(HttpServletRequest request) {
@@ -317,7 +324,7 @@ public class ModelSettingsController {
 
   @Bean
   WorkbenchPanelRead agentDefinitionPanelForm(AuthorizationService authorization, AgentExecutionSettings execution,
-      ChatModelChoices choices, OntologyAgentDefinitions definitions) {
+      ChatModelChoices choices, OntologyAgentDefinitions definitions, EpistemeReadService knowledgeReads) {
     return new WorkbenchPanelRead("platform:AgentDefinition", "form", (subject, parameters) -> {
       var definition = agentDefinitionFacts(subject, parameters);
       if (OntologyAgentStore.RETRIEVER.equals(definition.target().id())) {
@@ -330,7 +337,8 @@ public class ModelSettingsController {
       }
       var facts = JSONObject.of("editable", agentDefinitionEditable(authorization, subject, definition),
           "canSetExecutionUser", subject.roles().administrator(),
-          "modelChoices", modelChoices(choices, subject, formSelection(parameters.get("modelSelection"), "modelSelection")));
+          "modelChoices", modelChoices(choices, subject, formSelection(parameters.get("modelSelection"), "modelSelection")),
+          "knowledgeSpaceOptions", knowledgeReads.readableSpaceOptions(subject.identity().domainId(), subject.javaUserId()));
       addAgentFormValidation(facts, subject, parameters, execution);
       return facts;
     });
@@ -338,13 +346,14 @@ public class ModelSettingsController {
 
   @Bean
   WorkbenchPanelRead agentDefinitionPanelCreateForm(AuthorizationService authorization, AuthorizationPolicies policies,
-      AgentExecutionSettings execution, ChatModelChoices choices) {
+      AgentExecutionSettings execution, ChatModelChoices choices, EpistemeReadService knowledgeReads) {
     return new WorkbenchPanelRead("platform:AgentDefinition", "createForm", (subject, parameters) -> {
-      var create = authorization.decide(subject, new Create(Kind.AGENT));
+      var create = authorization.decide(subject, ObjectSave.request(Kind.AGENT));
       if (!create.allowed()) throw new AgentHttpException(403, create.code(), create.reason());
       var copy = GovernancePanelCopy.of(LocaleContextHolder.getLocale().toLanguageTag());
       var facts = JSONObject.of("canSetExecutionUser", subject.roles().administrator(),
           "modelChoices", modelChoices(choices, subject, formSelection(parameters.get("modelSelection"), "modelSelection")),
+          "knowledgeSpaceOptions", knowledgeReads.readableSpaceOptions(subject.identity().domainId(), subject.javaUserId()),
           "firstPublicationOptions", policies.firstPublicationOptions(subject, copy));
       addAgentFormValidation(facts, subject, parameters, execution);
       return facts;
@@ -356,6 +365,13 @@ public class ModelSettingsController {
   WorkbenchPanelRead agentDefinitionModelChoices(ChatModelChoices choices) {
     return new WorkbenchPanelRead("platform:AgentDefinition", "modelChoices", (subject, parameters) ->
         modelChoices(choices, subject, formSelection(parameters.get("modelSelection"), "modelSelection")));
+  }
+
+  /** Readable knowledge space choices for the workbench's direct agent definition form endpoint. */
+  @Bean
+  WorkbenchPanelRead agentDefinitionKnowledgeSpaceOptions(EpistemeReadService knowledgeReads) {
+    return new WorkbenchPanelRead("platform:AgentDefinition", "knowledgeSpaceOptions", (subject, parameters) ->
+        knowledgeReads.readableSpaceOptions(subject.identity().domainId(), subject.javaUserId()));
   }
 
   /** The model and reasoning level choices an agent definition form offers for the selection it holds. */
@@ -439,6 +455,7 @@ public class ModelSettingsController {
     return new AgentDefinitionFacts(target, new OwnerFacts((String) ownerId, DefinitionState.PUBLISHED));
   }
 
+  @ManagementEndpoint(value = AGENTS_READ, enforced = false)
   @GetMapping("/ontology/ai/agent-models/{id}")
   @Owned
   public Object agent(@PathVariable String id, HttpServletRequest request) {
@@ -450,6 +467,7 @@ public class ModelSettingsController {
     return success(readVisibleRetriever(subject));
   }
 
+  @ManagementEndpoint(value = AGENTS_CHANGE, enforced = false)
   @PutMapping("/ontology/ai/agent-models/{id}")
   @Owned
   public Object agent(@PathVariable String id, @RequestBody JSONObject body, HttpServletRequest request) throws Exception {
@@ -695,7 +713,7 @@ public class ModelSettingsController {
     String domain = management.require(READ).getDomainId();
     var settings = readSettings(domain);
     var body = connectionRequest(input.getJSONObject("draft"), settings);
-    return success(readResult(runtime.json(management.require(DISCOVER).getDomainId(),
+    return of("kind", "success", "data", readResult(runtime.json(management.require(DISCOVER).getDomainId(),
         "model-discovery", "/v1/models/discover", "POST", body, null)));
   }
 
@@ -718,7 +736,7 @@ public class ModelSettingsController {
     String prompt = str(parameters.get("prompt"));
     body.put("prompt", prompt == null || prompt.isBlank() ? "Hello" : prompt);
     body.put("model", entry);
-    return testModel(body, ModelSettingsController::readResult, this::panelReadFailure);
+    return testModel(body, value -> of("kind", "success", "data", readResult(value)), this::panelReadFailure);
   }
 
   private static JSONObject connectionRequest(JSONObject draft, JSONObject settings) {
@@ -808,7 +826,12 @@ public class ModelSettingsController {
     if (code == 401 || code == 403) return reply;
     var body = (JSONObject) reply.getBody();
     var status = reply.getStatusCode().is2xxSuccessful() ? HttpStatus.UNPROCESSABLE_ENTITY : reply.getStatusCode();
-    return ResponseEntity.status(status).body(of("error", of("code", body.get("code"), "message", body.get("message"))));
+    String kind = status.is5xxServerError() ? "failure" : "refusal";
+    String errorCode = body.getString("code");
+    String message = body.getString("message");
+    return ResponseEntity.status(status).body(of("kind", kind,
+        "code", errorCode != null && !errorCode.isBlank() ? errorCode : "MODEL_READ_FAILED",
+        "message", message != null ? message : "Model request failed"));
   }
 
   private ResponseEntity<Object> failure(Throwable error) {

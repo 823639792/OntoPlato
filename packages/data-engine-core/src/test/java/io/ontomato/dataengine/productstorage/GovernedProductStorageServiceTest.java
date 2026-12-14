@@ -16,7 +16,7 @@ import io.ontomato.dataengine.service.authorization.AuthorizationPolicies;
 import io.ontomato.dataengine.service.authorization.AuthorizationService;
 import io.ontomato.dataengine.service.authorization.AuthorizationService.*;
 import io.ontomato.dataengine.service.authorization.AuthorizationTypes;
-import java.time.Instant;
+import io.ontomato.dataengine.service.authorization.ObjectSave;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -38,9 +38,11 @@ class GovernedProductStorageServiceTest {
     private final AuthorizationPolicies policies = mock(AuthorizationPolicies.class);
     private final ApplicationCatalog apps = mock(ApplicationCatalog.class);
     private final AuditLogDao audit = mock(AuditLogDao.class);
-    private final BuiltinProductCatalog builtins = new BuiltinProductCatalog(new BuiltinProductCatalog.Catalog(1, List.of(
+    private final BuiltinProductCatalog builtins = new BuiltinProductCatalog(new BuiltinProductCatalog.Catalog(2, List.of(
             new BuiltinProductCatalog.Item(Kind.PANEL, "builtin-product-example", "Fixed", true,
-                    List.of(new Reference(TargetKind.OBJECT_TYPE, "Example", "panel.object-detail-class"))))));
+                    List.of(new Reference(TargetKind.OBJECT_TYPE, "Example", "panel.object-detail-class")), null),
+            new BuiltinProductCatalog.Item(Kind.COMPONENT, "@ontomato/sdk:AgentChat", "AgentChat", null,
+                    List.of(), null))));
     private final GovernedProductStorageService storage = new GovernedProductStorageService(store,
             new TransactionTemplate(manager), builtins, authorization, policies, apps, audit);
     private final SubjectContext subject = new SubjectContext(new VerifiedIdentity(DOMAIN, "editor",
@@ -83,7 +85,7 @@ class GovernedProductStorageServiceTest {
     @Test
     void batchUsesOneTransactionAndRollsBackTheEarlierPublicationAndAuditOnConflict() {
         var key = key(Kind.PANEL, "panel");
-        when(authorization.decide(eq(subject), any(Create.class))).thenReturn(new Decision(true, null, null));
+        when(authorization.decide(eq(subject), any(Management.class))).thenReturn(new Decision(true, null, null));
         when(store.find(key, true, true)).thenReturn(row(Kind.PANEL, "panel", 1));
         when(store.sharedIdTaken(key(Kind.PROJECTION, "conflict"))).thenReturn(true);
         var input = new BatchInput(DOMAIN, List.of(
@@ -183,24 +185,6 @@ class GovernedProductStorageServiceTest {
     }
 
     @Test
-    void migrateSkipsOrphanDomainsAndDoesNotRewriteEdgesForExistingRows() {
-        var instant = Instant.parse(TIME);
-        var item = new MigrationItem(DOMAIN, Kind.PANEL, "panel", "owner", "Panel", "ACTIVE", 4,
-                JSON.createObjectNode(), instant, instant, List.of(MEMBER));
-        var orphan = new MigrationItem("missing", Kind.PANEL, "orphan", "owner", "Missing", "ACTIVE", 1,
-                JSON.createObjectNode(), instant, instant, List.of());
-        when(store.existingDomains(List.of("missing", DOMAIN))).thenReturn(Set.of(DOMAIN));
-        var key = key(Kind.PANEL, "panel");
-        when(store.insert(key, "owner", "Panel", "ACTIVE", 4, "{}", instant, instant, true)).thenReturn(1, 0);
-        var input = new MigrationInput(List.of(item, orphan));
-
-        assertEquals(new MigrationResult(1, 0, List.of(new Key("missing", Kind.PANEL, "orphan"))), storage.migrate(input));
-        assertEquals(new MigrationResult(0, 1, List.of(new Key("missing", Kind.PANEL, "orphan"))), storage.migrate(input));
-        verify(store).insertReferences(key, List.of(MEMBER));
-        verify(store, never()).lockDomain("missing");
-    }
-
-    @Test
     void getUsesStorageVersionAndOnlyRequestsChangedBodies() {
         var one = row(Kind.PANEL, "one", 3);
         var two = row(Kind.PANEL, "two", 3);
@@ -217,6 +201,8 @@ class GovernedProductStorageServiceTest {
         when(store.exists(key(Kind.COMPONENT, "custom"))).thenReturn(true);
         assertTrue(storage.registered(DOMAIN, Kind.PANEL, "builtin-product-example"));
         assertFalse(storage.registered(DOMAIN, Kind.PROJECTION, "builtin-product-example"));
+        assertTrue(storage.registered(DOMAIN, Kind.COMPONENT, "@ontomato/sdk:AgentChat"));
+        assertFalse(storage.registered(DOMAIN, Kind.COMPONENT, "@ontomato/sdk:Unknown"));
         assertTrue(storage.registered(DOMAIN, Kind.COMPONENT, "custom"));
         assertFalse(storage.registered("another", Kind.COMPONENT, "custom"));
     }
@@ -234,6 +220,7 @@ class GovernedProductStorageServiceTest {
         verify(store).insert(key, null, "Preset", "ACTIVE", 1, "{}", null, null, false);
 
         when(store.find(key, false, false)).thenReturn(preset);
+        when(authorization.decide(subject, new Management(ObjectSave.AGENT))).thenReturn(new Decision(true, null, null));
         var access = new ObjectAccess(new AuthorizationTypes.ObjectTarget(DOMAIN, AuthorizationTypes.Kind.AGENT, key.id()),
                 AuthorizationTypes.Verb.EDIT, new AuthorizationTypes.OwnerFacts(null, AuthorizationTypes.DefinitionState.PUBLISHED));
         when(authorization.decide(subject, access)).thenReturn(new Decision(true, null, null));
@@ -243,7 +230,7 @@ class GovernedProductStorageServiceTest {
 
     @Test
     void userAuthorizedAgentCreationRequiresAnActingOwner() {
-        when(authorization.decide(eq(subject), any(Create.class))).thenReturn(new Decision(true, null, null));
+        when(authorization.decide(eq(subject), any(Management.class))).thenReturn(new Decision(true, null, null));
         var input = new UpsertInput(DOMAIN, Kind.AGENT, "agent", null, "Agent", "ACTIVE", 0, JSON.createObjectNode(),
                 List.of(), null, true);
         assertEquals(403, assertThrows(ResponseStatusException.class, () -> storage.upsert(input, subject))
@@ -285,7 +272,7 @@ class GovernedProductStorageServiceTest {
         when(store.referring(new UsedByInput(DOMAIN, TargetKind.AGENT, agent.id(), false))).thenReturn(List.of(visible, secret));
         when(authorization.decide(eq(subject), any(ObjectAccess.class))).thenReturn(new Decision(true, null, null));
         when(authorization.readObjectRanges(subject, AuthorizationTypes.Kind.PROJECTION, Set.of(AuthorizationTypes.Verb.USE)))
-                .thenReturn(Map.of(AuthorizationTypes.Verb.USE, new ObjectVisibilityRange(false, "editor", Set.of(), false)));
+                .thenReturn(Map.of(AuthorizationTypes.Verb.USE, new ObjectVisibilityRange("editor", Set.of(), false)));
 
         var conflict = assertThrows(GovernedProductStorageService.Conflict.class,
                 () -> storage.delete(new DeleteInput(DOMAIN, Kind.AGENT, agent.id(), 1, false, null, null, null, true), subject));
@@ -317,9 +304,9 @@ class GovernedProductStorageServiceTest {
                 .thenReturn(List.of());
         when(authorization.decide(eq(subject), any(ObjectAccess.class))).thenReturn(new Decision(true, null, null));
         when(authorization.readObjectRanges(subject, AuthorizationTypes.Kind.PROJECTION, Set.of(AuthorizationTypes.Verb.USE)))
-                .thenReturn(Map.of(AuthorizationTypes.Verb.USE, new ObjectVisibilityRange(false, "editor", Set.of(), false)));
+                .thenReturn(Map.of(AuthorizationTypes.Verb.USE, new ObjectVisibilityRange("editor", Set.of(), false)));
         when(authorization.readObjectRanges(subject, AuthorizationTypes.Kind.PANEL, Set.of(AuthorizationTypes.Verb.USE)))
-                .thenReturn(Map.of(AuthorizationTypes.Verb.USE, new ObjectVisibilityRange(false, "editor", Set.of(), false)));
+                .thenReturn(Map.of(AuthorizationTypes.Verb.USE, new ObjectVisibilityRange("editor", Set.of(), false)));
 
         var conflict = assertThrows(GovernedProductStorageService.Conflict.class,
                 () -> storage.delete(new DeleteInput(DOMAIN, Kind.COMPONENT, component.id(), 2, false, null, null, null, true), subject));

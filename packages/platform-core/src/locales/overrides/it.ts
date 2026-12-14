@@ -2,8 +2,10 @@
 export default {
   conversationResults: {
     "dashboard": "Crea dashboard",
+    "ppt": "Crea PPT",
     "pdf": "Scarica PDF",
     "dashboardName": "Dashboard di analisi",
+    "pptRequest": "Rileggi la skill attuale ontoplato-report e rigenera il PowerPoint di questo rapporto, anche se esiste già. Mantieni prove e ambito e restituisci il link al nuovo file .pptx. Rapporto: {source}",
     "dashboardSaved": "Salvato nelle tue dashboard.",
     "dashboardSavedWithoutSomeCharts": "Dashboard salvata. I grafici senza origine dati sono stati omessi.",
     "openDashboardFailed": "Dashboard salvata, ma impossibile aprirla. Visita la pagina delle dashboard.",
@@ -149,6 +151,7 @@ export default {
     "readerDiffFileModified": "Modificato",
     "readerDiffFileDeleted": "Eliminato",
     "readerDiffBinaryChanged": "File binario modificato",
+    "readerBinaryFile": "File binario, disponibile per il download",
     "logTerminalTitle": "Terminale",
     "logTerminalScrollToBottom": "Scorri in fondo",
     "logTerminalWaiting": "In attesa dei log",
@@ -285,11 +288,11 @@ export default {
     "effectivePermissionsSharedData": "Dati condivisi",
     "effectivePermissionsSharedDataHint": "Ambito dei dati condiviso con questo membro tramite assegnazioni organizzative e di posizione.",
     "effectivePermissionsEntryAndObject": "Autorizzazioni di accesso e sugli oggetti",
-    "effectivePermissionsManagementGroups": "Autorizzazioni interfaccia",
-    "effectivePermissionsGroupCount": "{count} gruppi funzionali",
+    "effectivePermissionsManagementOperations": "Autorizzazioni interfaccia",
+    "effectivePermissionsOperationCount": "{count} operazioni di interfaccia",
     "effectivePermissionsExpand": "Espandi",
     "effectivePermissionsCollapse": "Comprimi",
-    "effectivePermissionsSearchGroups": "Cerca gruppi funzionali",
+    "effectivePermissionsSearchOperations": "Cerca operazioni di interfaccia",
     "effectivePermissionsNone": "Nessuno",
     "effectivePermissionsAll": "Tutto",
     "effectivePermissionsAllRows": "Tutte le righe",
@@ -605,6 +608,7 @@ export default {
           "skills": "I riferimenti alle skill selezionate per l'agente.",
           "classNames": "I nomi delle classi di ontologia nell'ambito dati configurato dell'agente.",
           "enabledMcpServiceIds": "Gli ID dei servizi MCP abilitati per l'agente.",
+          "starterPrompts": "Elenco dei suggerimenti iniziali mostrati in una conversazione vuota a pagina intera per questo agente.",
           "executionUserId": "ID dell'utente di esecuzione predefinito per esecuzioni automatizzate non presidiate, oppure null. Le sessioni interattive ereditano sempre i permessi dell'utente connesso.",
           "sortOrder": "La posizione usata per ordinare la definizione negli elenchi di agenti."
         }

@@ -19,3 +19,17 @@ it("retains Markdown table columns, empty cells and row source locations", async
     { text: "Object: P-2 · Interval: ", location: { startLine: 6, tableRow: 2 } },
   ]);
 });
+it("applies upload chunk length and overlap while preserving exact source offsets", async () => {
+  const source = "A".repeat(250) + "😀" + "B".repeat(280);
+  const bytes = new TextEncoder().encode(source);
+  const result = await parseEvidence(bytes, "source.txt", { id: "v", documentId: "d", spaceId: "s", domainId: "domain", fileHash: knowledgeHash(bytes), parseRevision: 1, chunking: { maxLength: 200, overlap: 50 } });
+  expect(result.passages.length).toBeGreaterThan(2);
+  for (const passage of result.passages) {
+    expect(passage.text.length).toBeLessThanOrEqual(200);
+    const location = passage.location as { start: number; end: number };
+    expect(source.slice(location.start, location.end)).toBe(passage.text);
+    expect(passage.text).not.toMatch(/^[\uDC00-\uDFFF]|[\uD800-\uDBFF]$/);
+  }
+  expect(result.passages[0].text.slice(-50)).toBe(result.passages[1].text.slice(0, 50));
+  await expect(parseEvidence(bytes, "source.txt", { id: "v", documentId: "d", spaceId: "s", domainId: "domain", fileHash: knowledgeHash(bytes), parseRevision: 1, chunking: { maxLength: 200, overlap: 200 } })).rejects.toThrow();
+});

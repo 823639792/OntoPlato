@@ -4,7 +4,6 @@ import type { DashboardDetail, DashboardListItem } from "@ontomato/contracts/das
 import {
   createActionsClient,
   createManagerRequest,
-  createMetricViewsClient,
   hostSource,
   type ManagerAuthFailureStatus,
   type ManagerCredential,
@@ -437,8 +436,6 @@ export function createManagerClient(
       put: async (path: string, body: unknown): Promise<unknown> =>
         (await send(path, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })).data,
     },
-    /** Published MetricView reads: the same client apps get from the SDK. */
-    metricViews: createMetricViewsClient(transport),
     /** Action execution: the same client apps get from the SDK. */
     actions: createActionsClient(transport),
     loadViewLinks,

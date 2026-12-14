@@ -32,8 +32,9 @@ import {
 import type { FormSubmitOverride, InvalidFormText, PanelFormDraft } from "@ontomato/panel-runtime/core/forms";
 import type { PanelFieldValue } from "@ontomato/panel-runtime/core/state";
 import { PlatformObjectRefusal, selectedKey } from "@ontomato/panel-runtime/core/platform-objects";
+import { isTopLevelRefusal } from "@ontomato/panel-runtime/core/operation-dispatch";
 import { cloneJsonValue, jsonValuesEqual, movedPath, valueAt, withValueAt, withoutValueAt } from "@ontomato/panel-runtime/core/form-values";
-import { DataState, type DataStateResult } from "@ontomato/foundation-ui/data-state";
+import { DataState, ErrorDisplay, type DataStateResult } from "@ontomato/foundation-ui/data-state";
 import { useMember, useMemberObjectRefresh, useMemberOutput } from "@ontomato/panel-runtime/core/member";
 import { missingOperationDescriptorResult } from "@ontomato/panel-runtime/core/member-operations";
 import {
@@ -59,6 +60,8 @@ import {
   formSave,
   formTargetKey,
   isCustomerActionForm,
+  isFormSurfacedError,
+  markFormSurfacedError,
   memberFormSource,
   MemberDataUnavailable,
   resolveActionSaveWiring,
@@ -2001,6 +2004,7 @@ const formObjectLabel = computed<string | null>(() => {
 
 useMemberOutput("label", () => (description.value ? formObjectLabel.value : null));
 const formElement = ref<HTMLElement | null>(null);
+const refusalElement = ref<HTMLElement | null>(null);
 const domVisible = ref(true);
 let visibilityObserver: MutationObserver | null = null;
 
@@ -2357,7 +2361,7 @@ useProjectionForm({
       await write(undefined, undefined, { allowPendingSwitch: true });
       return !dirty.value && !autoPending.value;
     } catch (reason) {
-      if (!(reason instanceof PanelConfirmationDeferred)) showRefusal(reason);
+      if (!(reason instanceof PanelConfirmationDeferred) && !isFormSurfacedError(reason)) showRefusal(reason);
       return false;
     }
   },
@@ -2467,35 +2471,117 @@ async function saveFromForm() {
     await panel.instance.forms.submit(formSlotKey);
   } catch (reason) {
     if (reason instanceof PanelConfirmationDeferred) return;
-    // The operation also rejects for programmatic callers. Only show the refusal in the form if it is still on the originating target.
+    // `write()` already routes every surfaced refusal/error once to either the top toast or the form itself;
+    // re-applying `showRefusal` here would duplicate a top-level refusal at the bottom of the form.
+    if (isFormSurfacedError(reason) || reason instanceof PlatformObjectRefusal) return;
+    // The operation also rejects for programmatic callers. Only show pre-submit errors if still on the originating target.
     if (!unmounted && targetKey(target.value) === startTargetKey && ownerOpened.value === startOpened) {
       showRefusal(reason);
     }
   }
 }
 
+type UnlocatedRefusalItem = {
+  readonly label: string | null;
+  readonly message: string;
+};
+
 /**
- * What the foot of the form says of the owner's refusal (panelisation lead, 2026-11-22): a message shown on a field is
- * not said again there — the reader is told how many fields to change, and taken to the first — and only what no field
- * shows is said in full. A refusal that names no field is its own message.
+ * Whether `showFirstRefused` can actually reveal an unmounted field by switching `ObjectForm`'s own tab or step.
+ * Panels that draw fields inside a custom `#default` slot (or omit fields from declarative groups) cannot be jumped to
+ * by `ObjectForm`, so their errors must be shown inline in the footer refusal instead of a dead count link.
  */
+function canNavigateToHiddenField(fieldPath: string): boolean {
+  if (hasCustomLayout.value) return false;
+  if (effectivePresentation.value !== "tabs" && effectivePresentation.value !== "steps") return false;
+  if (!resolvedGroups.value.length) return false;
+  return resolvedGroups.value.some((group) =>
+    group.fields.some((field) => fieldPath === field.path || fieldPath.startsWith(`${field.path}/`)),
+  );
+}
+
+/** Reader-facing label for an unlocated error pointer, never exposing raw JSON Pointers. */
+function refusalFieldLabel(path: string): string | null {
+  const exact = activeFieldAt(fields.value, values.value, path);
+  const top = fields.value.find((field) => path === field.path || path.startsWith(`${field.path}/`));
+  const exactLabel = exact?.label?.trim() || "";
+  const topLabel = top?.label?.trim() || "";
+  if (exactLabel && topLabel && exact?.path !== top?.path && exactLabel !== topLabel) {
+    return `${topLabel} · ${exactLabel}`;
+  }
+  return exactLabel || topLabel || null;
+}
+
+/**
+ * What the foot of the form says of the owner's refusal: a message already visible on a mounted field is not repeated;
+ * an error on a hidden `tabs`/`steps` group shows a jump count that switches to that group; any error that cannot be
+ * located on a mounted field or jumped to is shown in full in the reader's language.
+ */
+const refusalErrorBody = computed(() => {
+  if (!refusal.value) return null;
+  if (refusal.value instanceof PlatformObjectRefusal) {
+    if (refusal.value.problem && (!refusal.value.problem.message || refusal.value.problem.detail)) {
+      return refusal.value.problem;
+    }
+    return null;
+  }
+  const caught = errorBodyFromCaught(refusal.value, "FORM_SAVE_FAILED");
+  return !caught.message || caught.detail ? caught : null;
+});
+
 const refusalFoot = computed(() => {
   if (!refusal.value) return null;
+  if (refusalErrorBody.value) {
+    return {
+      title: refusal.value.message,
+      fields: [] as string[],
+      hiddenFields: [] as string[],
+      unlocated: [] as UnlocatedRefusalItem[],
+      problems: [] as { path?: string; message: string }[],
+      errorBody: refusalErrorBody.value,
+    };
+  }
   if (!(refusal.value instanceof PlatformObjectRefusal)) {
-    return { title: refusal.value.message, fields: [] as string[], said: [refusal.value.message], problems: [] as { path?: string; message: string }[] };
+    const message = refusal.value.message.trim();
+    return {
+      title: message,
+      fields: [] as string[],
+      hiddenFields: [] as string[],
+      unlocated: message ? [{ label: null, message }] : ([] as UnlocatedRefusalItem[]),
+      problems: [] as { path?: string; message: string }[],
+    };
   }
   const details = refusal.value.details;
   const named = Object.entries(errors.value);
   if (!named.length && !details.length) {
-    return { title: refusal.value.message, fields: [] as string[], said: [refusal.value.message], problems: [] as { path?: string; message: string }[] };
+    const message = refusal.value.message.trim();
+    return {
+      title: message,
+      fields: [] as string[],
+      hiddenFields: [] as string[],
+      unlocated: message ? [{ label: null, message }] : ([] as UnlocatedRefusalItem[]),
+      problems: [] as { path?: string; message: string }[],
+    };
   }
-  const onFields = new Set<string>();
-  const said: string[] = [];
+  const navigableFields = new Set<string>();
+  const unlocated: UnlocatedRefusalItem[] = [];
+  const seenUnlocated = new Set<string>();
   const problems: { path?: string; message: string }[] = [];
-  for (const [path, message] of named) {
+  for (const [path, rawMessage] of named) {
     const field = fieldShowing(fields.value, values.value, path);
-    if (field === null) said.push(message);
-    else onFields.add(field);
+    if (field !== null && mountedFieldPaths.value.has(field)) continue;
+    if (field !== null && canNavigateToHiddenField(field)) {
+      navigableFields.add(field);
+      continue;
+    }
+    const message = rawMessage.trim();
+    if (!message) continue;
+    const rawLabel = refusalFieldLabel(path);
+    const label = rawLabel && !message.startsWith(rawLabel) ? rawLabel : null;
+    const dedupeKey = `${label ?? ""}\0${message}`;
+    if (seenUnlocated.has(dedupeKey)) continue;
+    seenUnlocated.add(dedupeKey);
+    unlocated.push({ label, message });
   }
   // Automatically surface an aggregated structured problem alert when the owner returned structured `details.problems`.
   if (details.length > 0) {
@@ -2503,12 +2589,9 @@ const refusalFoot = computed(() => {
       problems.push(detail.path !== undefined ? { path: detail.path, message: detail.message } : { message: detail.message });
     }
   }
-  // Only show the footer "N fields need changing" counter when at least one errored field is not currently visible
-  // (for example on an inactive tab or step). When every errored field is already on screen, avoid duplicate noise.
-  const hiddenFields = [...onFields].filter((field) => !mountedFieldPaths.value.has(field));
-  const footFields = hiddenFields.length > 0 ? [...onFields] : [];
-  if (!footFields.length && !said.length && !problems.length) return null;
-  return { title: refusal.value.message, fields: footFields, hiddenFields, said, problems };
+  const footFields = [...navigableFields];
+  if (!footFields.length && !unlocated.length && !problems.length) return null;
+  return { title: refusal.value.message, fields: footFields, hiddenFields: footFields, unlocated, problems };
 });
 /** Takes the reader to the first field, in the form's order, that the refusal's messages are on. */
 async function showFirstRefused() {
@@ -2535,6 +2618,11 @@ function showRefusal(reason: unknown) {
   hasSubmittedAttempt.value = true;
   refusal.value = reason instanceof Error ? reason : new Error(String(reason));
   errors.value = reason instanceof PlatformObjectRefusal ? reason.fields : {};
+  void nextTick(() => {
+    if (refusalFoot.value && (refusalFoot.value.errorBody || refusalFoot.value.unlocated.length > 0 || refusalFoot.value.problems.length > 0)) {
+      refusalElement.value?.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
+    }
+  });
 }
 
 function formatSaveRefusalReason(reason: unknown): string {
@@ -2736,6 +2824,7 @@ async function write(
   const isStillSameForm = () =>
     !unmounted && targetKey(target.value) === capturedTargetKey && ownerOpened.value === capturedOpened;
   const handleSaveRefusal = (refusalReason: unknown) => {
+    markFormSurfacedError(refusalReason);
     if (isStillSameForm()) {
       if (refusalReason instanceof PlatformObjectRefusal) {
         if (paths && agentContext) {
@@ -2744,11 +2833,8 @@ async function write(
           if (savedEntries.length > 0) editGeneration += 1;
         }
         takeSavedFields(refusalReason);
-        if (
-          Boolean(refusalReason.code)
-          && Object.keys(refusalReason.fields).length === 0
-          && refusalReason.details.length === 0
-        ) {
+        const hasTechnicalErrorDisplay = Boolean(refusalReason.problem && (!refusalReason.problem.message || refusalReason.problem.detail));
+        if (isTopLevelRefusal(refusalReason) && !hasTechnicalErrorDisplay) {
           refusal.value = null;
           errors.value = {};
           panel.notify({ kind: "error", text: refusalReason.message });
@@ -3338,9 +3424,14 @@ const slotScope = computed<ObjectFormSlotScope>(() => ({
         <p v-if="changed.size" class="sdk-owner-form-changed" role="status">
           {{ t("platform.panelDraftChanged", { fields: changedLabels }) }}
         </p>
-        <div v-if="refusalFoot" class="sdk-owner-form-refusal" role="alert">
+        <div v-if="refusalFoot" ref="refusalElement" class="sdk-owner-form-refusal" role="alert">
+          <ErrorDisplay
+            v-if="refusalFoot.errorBody"
+            :error="refusalFoot.errorBody"
+            :labels="labels.error"
+          />
           <el-alert
-            v-if="refusalFoot.problems.length > 0"
+            v-else-if="refusalFoot.problems.length > 0"
             type="error"
             :closable="false"
             show-icon
@@ -3357,11 +3448,40 @@ const slotScope = computed<ObjectFormSlotScope>(() => ({
               </li>
             </ul>
           </el-alert>
+          <el-alert
+            v-else-if="refusalFoot.unlocated.length === 1 && !refusalFoot.fields.length"
+            type="error"
+            :closable="false"
+            show-icon
+            class="sdk-owner-form-refusal-alert"
+          >
+            <template #title>
+              <strong v-if="refusalFoot.unlocated[0]!.label" class="sdk-owner-form-refusal-label">{{ refusalFoot.unlocated[0]!.label }}</strong>
+              <span>{{ refusalFoot.unlocated[0]!.message }}</span>
+            </template>
+          </el-alert>
+          <el-alert
+            v-else-if="refusalFoot.unlocated.length > 0"
+            type="error"
+            :closable="false"
+            show-icon
+            :title="refusalFoot.title || undefined"
+            class="sdk-owner-form-refusal-alert"
+          >
+            <button v-if="refusalFoot.fields.length" type="button" class="sdk-owner-form-refusal-count" @click="showFirstRefused">
+              {{ t("platform.formFieldsNeedChanges", { n: refusalFoot.fields.length }, refusalFoot.fields.length) }}
+            </button>
+            <ul class="sdk-owner-form-refusal-problems">
+              <li v-for="(item, index) in refusalFoot.unlocated" :key="`unlocated-${index}-${item.message}`">
+                <strong v-if="item.label" class="sdk-owner-form-refusal-label">{{ item.label }}</strong>
+                <span>{{ item.message }}</span>
+              </li>
+            </ul>
+          </el-alert>
           <template v-else>
             <button v-if="refusalFoot.fields.length" type="button" class="sdk-owner-form-refusal-count" @click="showFirstRefused">
               {{ t("platform.formFieldsNeedChanges", { n: refusalFoot.fields.length }, refusalFoot.fields.length) }}
             </button>
-            <p v-for="message in refusalFoot.said" :key="message">{{ message }}</p>
           </template>
         </div>
       </div>
@@ -3612,6 +3732,10 @@ const slotScope = computed<ObjectFormSlotScope>(() => ({
   margin-inline-end: var(--spacing-xs);
   font-family: var(--font-mono, monospace);
   font-size: var(--text-xs);
+}
+.sdk-owner-form-refusal-label {
+  margin-inline-end: var(--spacing-xs);
+  font-weight: var(--font-semibold, 600);
 }
 /* The count of fields to change, which takes the reader to the first of them. */
 .sdk-owner-form-refusal-count {

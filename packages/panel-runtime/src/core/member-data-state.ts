@@ -29,6 +29,10 @@ export type MemberDataState =
 /** Converts a caught client/transport failure into the single `PlatformErrorBody` contract. */
 export function errorBodyFromCaught(reason: unknown, fallbackCode = "READ_FAILED"): PlatformErrorBody {
   if (reason instanceof ApiRequestError && reason.problem) return reason.problem;
+  const attached = reason && typeof reason === "object"
+    ? parsePlatformErrorBody((reason as { problem?: unknown }).problem)
+    : null;
+  if (attached) return attached;
   const parsed = parsePlatformErrorBody(reason);
   if (parsed) return parsed;
   if (reason instanceof TypeError || reason instanceof SyntaxError) {

@@ -338,7 +338,6 @@ export interface ShellLabels {
   placeholder: string;
   send: string;
   stop: string;
-  shortcuts?: string;
   greeting: string;
   steps: (count: number) => string;
   thinking: string;
