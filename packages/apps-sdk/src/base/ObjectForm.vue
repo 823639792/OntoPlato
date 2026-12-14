@@ -34,7 +34,7 @@ import type { PanelFieldValue } from "@ontomato/panel-runtime/core/state";
 import { PlatformObjectRefusal, selectedKey } from "@ontomato/panel-runtime/core/platform-objects";
 import { isTopLevelRefusal } from "@ontomato/panel-runtime/core/operation-dispatch";
 import { cloneJsonValue, jsonValuesEqual, movedPath, valueAt, withValueAt, withoutValueAt } from "@ontomato/panel-runtime/core/form-values";
-import { DataState, type DataStateResult } from "@ontomato/foundation-ui/data-state";
+import { DataState, ErrorDisplay, type DataStateResult } from "@ontomato/foundation-ui/data-state";
 import { useMember, useMemberObjectRefresh, useMemberOutput } from "@ontomato/panel-runtime/core/member";
 import { missingOperationDescriptorResult } from "@ontomato/panel-runtime/core/member-operations";
 import {
@@ -2517,8 +2517,30 @@ function refusalFieldLabel(path: string): string | null {
  * an error on a hidden `tabs`/`steps` group shows a jump count that switches to that group; any error that cannot be
  * located on a mounted field or jumped to is shown in full in the reader's language.
  */
+const refusalErrorBody = computed(() => {
+  if (!refusal.value) return null;
+  if (refusal.value instanceof PlatformObjectRefusal) {
+    if (refusal.value.problem && (!refusal.value.problem.message || refusal.value.problem.detail)) {
+      return refusal.value.problem;
+    }
+    return null;
+  }
+  const caught = errorBodyFromCaught(refusal.value, "FORM_SAVE_FAILED");
+  return !caught.message || caught.detail ? caught : null;
+});
+
 const refusalFoot = computed(() => {
   if (!refusal.value) return null;
+  if (refusalErrorBody.value) {
+    return {
+      title: refusal.value.message,
+      fields: [] as string[],
+      hiddenFields: [] as string[],
+      unlocated: [] as UnlocatedRefusalItem[],
+      problems: [] as { path?: string; message: string }[],
+      errorBody: refusalErrorBody.value,
+    };
+  }
   if (!(refusal.value instanceof PlatformObjectRefusal)) {
     const message = refusal.value.message.trim();
     return {
@@ -2597,7 +2619,7 @@ function showRefusal(reason: unknown) {
   refusal.value = reason instanceof Error ? reason : new Error(String(reason));
   errors.value = reason instanceof PlatformObjectRefusal ? reason.fields : {};
   void nextTick(() => {
-    if (refusalFoot.value && (refusalFoot.value.unlocated.length > 0 || refusalFoot.value.problems.length > 0)) {
+    if (refusalFoot.value && (refusalFoot.value.errorBody || refusalFoot.value.unlocated.length > 0 || refusalFoot.value.problems.length > 0)) {
       refusalElement.value?.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
     }
   });
@@ -2811,7 +2833,8 @@ async function write(
           if (savedEntries.length > 0) editGeneration += 1;
         }
         takeSavedFields(refusalReason);
-        if (isTopLevelRefusal(refusalReason)) {
+        const hasTechnicalErrorDisplay = Boolean(refusalReason.problem && (!refusalReason.problem.message || refusalReason.problem.detail));
+        if (isTopLevelRefusal(refusalReason) && !hasTechnicalErrorDisplay) {
           refusal.value = null;
           errors.value = {};
           panel.notify({ kind: "error", text: refusalReason.message });
@@ -3402,8 +3425,13 @@ const slotScope = computed<ObjectFormSlotScope>(() => ({
           {{ t("platform.panelDraftChanged", { fields: changedLabels }) }}
         </p>
         <div v-if="refusalFoot" ref="refusalElement" class="sdk-owner-form-refusal" role="alert">
+          <ErrorDisplay
+            v-if="refusalFoot.errorBody"
+            :error="refusalFoot.errorBody"
+            :labels="labels.error"
+          />
           <el-alert
-            v-if="refusalFoot.problems.length > 0"
+            v-else-if="refusalFoot.problems.length > 0"
             type="error"
             :closable="false"
             show-icon

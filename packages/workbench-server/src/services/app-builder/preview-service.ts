@@ -114,61 +114,6 @@ async function loadPreviewSource(
   };
 }
 
-function selectPanelFromSource(
-  source: LoadedPreviewSource,
-  locale: string | undefined,
-  requestedEntryId?: string,
-): {
-  entries: BuilderPreviewEntry[];
-  activeEntryId: string;
-  panel: PanelDefinitionContent;
-  sourcePanels: Map<string, ProductPanelInput>;
-  sourceProjections: Map<string, ProductProjectionInput>;
-} | null {
-  if (source.parsed.kind === "legacy-single-panel") {
-    return {
-      entries: [{ id: "preview", panelId: "preview", label: "Preview", path: "/" }],
-      activeEntryId: "preview",
-      panel: source.parsed.panel,
-      sourcePanels: new Map(),
-      sourceProjections: new Map(),
-    };
-  }
-  if (source.parsed.kind !== "panel-app") return null;
-
-  const sourcePanels = new Map(source.parsed.panels.map(p => [p.id, p.input]));
-  const sourceProjections = new Map(source.parsed.projections.map(p => [p.id, p.input]));
-  const loc = resolveLocale(locale);
-  const entries: BuilderPreviewEntry[] = source.parsed.application.panelUses
-    .filter(isApplicationPanelUse)
-    .map(use => ({
-      id: use.id,
-      panelId: use.panelId,
-      label: localizedApplicationText(use.names, loc)!,
-      path: use.path,
-    }));
-
-  if (!entries.length) return null;
-  const chosen = (requestedEntryId ? entries.find(e => e.id === requestedEntryId) : undefined)
-    ?? entries[0]!;
-
-  const localPanel = sourcePanels.get(chosen.panelId);
-  if (!localPanel) {
-    return null;
-  }
-  const panel = panelDefinitionContentSchema.parse({
-    manifest: localPanel.manifest,
-    content: localPanel.content,
-  });
-  return {
-    entries,
-    activeEntryId: chosen.id,
-    panel,
-    sourcePanels,
-    sourceProjections,
-  };
-}
-
 /** Packages workspace-owned projections into the candidate descriptor, resolving any referenced domain components. */
 async function buildCandidateProjections(
   owner: AssistantOwner,
@@ -314,23 +259,6 @@ export async function readApplicationPreviewDescriptor(
   }
 
   const applicationAssets = manifestFromApplicationAssets(source.parsed.assets);
-  if (source.parsed.kind === "legacy-single-panel") {
-    const selected = selectPanelFromSource(source, credentials.locale, query.entryId)!;
-    const candidate = await buildApplicationPanelCandidate(
-      owner, credentials, source, selected.panel, selected.sourcePanels, selected.sourceProjections,
-      applicationAssets, selected.activeEntryId, owner.domainId,
-    );
-    return {
-      kind: "panel",
-      appId,
-      materialized: source.materialized,
-      workspaceId: source.workspaceId,
-      entries: selected.entries,
-      activeEntryId: selected.activeEntryId,
-      candidate,
-    };
-  }
-
   const sourcePanels = new Map(source.parsed.panels.map(panel => [panel.id, panel.input]));
   const sourceProjections = new Map(source.parsed.projections.map(projection => [projection.id, projection.input]));
   const loc = resolveLocale(credentials.locale);
@@ -465,12 +393,7 @@ export async function resolveApplicationPreviewPath(
   let sourceProjections = new Map<string, ProductProjectionInput>();
   const frameRoot = query.panel === "frame";
 
-  if (source.parsed.kind === "legacy-single-panel") {
-    const selected = selectPanelFromSource(source, credentials.locale, query.entryId);
-    activeEntryId = selected?.activeEntryId;
-    rootPanel = selected?.panel;
-    rootPanelId = rootPanel ? "preview" : null;
-  } else if (source.parsed.kind === "panel-app") {
+  if (source.parsed.kind === "panel-app") {
     sourcePanels = new Map(source.parsed.panels.map(panel => [panel.id, panel.input]));
     sourceProjections = new Map(source.parsed.projections.map(projection => [projection.id, projection.input]));
     const panelEntries = source.parsed.application.panelUses.filter(isApplicationPanelUse);

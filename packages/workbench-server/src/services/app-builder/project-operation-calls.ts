@@ -1,7 +1,9 @@
 import { z } from "zod";
+import { createPlatformErrorBody, type PlatformErrorBody } from "@ontomato/contracts/error-body";
 import type { PanelFormSaveInput } from "@ontomato/contracts/panel-projection";
 import { APPLICATION, APPLICATION_PUBLISH_BUILDER_SOURCE } from "@ontomato/contracts/platform-object-types";
 import { workspaceCommitSchema, workspaceIdSchema, workspaceRestoreSchema } from "@ontomato/contracts/workspaces";
+import { normalizeErrorBody } from "../../utils/error-normalizer";
 import { HttpError } from "../../utils/errors";
 import { zodIssuesToFieldErrors } from "../../utils/zod-field-errors";
 import type { JavaPanelReadResult } from "../product-panels/java-panel-reads";
@@ -149,11 +151,118 @@ export function formRefusal(error: HttpError) {
   };
 }
 
+const GENERIC_HTTP_ERROR_CODES = new Set([
+  "BAD_REQUEST",
+  "UNAUTHORIZED",
+  "FORBIDDEN",
+  "NOT_FOUND",
+  "CONFLICT",
+  "VALIDATION_ERROR",
+  "INTERNAL_ERROR",
+  "UPSTREAM_UNAVAILABLE",
+  "PRAXIS_UNAVAILABLE",
+]);
+
+function isOwnerLocalizedProblem(error: HttpError, problem: PlatformErrorBody): boolean {
+  if (!problem.message) return false;
+  if (error.localized) return true;
+  if (error.source === "java") {
+    return !GENERIC_HTTP_ERROR_CODES.has(problem.code) && !/^HTTP_\d+$/.test(problem.code);
+  }
+  return false;
+}
+
+/**
+ * Converts an App Builder publish or package-import HTTP refusal into the shared 3-tier contract:
+ * - Tier 1/2 owner-localized refusals keep their reader-language message and stable reason code (plus optional collapsible detail).
+ * - Unlocalized backend/technical errors omit `error.message` and move raw details into `error.detail` so shared ErrorDisplay shows a localized generic headline + code + collapsible detail.
+ */
+export function builderOperationRefusal(
+  error: HttpError,
+  locale: string | undefined,
+  fallbackCode: string,
+): Extract<PanelOwnerReceipt, { kind: "refusal" }> {
+  if (error instanceof FormValidationRefusal) {
+    return formRefusal(error);
+  }
+  const blockKey = error.code && PUBLISH_BLOCK_BY_CODE[error.code];
+  if (blockKey) {
+    return { kind: "refusal" as const, code: error.code!, message: builderText(locale, blockKey) };
+  }
+
+  const source = error.source ?? "workbench";
+  if (error.problem) {
+    const normalized = normalizeErrorBody(error.problem, { status: error.status, source });
+    if (isOwnerLocalizedProblem(error, normalized)) {
+      return {
+        kind: "refusal" as const,
+        code: normalized.code,
+        message: normalized.message!,
+        ...(normalized.detail ? { error: normalized } : {}),
+      };
+    }
+    const code = normalized.code === "BAD_REQUEST" ? fallbackCode : normalized.code;
+    const tier3 = createPlatformErrorBody({
+      code,
+      correlationId: normalized.correlationId,
+      detail: normalized.detail ?? normalized.message ?? error.technicalDetail ?? error.message,
+    });
+    return {
+      kind: "refusal" as const,
+      code: tier3.code,
+      message: builderText(locale, "requestFailed"),
+      error: tier3,
+    };
+  }
+
+  if (error.localized) {
+    const code = error.code ?? fallbackCode;
+    if (error.technicalDetail) {
+      const problem = createPlatformErrorBody({
+        code,
+        message: error.message,
+        ...(error.params ? { params: error.params } : {}),
+        ...(error.fieldErrors?.length ? { fieldErrors: [...error.fieldErrors] } : {}),
+        detail: error.technicalDetail,
+      });
+      return { kind: "refusal" as const, code, message: error.message, error: problem };
+    }
+    return { kind: "refusal" as const, code, message: error.message };
+  }
+
+  const normalized = normalizeErrorBody(error, { status: error.status, source, treatAsTechnical: true });
+  const code = normalized.code === "BAD_REQUEST" ? fallbackCode : normalized.code;
+  const tier3 = createPlatformErrorBody({
+    code,
+    correlationId: normalized.correlationId,
+    detail: normalized.detail ?? error.technicalDetail ?? error.message,
+  });
+  return {
+    kind: "refusal" as const,
+    code: tier3.code,
+    message: builderText(locale, "requestFailed"),
+    error: tier3,
+  };
+}
+
+export function normalizeBuilderImpactError(error: unknown, locale: string | undefined, fallbackCode: string): never {
+  if (!(error instanceof HttpError)) throw error;
+  const refusal = builderOperationRefusal(error, locale, fallbackCode);
+  if (refusal.error) {
+    throw new HttpError(error.status, refusal.message, refusal.code, undefined, { problem: refusal.error });
+  }
+  throw new HttpError(error.status, refusal.message, refusal.code, undefined, {
+    localized: true,
+    problem: createPlatformErrorBody({ code: refusal.code, message: refusal.message }),
+  });
+}
+
 export function publishRefusal(error: HttpError, host: PanelOperationHost) {
-  const key = error.code && PUBLISH_BLOCK_BY_CODE[error.code];
-  return key
-    ? { kind: "refusal" as const, code: error.code!, message: builderText(host.executor.credentials.locale, key) }
-    : formRefusal(error);
+  return builderOperationRefusal(error, host.locale ?? host.executor.credentials.locale, "PUBLISH_REFUSED");
+}
+
+export function importPackageRefusal(error: HttpError, host: PanelOperationHost) {
+  return builderOperationRefusal(error, host.locale ?? host.executor.credentials.locale, "APPLICATION_PACKAGE_INVALID");
 }
 
 const builderMetaPatchSchema = builderDraftFieldsSchema.partial({ name: true });

@@ -238,4 +238,39 @@ describe("the form a panel shows", () => {
     second.app.unmount();
     second.unregister();
   });
+
+  it("renders tier-3 form save refusals with shared ErrorDisplay instead of surfacing raw backend prose in a toast", async () => {
+    const refused = vi.fn(async (): Promise<PanelOperationOutcome> => ({
+      kind: "refusal",
+      code: "PUBLISH_REFUSED",
+      message: "Request failed. Please try again.",
+      error: {
+        code: "PUBLISH_REFUSED",
+        correlationId: "corr-form-3",
+        detail: "Panel use page keys must be unique in the domain",
+      },
+    }));
+    const view = mounted(refused);
+    try {
+      await vi.waitFor(() => expect(view.element.textContent).toContain("Run automated tests"));
+      await expect(view.instance.invoke("form.save")).rejects.toThrow(/Request failed/);
+      expect(view.notices).toEqual([]);
+      const display = view.element.querySelector<HTMLElement>("[data-error-display]");
+      expect(display).not.toBeNull();
+      expect(display!.dataset.errorCode).toBe("PUBLISH_REFUSED");
+      expect(display!.dataset.errorTier).toBe("fallback");
+      expect(display!.textContent).toContain("PUBLISH_REFUSED");
+      expect(display!.textContent).toContain("corr-form-3");
+      expect(display!.textContent).not.toContain("Panel use page keys must be unique in the domain");
+      display!.querySelector<HTMLButtonElement>("[data-error-details-toggle]")!.click();
+      await vi.waitFor(() =>
+        expect(display!.querySelector("[data-error-detail-body]")?.textContent).toContain(
+          "Panel use page keys must be unique in the domain",
+        ),
+      );
+    } finally {
+      view.app.unmount();
+      view.unregister();
+    }
+  });
 });

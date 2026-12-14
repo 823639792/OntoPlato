@@ -331,7 +331,7 @@ class DataEngineAccessBaselineTest {
         }
         if ("ObjectAuthorizationController".equals(controller) || "WorkbenchManagementController".equals(controller)
                 || ("ApplicationController".equals(controller)
-                    && Set.of("registeredEntry", "prepareSourcePublication", "publishValidatedSource", "candidateEntryResolution",
+                    && Set.of("registeredEntry", "relocateSource", "prepareSourcePublication", "publishValidatedSource", "candidateEntryResolution",
                         "preparePanelOperation", "commitPanelOperation").contains(method))
                 || ("AuthorizationPolicyGovernanceController".equals(controller)
                     && SERVICE_METHODS.get(controller).contains(method))) {
