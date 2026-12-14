@@ -671,7 +671,10 @@
       "safety": "mutating",
       "mutates_business_state": true,
       "requires_confirmation": false,
-      "skill_keys": ["ai_schema_recognition", "structure_normalization"]
+      "skill_keys": [
+        "ai_schema_recognition",
+        "structure_normalization"
+      ]
     },
     {
       "tool_key": "inspect_runtime_logs",
@@ -683,6 +686,18 @@
       "operation_type": "read",
       "safety": "idempotent",
       "requires_confirmation": false
+    },
+    {
+      "tool_key": "pull_platform_ontology",
+      "name": "拉取平台本体",
+      "category": "ontology_modeling",
+      "risk_level": "medium",
+      "enabled": true,
+      "description": "读取平台本体管理器的当前域本体并合并到项目工作稿（只增不删）。",
+      "operation_type": "write",
+      "safety": "mutating",
+      "requires_confirmation": false,
+      "availability_scope": "global"
     }
   ]
 }

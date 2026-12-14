@@ -2629,10 +2629,13 @@ function isTerminalRuntimeStreamEvent(event: any) {
 
 function streamHeaders(projectId: unknown = null) {
   const normalizedProjectId = normalizeProjectId(projectId)
+  // 平台令牌只用于本轮工具读取平台本体；治理后端内存保存，不落库。
+  const platformToken = localStorage.getItem('data_agent_token')
   return {
     'Content-Type': 'application/json',
     ...(localStorage.getItem('accessToken') ? { Authorization: `Bearer ${localStorage.getItem('accessToken')}` } : {}),
     ...(normalizedProjectId ? { 'X-Project-Id': normalizedProjectId } : {}),
+    ...(platformToken ? { 'X-Platform-Token': platformToken } : {}),
   }
 }
 
