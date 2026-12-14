@@ -48,7 +48,6 @@ function readableFilename(value: string): string {
 
 epistemeRouter.post("/refresh-model", wrap(async (req, res) => { res.json(await epistemePost(caller(req), "refresh-model", {})); }));
 epistemeRouter.post("/install", wrap(async (req, res) => { res.json(await epistemePost(caller(req), "install", {})); }));
-epistemeRouter.get("/space-organizations", wrap(async (req, res) => { res.json(await epistemePost(caller(req), "space-organizations", {})); }));
 epistemeRouter.post("/spaces/personal", wrap(async (req, res) => {
   const current = caller(req);
   res.json(await knowledgeAction(current, "save-space", { title: "我的知识库", scope_type: "personal", ensure_personal: true, labels: [] }, `personal:${current.userId}`));
