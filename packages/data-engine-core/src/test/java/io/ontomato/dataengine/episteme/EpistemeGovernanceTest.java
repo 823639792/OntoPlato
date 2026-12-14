@@ -25,6 +25,12 @@ import org.mockito.ArgumentCaptor;
 class EpistemeGovernanceTest {
     private static final String DOMAIN = "test-domain";
 
+    private static EpistemeActions allEnabledActions() {
+        var actions = mock(EpistemeActions.class);
+        when(actions.enabledOperations()).thenReturn(EpistemeActions.OPERATIONS);
+        return actions;
+    }
+
     @Test void bootstrapGrantsEntryAndActionsOnlyToAdministratorRolesWithoutARequestIdentity() {
         var posts = mock(SysPostDao.class);
         var bindings = mock(SysRolePostRltDao.class);
@@ -39,7 +45,7 @@ class EpistemeGovernanceTest {
         when(policies.saveOrUpdate(any())).thenReturn("managed-policy");
 
         new EpistemeGovernance(policies, posts, bindings, authorization, grants, roles,
-                mock(PostPermissionSvc.class)).initializeAdministrators(DOMAIN);
+                mock(PostPermissionSvc.class), allEnabledActions()).initializeAdministrators(DOMAIN);
 
         var linked = ArgumentCaptor.forClass(SysRolePostRlt.class);
         verify(bindings, atLeastOnce()).insert(linked.capture());
@@ -81,7 +87,8 @@ class EpistemeGovernanceTest {
         when(bindings.queryList(argThat(c -> c == null || c.getPostType() == null))).thenReturn(List.of());
         when(grants.policyObjectGrants(DOMAIN, "episteme-policy")).thenReturn(List.of());
 
-        new EpistemeGovernance(policies, posts, bindings, authorization, grants, roles, dataPermissions).install(user);
+        new EpistemeGovernance(policies, posts, bindings, authorization, grants, roles, dataPermissions,
+                allEnabledActions()).install(user);
 
         var captured = ArgumentCaptor.forClass(SysRolePostRlt.class);
         verify(bindings).insert(captured.capture());
@@ -128,7 +135,8 @@ class EpistemeGovernanceTest {
         when(grants.policyObjectGrants(DOMAIN, "op-policy")).thenReturn(List.of());
         when(dataPermissions.getAllDataPermissionByPostId("read-policy", DOMAIN)).thenReturn(List.of());
 
-        new EpistemeGovernance(policies, posts, bindings, authorization, grants, roles, dataPermissions).install(user);
+        new EpistemeGovernance(policies, posts, bindings, authorization, grants, roles, dataPermissions,
+                allEnabledActions()).install(user);
 
         verify(bindings, times(2)).insert(argThat(link -> "z-admin".equals(link.getRoleId())));
         verify(dataPermissions, times(EpistemeSchema.TABLES.size())).saveOrUpdateDataPermission(
@@ -153,7 +161,8 @@ class EpistemeGovernanceTest {
                 new RoleResolution(Set.of("member"), Set.of(), List.of(), Set.of(), Map.of(), false),
                 Map.of(), Set.of(), Set.of()));
         assertThrows(IllegalArgumentException.class,
-                () -> new EpistemeGovernance(policies, posts, bindings, authorization, grants, roles, dataPermissions).install(user));
+                () -> new EpistemeGovernance(policies, posts, bindings, authorization, grants, roles, dataPermissions,
+                        allEnabledActions()).install(user));
         verifyNoInteractions(policies, posts, bindings, grants, dataPermissions);
     }
 
@@ -168,7 +177,8 @@ class EpistemeGovernanceTest {
 
         when(posts.queryList(any())).thenReturn(List.of());
 
-        var result = new EpistemeGovernance(policies, posts, bindings, authorization, grants, roles, dataPermissions)
+        var result = new EpistemeGovernance(policies, posts, bindings, authorization, grants, roles, dataPermissions,
+                allEnabledActions())
                 .reconcile(DOMAIN, Map.of("episteme_passage", Set.of("kind")));
 
         assertFalse(result.changed());
@@ -226,7 +236,8 @@ class EpistemeGovernanceTest {
 
         when(dataPermissions.getAllDataPermissionByPostId("managed-read", DOMAIN)).thenReturn(existingRows);
 
-        var result = new EpistemeGovernance(policies, posts, bindings, authorization, grants, roles, dataPermissions)
+        var result = new EpistemeGovernance(policies, posts, bindings, authorization, grants, roles, dataPermissions,
+                allEnabledActions())
                 .reconcile(DOMAIN, Map.of());
 
         assertTrue(result.changed());
@@ -308,7 +319,8 @@ class EpistemeGovernanceTest {
                 "episteme_passage", Set.of("kind", "structure_json"),
                 "episteme_assertion", Set.of("origin_assertion_id"));
 
-        var result = new EpistemeGovernance(policies, posts, bindings, authorization, grants, roles, dataPermissions)
+        var result = new EpistemeGovernance(policies, posts, bindings, authorization, grants, roles, dataPermissions,
+                allEnabledActions())
                 .reconcile(DOMAIN, newlyAdded);
 
         assertTrue(result.changed());
@@ -385,11 +397,119 @@ class EpistemeGovernanceTest {
         }
         when(dataPermissions.getAllDataPermissionByPostId("managed-read", DOMAIN)).thenReturn(allDataRows);
 
-        var result = new EpistemeGovernance(policies, posts, bindings, authorization, grants, roles, dataPermissions)
+        var result = new EpistemeGovernance(policies, posts, bindings, authorization, grants, roles, dataPermissions,
+                allEnabledActions())
                 .reconcile(DOMAIN, Map.of());
 
         assertFalse(result.changed());
         verify(grants, never()).grantObject(any());
+        verify(grants, never()).removeActionPolicyGrants(anyString(), any());
         verify(dataPermissions, never()).saveOrUpdateDataPermission(any(), anyString());
+    }
+
+    @Test void installAndReconcileFollowEnabledOperationsAndPruneDanglingDisabledActionGrants() {
+        var policies = mock(PostSvc.class);
+        var posts = mock(SysPostDao.class);
+        var bindings = mock(SysRolePostRltDao.class);
+        var authorization = mock(ActionAuthorization.class);
+        var grants = mock(JdbcAuthorizationStore.class);
+        var roles = mock(SysRoleDao.class);
+        var dataPermissions = mock(PostPermissionSvc.class);
+
+        // Use real EpistemeActions + default EpistemeKnowledgeOperations (5 adoption/coauthoring ops disabled).
+        var knowledgeOps = new EpistemeKnowledgeOperations(null, null);
+        var actions = new EpistemeActions(null, mock(org.springframework.transaction.PlatformTransactionManager.class),
+                null, null, null, null, null, null);
+        actions.setKnowledgeOperations(knowledgeOps);
+
+        List<String> enabledOps = actions.enabledOperations();
+        List<String> disabledOps = EpistemeActions.OPERATIONS.stream()
+                .filter(op -> !enabledOps.contains(op))
+                .toList();
+        assertEquals(22, enabledOps.size());
+        assertEquals(5, disabledOps.size());
+
+        // 1. Fresh bootstrap writes grants ONLY for the 22 enabled operations + 1 entry grant.
+        var admin = new SysRole(); admin.setId("admin-role"); admin.setRoleType(1);
+        when(roles.queryList(any())).thenReturn(List.of(admin));
+        when(posts.queryList(any())).thenReturn(List.of());
+        when(policies.saveOrUpdate(any())).thenReturn("op-policy");
+        when(bindings.queryList(any())).thenReturn(List.of());
+        when(grants.policyObjectGrants(DOMAIN, "op-policy")).thenReturn(List.of());
+
+        var governance = new EpistemeGovernance(policies, posts, bindings, authorization, grants, roles,
+                dataPermissions, actions);
+        governance.initializeAdministrators(DOMAIN);
+
+        var grantedCaptor = ArgumentCaptor.forClass(ObjectGrant.class);
+        verify(grants, times(enabledOps.size() + 1)).grantObject(grantedCaptor.capture());
+        Set<String> grantedActionIds = grantedCaptor.getAllValues().stream()
+                .filter(g -> g.target().kind() == Kind.ACTION)
+                .map(g -> g.target().id())
+                .collect(java.util.stream.Collectors.toSet());
+        for (String op : enabledOps) {
+            assertTrue(grantedActionIds.contains(EpistemeActions.actionId(DOMAIN, op)),
+                    "Missing enabled operation grant: " + op);
+        }
+        for (String op : disabledOps) {
+            assertFalse(grantedActionIds.contains(EpistemeActions.actionId(DOMAIN, op)),
+                    "Disabled operation must not be granted: " + op);
+        }
+
+        // 2. Existing domain with 27 legacy Episteme ACTION grants + 1 custom user ACTION grant:
+        //    reconcile prunes the 5 disabled Episteme grants while preserving all 22 enabled grants and the custom grant.
+        clearInvocations(grants);
+        var opPolicy = new SysPost();
+        opPolicy.setId("op-policy");
+        opPolicy.setDomainId(DOMAIN);
+        opPolicy.setPostName(EpistemeGovernance.OPERATOR_POLICY_NAME);
+        opPolicy.setPostType(PolicyTypes.OBJECT);
+        when(posts.queryList(argThat(c -> c != null && Integer.valueOf(PolicyTypes.OBJECT).equals(c.getPostType()))))
+                .thenReturn(List.of(opPolicy));
+        when(posts.queryList(argThat(c -> c != null && Integer.valueOf(PolicyTypes.BUSINESS_DATA).equals(c.getPostType()))))
+                .thenReturn(List.of());
+
+        var legacyGrants = new ArrayList<ObjectGrant>();
+        for (String op : EpistemeActions.OPERATIONS) {
+            legacyGrants.add(new ObjectGrant("op-policy",
+                    new ObjectTarget(DOMAIN, Kind.ACTION, EpistemeActions.actionId(DOMAIN, op)),
+                    Verb.EXECUTE, GrantScope.ALL));
+        }
+        legacyGrants.add(new ObjectGrant("op-policy",
+                ApplicationCatalog.entryTarget(DOMAIN, "episteme", "episteme"), Verb.ENTER, null));
+        var customUserGrant = new ObjectGrant("op-policy",
+                new ObjectTarget(DOMAIN, Kind.ACTION, "custom-user-action"), Verb.EXECUTE, GrantScope.ALL);
+        legacyGrants.add(customUserGrant);
+        when(grants.policyObjectGrants(DOMAIN, "op-policy")).thenReturn(legacyGrants);
+
+        var pruned = governance.reconcile(DOMAIN, Map.of());
+        assertTrue(pruned.changed());
+        assertEquals(0, pruned.addedOperatorGrants());
+        assertEquals(5, pruned.removedOperatorGrants());
+        verify(grants, never()).grantObject(any());
+
+        var removedTargetCaptor = ArgumentCaptor.forClass(ObjectTarget.class);
+        verify(grants, times(5)).removeActionPolicyGrants(eq("op-policy"), removedTargetCaptor.capture());
+        Set<String> removedIds = removedTargetCaptor.getAllValues().stream()
+                .map(ObjectTarget::id)
+                .collect(java.util.stream.Collectors.toSet());
+        assertEquals(
+                disabledOps.stream().map(op -> EpistemeActions.actionId(DOMAIN, op)).collect(java.util.stream.Collectors.toSet()),
+                removedIds);
+        assertFalse(removedIds.contains("custom-user-action"));
+
+        // 3. Subsequent reconcile with only the 22 enabled grants + entry + custom grant performs zero writes.
+        clearInvocations(grants);
+        var alignedGrants = legacyGrants.stream()
+                .filter(g -> g.target().kind() != Kind.ACTION || !removedIds.contains(g.target().id()))
+                .toList();
+        when(grants.policyObjectGrants(DOMAIN, "op-policy")).thenReturn(alignedGrants);
+
+        var secondPass = governance.reconcile(DOMAIN, Map.of());
+        assertFalse(secondPass.changed());
+        assertEquals(0, secondPass.addedOperatorGrants());
+        assertEquals(0, secondPass.removedOperatorGrants());
+        verify(grants, never()).grantObject(any());
+        verify(grants, never()).removeActionPolicyGrants(anyString(), any());
     }
 }

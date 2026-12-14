@@ -362,6 +362,8 @@ public class MetricViewServiceImpl implements MetricViewService {
     String domain = Objects.requireNonNull(metric.getDomainId(), "Current domain is required");
     MetricView previous = null;
     if (kind == WriteKind.DOMAIN_CONFIG) {
+      if (MetricView.ORIGIN_SYSTEM.equals(metric.getOrigin()))
+        throw new OwnerRefusal("METRIC_VIEW_SYSTEM", "Cannot import a system MetricView");
       if (metricViewDao.exists(metric.getId()))
         throw new IllegalArgumentException("MetricView ID is already in use");
     } else if (metric.getId() != null) {

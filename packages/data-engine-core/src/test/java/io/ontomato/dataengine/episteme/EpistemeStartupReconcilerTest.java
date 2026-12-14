@@ -65,7 +65,7 @@ class EpistemeStartupReconcilerTest {
         when(actions.reconcile("uninstalled", "admin-u1")).thenReturn(
                 new EpistemeActions.ReconcileResult(Map.of("register", "a2"), List.of("register"), List.of()));
         when(governance.reconcile("uninstalled", Map.of())).thenReturn(
-                new EpistemeGovernance.ReconcileResult(0, List.of()));
+                new EpistemeGovernance.ReconcileResult(0, 0, List.of()));
         when(workflow.reconcile("uninstalled", "admin-u1", Set.of())).thenReturn(
                 new EpistemeWorkflow.ReconcileResult("wf-2", true, List.of()));
 
@@ -81,7 +81,7 @@ class EpistemeStartupReconcilerTest {
         when(actions.reconcile("installed", "admin-u1")).thenReturn(
                 new EpistemeActions.ReconcileResult(Map.of("register", "a1"), List.of("save-qa"), List.of("register")));
         when(governance.reconcile("installed", newlyAdded)).thenReturn(
-                new EpistemeGovernance.ReconcileResult(2, List.of()));
+                new EpistemeGovernance.ReconcileResult(2, 0, List.of()));
         when(workflow.reconcile("installed", "admin-u1", Set.of())).thenReturn(
                 new EpistemeWorkflow.ReconcileResult("wf-1", true, List.of()));
 
@@ -121,7 +121,7 @@ class EpistemeStartupReconcilerTest {
         when(actions.reconcile("aligned", "system")).thenReturn(
                 new EpistemeActions.ReconcileResult(Map.of("register", "a1"), List.of(), List.of()));
         when(governance.reconcile("aligned", Map.of())).thenReturn(
-                new EpistemeGovernance.ReconcileResult(0, List.of()));
+                new EpistemeGovernance.ReconcileResult(0, 0, List.of()));
         when(workflow.reconcile("aligned", "system", Set.of())).thenReturn(
                 new EpistemeWorkflow.ReconcileResult("wf-1", false, List.of()));
         when(roles.queryList(any())).thenReturn(List.of());
@@ -160,7 +160,7 @@ class EpistemeStartupReconcilerTest {
         when(actions.reconcile("healthy", "system")).thenReturn(
                 new EpistemeActions.ReconcileResult(Map.of(), List.of(), List.of()));
         when(governance.reconcile("healthy", Map.of())).thenReturn(
-                new EpistemeGovernance.ReconcileResult(0, List.of()));
+                new EpistemeGovernance.ReconcileResult(0, 0, List.of()));
         when(workflow.reconcile("healthy", "system", Set.of())).thenReturn(
                 new EpistemeWorkflow.ReconcileResult("wf-2", false, List.of()));
 
@@ -212,6 +212,21 @@ class EpistemeStartupReconcilerTest {
         var second = actions.reconcile(domain, "admin-1");
         assertFalse(second.changed());
         verify(actionDao, never()).saveDraft(any(), anyString());
+
+        // With default EpistemeKnowledgeOperations wired, enabledOperations() and reconcile() share the exact 22-op list.
+        var limitedActions = new EpistemeActions(jdbc, txManager, actionDao, functionDao, ontology, authority, reads, extraction);
+        limitedActions.setKnowledgeOperations(new EpistemeKnowledgeOperations(null, null));
+        storedActions.clear();
+        storedFunctions.clear();
+        var limitedResult = limitedActions.reconcile("d-limited", "admin-1");
+        assertEquals(22, limitedActions.enabledOperations().size());
+        assertEquals(limitedActions.enabledOperations(), limitedResult.created());
+        assertEquals(Set.copyOf(limitedActions.enabledOperations()), limitedResult.ids().keySet());
+
+        // Restore full-domain fixture for stale frozenWriteClasses check.
+        storedActions.clear();
+        storedFunctions.clear();
+        actions.reconcile(domain, "admin-1");
 
         // Simulate an older version: stale frozenWriteClasses on "register" and missing "save-qa".
         storedActions.get(EpistemeActions.actionId(domain, "register"))

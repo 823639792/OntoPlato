@@ -73,6 +73,16 @@ public class EpistemeActions implements NativeActionExecutor {
         this.parser = parser;
     }
 
+    void setKnowledgeOperations(EpistemeKnowledgeOperations knowledgeOperations) {
+        this.knowledgeOperations = knowledgeOperations;
+    }
+
+    /** Returns the enabled Episteme native operations in canonical order (single source of truth). */
+    public List<String> enabledOperations() {
+        if (knowledgeOperations == null) return OPERATIONS;
+        return OPERATIONS.stream().filter(knowledgeOperations::available).toList();
+    }
+
     public Action findAction(String id) {
         var row = actions.queryById(id);
         if (row == null) return null;
@@ -105,8 +115,7 @@ public class EpistemeActions implements NativeActionExecutor {
         var created = new ArrayList<String>();
         var updated = new ArrayList<String>();
         var expectedWriteClasses = new ArrayList<>(EpistemeSchema.TABLES.keySet());
-        for (String operation : OPERATIONS) {
-            if (knowledgeOperations != null && !knowledgeOperations.available(operation)) continue;
+        for (String operation : enabledOperations()) {
             var id = actionId(domainId, operation);
             String expectedName = "致知·" + EpistemeLabels.operation(operation);
             String expectedDesc = "致知知识库：" + EpistemeLabels.operation(operation);
