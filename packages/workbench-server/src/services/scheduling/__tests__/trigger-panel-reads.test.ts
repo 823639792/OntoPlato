@@ -2,10 +2,10 @@ import type { RuntimeJsonObject } from "@ontomato/contracts/agent-runtime-values
 import type { FormFieldError } from "@ontomato/contracts/form-fields";
 import { expect, it, vi } from "vitest";
 import { panelFormDescriptionSchema } from "@ontomato/contracts/panel-projection";
-import { platformSchedulePauseReasonSchema, platformTaskSchema, type PlatformTask, type PlatformTriggerTargets } from "@ontomato/contracts/platform-schedules";
+import { platformSchedulePauseReasonSchema, platformTaskRunStatusSchema, platformTaskSchema, type PlatformTask, type PlatformTriggerTargets } from "@ontomato/contracts/platform-schedules";
 import examples from "../../../../../contracts/examples/platform-schedules.json";
 import { createTriggerReadPresenter, presentTriggerForm } from "../trigger-panel-reads";
-import { scheduledTaskPanelMessages, scheduledTaskPanelTextEn, scheduledTaskPanelTextZhCn } from "@ontomato/contracts/platform-schedule-text";
+import { scheduledTaskPanelMessages, scheduledTaskPanelText, scheduledTaskPanelTextEn, scheduledTaskPanelTextZhCn } from "@ontomato/contracts/platform-schedule-text";
 import { ownerTranslate } from "./owner-translate";
 
 const action = platformTaskSchema.parse(examples.creates[0].response);
@@ -211,4 +211,66 @@ it("formats localized pause reason and recovery guidance for every pause code an
     `${enMessages["platformSchedules.runError.permission_denied"]} — ${enMessages["platformSchedules.pauseGuidance.permission_denied"]}`,
   );
   expect(String(redacted.fields.pauseReason)).not.toContain("The trigger is paused");
+});
+
+it("localizes lastRun across all 8 locales while preserving raw lastRunStatus and workflowStarted semantics", () => {
+  const packs = { en: scheduledTaskPanelTextEn, ...scheduledTaskPanelText };
+  const baseRun = {
+    id: "30000000-0000-4000-8000-000000000001",
+    taskId: app.id,
+    trigger: "schedule" as const,
+    scheduledAt: "2026-12-14T02:25:00Z",
+    startedAt: "2026-12-14T02:25:00Z",
+    finishedAt: "2026-12-14T02:25:10Z",
+    error: null,
+    resultSummary: null,
+    resultLink: null,
+    spendTime: 10_000,
+  };
+  const workflow = platformTaskSchema.parse(examples.creates.find(item => item.name === "weekly-workflow")!.response);
+
+  for (const locale of ["en", "zh-CN", "zh-TW", "ja", "ar", "fr", "de", "it"] as const) {
+    const messages = scheduledTaskPanelMessages(packs[locale]);
+    const locTranslate = (key: string) => messages[key] ?? key;
+    const presenter = createTriggerReadPresenter(locale, locTranslate);
+
+    for (const status of platformTaskRunStatusSchema.options) {
+      const error = status === "failed"
+        ? { code: "run_failed" as const, message: "Boom" }
+        : status === "skipped"
+          ? { code: "prior_run_active" as const, message: "Still running" }
+          : null;
+      const task = platformTaskSchema.parse({
+        ...app,
+        activeRunId: status === "running" ? baseRun.id : null,
+        lastRun: { ...baseRun, status, error, finishedAt: status === "running" ? null : baseRun.finishedAt },
+      });
+      const [row] = presenter.rows([{
+        task,
+        attention: { isRunning: status === "running", needsIntervention: status === "failed", attentionGroup: "idle" },
+      }]);
+      expect(row.fields.lastRun, `${locale} ${status}`).toBe(messages[`platformSchedules.runStatus.${status}`]);
+      expect(row.fields.lastRun, `${locale} ${status}`).not.toBe(status);
+      expect(row.fields.lastRunStatus).toBe(status);
+      expect(row.outputs?.lastRunStatus).toBe(status);
+    }
+
+    const wfTask = platformTaskSchema.parse({
+      ...workflow,
+      lastRun: { ...baseRun, taskId: workflow.id, status: "completed" },
+    });
+    const [wfRow] = presenter.rows([{
+      task: wfTask,
+      attention: { isRunning: false, needsIntervention: false, attentionGroup: "idle" },
+    }]);
+    expect(wfRow.fields.lastRun, `${locale} workflow completed`).toBe(messages["platformSchedules.runStatus.workflowStarted"]);
+    expect(wfRow.fields.lastRunStatus).toBe("completed");
+  }
+
+  const [neverRun] = createTriggerReadPresenter("zh-CN", (key) => scheduledTaskPanelMessages(scheduledTaskPanelTextZhCn)[key] ?? key).rows([{
+    task: { ...app, lastRun: null },
+    attention: { isRunning: false, needsIntervention: false, attentionGroup: "idle" },
+  }]);
+  expect(neverRun.fields.lastRun).toBe("");
+  expect(neverRun.fields.lastRunStatus).toBeUndefined();
 });

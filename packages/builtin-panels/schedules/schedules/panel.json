@@ -268,7 +268,7 @@
                 "labelKey": "action.records",
                 "tone": "primary",
                 "when": {
-                  "field": "lastRun",
+                  "field": "lastRunStatus",
                   "in": [
                     "failed",
                     "skipped"
@@ -299,7 +299,7 @@
                 "id": "records",
                 "labelKey": "action.records",
                 "when": {
-                  "field": "lastRun",
+                  "field": "lastRunStatus",
                   "notIn": [
                     "failed",
                     "skipped"
@@ -371,6 +371,7 @@
             "notifyEmail"
           ],
           "timeFields": [
+            "nextRun",
             "lastRunAt"
           ],
           "timeFormat": "datetime"
@@ -671,6 +672,7 @@
         "runs.details": "详情",
         "runs.hide": "收起详情",
         "runs.viewResult": "查看结果",
+        "runStatus.queued": "已排队",
         "runStatus.running": "运行中",
         "runStatus.completed": "完成",
         "runStatus.workflowStarted": "已启动流程",
@@ -775,6 +777,7 @@
         "runs.details": "Details",
         "runs.hide": "Hide details",
         "runs.viewResult": "View result",
+        "runStatus.queued": "Queued",
         "runStatus.running": "Running",
         "runStatus.completed": "Completed",
         "runStatus.workflowStarted": "Workflow started",
@@ -879,6 +882,7 @@
         "runs.details": "詳情",
         "runs.hide": "收起詳情",
         "runs.viewResult": "檢視結果",
+        "runStatus.queued": "已排入佇列",
         "runStatus.running": "執行中",
         "runStatus.completed": "完成",
         "runStatus.workflowStarted": "已啟動流程",
@@ -983,6 +987,7 @@
         "runs.details": "詳細",
         "runs.hide": "詳細を閉じる",
         "runs.viewResult": "結果を表示",
+        "runStatus.queued": "キュー待ち",
         "runStatus.running": "実行中",
         "runStatus.completed": "完了",
         "runStatus.workflowStarted": "ワークフローを開始しました",
@@ -1087,6 +1092,7 @@
         "runs.details": "التفاصيل",
         "runs.hide": "إخفاء التفاصيل",
         "runs.viewResult": "عرض النتيجة",
+        "runStatus.queued": "في قائمة الانتظار",
         "runStatus.running": "قيد التشغيل",
         "runStatus.completed": "مكتمل",
         "runStatus.workflowStarted": "تم بدء سير العمل",
@@ -1191,6 +1197,7 @@
         "runs.details": "Détails",
         "runs.hide": "Masquer les détails",
         "runs.viewResult": "Voir le résultat",
+        "runStatus.queued": "En file d’attente",
         "runStatus.running": "En cours",
         "runStatus.completed": "Terminée",
         "runStatus.workflowStarted": "Workflow démarré",
@@ -1295,6 +1302,7 @@
         "runs.details": "Details",
         "runs.hide": "Details ausblenden",
         "runs.viewResult": "Ergebnis anzeigen",
+        "runStatus.queued": "In der Warteschlange",
         "runStatus.running": "Läuft",
         "runStatus.completed": "Abgeschlossen",
         "runStatus.workflowStarted": "Workflow gestartet",
@@ -1399,6 +1407,7 @@
         "runs.details": "Dettagli",
         "runs.hide": "Nascondi dettagli",
         "runs.viewResult": "Visualizza risultato",
+        "runStatus.queued": "In coda",
         "runStatus.running": "In corso",
         "runStatus.completed": "Completata",
         "runStatus.workflowStarted": "Workflow avviato",

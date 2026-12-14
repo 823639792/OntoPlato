@@ -131,6 +131,17 @@ function runStatusTone(status: PlatformTaskRun["status"]): PanelFieldTone {
   return "info";
 }
 
+function formatRunStatus(
+  status: PlatformTaskRun["status"],
+  targetKind: PlatformTask["targetKind"],
+  translate: Translate,
+): string {
+  if (status === "completed" && targetKind === "workflow") {
+    return translate("platformSchedules.runStatus.workflowStarted");
+  }
+  return translate(`platformSchedules.runStatus.${status}`);
+}
+
 function formatDuration(ms: number, translate: Translate): string {
   const seconds = ms / 1000;
   if (seconds < 60) {
@@ -301,7 +312,7 @@ function taskRecord(
       ...(task.pause ? { pauseReason, pauseMessage: pauseReason } : {}),
       nextRun: task.nextRunAt ?? "",
       ...(task.nextRunAt ? { nextRunAt: task.nextRunAt } : {}),
-      lastRun: task.lastRun?.status ?? "",
+      lastRun: task.lastRun ? formatRunStatus(task.lastRun.status, task.targetKind, translate) : "",
       ...(task.lastRun?.status ? { lastRunStatus: task.lastRun.status } : {}),
       ...(task.lastRun?.trigger ? { trigger: task.lastRun.trigger } : {}),
       lastRunFinishedAt: task.lastRun?.finishedAt ?? "",
