@@ -24,7 +24,13 @@ export function renderWorkbenchMarkdown(content) {
   const cached = markdownHtmlCache.get(key)
   if (cached !== undefined) return cached
   const normalized = normalizeWorkbenchMarkdown(key)
-  const html = normalized ? wrapMarkdownTables(marked.parse(normalized)) : ''
+  // 模型输出常在段尾留空行；`breaks: true` 会把它变成 `<br><br>`，渲染成**整行空白**。
+  // 句末换行由段落间距表达即可，连续换行与纯换行段落一律折掉。
+  const html = normalized
+    ? wrapMarkdownTables(marked.parse(normalized))
+        .replace(/(?:<br\s*\/?>\s*)+<\/p>/gi, '</p>')
+        .replace(/<p>\s*(?:<br\s*\/?>\s*)+<\/p>/gi, '')
+    : ''
   if (markdownHtmlCache.size >= MARKDOWN_CACHE_LIMIT) {
     const oldest = markdownHtmlCache.keys().next().value
     markdownHtmlCache.delete(oldest)
