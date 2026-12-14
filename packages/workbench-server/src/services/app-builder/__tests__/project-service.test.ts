@@ -10,7 +10,6 @@ import {
 } from "@ontomato/contracts/platform-object-types";
 import { panelRecordListSchema, panelRecordSchema } from "@ontomato/contracts/panel-projection";
 import { isApplicationPanelUse, type ProductPanelInput, type ProductProjectionInput } from "@ontomato/contracts/product-panels";
-import { en } from "../../../i18n/locales/en";
 import { RuntimeClient } from "../../../infrastructure/agent-runtime/client";
 import { findCurrentProduct, findCurrentProducts, type CurrentProductRow } from "../../../infrastructure/product-current";
 import { backendDelete, backendGet, backendPost, backendPut } from "../../../utils/backend-client";
@@ -23,6 +22,7 @@ import { clearProductStorageCache } from "../../../infrastructure/product-storag
 import { notifyProductDefinitionChanged } from "../../product-panels/definition-stream";
 import type { applicationCatalogueClient } from "../../product-panels/application-catalogue";
 import { panelServerOperation, registeredPanelOperation, type PanelOperationHost } from "../../product-panels/server-operations";
+import * as componentPackagesStore from "../../component-packages/store";
 import { ApplicationBuilderReadAdapter, applicationBuilderPanelDataReadRegistrations } from "../application-panel-reads";
 import { appBuilderProjectStore, type AppBuilderProjectRow, type AppBuilderReleaseRow, type OwnedResourceKind } from "../project-store";
 import { applicationAssetsStore, type ApplicationAssetRecord } from "../../application-assets/store";
@@ -1554,4 +1554,62 @@ it("refuses preview and publish when unconfirmed imported references remain even
     code: "COMPONENT_DEPENDENCY_UNCONFIRMED",
     localized: true,
   });
+});
+
+it("forwards packaged manifest.components to readPanelDomainComponents in strict mode so preview carries package authorization", async () => {
+  const pkgRelease: Awaited<ReturnType<typeof componentPackagesStore.listComponentPackages>>[number] = {
+    name: "charts",
+    version: "1.0.0",
+    author: "Charts Team",
+    digest: "b".repeat(64),
+    artifactRoot: "/tmp/charts",
+    entries: { "charts/status-pill": "status-pill.js" },
+    components: [{
+      componentId: "charts:StatusPill",
+      role: "presentation",
+      meaning: "Status pill",
+      module: "charts/status-pill",
+      exportName: "StatusPill",
+      ports: { props: [], events: [], slots: [] },
+    }],
+  };
+  const listSpy = vi.spyOn(componentPackagesStore, "listComponentPackages").mockResolvedValue([pkgRelease]);
+  const readSpy = vi.spyOn(componentPackagesStore, "readComponentPackage").mockResolvedValue(pkgRelease);
+  try {
+    const draft = await createDraftProject(owner, credentials, { name: "Packaged Slot Preview" });
+    const ws = workspaces.get(draft.workspaceId)!;
+    const panelWithPkgSlot: ProductPanelInput = {
+      ...originalPanel,
+      manifest: {
+        ...originalPanel.manifest,
+        components: { "status-pill": "charts:StatusPill" },
+      },
+      content: {
+        ...originalPanel.content,
+        html: "<section><status-pill /></section>\n",
+      },
+    };
+    ws.working = serializeApplicationSource({
+      kind: "panel",
+      appId: draft.appId,
+      application: {
+        ...application(draft.appId),
+        delivery: { panels: [panelId], projections: [projectionId], packages: ["charts"], agents: [], skills: [] },
+      },
+      panels: [{ id: panelId, revision: 1, input: panelWithPkgSlot }],
+      projections: [{ id: projectionId, revision: 1, input: projection }],
+      assets: [],
+    });
+
+    const preview = await readApplicationPreviewDescriptor(owner, credentials, draft.appId, { ref: "working" });
+    expect(preview.kind).toBe("panel");
+    if (preview.kind === "panel") {
+      expect(preview.candidate.domainComponents).toEqual({
+        "charts:StatusPill": { componentId: "charts:StatusPill", packageRef: "charts" },
+      });
+    }
+  } finally {
+    listSpy.mockRestore();
+    readSpy.mockRestore();
+  }
 });

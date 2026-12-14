@@ -27,7 +27,7 @@ import { HttpError } from "../../utils/errors";
 import type { AssistantOwner } from "../assistant/store";
 import { applicationAssetsStore } from "../application-assets/store";
 import { manifestFromApplicationAssets } from "../application-assets/validate";
-import { readPanelDomainComponents } from "../product-panels/component-catalogue";
+import { readPanelDomainComponents, readPanelSingleComponents } from "../product-panels/component-catalogue";
 import { applicationCatalogueClient } from "../product-panels/application-catalogue";
 import { readCurrentPanelRecord, readCurrentProjectionRecord } from "../product-panels/current";
 import { resolvePanelMemberPath } from "../product-panels/member-path";
@@ -131,7 +131,7 @@ async function buildCandidateProjections(
     if (isDomainComponentId(input.componentId)) componentRefs[id] = input.componentId;
   }
   const domainComponents = Object.keys(componentRefs).length
-    ? await readPanelDomainComponents({ domainId: owner.domainId, credentials }, componentRefs)
+    ? await readPanelSingleComponents({ domainId: owner.domainId, credentials }, componentRefs)
     : undefined;
   const bundled: Record<string, CandidateProjectionDefinition> = {};
   for (const id of [...sourceProjections.keys()].sort()) {
@@ -175,13 +175,11 @@ async function buildApplicationPanelCandidate(
     ...[...externalPanelIds].map(id => readCurrentPanelRecord(owner, credentials, id)),
   ]);
 
-  const directDomainComponents = panel.manifest.components
-    ? Object.fromEntries(Object.entries(panel.manifest.components).filter(([, componentId]) => isDomainComponentId(componentId)))
-    : undefined;
   const [domainComponents, projections] = await Promise.all([
     readPanelDomainComponents(
-      { domainId: componentDomainId, credentials },
-      directDomainComponents && Object.keys(directDomainComponents).length ? directDomainComponents : undefined,
+      { domainId: componentDomainId, viewerDomainId: owner.domainId, credentials },
+      panel.manifest.components,
+      { strict: true },
     ),
     buildCandidateProjections(owner, credentials, sourceProjections),
   ]);

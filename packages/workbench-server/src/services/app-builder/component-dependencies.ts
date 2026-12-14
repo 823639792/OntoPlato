@@ -5,16 +5,12 @@ import {
   parseComponentPackageRef,
   parseComponentReference,
 } from "@ontomato/contracts/component-reference";
-import { domainPackageResolveResponseSchema } from "@ontomato/contracts/domain-component-packages";
 import { createPlatformErrorBody } from "@ontomato/contracts/error-body";
-import { JAVA_COMPONENT_PACKAGE_PATHS, javaPackageResolveRequestSchema } from "@ontomato/contracts/java-component-packages";
 import { directReadDeclaration } from "@ontomato/contracts/panel-projection";
 import { PANEL_RESULT_FROM_BINDING, panelComponentAcceptsResult } from "@ontomato/contracts/panel-read-results";
 import { panelReadResultIdSchema } from "@ontomato/contracts/panel-operations";
 import type { ProductPanelInput, ProductProjectionInput } from "@ontomato/contracts/product-panels";
 import type { WorkspaceFile } from "@ontomato/contracts/workspaces";
-import { config } from "../../config/application";
-import { environment } from "../../config/environment";
 import { tForLocale } from "../../i18n";
 import {
   storedRecordToCurrentProductRow,
@@ -22,14 +18,18 @@ import {
 } from "../../infrastructure/product-current";
 import { listStoredProducts } from "../../infrastructure/product-storage-client";
 import type { AssistantCredentials } from "../../platform/agent-runtime/runtime";
-import { BackendResponseError, backendPost, buildBackendHeaders } from "../../utils/backend-client";
 import { HttpError } from "../../utils/errors";
 import type { AssistantOwner } from "../assistant/store";
+import { domainPackageMembers } from "../component-packages/domain-read";
 import { listComponentPackages } from "../component-packages/store";
 import { domainComponentRecord, findDomainComponent } from "../domain-components/store";
 import { readObjectRanges } from "../product-governance/authorization";
 import { definitionVisibleInRange, type DefinitionVisibilityRange } from "../product-panels/access";
-import { readPanelComponentCatalogue } from "../product-panels/component-catalogue";
+import {
+  readAuthorComponentCatalogue,
+  readPanelComponentCatalogue,
+  validateComponentResultReferences,
+} from "../product-panels/component-catalogue";
 import {
   findUnconfirmedImportReferences,
   type ComponentDependencySource,
@@ -144,6 +144,14 @@ export function checkProjectionComponentCompatibility(
       };
     }
   }
+  try {
+    validateComponentResultReferences(projection.componentId, data);
+  } catch (error) {
+    return {
+      reason: "dataResultUndeclared",
+      detail: error instanceof Error ? error.message : String(error),
+    };
+  }
   for (const [name, read] of Object.entries(projection.data)) {
     const spec = appsSdkComponentDatum(data, name);
     if (!spec) {
@@ -195,7 +203,7 @@ export function checkDirectSlotComponentCompatibility(
   return null;
 }
 
-async function resolveDomainPackagesFromStorage(
+async function resolveDomainPackageDeclarations(
   domainId: string,
   componentIds: readonly string[],
   credentials: AssistantCredentials,
@@ -204,39 +212,15 @@ async function resolveDomainPackagesFromStorage(
   const resolved = new Map<string, { declaration: ComponentDeclaration; packageRef: string; label: string }>();
   if (!unique.length) return resolved;
 
-  const serviceToken = environment.agentRuntime().queryServiceToken;
-  if (!serviceToken) {
-    throw new HttpError(503, "Product governance service credential is not configured", "PRODUCT_GOVERNANCE_UNAVAILABLE");
-  }
-  const url = `${config.dataQuery.baseUrl}${JAVA_COMPONENT_PACKAGE_PATHS.resolve}`;
-  const headers = {
-    ...buildBackendHeaders(credentials.token, undefined, credentials.locale, credentials.apiKey, credentials.headers),
-    "Content-Type": "application/json",
-    "X-Ontomato-Query-Service-Token": serviceToken,
-  };
-
-  for (let offset = 0; offset < unique.length; offset += 200) {
-    const batch = unique.slice(offset, offset + 200);
-    const body = javaPackageResolveRequestSchema.parse({ domainId, componentIds: batch });
-    let text: string;
-    try {
-      const response = await backendPost("domain-component-package-resolve", url, body, { headers });
-      text = response.text;
-    } catch (error) {
-      if (error instanceof BackendResponseError && (error.status === 404 || error.status === 403)) {
-        // Callers already inspect storage presence and USE visibility; missing/forbidden items stay absent.
-        continue;
-      }
-      throw error;
-    }
-    const parsed = domainPackageResolveResponseSchema.parse(JSON.parse(text));
-    for (const pkg of parsed.packages) {
-      const packageRef = `domain-package:${pkg.name}`;
-      for (const component of pkg.components) {
-        const fullId = `${packageRef}:${component.componentId.slice(pkg.name.length + 1)}`;
-        resolved.set(fullId, { declaration: component, packageRef, label: component.componentId });
-      }
-    }
+  const members = await domainPackageMembers(domainId, credentials, unique);
+  for (const [fullId, { declaration }] of members) {
+    const ref = parseComponentReference(fullId);
+    if (ref.source !== "domain-package") continue;
+    resolved.set(fullId, {
+      declaration,
+      packageRef: ref.packageRef,
+      label: declaration.componentId,
+    });
   }
   return resolved;
 }
@@ -291,7 +275,7 @@ export async function createOperatorComponentContext(
 
   async function resolveDomainPackageMember(componentId: string) {
     if (!domainPackageResolvedCache.has(componentId)) {
-      const map = await resolveDomainPackagesFromStorage(owner.domainId, [componentId], credentials);
+      const map = await resolveDomainPackageDeclarations(owner.domainId, [componentId], credentials);
       domainPackageResolvedCache.set(componentId, map.get(componentId) ?? null);
     }
     return domainPackageResolvedCache.get(componentId)!;
@@ -315,7 +299,7 @@ export async function createOperatorComponentContext(
         if (row && visibleForOperator(row, useRange)) usableIds.push(id);
       }
       if (!usableIds.length) return;
-      const resolved = await resolveDomainPackagesFromStorage(owner.domainId, usableIds, credentials);
+      const resolved = await resolveDomainPackageDeclarations(owner.domainId, usableIds, credentials);
       for (const id of usableIds) {
         domainPackageResolvedCache.set(id, resolved.get(id) ?? null);
       }
@@ -381,60 +365,18 @@ export async function createOperatorComponentContext(
     },
 
     async listAvailableComponents(): Promise<AvailableComponentCandidate[]> {
+      const catalogue = await readAuthorComponentCatalogue(owner, credentials, useRange);
       const candidates: AvailableComponentCandidate[] = [];
-      for (const [componentId, declaration] of sdkCatalogue.components) {
-        if (!visibleForOperator({ id: componentId, domainId: null, ownerId: null }, useRange)) continue;
+      for (const [componentId, entry] of catalogue) {
+        const ref = parseComponentReference(componentId);
         candidates.push({
           componentId,
-          source: "sdk",
-          label: declaration.componentId,
-          group: declaration.group,
-          declaration,
+          source: ref.source,
+          label: entry.label,
+          ...("packageRef" in ref ? { packageRef: ref.packageRef } : {}),
+          group: entry.declaration.group,
+          declaration: entry.declaration,
         });
-      }
-      for (const [componentId, member] of platformMembers) {
-        if (!visibleForOperator({ id: componentId, domainId: null, ownerId: null }, useRange)) continue;
-        candidates.push({
-          componentId,
-          source: "platform-package",
-          label: member.label,
-          packageRef: member.packageRef,
-          group: member.declaration.group,
-          declaration: member.declaration,
-        });
-      }
-      const domainRows = (await loadAllDomainComponentRows()).filter(row => visibleForOperator(row, useRange));
-      const domainPackageIds: string[] = [];
-      for (const row of domainRows) {
-        const ref = parseComponentReference(row.id);
-        if (ref.source === "domain-component") {
-          const record = domainComponentRecord(row, false);
-          candidates.push({
-            componentId: row.id,
-            source: "domain-component",
-            label: record.name,
-            group: record.declaration.group,
-            declaration: record.declaration,
-          });
-        } else if (ref.source === "domain-package") {
-          domainPackageIds.push(row.id);
-        }
-      }
-      if (domainPackageIds.length) {
-        const resolved = await resolveDomainPackagesFromStorage(owner.domainId, domainPackageIds, credentials);
-        for (const id of domainPackageIds) {
-          const item = resolved.get(id);
-          if (!item) continue;
-          domainPackageResolvedCache.set(id, item);
-          candidates.push({
-            componentId: id,
-            source: "domain-package",
-            label: item.label,
-            packageRef: item.packageRef,
-            group: item.declaration.group,
-            declaration: item.declaration,
-          });
-        }
       }
       return candidates.sort((a, b) => a.componentId.localeCompare(b.componentId));
     },

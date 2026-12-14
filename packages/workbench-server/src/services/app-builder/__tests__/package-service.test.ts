@@ -22,7 +22,10 @@ vi.mock("../../product-panels/application-catalogue", () => ({
   applicationCatalogueClient: () => ({ relocateSource: mocks.relocateSource }),
 }));
 vi.mock("../../product-panels/type-table", () => ({ readPanelTypeTable: async () => ({ objectTypes: {} }) }));
-vi.mock("../../product-panels/component-catalogue", () => ({ readPanelComponentCatalogue: async () => ({ components: new Map() }) }));
+vi.mock("../../product-panels/component-catalogue", async importOriginal => ({
+  ...await importOriginal<typeof import("../../product-panels/component-catalogue")>(),
+  readPanelComponentCatalogue: async () => ({ components: new Map() }),
+}));
 vi.mock("../component-dependencies", async importOriginal => ({
   ...await importOriginal<typeof import("../component-dependencies")>(),
   createOperatorComponentContext: async () => ({

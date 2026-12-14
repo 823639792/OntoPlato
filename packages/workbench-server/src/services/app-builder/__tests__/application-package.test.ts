@@ -7,7 +7,6 @@ import {
   createApplicationPackage,
   findUnconfirmedImportReferences,
   inspectApplicationPackage,
-  packageDependencies,
   toUnconfirmedImportRef,
   type PackageSource,
 } from "../application-package";
@@ -91,14 +90,20 @@ describe("portable application package", () => {
             ...source.panels[0].input.manifest,
             components: {
               "status-pill": domainCompId,
-              // Cast to exercise packaged direct-slot extraction ahead of A-2 contract merge.
-              "plat-badge": "charts:StatusPill" as typeof domainCompId,
-              "dom-badge": "domain-package:charts:StatusPill" as typeof domainCompId,
+              "plat-badge": "charts:StatusPill",
+              "dom-badge": "domain-package:charts:StatusPill",
             },
           },
         },
       }],
       projections: [
+        {
+          id: "regional",
+          input: {
+            ...source.projections[0].input,
+            componentId: "domain-package:charts:Pie",
+          },
+        },
         {
           id: "sales",
           input: {
@@ -106,17 +111,20 @@ describe("portable application package", () => {
             componentId: "charts:Pie",
           },
         },
-        {
-          id: "regional",
-          input: {
-            ...source.projections[0].input,
-            componentId: "domain-package:charts:Pie" as "charts:Pie",
-          },
-        },
       ],
     };
 
-    const deps = packageDependencies(richSource);
+    const richFiles = serializeApplicationSource({
+      ...richSource,
+      kind: "panel",
+      appId: "app-rich",
+      panels: richSource.panels.map(p => ({ ...p, revision: 1 })),
+      projections: richSource.projections.map(p => ({ ...p, revision: 1 })),
+      assets: [],
+    });
+    const inspected = inspectApplicationPackage(createApplicationPackage("Rich", richFiles, sdk), sdk);
+    expect(inspected.source).toEqual(richSource);
+    const deps = inspected.dependencies;
     expect(deps).toEqual(expect.arrayContaining([
       {
         kind: "COMPONENT_PACKAGE",
@@ -193,8 +201,8 @@ describe("portable application package", () => {
             ...source.panels[0].input.manifest,
             components: {
               "status-pill": domainCompId,
-              "plat-badge": "charts:StatusPill" as typeof domainCompId,
-              "dom-badge": "domain-package:charts:StatusPill" as typeof domainCompId,
+              "plat-badge": "charts:StatusPill",
+              "dom-badge": "domain-package:charts:StatusPill",
             },
           },
         },
@@ -204,7 +212,7 @@ describe("portable application package", () => {
           id: "inspection-list",
           input: {
             ...source.projections[0].input,
-            componentId: "domain-package:charts:Pie" as "charts:Pie",
+            componentId: "domain-package:charts:Pie",
           },
         },
       ],

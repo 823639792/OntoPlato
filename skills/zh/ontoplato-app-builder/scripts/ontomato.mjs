@@ -565,27 +565,28 @@ function currentSdkClient({ workbenchUrl, headers: headers2 }) {
       return packages.get(packageName);
     },
     async domainComponentPackages(componentIds, checks) {
+      if (!checks.DOMAIN_COMPONENT_PACKAGE_PATHS || !checks.domainPackageResolveResponseSchema) {
+        throw new Error("This SDK release does not declare domain component package resolution");
+      }
       const missing = [...new Set(componentIds)].filter((id) => !domainMembers.has(id));
       if (missing.length) {
-        const resolvePath = checks.DOMAIN_COMPONENT_PACKAGE_PATHS?.resolve ?? "/api/domain-component-packages/resolve";
-        const url = `${workbenchUrl}${resolvePath}`;
+        const url = `${workbenchUrl}${checks.DOMAIN_COMPONENT_PACKAGE_PATHS.resolve}`;
         for (let offset = 0; offset < missing.length; offset += 200) {
           const batch = missing.slice(offset, offset + 200);
+          const payload = checks.domainPackageResolveRequestSchema.parse({ componentIds: batch });
           const response = await fetch(url, {
             method: "POST",
             headers: { ...headers2, Accept: "application/json", "Content-Type": "application/json" },
-            body: JSON.stringify({ componentIds: batch }),
+            body: JSON.stringify(payload),
             redirect: "error"
           });
           if (!response.ok) {
             throw new Error(`POST ${url} failed: ${response.status} ${await response.text()}`);
           }
-          const json2 = await response.json();
-          const parsed = checks.domainPackageResolveResponseSchema ? checks.domainPackageResolveResponseSchema.parse(json2) : json2;
-          for (const pkg of parsed.packages ?? []) {
-            for (const component of pkg.components ?? []) {
-              const fullId = checks.packageComponentId ? checks.packageComponentId("domain", component.componentId) : `domain-package:${component.componentId}`;
-              domainMembers.set(fullId, component);
+          const parsed = checks.domainPackageResolveResponseSchema.parse(await response.json());
+          for (const pkg of parsed.packages) {
+            for (const component of pkg.components) {
+              domainMembers.set(checks.packageComponentId("domain", component.componentId), component);
             }
           }
           for (const id of batch) {
@@ -596,14 +597,16 @@ function currentSdkClient({ workbenchUrl, headers: headers2 }) {
       return new Map(componentIds.map((id) => [id, domainMembers.get(id) ?? null]));
     },
     async componentCatalogue(query, checks) {
-      const cataloguePath = checks.COMPONENT_CATALOGUE_PATH ?? "/api/component-catalogue";
+      if (!checks.COMPONENT_CATALOGUE_PATH || !checks.componentCatalogueResponseSchema) {
+        throw new Error("This SDK release does not declare the component catalogue endpoint");
+      }
       const params = new URLSearchParams();
       if (query?.search !== void 0 && query.search !== null) params.set("search", String(query.search));
       if (query?.offset !== void 0 && query.offset !== null) params.set("offset", String(query.offset));
       if (query?.limit !== void 0 && query.limit !== null) params.set("limit", String(query.limit));
       const suffix = params.size ? `?${params}` : "";
-      const json2 = await (await get(`${workbenchUrl}${cataloguePath}${suffix}`)).json();
-      return checks.componentCatalogueResponseSchema ? checks.componentCatalogueResponseSchema.parse(json2) : json2;
+      const json2 = await (await get(`${workbenchUrl}${checks.COMPONENT_CATALOGUE_PATH}${suffix}`)).json();
+      return checks.componentCatalogueResponseSchema.parse(json2);
     },
     async current() {
       return (await get(`${workbenchUrl}/api/apps-sdk/current`)).json();
