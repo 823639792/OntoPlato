@@ -37,4 +37,17 @@ FROM object_policy_grant
 WHERE target_key = 'home/home'
 ON CONFLICT DO NOTHING;
 
+
+
+-- 面板定义本身也是域级产品对象：每个域都要有同一份，应用入口才能解析。
+INSERT INTO governed_product_object(domain_id, kind, id, owner_id, name, status, revision, definition, created_at, updated_at)
+SELECT d.id, p.kind, p.id, p.owner_id, p.name, p.status, p.revision, p.definition, now(), now()
+FROM sys_domain d
+CROSS JOIN LATERAL (
+    SELECT * FROM governed_product_object
+    WHERE kind = 'PANEL' AND id = 'datagov-workbench'
+    ORDER BY domain_id LIMIT 1
+) p
+ON CONFLICT DO NOTHING;
+
 COMMIT;
