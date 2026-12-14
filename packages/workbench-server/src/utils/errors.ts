@@ -7,6 +7,8 @@ export interface HttpErrorOptions {
   readonly localized?: boolean;
   /** Technical/English diagnostic detail kept collapsed in shared error presentation. */
   readonly technicalDetail?: string;
+  /** Origin of the error when constructed from a downstream Java response. */
+  readonly source?: "java" | "workbench";
   /** Pre-built unified error body when the owner supplies an explicit Tier-2/Tier-3 payload. */
   readonly problem?: PlatformErrorBody;
 }
@@ -16,6 +18,7 @@ export class HttpError extends Error {
   readonly params?: ErrorBodyParams;
   readonly localized?: boolean;
   readonly technicalDetail?: string;
+  readonly source?: "java" | "workbench";
   readonly problem?: PlatformErrorBody;
 
   constructor(
@@ -30,6 +33,7 @@ export class HttpError extends Error {
     this.params = options?.params;
     this.localized = options?.localized;
     this.technicalDetail = options?.technicalDetail;
+    this.source = options?.source;
     this.problem = options?.problem;
   }
 }

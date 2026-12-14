@@ -56,8 +56,13 @@ export class BackendResponseError extends HttpError {
     detailLimit = detail.length,
   ) {
     const problem = normalizeBackendDetail(status, detail, headers);
-    super(status, backendErrorMessage(problem, tApp("foundation.backend.httpError", { status, detail: "" })),
-      problem?.code ?? (status === 403 ? "FORBIDDEN" : undefined));
+    super(
+      status,
+      backendErrorMessage(problem, tApp("foundation.backend.httpError", { status, detail: "" })),
+      problem?.code ?? (status === 403 ? "FORBIDDEN" : undefined),
+      undefined,
+      { source: "java", problem },
+    );
     this.detail = detail.slice(0, detailLimit);
     this.problem = problem;
     this.name = "BackendResponseError";

@@ -3,7 +3,6 @@ import { createPlatformErrorBody, type PlatformErrorBody } from "@ontomato/contr
 import type { PanelFormSaveInput } from "@ontomato/contracts/panel-projection";
 import { APPLICATION, APPLICATION_PUBLISH_BUILDER_SOURCE } from "@ontomato/contracts/platform-object-types";
 import { workspaceCommitSchema, workspaceIdSchema, workspaceRestoreSchema } from "@ontomato/contracts/workspaces";
-import { BackendResponseError } from "../../utils/backend-client";
 import { normalizeErrorBody } from "../../utils/error-normalizer";
 import { HttpError } from "../../utils/errors";
 import { zodIssuesToFieldErrors } from "../../utils/zod-field-errors";
@@ -167,7 +166,7 @@ const GENERIC_HTTP_ERROR_CODES = new Set([
 function isOwnerLocalizedProblem(error: HttpError, problem: PlatformErrorBody): boolean {
   if (!problem.message) return false;
   if (error.localized) return true;
-  if (error instanceof BackendResponseError) {
+  if (error.source === "java") {
     return !GENERIC_HTTP_ERROR_CODES.has(problem.code) && !/^HTTP_\d+$/.test(problem.code);
   }
   return false;
@@ -191,7 +190,7 @@ export function builderOperationRefusal(
     return { kind: "refusal" as const, code: error.code!, message: builderText(locale, blockKey) };
   }
 
-  const source = error instanceof BackendResponseError ? "java" as const : "workbench" as const;
+  const source = error.source ?? "workbench";
   if (error.problem) {
     const normalized = normalizeErrorBody(error.problem, { status: error.status, source });
     if (isOwnerLocalizedProblem(error, normalized)) {
