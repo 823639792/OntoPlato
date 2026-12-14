@@ -48,7 +48,24 @@ DECISION_SOURCES = (
     "profile_over_physical",  # 物理类型与数据不相容 ⇒ 以值域画像为准（留痕）
     "profile",               # 只有值域画像
     "fallback",              # 什么依据都没有 ⇒ varchar
+    "user_declaration",      # 用户声明空值域的类型，不是验证结论
 )
+USER_TYPE_DECLARATION = "user_empty_domain_declaration"
+
+
+def empty_domain_reason(evidence: Mapping[str, Any]) -> str:
+    """区分全量扫描无非空值、没有活动行，以及根本没有可靠证据。"""
+    if (evidence.get("contract") != "field_type_evidence/v1"
+            or evidence.get("status") != "insufficient"
+            or evidence.get("non_null_count") != 0
+            or not isinstance(evidence.get("null_count"), int)):
+        return ""
+    if evidence["null_count"] > 0:
+        return "no_non_null_values"
+    value_tags = evidence.get("value_tags")
+    if isinstance(value_tags, Mapping) and value_tags.get("basis") == "full_scan":
+        return "no_active_rows"
+    return ""
 
 
 def semantic_family(governance_type: Any) -> str:
@@ -180,6 +197,24 @@ def adjudicate_column_type(
             "message": "该列既没有声明/物理类型，也没有值域依据，已按 varchar 兜底，建议补样本或让 AI 复核。",
         })
         return result("varchar", "fallback", "low", needs_ai=True)
+
+    empty_reason = empty_domain_reason(evidence_map)
+    if empty_reason:
+        # 空值域的 recommended_type 只是画像兜底，不是观测到的类型。
+        recommended = ""
+        issues.append({
+            "code": empty_reason,
+            "severity": "info",
+            "message": "该列没有非空业务值，暂未验证类型。" if empty_reason == "no_non_null_values"
+                       else "该表没有活动数据行，暂未验证类型。",
+        })
+        user_declared = declared and (
+            evidence_map.get("decision_source") == USER_TYPE_DECLARATION
+            or semantics_map.get("decision_source") == USER_TYPE_DECLARATION
+        )
+        return result(declared or physical or "varchar",
+                      "user_declaration" if user_declared else "declared" if declared else "physical" if physical else "fallback",
+                      "low")
 
     # 声明优先（模板/AI 归一化声明）：只在"确实没有画像依据"时才无条件采用
     if declared:
@@ -689,8 +724,11 @@ async def build_type_readiness(db: Any, *, project_id: int, datasource_id: int) 
     auto_aligned_count = 0
     missing_evidence_count = 0
     value_profile_count = 0
+    from services.source_type_profile_refresh import TYPE_PROFILE_STALE_KEY
+
     for schema in schemas:
         table_name = _text(getattr(schema, "table_name", ""))
+        profile_stale = (getattr(schema, 'semantic_metadata', None) or {}).get(TYPE_PROFILE_STALE_KEY) is True
         columns_payload: list[dict[str, Any]] = []
         table_pending = 0
         for column in [item for item in (schema.columns or []) if isinstance(item, Mapping)]:
@@ -699,9 +737,13 @@ async def build_type_readiness(db: Any, *, project_id: int, datasource_id: int) 
                 continue
             total_columns += 1
             evidence = column.get("type_evidence")
-            evidence = evidence if isinstance(evidence, Mapping) else {}
+            evidence = evidence if isinstance(evidence, Mapping) and not profile_stale else {}
+            current = column.get("type") or column.get("data_type") or ""
+            # 准备后文件的列类型是原始承载，不是模板声明；仅显式声明覆盖这一口径。
+            prepared = isinstance((getattr(datasource, "config", None) or {}).get("prepared_table_import"), Mapping)
+            declared = column.get("declared_type") or (current if not prepared or empty_domain_reason(evidence) else "")
             decision = adjudicate_column_type(
-                declared_type=column.get("type") or column.get("data_type") or "",
+                declared_type=declared,
                 physical_type=column.get("physical_type") or "",
                 evidence=evidence,
                 semantics=column.get("type_semantics"),
@@ -713,7 +755,8 @@ async def build_type_readiness(db: Any, *, project_id: int, datasource_id: int) 
             adjudicated = _text(decision.get("final_type"))
             change = changes.get((int(datasource_id), table_name.casefold(), name.casefold()))
             evidence_status = _text(evidence.get("status"))
-            recommended_type = _text(evidence.get("recommended_type"))
+            recommended_type = _text(decision.get("recommended_type"))
+            empty_reason = empty_domain_reason(evidence) if evidence_expectation == "local_rows" else ""
             # **类型处置**（2026-10-11 P0）：带出"这个来源类型平台怎么处置、会不会有损"，
             # 供字段行展示（关系型源的 `column.type` 保留原始 DDL 类型，如 `jsonb`/`timestamptz`）。
             disposition = type_disposition(
@@ -724,9 +767,9 @@ async def build_type_readiness(db: Any, *, project_id: int, datasource_id: int) 
             # `type_evidence.value_tags`（basis=full_scan）。此前 `type-readiness` 不读它，
             # 界面上就只能显示"无依据"——现在如实端出来，并标明样本规模。
             value_profile = column.get("value_profile")
-            if not isinstance(value_profile, Mapping) or not value_profile:
+            if evidence.get('observation_only_refresh') or not isinstance(value_profile, Mapping) or not value_profile:
                 value_profile = evidence.get("value_tags")
-            compact_profile = _compact_value_profile(value_profile)
+            compact_profile = {} if profile_stale else _compact_value_profile(value_profile)
             if compact_profile:
                 value_profile_count += 1
             issues = list(decision.get("issues") or [])
@@ -762,17 +805,23 @@ async def build_type_readiness(db: Any, *, project_id: int, datasource_id: int) 
                     ai_reasons.append("evidence_missing")
                 else:
                     missing_evidence_count += 1
-            elif evidence_status == "insufficient":
+            elif evidence_status == "insufficient" and not empty_reason:
                 ai_reasons.append("evidence_insufficient")
             # 裁决器的 needs_ai 也要按同一口径收口：采样源"完全没有依据"时不进 AI 待办
             # （否则 8070 列全变"待 AI"，这个数字就没有意义了）。
             if decision.get("needs_ai") and (evidence or evidence_expectation == "local_rows"):
                 ai_reasons.append("needs_ai")
+            if profile_stale:
+                reasons = []
+                ai_reasons = []
+                issues = [{"code": "type_profile_stale", "severity": "info", "message": "数据已改变，值域画像待更新。"}]
+                evidence_status = 'stale'
+                adjudicated = current_type
             if change:
                 auto_aligned_count += 1
             if ai_reasons:
                 mentions_ai_count += 1
-            if decision.get("needs_ai"):
+            if not profile_stale and decision.get("needs_ai"):
                 needs_ai_count += 1
             if reasons or ai_reasons:
                 entry = {
@@ -798,10 +847,12 @@ async def build_type_readiness(db: Any, *, project_id: int, datasource_id: int) 
                 "display_name": _text(column.get("display_name") or column.get("description")),
                 "current_type": current_type,
                 "adjudicated_type": adjudicated,
+                "recommended_type": recommended_type,
                 "decision_source": _text(decision.get("decision_source")),
                 "confidence": _text(decision.get("confidence")),
                 "evidence_status": evidence_status,
-                "needs_ai": bool(decision.get("needs_ai")),
+                "empty_domain_reason": empty_reason or None,
+                "needs_ai": not profile_stale and bool(decision.get("needs_ai")),
                 "issues": issues,
                 "review_reasons": reasons,
                 "ai_reasons": ai_reasons,

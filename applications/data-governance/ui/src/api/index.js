@@ -166,6 +166,12 @@ export const projects = {
 
   getMembers: (projectId) => request({ url: `/v1/projects/${projectId}/members`, method: 'GET' }),
 
+  listMemberCandidates: (projectId, params = {}) => request({
+    url: `/v1/projects/${projectId}/member-candidates`,
+    method: 'GET',
+    params,
+  }),
+
   addMember: (projectId, data) => request({ url: `/v1/projects/${projectId}/members`, method: 'POST', data }),
 
   updateMember: (projectId, memberId, data) => request({ url: `/v1/projects/${projectId}/members/${memberId}`, method: 'PUT', data }),
@@ -530,10 +536,10 @@ export const dataAccess = {
 
   // 类型就绪摘要（2026-10-11）：逐列给出裁决类型/定稿来源/依据状态/是否需复核，
   // 编辑表信息弹框与数据源树徽标都读这一份事实，避免两处各算一遍。
-  fetchSourceTypeReadiness: (sourceId, projectId) => request({
+  fetchSourceTypeReadiness: (sourceId, projectId, refreshTable) => request({
     url: `/v1/data-access/sources/${sourceId}/type-readiness`,
     method: 'get',
-    params: { project_id: projectId },
+    params: { project_id: projectId, ...(refreshTable ? { refresh_table: refreshTable } : {}) },
   }),
 
   // 身份就绪摘要（2026-10-11）：文件型数据源的主键/候选键契约。

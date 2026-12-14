@@ -1262,6 +1262,31 @@ def _collect_schema_enum_values(schema: dict[str, Any], *, depth: int = 0) -> li
     return values
 
 
+def _tool_not_available_in_current_run(
+    tool_key: str,
+    available_tools: set[str],
+    *,
+    status: str,
+) -> tuple[dict[str, Any], str, bool]:
+    # 工具出池发生在资源读取之前。只提示仍在本轮交集内的替代证据工具，
+    # 不代为调用，不把结构依据冒充行样本，也不推断具体资源权限。
+    next_actions = []
+    if tool_key == "preview_data" and "fetch_schemas" in available_tools:
+        next_actions.append({"tool_key": "fetch_schemas", "evidence_type": "schema"})
+    return {
+        "error": {
+            "code": "tool_not_available_in_current_run",
+            "message": f"{tool_key} 不在本轮可用工具范围内；未检查目标资源的访问权限。",
+        },
+        "data": {
+            "tool_key": tool_key,
+            "resource_access_checked": False,
+            "next_actions": next_actions,
+        },
+        "retryable": False,
+    }, status, False
+
+
 async def adapter_list_available_tools(
     db: AsyncSession | None = None,
     *,
@@ -1283,9 +1308,9 @@ async def adapter_list_available_tools(
     authorization = await _resolve_conversation_tool_authorization(
         db, conversation, payload
     )
-    authorized = set(registry.get_harness_tool_keys(**authorization))
-    if payload.get("_registered_tool_keys") is not None:
-        authorized.intersection_update(payload["_registered_tool_keys"])
+    registry_authorized = set(registry.get_harness_tool_keys(**authorization))
+    registered = payload.get("_registered_tool_keys")
+    authorized = registry_authorized if registered is None else registry_authorized.intersection(registered)
     # 旧分项入口已删除；目录直接来自注册表，无需额外隐藏。
     # 按 Skill 推荐工具：用 registry 侧 skill_keys→tool 的反向索引，
     # 让模型在自路由模式下读到 SKILL.md 后能用 skill_key 精准发现工具，
@@ -1303,8 +1328,10 @@ async def adapter_list_available_tools(
     # invoke_tool 精确传参；这是「省上下文」的两段式发现：先目录后契约。
     if detail_key:
         definition = registry.load_all().get(detail_key)
-        if definition is None or detail_key not in authorized:
+        if definition is None or detail_key not in registry_authorized:
             return {"error": f"工具不存在或未授权：{detail_key}", "tool_key": detail_key}, "not_found", False
+        if detail_key not in authorized:
+            return _tool_not_available_in_current_run(detail_key, authorized, status="not_found")
         summary = definition.to_summary()
         invokable, deny_reason = _invoke_tool_allowed(summary)
         detail_name = str(summary.get("name") or detail_key)
@@ -1415,8 +1442,8 @@ async def adapter_list_available_tools(
         # 这正是 skill-creator 场景翻车的原因（模型断言平台做不到）。
         data["hint"] = (
             "没有匹配的工具。可改用更短的关键词（如单个名词）、换成工具键名，"
-            "或直接不传 query 取完整目录；仍找不到说明平台确实还没有这类能力，"
-            "请如实告知用户，不要臆造。"
+            "或直接不传 query 取本轮完整目录。目录中没有只表示本轮没有可用工具，"
+            "不能据此断定平台不支持或用户无权访问具体资源。"
         )
     return build_tool_result(
         status="completed",
@@ -1471,12 +1498,17 @@ async def adapter_invoke_tool(
     authorization = await _resolve_conversation_tool_authorization(
         db, conversation, payload
     )
-    if (tool_key not in registry.get_harness_tool_keys(**authorization)
-            or (payload.get("_registered_tool_keys") is not None and tool_key not in payload["_registered_tool_keys"])):
+    registry_authorized = set(registry.get_harness_tool_keys(**authorization))
+    if tool_key not in registry_authorized:
         return {
             "error": f"{tool_key} 不在当前运行策略的授权候选池内，不能经 invoke_tool 调用",
             "tool_key": tool_key,
         }, "forbidden", False
+    registered = payload.get("_registered_tool_keys")
+    if registered is not None and tool_key not in registered:
+        return _tool_not_available_in_current_run(
+            tool_key, registry_authorized.intersection(registered), status="forbidden"
+        )
     allowed, deny_reason = _invoke_tool_allowed(summary)
     if not allowed:
         return {"error": deny_reason, "tool_key": tool_key}, "forbidden", False

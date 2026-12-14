@@ -1155,7 +1155,7 @@ async function loadTypeReadiness() {
   if (!datasourceId || !Number.isFinite(projectId) || !projectId) return
   const requestId = ++readinessRequestId
   try {
-    const response = await api.dataAccess.fetchSourceTypeReadiness(datasourceId, projectId)
+    const response = await api.dataAccess.fetchSourceTypeReadiness(datasourceId, projectId, target.tableName)
     if (requestId !== readinessRequestId) return
     readiness.value = unwrapPayload(response)
     applyReadinessToCurrentTable()

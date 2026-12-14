@@ -173,25 +173,40 @@ def resolve_source_ref(
         declared_schema = best_matches[0]
 
     if declared_schema is not None:
-        for column in declared_schema.columns or []:
-            if not isinstance(column, Mapping):
-                continue
-            if declared_field_key in column_aliases(column):
-                resolved_name = _column_display_name(column) or field_name
-                if resolved_name == field_name:
-                    return {
-                        "status": SOURCE_REF_REPAIR_OK,
-                        "table_name": declared_schema.table_name,
-                        "field_name": resolved_name,
-                        "column": column,
-                    }
-                return {
-                    "status": SOURCE_REF_REPAIR_REBOUND,
-                    "table_name": declared_schema.table_name,
-                    "field_name": resolved_name,
-                    "reason": "field_name_style",
-                    "column": column,
-                }
+        # 同表可同时存在 psrId 和 psr_id。物理列名优先，归一化别名只接受唯一命中。
+        declared_columns = [
+            column
+            for column in declared_schema.columns or []
+            if isinstance(column, Mapping)
+        ]
+        exact_matches = [
+            column
+            for column in declared_columns
+            if _column_display_name(column) == field_name
+        ]
+        if len(exact_matches) == 1:
+            return {
+                "status": SOURCE_REF_REPAIR_OK,
+                "table_name": declared_schema.table_name,
+                "field_name": field_name,
+                "column": exact_matches[0],
+            }
+        alias_matches = exact_matches or [
+            column
+            for column in declared_columns
+            if declared_field_key in column_aliases(column)
+        ]
+        if len(alias_matches) > 1:
+            return {"status": SOURCE_REF_REPAIR_UNKNOWN, "reason": "ambiguous_field_alias"}
+        if alias_matches:
+            column = alias_matches[0]
+            return {
+                "status": SOURCE_REF_REPAIR_REBOUND,
+                "table_name": declared_schema.table_name,
+                "field_name": _column_display_name(column) or field_name,
+                "reason": "field_name_style",
+                "column": column,
+            }
 
     # 声明表没有该字段：在同一数据源里找唯一命中（跨表改绑）。
     matches: list[tuple[TableSchema, Mapping[str, Any]]] = []
@@ -410,9 +425,16 @@ async def repair_mapping_source_refs(
     if evidence_backfill_needed:
         from services.file_table_curation import rebuild_local_structured_type_evidence
 
+        from services.source_type_profile_refresh import TYPE_PROFILE_STALE_KEY
+
         for datasource_id in sorted(evidence_backfill_needed):
+            # 旧的缺证据回填可能重定列类型；已标脏的表改由纯观测刷新负责。
+            table_names = [row.table_name for row in schemas_by_datasource.get(datasource_id, [])
+                           if not (getattr(row, 'semantic_metadata', None) or {}).get(TYPE_PROFILE_STALE_KEY)]
+            if not table_names:
+                continue
             try:
-                await rebuild_local_structured_type_evidence(db, datasource_id=datasource_id)
+                await rebuild_local_structured_type_evidence(db, datasource_id=datasource_id, table_names=table_names)
             except ValueError:
                 continue
     if actions:

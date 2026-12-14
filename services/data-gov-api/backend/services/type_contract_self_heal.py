@@ -175,9 +175,14 @@ async def heal_type_contract_mismatches(
         if found is None:
             continue
         schema, column_index, column = found
+        from services.source_type_profile_refresh import TYPE_PROFILE_STALE_KEY
+
+        if (getattr(schema, 'semantic_metadata', None) or {}).get(TYPE_PROFILE_STALE_KEY) is True:
+            skipped += 1
+            continue
         evidence = column.get("type_evidence")
         evidence = evidence if isinstance(evidence, Mapping) else {}
-        if _text(evidence.get("status")).lower() != "confirmed":
+        if evidence.get("observation_only_refresh") or _text(evidence.get("status")).lower() != "confirmed":
             # 证据不足/冲突：不猜，交给阻断与 AI 复核
             skipped += 1
             continue
@@ -503,7 +508,7 @@ async def align_mapped_attributes_with_columns(
     for column in columns:
         evidence = column.get("type_evidence")
         evidence = evidence if isinstance(evidence, Mapping) else {}
-        if _text(evidence.get("status")).lower() != "confirmed":
+        if evidence.get("observation_only_refresh") or _text(evidence.get("status")).lower() != "confirmed":
             continue
         decision = adjudicate_column_type(
             declared_type=column.get("type") or column.get("data_type") or "",

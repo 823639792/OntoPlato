@@ -6996,6 +6996,26 @@ class OntologyRepository:
                 select(TableSchema).where(TableSchema.data_source_id.in_(valid_datasource_ids))
             )
         ).scalars().all() if valid_datasource_ids else []
+        from services.source_type_profile_refresh import TYPE_PROFILE_STALE_KEY, ensure_local_source_type_profiles_for_refs
+
+        requested_tables = set()
+        for definition in definitions:
+            if not isinstance(definition, dict) or mapping_disposition(definition.get('status')) in {'ignored', 'unresolved'}:
+                continue
+            refs = definition.get('source_fields')
+            for source in (definition.get('source'), *(refs if isinstance(refs, list) else [])):
+                if isinstance(source, dict):
+                    requested_tables.add((str(source.get('datasource_id') or '').strip(), str(source.get('table_name') or '').strip().casefold()))
+        profile_refs = set()
+        for row in schema_rows:
+            if not (getattr(row, 'semantic_metadata', None) or {}).get(TYPE_PROFILE_STALE_KEY):
+                continue
+            aliases = [row.table_name, row.table_ref, row.table_comment]
+            if row.schema_name:
+                aliases += [f'{row.schema_name}.{alias}' for alias in (row.table_name, row.table_ref) if alias]
+            if any((str(row.data_source_id), str(alias).strip().casefold()) in requested_tables for alias in aliases if alias):
+                profile_refs.add((int(row.data_source_id), row.table_name))
+        await ensure_local_source_type_profiles_for_refs(self.db, refs=profile_refs)
         datasource_has_schema = {
             int(row.data_source_id)
             for row in schema_rows

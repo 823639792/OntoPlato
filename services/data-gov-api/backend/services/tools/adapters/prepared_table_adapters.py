@@ -7,9 +7,10 @@ from fastapi import UploadFile
 from jsonschema import Draft202012Validator
 
 from app.log_config import get_logger
-from app.exceptions import ForbiddenException
+from app.exceptions import NotFoundException
 from app.models import User
-from app.services.authz.authorization_service import AuthorizationService
+from app.services.authz.constants import ACTIVE_USER_STATUSES
+from app.services.authz.project_access import verify_project_access
 from services.ai_runtime.workspace_paths import resolve_table_input_file, resolve_workspace_root
 from services.file_storage import file_storage
 from services.tools.assets import ToolAssetResolver
@@ -55,15 +56,15 @@ async def adapter_import_prepared_tables(db, *, payload, session_id="", conversa
     user_id = payload.get("current_user_id")
     if not (project_id and user_id and session_id):
         return {"error": "缺少项目、当前用户或会话"}, "invalid_params", False
+    if conversation and int(getattr(conversation, 'project_id', 0) or 0) != int(project_id):
+        return {"error": "当前会话不能访问该项目"}, "forbidden", False
     user = await db.get(User, int(user_id))
+    if not user or user.status not in ACTIVE_USER_STATUSES:
+        return {"error": "当前账号不可访问系统"}, "forbidden", False
     try:
-        allowed = user and user.is_active and await AuthorizationService(db).has_permission(
-            user, "datasource.manage", "project", int(project_id)
-        )
-    except ForbiddenException:
-        allowed = False
-    if not allowed:
-        return {"error": "缺少当前项目的数据源管理权限"}, "failed", False
+        await verify_project_access(int(project_id), user, db)
+    except NotFoundException:
+        return {"error": "当前账号不能访问该项目"}, "forbidden", False
     root = resolve_workspace_root(project_id, session_id, supplied_root=payload.get("workspace_root"))
     try:
         items = _requested_tables(payload, root)

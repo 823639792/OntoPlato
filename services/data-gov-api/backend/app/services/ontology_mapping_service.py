@@ -1060,6 +1060,21 @@ class OntologyMappingService(OntologyMappingPublishingMixin):
         if type_heals.get("healed_count"):
             await db.flush()
 
+        # 在类型自愈之后刷新观测证据，不借画像重算修改属性类型。
+        from services.source_type_profile_refresh import TYPE_PROFILE_STALE_KEY, ensure_local_source_type_profiles_for_refs
+
+        profile_refs = set()
+        for mapping in mapping_rows:
+            if mapping_definition_is_inactive(mapping):
+                continue
+            for source in mapping_rule_canvas_service._mapping_source_fields(mapping):
+                source_id = int(source.get('datasource_id') or 0)
+                table_alias = str(source.get('table_name') or '').strip().casefold()
+                matches = schemas_by_alias.get((source_id, table_alias), [])
+                if len(matches) == 1 and (getattr(matches[0], 'semantic_metadata', None) or {}).get(TYPE_PROFILE_STALE_KEY) is True:
+                    profile_refs.add((source_id, matches[0].table_name))
+        await ensure_local_source_type_profiles_for_refs(db, refs=profile_refs)
+
         versions = (
             await db.execute(
                 select(OntologyMappingRuleVersion)

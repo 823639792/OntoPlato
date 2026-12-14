@@ -1784,6 +1784,20 @@ class OntologyMappingPublishingMixin:
             for alias in _schema_aliases(schema):
                 schema_index.setdefault((datasource_id, alias), []).append(schema)
 
+        # 这里只检查实时定义；冻结规则的加载和执行不调用画像刷新。
+        from services.source_type_profile_refresh import TYPE_PROFILE_STALE_KEY, ensure_local_source_type_profiles_for_refs
+
+        profile_refs = set()
+        for definition in definitions:
+            if not isinstance(definition, dict) or mapping_definition_is_inactive(definition):
+                continue
+            for source in _mapping_source_references(definition):
+                source_id = int(source['datasource_id'])
+                matches = schema_index.get((source_id, str(source.get('table_name') or '').strip().casefold()), [])
+                if len(matches) == 1 and (getattr(matches[0], 'semantic_metadata', None) or {}).get(TYPE_PROFILE_STALE_KEY) is True:
+                    profile_refs.add((source_id, matches[0].table_name))
+        await ensure_local_source_type_profiles_for_refs(db, refs=profile_refs)
+
         columns_by_schema: dict[int, dict[str, list[dict]]] = {}
 
         # 自愈：把「属性类型 ≠ 已确认的源字段类型依据」按源类型依据自动对齐（写审计、可回滚），

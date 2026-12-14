@@ -21,6 +21,8 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from services.typed_values import decode_persisted_row, encode_persisted_row
 from services.json_safety import row_to_json_safe
+from services.source_change_lock import acquire_source_change_lock
+from services.source_type_profile_refresh import mark_locked_type_profile_stale
 
 from app.models import (
     ConfirmedLogicalTable,
@@ -47,11 +49,23 @@ def _canonical_row_hash(row_data: Any) -> str:
 
     return canonical_row_hash(row_data)
 
-FILE_CURATION_TYPES = {"excel", "csv", "json", "parquet", "tsv", "sql"}
+from services.datasource_types import LOCAL_STRUCTURED_SOURCE_TYPES
+
+# `staging` is a storage marker for prepared local file tables, not a separate user capability.
+FILE_CURATION_TYPES = LOCAL_STRUCTURED_SOURCE_TYPES
 
 # 治理类型 → 语义族的换算表**只有一份**：`services.source_type_adjudication`（2026-10-11 归一）。
 # 类型裁决、导入收尾对齐、批量修正都走它，避免三处各写一张表后漂移。
-from services.source_type_adjudication import GOVERNANCE_TYPE_TO_SEMANTIC_FAMILY as _GOVERNANCE_TYPE_TO_SEMANTIC_FAMILY
+from services.source_type_adjudication import (
+    GOVERNANCE_TYPE_TO_SEMANTIC_FAMILY as _GOVERNANCE_TYPE_TO_SEMANTIC_FAMILY,
+    USER_TYPE_DECLARATION,
+    empty_domain_reason,
+)
+
+_SEMANTIC_FAMILY_TO_STORAGE_TYPE = {
+    "text": "varchar", "identifier": "varchar", "numeric": "bigint",
+    "date": "date", "timestamp": "timestamp", "boolean": "boolean",
+}
 
 
 def _fold(value: Any) -> str:
@@ -112,15 +126,15 @@ async def load_curatable_datasource(
 ) -> DataSource:
     """按项目与数据源类型解析可维护的本地结构化数据源。
 
-    默认只放行文件型数据源（表注释维护/表移除不触碰原始文件）；字段类型
-    修正等只改平台侧元数据的操作可传入更宽的类型集合（如含 staging）。
+    文件型及存量 staging 表均遵循统一能力。元数据编辑不修改原始文件，
+    数据行的增删改仍通过托管数据操作显式提交。
     """
     datasource = await db.get(DataSource, int(datasource_id))
     if datasource is None or int(datasource.project_id) != int(project_id):
         raise ValueError("数据源不存在或不属于当前项目")
     allowed = allowed_types if allowed_types is not None else FILE_CURATION_TYPES
     if str(datasource.type or "").strip().lower() not in allowed:
-        raise ValueError("仅文件型数据源支持表注释维护与表移除（不修改原始文件）")
+        raise ValueError("此数据源类型不支持本地持久化表编辑")
     return datasource
 
 
@@ -149,6 +163,23 @@ async def find_file_table_schema(
     return None
 
 
+async def _lock_curated_tables(db: AsyncSession, datasource_id: int, schema_ids: set[int]) -> None:
+    """先按共享写事务顺序加锁，再重读列和元数据，避免覆盖并发画像。"""
+    if not schema_ids:
+        return
+    await acquire_source_change_lock(db, datasource_id)
+    await db.flush()
+    locked = (await db.scalars(
+        select(TableSchema)
+        .where(TableSchema.data_source_id == int(datasource_id), TableSchema.id.in_(schema_ids))
+        .order_by(TableSchema.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )).all()
+    if {schema.id for schema in locked} != schema_ids:
+        raise ValueError("表已被删除或不属于当前数据源")
+
+
 async def update_file_table_comment(
     db: AsyncSession,
     *,
@@ -157,6 +188,7 @@ async def update_file_table_comment(
     table_comment: str | None,
 ) -> Dict[str, Any]:
     """更新表中文注释；传 None/空串视为清空。"""
+    await _lock_curated_tables(db, int(datasource.id), {schema.id})
     schema.table_comment = (table_comment or "").strip() or None
     _mark_user_edited(schema)
     await _mirror_table_comment_to_logical_tables(db, datasource, schema)
@@ -179,6 +211,7 @@ async def update_file_table_column(
     comment: str | None = None,
 ) -> Dict[str, Any]:
     """更新字段中文名/语义描述/注释；只允许提交的键被修改，物理列契约不动。"""
+    await _lock_curated_tables(db, int(datasource.id), {schema.id})
     wanted = _fold(column_name)
     columns = [dict(column) for column in (schema.columns or []) if isinstance(column, dict)]
     target: Dict[str, Any] | None = None
@@ -222,6 +255,7 @@ async def update_file_table_primary_key(
     主键落在 TableSchema.primary_key（JSON 数组），同时同步 columns JSON 里
     对应列的 primary_key 标记，与结构识别的 primary_keys 口径一致。
     """
+    await _lock_curated_tables(db, int(datasource.id), {schema.id})
     require_mutable_table_contract(schema)
     columns = [dict(column) for column in (schema.columns or []) if isinstance(column, dict)]
     col_names = {
@@ -265,9 +299,8 @@ async def _stream_field_accumulators(
     accumulators: Dict[str, Any] = {
         field: FieldTypeAccumulator() for field in field_lookups
     }
-    resolved_keys: Dict[str, Optional[str]] = {}
-    row_stream = await db.stream_scalars(
-        select(DatasourceRow.row_data)
+    row_stream = await db.stream(
+        select(DatasourceRow.row_data, DatasourceRow.source_row_ref)
         .where(
             DatasourceRow.datasource_id == int(datasource_id),
             DatasourceRow.table_name == table_name,
@@ -277,24 +310,11 @@ async def _stream_field_accumulators(
         .execution_options(yield_per=5000, stream_results=True)
     )
     try:
-        async for row_data in row_stream:
-            if not isinstance(row_data, dict):
-                continue
+        async for row_data, source_row_ref in row_stream:
+            values = decode_persisted_row(row_data, source_row_ref)
             for field_name, lookup_keys in field_lookups.items():
-                accumulator = accumulators[field_name]
-                if field_name in resolved_keys:
-                    key = resolved_keys[field_name]
-                    if key is not None:
-                        accumulator.add(row_data.get(key))
-                    continue
-                matched = None
-                for key in lookup_keys:
-                    if key and key in row_data:
-                        matched = key
-                        break
-                resolved_keys[field_name] = matched
-                if matched is not None:
-                    accumulator.add(row_data[matched])
+                value = next((values[key] for key in lookup_keys if key and key in values), None)
+                accumulators[field_name].add(value)
     finally:
         await row_stream.close()
     return accumulators
@@ -442,17 +462,14 @@ async def update_file_table_column_type(
     family: str,
     reason: str | None = None,
     evidence: List[str] | None = None,
+    mode: str = "strict",
 ) -> Dict[str, Any]:
-    """修正文件型数据源字段的语义类型（解析完成后的类型纠错入口）。
-
-    类型冲突（source_type_evidence_conflict）的裁决者是字段的确定性值域画像
-    （type_evidence，物化时按全量值域生成）。本函数用**已持久化的行**按新语义
-    重算值域依据：新语义与真实值域一致（status=confirmed）才落库并自动对齐
-    data_type，否则拒绝并返回值域画像推荐类型与样例，供调用方按值域修正。
-    只改平台侧元数据，不重建数据行、不触碰原始文件。
-    """
+    """只改平台元数据；严格验证后才级联，显式空值域声明不级联。"""
     from services.field_type_contract import normalize_agent_type_semantics
 
+    if mode not in ("strict", "declare_if_empty"):
+        raise ValueError("未知的字段类型操作模式")
+    await _lock_curated_tables(db, int(datasource.id), {schema.id})
     require_mutable_table_contract(schema)
     wanted = _fold(column_name)
     columns = [dict(column) for column in (schema.columns or []) if isinstance(column, dict)]
@@ -467,12 +484,6 @@ async def update_file_table_column_type(
     if target is None or target_index is None:
         raise ValueError(f"表中不存在字段 {column_name}")
 
-    semantics = normalize_agent_type_semantics({
-        "family": family,
-        "reason": str(reason or "").strip() or "人工按字段值域画像确认类型",
-        "evidence": [str(item).strip() for item in (evidence or []) if str(item).strip()] or ["字段值域画像"],
-    })
-
     lookup_keys = (
         target.get("name"),
         target.get("field_name"),
@@ -485,16 +496,36 @@ async def update_file_table_column_type(
         field_lookups={column_name: lookup_keys},
     )
     accumulator = accumulators[column_name]
-    if accumulator.non_null_count == 0 and accumulator.null_count == 0:
+    if mode == "strict" and accumulator.non_null_count == 0 and accumulator.null_count == 0:
         raise ValueError("该表还没生成数据行，无法按真实值域校验字段类型")
 
-    updated, evidence_result, confirmed = _apply_type_repair_to_target(
-        target,
-        semantics=semantics,
-        accumulator=accumulator,
-        datasource_type=datasource.type,
-    )
-    if not confirmed:
+    declaring = mode == "declare_if_empty" and accumulator.non_null_count == 0
+    semantics = normalize_agent_type_semantics({
+        "family": family,
+        "reason": str(reason or "").strip() or ("用户声明字段类型" if declaring else "人工按字段值域画像确认类型"),
+        "evidence": [str(item).strip() for item in (evidence or []) if str(item).strip()]
+        or (["用户声明（未用数据验证）"] if declaring else ["字段值域画像"]),
+    })
+    if declaring:
+        declared = _SEMANTIC_FAMILY_TO_STORAGE_TYPE[semantics["family"]]
+        # 声明要在后续值域刷新后仍可区分，且不能伪造物理类型或样本。
+        semantics["decision_source"] = USER_TYPE_DECLARATION
+        evidence_result = accumulator.build_evidence(
+            declared_type=declared, physical_type=target.get("physical_type") or "",
+            type_semantics=semantics, source_kind=datasource.type,
+        )
+        evidence_result["decision_source"] = USER_TYPE_DECLARATION
+        updated = {
+            **target, "type": declared, "data_type": declared, "declared_type": declared,
+            "type_semantics": semantics, "type_evidence": evidence_result,
+            "type_validation_status": "insufficient",
+        }
+        confirmed = False
+    else:
+        updated, evidence_result, confirmed = _apply_type_repair_to_target(
+            target, semantics=semantics, accumulator=accumulator, datasource_type=datasource.type,
+        )
+    if not declaring and not confirmed:
         samples = [
             str(value) for value in (evidence_result.get("sample_values") or [])
             if value is not None
@@ -523,14 +554,16 @@ async def update_file_table_column_type(
     schema.columns = columns
     _mark_user_edited(schema)
     await _mirror_column_to_logical_tables(db, datasource, schema, updated)
-    cascade = await _cascade_column_type_to_ontology(
-        db,
-        project_id=int(datasource.project_id),
-        datasource_id=int(datasource.id),
-        table_name=schema.table_name,
-        field_name=column_name,
-        new_data_type=updated.get("data_type") or "",
-    )
+    cascade = None
+    if confirmed:
+        cascade = await _cascade_column_type_to_ontology(
+            db,
+            project_id=int(datasource.project_id),
+            datasource_id=int(datasource.id),
+            table_name=schema.table_name,
+            field_name=column_name,
+            new_data_type=updated.get("data_type") or "",
+        )
     await db.flush()
     return {
         "table_name": schema.table_name,
@@ -538,6 +571,7 @@ async def update_file_table_column_type(
         "family": str(semantics.get("family") or family),
         "data_type": updated.get("data_type"),
         "type_evidence": evidence_result,
+        "status": "declared_unverified" if declaring else "confirmed",
         "user_edited": True,
         "cascade": cascade,
     }
@@ -548,14 +582,24 @@ async def update_file_table_column_types_batch(
     *,
     datasource: DataSource,
     repairs: List[Dict[str, Any]],
+    mode: str = "strict",
 ) -> Dict[str, Any]:
-    """批量修正字段语义类型：每张表单次流式扫描、常量内存、原子写入。
-
-    repairs 每项含 table_name/field_name/family（reason/evidence 可选）。任一项
-    无法由全量值域确认时整批拒绝（不写库），返回 rejected_repairs 附带值域画像
-    推荐类型与样例；全部确认才落库并镜像到逻辑表。
-    """
+    """默认整批严格校验；表级重新确认可显式跳过空值域，真实冲突仍原子拒绝。"""
     from services.field_type_contract import normalize_agent_type_semantics
+
+    if mode not in ("strict", "confirm_available"):
+        raise ValueError("未知的批量字段类型操作模式")
+    if mode == "confirm_available" and any(str(repair.get("family") or "").strip() for repair in repairs):
+        raise ValueError("表级重新确认只按实际数据判断，不可指定语义类别")
+    schemas_by_name: dict[str, TableSchema] = {}
+    for repair in repairs:
+        table_name = str(repair.get("table_name") or "").strip()
+        if table_name and table_name not in schemas_by_name:
+            schema = await find_file_table_schema(db, datasource=datasource, table_name=table_name)
+            if schema is None:
+                raise ValueError(f"数据源 {datasource.id} 中不存在表 {table_name}")
+            schemas_by_name[table_name] = schema
+    await _lock_curated_tables(db, int(datasource.id), {schema.id for schema in schemas_by_name.values()})
 
     prepared: List[Dict[str, Any]] = []
     for index, repair in enumerate(repairs):
@@ -568,9 +612,7 @@ async def update_file_table_column_types_batch(
         if not (table_name and field_name):
             raise ValueError(f"repairs[{index}] 缺少 table_name 或 field_name")
 
-        schema = await find_file_table_schema(db, datasource=datasource, table_name=table_name)
-        if schema is None:
-            raise ValueError(f"数据源 {datasource.id} 中不存在表 {table_name}")
+        schema = schemas_by_name[table_name]
         require_mutable_table_contract(schema)
 
         wanted = _fold(field_name)
@@ -626,6 +668,12 @@ async def update_file_table_column_types_batch(
 
     updated_items: List[Dict[str, Any]] = []
     rejected_repairs: List[Dict[str, Any]] = []
+    skipped_repairs: List[Dict[str, Any]] = []
+
+    def receipt(item: Dict[str, Any], status: str, **details: Any) -> Dict[str, Any]:
+        return {"repair_index": item["repair_index"], "table_name": item["table_name"],
+                "field_name": item["column_name"], "status": status, **details}
+
     for item in prepared:
         # family 缺省 ⇒ 用该列的**值域画像推荐类型**（2026-10-11）：先探查画像拿
         # recommended_type 作为要修正到的类型；画像给不出推荐就整批拒绝并如实回报。
@@ -637,18 +685,26 @@ async def update_file_table_column_types_batch(
                 physical_type=item["target"].get("physical_type") or "",
                 source_kind=datasource.type,
             )
-            recommended = str((probe_evidence or {}).get("recommended_type") or "").strip()
+            empty_reason = empty_domain_reason(probe_evidence)
+            if mode == "confirm_available":
+                if empty_reason:
+                    skipped_repairs.append(receipt(item, "skipped", reason_code=empty_reason, type_evidence=probe_evidence))
+                    continue
+                if probe_evidence.get("status") != "confirmed":
+                    # 系统推荐不能被包装为人工语义声明，从而把混合原生值确认为文本。
+                    rejected_repairs.append(receipt(
+                        item, "rejected", reason_code="type_not_confirmed", type_evidence=probe_evidence,
+                    ))
+                    continue
+            recommended = str(probe_evidence.get("recommended_type") or "").strip()
             # 推荐值是**治理类型**（varchar/double/date…），family 要的是**语义族**
             # （text/numeric/date/timestamp/boolean/identifier）——换算只认下面这张显式表。
             item["family"] = _GOVERNANCE_TYPE_TO_SEMANTIC_FAMILY.get(recommended.lower(), "")
             if not item["family"]:
-                rejected_repairs.append({
-                    "repair_index": item["repair_index"],
-                    "table_name": item["table_name"],
-                    "field_name": item["column_name"],
-                    "reason": f"值域画像推荐类型 {recommended or '未知'} 无法换算成语义族",
-                    "type_evidence": probe_evidence,
-                })
+                rejected_repairs.append(receipt(
+                    item, "rejected", reason=f"值域画像推荐类型 {recommended or '未知'} 无法换算成语义族",
+                    reason_code="unsupported_profile_type", type_evidence=probe_evidence,
+                ))
                 continue
         item["semantics"] = normalize_agent_type_semantics({
             "family": item["family"],
@@ -662,12 +718,10 @@ async def update_file_table_column_types_batch(
             datasource_type=datasource.type,
         )
         if not confirmed:
-            rejected_repairs.append({
-                "repair_index": item["repair_index"],
-                "table_name": item["table_name"],
-                "field_name": item["column_name"],
-                "type_evidence": evidence_result,
-            })
+            rejected_repairs.append(receipt(
+                item, "rejected", reason_code=empty_domain_reason(evidence_result) or "type_not_confirmed",
+                type_evidence=evidence_result,
+            ))
             continue
         updated_items.append({
             **item,
@@ -676,9 +730,14 @@ async def update_file_table_column_types_batch(
         })
 
     if rejected_repairs:
-        return {"updated_fields": [], "rejected_repairs": rejected_repairs}
+        receipts = [*rejected_repairs, *skipped_repairs, *(
+            receipt(item, "not_applied", reason_code="atomic_batch_rejected") for item in updated_items
+        )]
+        return {"updated_fields": [], "rejected_repairs": rejected_repairs, "skipped_repairs": skipped_repairs,
+                "receipts": sorted(receipts, key=lambda item: item["repair_index"])}
 
     updated_fields: List[Dict[str, Any]] = []
+    receipts = list(skipped_repairs)
     for item in updated_items:
         updated = item["updated"]
         updated["user_edited"] = True
@@ -714,8 +773,10 @@ async def update_file_table_column_types_batch(
             "user_edited": True,
             "cascade": cascade,
         })
+        receipts.append(receipt(item, "confirmed", data_type=updated.get("data_type")))
     await db.flush()
-    return {"updated_fields": updated_fields, "rejected_repairs": []}
+    return {"updated_fields": updated_fields, "rejected_repairs": [], "skipped_repairs": skipped_repairs,
+            "receipts": sorted(receipts, key=lambda item: item["repair_index"])}
 
 
 async def remove_file_table(
@@ -726,6 +787,7 @@ async def remove_file_table(
     reason: str | None = None,
 ) -> Dict[str, Any]:
     """平台侧移除识别错误的表：删结构/行/关系事实，登记排除，不动原始文件。"""
+    await _lock_curated_tables(db, int(datasource.id), {schema.id})
     variants = _table_name_variants(schema)
     folded = {_fold(value) for value in variants}
     datasource_id = int(datasource.id)
@@ -944,6 +1006,7 @@ async def add_file_table_column(
     - 只声明结构、不编造行数据：不给默认值时已有行保持原样（该字段为空）。
     """
 
+    await _lock_curated_tables(db, int(datasource.id), {schema.id})
     require_mutable_table_contract(schema)
     name = str(column_name or "").strip()
     if not name:
@@ -999,6 +1062,7 @@ async def add_file_table_column(
             row.row_hash = _canonical_row_hash(row_to_json_safe(data))
             row.row_version = int(row.row_version or 1) + 1
             backfilled += 1
+    mark_locked_type_profile_stale(schema)
     await db.flush()
     logger.info(
         "file table column added datasource=%s table=%s column=%s type=%s backfilled=%s",
@@ -1065,6 +1129,7 @@ async def remove_file_table_column(
       让覆盖度/映射检查把它暴露出来，由用户/AI 决定怎么处置。
     """
 
+    await _lock_curated_tables(db, int(datasource.id), {schema.id})
     require_mutable_table_contract(schema)
     name = str(column_name or "").strip()
     if not name:
@@ -1116,6 +1181,7 @@ async def remove_file_table_column(
         or 0
     )
     logical_removed = await _drop_column_from_logical_tables(db, datasource, schema, name)
+    mark_locked_type_profile_stale(schema)
     await db.flush()
     logger.info(
         "file table column removed datasource=%s table=%s column=%s rows=%s mappings=%s reason=%s",

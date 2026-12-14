@@ -52,7 +52,12 @@ from .lifecycle import build_lifespan
 from .snapshot_contract import current_context, freeze_context
 from .onn_jobs import enqueue as enqueue_onn_job, worker as onn_execution_worker, assert_lease as assert_onn_lease
 from .execution_api import build_router as build_execution_router
-from .fact_snapshots import save_snapshot, refresh_worker as lineage_refresh_worker, build_router as build_lineage_router
+from .fact_snapshots import (
+    build_router as build_lineage_router,
+    normalize_snapshot_context,
+    refresh_worker as lineage_refresh_worker,
+    save_snapshot,
+)
 from .manual_exports.router import build_manual_export_router
 from .manual_exports.service import manual_export_worker, recover_interrupted_manual_exports
 from .mql_import.service import mql_import_worker, recover_interrupted_mql_imports
@@ -2953,7 +2958,8 @@ def save_plugin_context_payload(project_id: int, payload: Dict[str, Any], source
         "received_at": ts,
     }
     with db_conn() as conn:
-        save_snapshot(conn, project_id, context_payload)
+        # 快照只用于血缘比对：写入前剔除易变时间戳，否则每次轮询都生成新 checksum。
+        save_snapshot(conn, project_id, normalize_snapshot_context(context_payload))
         conn.execute(
             """
             insert into plugin_contexts (project_id,source,context_payload,created_at,updated_at)

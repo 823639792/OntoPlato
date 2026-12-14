@@ -1001,6 +1001,9 @@ async def _persist_dataset_rows(
         }
         existing_schema.row_count = row_count
     await db.flush()
+    from services.source_type_profile_refresh import invalidate_local_source_type_profiles
+
+    await invalidate_local_source_type_profiles(db, datasource_id=int(host.id), table_names=[table_name])
 
     # 数据修订：没有 revision 时数据源 current_data_revision_id 为空，
     # 发布来源的「数据版本/指纹」维度就是空的、变更永远判不出 stale

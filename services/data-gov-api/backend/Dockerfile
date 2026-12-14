@@ -7,6 +7,10 @@ FROM python:3.11-slim
 
 ARG APT_MIRROR=
 ARG PIP_INDEX_URL=
+# Oracle Instant Client：留空则不安装，镜像保持纯 Thin 模式（支持 Oracle 12.1+）。
+# 连接 11.2 时构建传入官方 basic 包地址即可启用 Thick 模式。
+ARG ORACLE_INSTANTCLIENT_URL=
+ARG ORACLE_CLIENT_DIR=/opt/oracle/instantclient
 
 # 创建非 root 用户
 RUN groupadd -r appuser && useradd -r -g appuser appuser
@@ -31,7 +35,23 @@ ENV TZ=Asia/Shanghai \
     PGTZ=Asia/Shanghai \
     PYTHONPATH=/app \
     FILE_STORAGE_PATH=/app/storage \
-    STORAGE_ROOT=/app/storage
+    STORAGE_ROOT=/app/storage \
+    ORACLE_CLIENT_LIB_DIR=${ORACLE_CLIENT_DIR}
+
+# 可选：仅当传入 ORACLE_INSTANTCLIENT_URL 时安装；不传则保持 Thin。
+RUN if [ -n "$ORACLE_INSTANTCLIENT_URL" ]; then \
+      apt-get update && apt-get install -y --no-install-recommends libaio1 unzip \
+    && mkdir -p /opt/oracle && cd /opt/oracle \
+    && curl -fsSL -o instantclient.zip "$ORACLE_INSTANTCLIENT_URL" \
+    && unzip -q instantclient.zip && rm -f instantclient.zip \
+    && mkdir -p "$ORACLE_CLIENT_DIR" \
+    && cp -a /opt/oracle/instantclient_*/. "$ORACLE_CLIENT_DIR"/ \
+    && rm -rf /opt/oracle/instantclient_* \
+    && rm -rf /var/lib/apt/lists/* \
+    && echo "Oracle Instant Client installed at $ORACLE_CLIENT_DIR"; \
+    else \
+      echo "Oracle Instant Client skipped (Thin mode: Oracle 12.1+)"; \
+    fi
 
 # 安装 Python 依赖（利用 Docker 层缓存）
 COPY requirements.txt .

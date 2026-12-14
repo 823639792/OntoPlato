@@ -535,6 +535,8 @@ async def import_template_workbook_into_managed_source(
         "tables": [],
     }
     written_rows: list[DatasourceRow] = []
+    new_profile_tables: list[str] = []
+    invalidated_profile_tables: list[str] = []
 
     for table in tables:
         table_name = table["table_name"]
@@ -554,6 +556,7 @@ async def import_template_workbook_into_managed_source(
             db.add(schema)
             await db.flush()
             summary["tables_created"] += 1
+            new_profile_tables.append(table_name)
         else:
             directory_comment = str(table.get("table_comment") or "").strip()
             if directory_comment and str(schema.table_comment or "").strip() in {
@@ -712,6 +715,8 @@ async def import_template_workbook_into_managed_source(
                 table_name,
                 exc_info=True,
             )
+        if table_name not in new_profile_tables and (written or cleared):
+            invalidated_profile_tables.append(schema.table_name)
         summary["rows_written"] += written
         summary["rows_skipped_duplicate"] += skipped
         summary["tables"].append({
@@ -735,13 +740,12 @@ async def import_template_workbook_into_managed_source(
             skipped,
             cleared,
         )
-    # Type evidence is part of a completed import, including managed appends.
-    # Restrict the refresh to imported tables so unrelated source metadata stays intact.
+    # 新表保留原有的初次类型确认；现有表只标记值域画像失效，不重定列类型。
     from services.file_table_curation import rebuild_local_structured_type_evidence
-    await rebuild_local_structured_type_evidence(
-        db, datasource_id=datasource_id,
-        table_names=[table["table_name"] for table in summary["tables"]],
-    )
+    from services.source_type_profile_refresh import invalidate_local_source_type_profiles
+    if new_profile_tables:
+        await rebuild_local_structured_type_evidence(db, datasource_id=datasource_id, table_names=new_profile_tables)
+    await invalidate_local_source_type_profiles(db, datasource_id=datasource_id, table_names=invalidated_profile_tables)
     from services.data_access_schema_refresh import _sync_confirmed_logical_tables
     imported_schemas = list((await db.execute(select(TableSchema).where(
         TableSchema.data_source_id == datasource_id,

@@ -2716,6 +2716,15 @@ class MappingRuleCanvasService:
             datasource_id = int(schema.data_source_id or 0)
             for alias in self._schema_aliases(schema):
                 schema_index.setdefault((datasource_id, alias), []).append(schema)
+        from services.source_type_profile_refresh import TYPE_PROFILE_STALE_KEY, ensure_local_source_type_profiles_for_refs
+
+        profile_refs = set()
+        for source in source_fields:
+            source_id = int(source.get('datasource_id') or 0)
+            matches = schema_index.get((source_id, str(source.get('table_name') or '').strip().casefold()), [])
+            if len(matches) == 1 and (getattr(matches[0], 'semantic_metadata', None) or {}).get(TYPE_PROFILE_STALE_KEY) is True:
+                profile_refs.add((source_id, matches[0].table_name))
+        await ensure_local_source_type_profiles_for_refs(db, refs=profile_refs)
         datasource_type_rows = await db.execute(
             select(DataSource.id, DataSource.type).where(DataSource.id.in_(datasource_ids))
         )

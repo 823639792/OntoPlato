@@ -316,7 +316,8 @@ def compile_sql_target_model(plan: dict[str, Any], *, target_type: str | None = 
     waived_relationship_keys = _waived_relationship_keys_from_plan(plan)
     publishable = [item for item in ontology.get("relationships") or [] if isinstance(item, dict)
                    and is_publishable_relationship(item, waived_relationship_keys=waived_relationship_keys,
-                allow_legacy_published=published_release_is_legacy(ontology, plan.get("project_id")) and not item.get("relationship_definition"))]
+                allow_legacy_published=published_release_is_legacy(ontology, plan.get("project_id")) and not item.get("relationship_definition"))
+                   and not _is_semantic_only_relation(item)]
     link_pairs: dict[tuple[str, str], int] = {}
     for item in publishable:
         if _is_many_to_many(item):
@@ -511,6 +512,12 @@ def _ordinary_relation_owner_side(raw_relation: dict[str, Any], source_table: st
     if "many_to_one" in cardinality or cardinality in {"n:1", "n-1"}:
         return "from"
     return "to"
+
+
+def _is_semantic_only_relation(raw_relation: dict[str, Any]) -> bool:
+    """关系是否明确声明为不落数据：没有实例数据的关系不该建物理列。"""
+    mode = str(raw_relation.get("materialization_mode") or "").strip().lower()
+    return mode in {"semantic_only", "deferred"}
 
 
 def _is_many_to_many(raw_relation: dict[str, Any]) -> bool:

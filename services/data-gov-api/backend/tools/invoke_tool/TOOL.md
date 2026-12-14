@@ -14,6 +14,6 @@
 硬边界（确定性、不可绕过）：
 - 只允许 `enabled_for_harness=true`、非 `suspends_run`、且已在 Registry 授权候选池内的工具。
 - `invoke_tool` / `list_available_tools` 本身是原生全局工具，经 invoke_tool 转发只会造成无意义递归，必须确定性拦截。
-- 本工具不会扩大权限：目标工具必须已经在 Registry 的授权候选池内；真正的写入门禁、用户授权边界、质检只读边界仍由 Gateway 统一把关。
+- 本工具不会扩大权限：目标工具也必须在本轮已注册范围内。`tool_not_available_in_current_run` 表示没有执行目标工具，未检查资源访问权限，当前轮无需重试。`next_actions` 仅列出仍可用的替代证据工具，不会自动执行；资源访问与写入仍按各自门禁校验。
 
 写入类工具（`manage_source_data`、`configure_quality_identity`、`save_*`、`upsert_*` 等）也可以经本工具调用：本工具只是「按 key 转发」基础设施，不重复拦截业务写入。如果写入被拒绝，原因来自 Gateway 的授权/门禁，而不是本工具。

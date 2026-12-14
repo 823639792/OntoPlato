@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+from copy import deepcopy
 import json
 import logging
 
@@ -13,6 +14,21 @@ from .execution_api import decode, require_control_token
 from .snapshot_contract import compare_lineage, freeze_context, validate_bundle
 
 logger = logging.getLogger(__name__)
+
+# 宿主机每次组装 publication_plan 都会刷新 created_at；它不参与血缘判定，但进入
+# freeze_context 的 checksum 后会让同一份计划每次拉取都得到新 checksum，去重失效。
+VOLATILE_PLAN_FIELDS = ("created_at",)
+
+
+def normalize_snapshot_context(context_payload: dict) -> dict:
+    """返回可安全参与 checksum 的副本：剔除易变时间戳，不改原对象。"""
+    normalized = deepcopy(context_payload)
+    resources = normalized.get("resources")
+    plan = resources.get("publication_plan") if isinstance(resources, dict) else None
+    if isinstance(plan, dict):
+        for field in VOLATILE_PLAN_FIELDS:
+            plan.pop(field, None)
+    return normalized
 
 
 def latest_snapshot(conn, project_id: int):

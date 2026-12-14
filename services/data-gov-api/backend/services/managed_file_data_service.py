@@ -38,6 +38,7 @@ from services.source_data_change_batch_service import (
     APPROVAL_PENDING,
 )
 from services.source_change_lock import acquire_source_change_lock
+from services.source_type_profile_refresh import invalidate_local_source_type_profiles
 
 
 class ManagedDataConflict(RuntimeError):
@@ -718,6 +719,9 @@ class ManagedFileDataService:
         # contract; leaving the imported count unchanged after a soft delete
         # would make a later reconciliation re-import and resurrect the row.
         schema.row_count = active_count
+        await invalidate_local_source_type_profiles(
+            self.db, datasource_id=datasource_id, table_names=[schema.table_name],
+        )
         revision = SourceDataRevision(
             project_id=int(project_id),
             datasource_id=int(datasource_id),

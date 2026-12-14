@@ -240,6 +240,7 @@ def _table_row(entity: Mapping[str, Any], table_name: str) -> dict[str, Any]:
     attributes = [item for item in (entity.get("attributes") or []) if isinstance(item, Mapping)]
     existing_attributes = [item for item in attributes if item.get("existing_attribute") is True]
     is_existing = bool(entity.get("existing"))
+    identity_fields = [_text(field) for field in (entity.get("primary_keys") or []) if _text(field)]
     return {
         "table_name": table_name,
         "class_name": _text(entity.get("class_name")),
@@ -251,7 +252,8 @@ def _table_row(entity: Mapping[str, Any], table_name: str) -> dict[str, Any]:
         "attribute_count": len(attributes),
         "new_attribute_count": len(attributes) - len(existing_attributes),
         "existing_attribute_count": len(existing_attributes),
-        "identity_field_count": len(entity.get("primary_keys") or []),
+        "identity_field_count": len(identity_fields),
+        "identity_fields": identity_fields,
         "domain": _text(entity.get("domain")) or "默认域",
     }
 

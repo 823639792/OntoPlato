@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
-from app.deps import get_current_user, require_permission
+from app.deps import get_current_user
 from app.exceptions import BadRequestException, ConflictException
 from app.models import User
 from app.schemas.managed_data import (
@@ -79,7 +79,7 @@ async def create_managed_row(
     table_name: str,
     request: ManagedRowCreateRequest,
     project_id: int = Query(..., gt=0),
-    current_user: User = Depends(require_permission("datasource.manage")),
+    current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
     await verify_project_access(project_id, current_user, db)
@@ -107,7 +107,7 @@ async def update_managed_row(
     row_key: str,
     request: ManagedRowPatchRequest,
     project_id: int = Query(..., gt=0),
-    current_user: User = Depends(require_permission("datasource.manage")),
+    current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
     await verify_project_access(project_id, current_user, db)
@@ -136,7 +136,7 @@ async def delete_managed_row(
     row_key: str,
     request: ManagedRowDeleteRequest,
     project_id: int = Query(..., gt=0),
-    current_user: User = Depends(require_permission("datasource.manage")),
+    current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
     await verify_project_access(project_id, current_user, db)
@@ -161,7 +161,7 @@ async def apply_managed_batch(
     table_name: str,
     request: ManagedBatchEditRequest,
     project_id: int = Query(..., gt=0),
-    current_user: User = Depends(require_permission("datasource.manage")),
+    current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
     await verify_project_access(project_id, current_user, db)
@@ -189,7 +189,7 @@ async def rollback_managed_batch(
     batch_id: str,
     request: ManagedBatchRollbackRequest,
     project_id: int = Query(..., gt=0),
-    current_user: User = Depends(require_permission("datasource.manage")),
+    current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
     await verify_project_access(project_id, current_user, db)
@@ -235,7 +235,7 @@ async def apply_managed_reimport(
     table_name: str,
     request: ReimportApplyRequest,
     project_id: int = Query(..., gt=0),
-    current_user: User = Depends(require_permission("datasource.manage")),
+    current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
     await verify_project_access(project_id, current_user, db)
@@ -264,7 +264,7 @@ async def preview_managed_row_revision_repair(
     datasource_id: int,
     table_name: str,
     project_id: int = Query(..., gt=0),
-    current_user: User = Depends(require_permission("datasource.manage")),
+    current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
     await verify_project_access(project_id, current_user, db)
@@ -285,7 +285,7 @@ async def apply_managed_row_revision_repair(
     table_name: str,
     request: ManagedRowRevisionRepairRequest,
     project_id: int = Query(..., gt=0),
-    current_user: User = Depends(require_permission("datasource.manage")),
+    current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
     await verify_project_access(project_id, current_user, db)
