@@ -40,6 +40,45 @@ it("presents resolved application fields and passes through the owner's attentio
   expect(row.outputs).toMatchObject({ definitionStatus: "PUBLISHED", targetKind: "application", needsIntervention: true });
 });
 
+it("projects owner-resolved usernames for creator, executor, coauthors and reviewer instead of raw IDs", () => {
+  const [resolved, empty] = createTriggerReadPresenter("zh-CN", translate).rows([
+    {
+      task: platformTaskSchema.parse({
+        ...action,
+        creatorId: "10001",
+        creatorName: "Alice",
+        executorId: "10002",
+        executorName: "Bob",
+        coauthorIds: ["10003", "10004"],
+        coauthorNames: ["Carol", "Dave"],
+        reviewedBy: "10005",
+        reviewedByName: "Eve",
+      }),
+      attention: { isRunning: false, needsIntervention: false, attentionGroup: "idle" },
+    },
+    {
+      task: platformTaskSchema.parse({
+        ...action,
+        coauthorIds: [],
+        coauthorNames: [],
+        reviewedBy: null,
+        reviewedByName: null,
+      }),
+      attention: { isRunning: false, needsIntervention: false, attentionGroup: "idle" },
+    },
+  ]);
+  expect(resolved.fields).toMatchObject({
+    creatorName: "Alice",
+    executorName: "Bob",
+    coauthorIds: "Carol, Dave",
+    reviewedBy: "Eve",
+  });
+  expect(empty.fields).toMatchObject({
+    coauthorIds: "",
+    reviewedBy: "",
+  });
+});
+
 it("presents canonical trigger source, activation and event settings as readable logic", () => {
   const workflow = platformTaskSchema.parse(examples.creates.find(item => item.name === "weekly-workflow")!.response);
   const task = platformTaskSchema.parse({
