@@ -28,10 +28,10 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestPart;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
-import org.springframework.web.multipart.MultipartHttpServletRequest;
 import org.springframework.web.multipart.support.MissingServletRequestPartException;
 
 /**
@@ -73,15 +73,20 @@ public class DomainComponentPackageController {
 
     @ManagementEndpoint(value = {ObjectSave.COMPONENT}, enforced = false)
     @PostMapping("/save")
-    public PackageSummary save(HttpServletRequest request) throws IOException {
+    public PackageSummary save(
+            HttpServletRequest request,
+            @RequestPart(value = "metadata", required = false) MultipartFile metadataPart,
+            @RequestPart(value = "files", required = false) List<MultipartFile> fileParts) throws IOException {
         workbench.authenticate(request);
         if (PreviewExecution.isPreview(request)) {
             throw new PreviewExecution.Refused();
         }
-        String rawMetadata = readMetadata(request);
+        if (metadataPart == null) {
+            throw DomainComponentPackageService.invalidRequest("Multipart part 'metadata' is required.");
+        }
         SaveMetadata metadata;
         try {
-            metadata = json.readValue(rawMetadata, SaveMetadata.class);
+            metadata = json.readValue(new String(metadataPart.getBytes(), StandardCharsets.UTF_8), SaveMetadata.class);
         } catch (JsonProcessingException e) {
             throw DomainComponentPackageService.invalidRequest("Invalid save metadata JSON: " + e.getOriginalMessage());
         }
@@ -90,10 +95,7 @@ public class DomainComponentPackageController {
         }
         var subject = actor(request, metadata.domainId());
 
-        List<MultipartFile> fileParts = request instanceof MultipartHttpServletRequest multipart
-                ? multipart.getFiles("files")
-                : List.of();
-        if (fileParts.isEmpty()) {
+        if (fileParts == null || fileParts.isEmpty()) {
             throw DomainComponentPackageService.packageInvalid("At least one package file is required.");
         }
         var files = new LinkedHashMap<String, byte[]>();
@@ -174,30 +176,6 @@ public class DomainComponentPackageController {
         }
         return authorization.resolveSubject(new VerifiedIdentity(domainId, identity.workbenchSubjectId(user),
                 QueryGrantService.limit(request))).withJavaUserId(user.getId());
-    }
-
-    private static String readMetadata(HttpServletRequest request) throws IOException {
-        if (request instanceof MultipartHttpServletRequest multipart) {
-            MultipartFile file = multipart.getFile("metadata");
-            if (file != null) {
-                return new String(file.getBytes(), StandardCharsets.UTF_8);
-            }
-        }
-        String text = request.getParameter("metadata");
-        if (text != null) {
-            return text;
-        }
-        try {
-            var rawPart = request.getPart("metadata");
-            if (rawPart != null) {
-                try (var stream = rawPart.getInputStream()) {
-                    return new String(stream.readAllBytes(), StandardCharsets.UTF_8);
-                }
-            }
-        } catch (jakarta.servlet.ServletException ignored) {
-            // Non-multipart requests fall through to the missing-metadata refusal below.
-        }
-        throw DomainComponentPackageService.invalidRequest("Multipart part 'metadata' is required.");
     }
 
     private static boolean blank(String value) {

@@ -283,6 +283,14 @@ class DomainComponentPackagePostgresTest {
                 json.readTree("{\"manifest\":{\"components\":{\"bar\":\"" + barId + "\"}}}"),
                 List.of(new Reference(TargetKind.COMPONENT, barId, "member.component")), null, true), secretAuthor);
 
+        // Storage list with targetFilter (usage = member.component) and includeReferences = true returns the panel edge.
+        var directSlotPanels = productStorage.list(new ListInput(DOMAIN_A, false, Kind.PANEL, null, null,
+                new TargetFilter(TargetKind.COMPONENT, List.of(barId), "member.component"), false, true, null));
+        assertEquals(1, directSlotPanels.total());
+        assertEquals("secret-panel", directSlotPanels.items().getFirst().id());
+        assertTrue(directSlotPanels.items().getFirst().references().contains(
+                new Reference(TargetKind.COMPONENT, barId, "member.component")));
+
         // Overwrite removing Bar while adding Line must fail 409 OBJECT_IN_USE with hidden counts and ZERO visible leaks
         String lineId = "domain-package:@acme/charts:Line";
         var v2RemoveBar = releaseJson("@acme/charts", "2.0.0", DIGEST_V2,
