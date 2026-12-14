@@ -1,9 +1,9 @@
 import unittest
-from sync_read_port import APP_USES, Refused, read_release, read_releases
+from sync_read_port import APP_USES, GOVERNANCE_PROJECTS, Refused, read_release, read_releases
 
 
 class PortTest(unittest.TestCase):
-    def invoke(self, domain='A', access=True):
+    def invoke(self, domain='A', access=True, projects=None, requested=None):
         calls = []
 
         def io(origin, path, headers, method='GET'):
@@ -12,23 +12,38 @@ class PortTest(unittest.TestCase):
                 return {'success': True, 'data': {'id': 'user', 'domainId': domain}}
             if path == APP_USES:
                 return {'success': access}
+            if path.startswith(GOVERNANCE_PROJECTS):
+                return {'project_ids': [17] if projects is None else projects}
             return {'data': {'total': 1, 'items': [{'id': 3, 'status': 'draft', 'secret': 'ignored', 'name': 'batch'}]}}
 
-        args = dict(tk='platform-session', platform='platform', engine='engine', engine_token='engine-secret', projects={'A': 17}, io=io)
+        args = dict(tk='platform-session', platform='platform', governance='governance',
+                    internal_token='inner-secret', engine='engine', engine_token='engine-secret',
+                    projects={}, requested=requested, io=io)
         return args, calls
 
     def test_bound_to_verified_domain_and_narrow_output(self):
         args, calls = self.invoke()
         self.assertEqual(read_releases(**args), {'total': 1, 'items': [{'id': 3, 'status': 'draft', 'name': 'batch'}]})
         self.assertEqual(calls[-1], ('engine', '/api/v1/application/releases?project_id=17&page=1&page_size=20', {'X-Data-Sync-Token': 'engine-secret'}, 'GET'))
-        self.assertTrue(all(c[2] == {'tk': 'platform-session'} for c in calls[:-1]))
+        self.assertEqual(calls[2], ('governance', GOVERNANCE_PROJECTS + '?subject=A%3Auser',
+                                    {'X-Data-Sync-Token': 'inner-secret'}, 'GET'))
+        self.assertTrue(all(c[2] == {'tk': 'platform-session'} for c in calls[:2]))
 
     def test_unmapped_or_unadmitted_never_reaches_engine(self):
-        for args, calls in (self.invoke('B'), self.invoke(access=False)):
+        for args, calls in (self.invoke(projects=[]), self.invoke(access=False)):
             with self.assertRaises(Refused) as error:
                 read_releases(**args)
             self.assertEqual(error.exception.status, 403)
-            self.assertTrue(all(c[0] == 'platform' for c in calls))
+            self.assertTrue(all(c[0] != 'engine' for c in calls))
+
+    def test_requested_project_must_be_a_membership(self):
+        args, _calls = self.invoke(projects=[17, 18])
+        args['requested'] = 18
+        self.assertEqual(read_releases(**args)['total'], 1)
+        args['requested'] = 19
+        with self.assertRaises(Refused) as error:
+            read_releases(**args)
+        self.assertEqual(error.exception.status, 403)
 
     def test_detail_checks_project_and_omits_private_payloads(self):
         args, calls = self.invoke()

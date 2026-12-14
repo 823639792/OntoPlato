@@ -33,13 +33,19 @@ def serve(port, settings, socket_path=None):
                 match = re.fullmatch(r'/releases(?:/([1-9][0-9]{0,18}))?', url.path)
                 if not match or url.scheme or url.netloc:
                     raise Refused(404)
-                query = parse_qsl(url.query, keep_blank_values=True, max_num_fields=1)
+                query = parse_qsl(url.query, keep_blank_values=True, max_num_fields=2)
                 batch = match[1]
-                if query and (batch or query[0][0] != 'page' or not re.fullmatch(r'[1-9][0-9]{0,2}', query[0][1])):
-                    raise Refused(400)
+                page, requested = 1, None
+                for key, value in query:
+                    if key == 'page' and not batch and re.fullmatch(r'[1-9][0-9]{0,2}', value):
+                        page = int(value)
+                    elif key in ('project', 'projectId') and not batch and re.fullmatch(r'[1-9][0-9]{0,18}', value):
+                        requested = int(value)
+                    else:
+                        raise Refused(400)
                 credentials = self.headers.get_all('tk') or []
-                args = dict(settings, tk=credentials[0] if len(credentials) == 1 else None)
-                result = read_release(**args, batch_id=int(batch)) if batch else read_releases(**args, page=int(query[0][1]) if query else 1)
+                args = dict(settings, tk=credentials[0] if len(credentials) == 1 else None, requested=requested)
+                result = read_release(**args, batch_id=int(batch)) if batch else read_releases(**args, page=page)
                 self.reply(200, {'data': result})
             except ValueError:
                 self.reply(400, {'error': 'invalid_request'})
@@ -76,7 +82,9 @@ def main():
     listener.add_argument('--socket', type=Path)
     p.add_argument('--platform', default='http://127.0.0.1:3000')
     p.add_argument('--engine', required=True)
-    p.add_argument('--projects', type=Path, required=True)
+    p.add_argument('--projects', type=Path, default=None)
+    p.add_argument('--governance', default=None,
+                   help='治理 API 基址；缺省为 <platform>/apps/app-datagov-workbench/api')
     p.add_argument('--engine-env', type=Path, required=True)
     args = p.parse_args()
     for origin in (args.platform, args.engine):
@@ -85,11 +93,13 @@ def main():
     tokens = [line.partition('=')[2] for line in args.engine_env.read_text().splitlines() if line.startswith('DATA_SYNC_INTERNAL_TOKEN=')]
     if len(tokens) != 1 or not tokens[0].strip():
         p.error('missing unambiguous internal token')
-    projects = json.loads(args.projects.read_text())
-    # 多个平台域可以指向同一个治理项目（单项目部署、共享演示域）；只要求映射显式且格式正确。
-    if not isinstance(projects, dict) or not projects or any(not d.isdecimal() or type(v) is not int or v < 1 for d, v in projects.items()):
+    projects = json.loads(args.projects.read_text()) if args.projects else {}
+    if projects and (not isinstance(projects, dict)
+                     or any(not d.isdecimal() or type(v) is not int or v < 1 for d, v in projects.items())):
         p.error('expected explicit domain-to-project mapping')
-    serve(args.port, dict(platform=args.platform, engine=args.engine, engine_token=tokens[0], projects=projects), args.socket)
+    governance = args.governance or (args.platform.rstrip('/') + '/apps/app-datagov-workbench')
+    serve(args.port, dict(platform=args.platform, governance=governance, engine=args.engine,
+                          engine_token=tokens[0], internal_token=tokens[0], projects=projects), args.socket)
 
 
 if __name__ == '__main__':

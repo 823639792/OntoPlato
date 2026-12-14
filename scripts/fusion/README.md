@@ -36,8 +36,12 @@ Python 3.11（桥与预检不依赖第三方包），Node 20+ 与 Playwright/Chr
 数据同步页读的是**桥接服务**，不是直接读同步引擎。部署后必须保证两件事，否则页面看起来“没有记录”：
 
 1. **发布 worker 在跑**：只有 API 容器时，批次建出来但没人消费，状态永远 `running`。
-2. **域→项目映射正确**：平台域（`sys_domain.id`）要显式映射到治理项目 id；
-   映射错了不会报错，只会返回 0 条。单项目环境允许多个域共用同一项目 id。
+2. **桥接能解析到项目**：桥接把平台身份（`域:用户`）交给治理后端 `/api/v1/platform/projects`，
+   只读取该身份所属项目的批次。项目归属在治理项目 `config.platform_domain_id`，由平台首次访问自动开通时写入。
+
+平台用户第一次打开工作台时，`/api/v1/platform/session?projectId=N` 会幂等创建治理项目 N（id 与平台项目一致），
+因此新项目、新域不需要人工建项目和改映射。若某域已经安装应用但读不到记录，先查该项目的 `platform_domain_id`
+是否等于当前域。
 
 两个脚本都是幂等的，环境差异全部走参数：
 
@@ -47,13 +51,11 @@ Python 3.11（桥与预检不依赖第三方包），Node 20+ 与 Playwright/Chr
   --api-container data-sync-backend --backend-container backend \
   --network datagov-net
 
-# 只读桥接（--domains 可重复/逗号分隔；多项目环境改用 --projects-file）
+# 只读桥接（不再需要域映射）
 ./ensure_sync_read_bridge.sh --docker-host unix:///var/run/docker.sock \
   --engine-container data-sync-backend --platform-url http://platform:3000 \
-  --socket-dir /var/lib/fusion/live-sync-ipc \
-  --domains 641489841650000,641489841650016 --project-id 1 \
-  --network datagov-net
+  --socket-dir /var/lib/fusion/live-sync-ipc --network datagov-net
 ```
 
-`post_deploy.sh` 已接入这两步：传 `--sync-domain`（可多次）、`--sync-project-id`、`--sync-socket-dir` 即自动执行，未传则跳过。
-域名清单从平台库 `sys_domain` 取，项目 id 取该域实际打开的治理项目；**不要把某个测试机的域 id 写进脚本默认值**。
+`post_deploy.sh` 已接入这两步：传 `--backend-container`、`--sync-project-id`、`--sync-domain`（可多次）触发 worker，
+传 `--sync-socket-dir` 触发桥接；未传则跳过。**不要把任何测试机的域 id 写进脚本默认值。**
