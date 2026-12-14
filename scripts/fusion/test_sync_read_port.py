@@ -62,14 +62,36 @@ class PortTest(unittest.TestCase):
             return {'data': row}
 
         args['io'] = io
-        self.assertEqual(read_release(**args, batch_id=3), {'id': 3, 'status': 'draft',
-                         'tasks': [{'id': 9, 'status': 'queued'}], 'results': [
-                             {'id': 5, 'task_id': 9, 'success': False},
-                             {'id': 6, 'task_id': 10, 'success': True},
-                             {'id': 7, 'task_id': 11},
-                             {'id': 8, 'task_id': 12, 'success': False},
-                         ]})
+        data = read_release(**args, batch_id=3)
+        self.assertEqual((data['id'], data['project_id'], data['status']), (3, 17, 'draft'))
+        self.assertNotIn('logs', data)
+        self.assertEqual(data['tasks'], [{'id': 9, 'status': 'queued'}])
+        self.assertEqual([row['success'] for row in data['results']], [False, True, 'false', False])
+        self.assertEqual(data['results'][0]['summary'], {'source': 'private'})
         row['project_id'] = 18
         with self.assertRaises(Refused) as error:
             read_release(**args, batch_id=3)
         self.assertEqual(error.exception.status, 502)
+
+
+    def test_detail_redacts_secrets_and_whitelists_targets(self):
+        args, _calls = self.invoke()
+        original = args['io']
+        row = {'id': 3, 'project_id': 17, 'status': 'failed',
+               'error_message': 'connect postgresql://u:secret@db:5432/x failed password=abc123',
+               'target_summary': [{'id': 1, 'name': 'pg', 'target_type': 'postgresql', 'target_key': 'k',
+                                   'endpoint': 'postgresql://u:secret@db', 'auth_config': {'password': 'x'}}],
+               'absent_objects': {'customer': 2}, 'object_write_total': 10, 'relation_write_total': 4}
+
+        def io(origin, path, headers, method='GET'):
+            if origin != 'engine':
+                return original(origin, path, headers, method)
+            return {'data': row}
+
+        args['io'] = io
+        data = read_release(**args, batch_id=3)
+        self.assertNotIn('secret', data['error_message'])
+        self.assertNotIn('abc123', data['error_message'])
+        self.assertEqual(data['target_summary'], [{'id': 1, 'name': 'pg', 'target_type': 'postgresql', 'target_key': 'k'}])
+        self.assertEqual(data['absent_objects'], {'customer': 2})
+        self.assertEqual(data['object_write_total'], 10)

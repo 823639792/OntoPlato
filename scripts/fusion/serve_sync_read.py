@@ -39,7 +39,7 @@ def serve(port, settings, socket_path=None):
                 for key, value in query:
                     if key == 'page' and not batch and re.fullmatch(r'[1-9][0-9]{0,2}', value):
                         page = int(value)
-                    elif key in ('project', 'projectId') and not batch and re.fullmatch(r'[1-9][0-9]{0,18}', value):
+                    elif key in ('project', 'projectId') and re.fullmatch(r'[1-9][0-9]{0,18}', value):
                         requested = int(value)
                     else:
                         raise Refused(400)

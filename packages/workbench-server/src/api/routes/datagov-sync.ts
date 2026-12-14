@@ -8,7 +8,7 @@ import { HttpError } from "../../utils/errors";
 const projectId = z.string().regex(/^[1-9]\d{0,18}$/).optional();
 const listQuery = z.object({ page: z.string().regex(/^[1-9]\d{0,2}$/).transform(Number).pipe(z.number().max(100)).optional(),
   projectId }).strict();
-const detailQuery = z.object({}).strict();
+const detailQuery = z.object({ projectId }).strict();
 const batchId = z.string().regex(/^[1-9]\d{0,18}$/).refine(value => BigInt(value) < 2n ** 63n);
 
 export type SyncReadRequest = (url: string, init: RequestInit) => Promise<Response>;
@@ -89,8 +89,9 @@ export function createDatagovSyncRouter(origin = process.env.DATAGOV_SYNC_READ_O
     res.set("Cache-Control", "no-store").json(result);
   }));
   router.get("/releases/:batchId", wrap(async (req, res) => {
-    detailQuery.parse(req.query);
-    const result = await read(req as AuthenticatedRequest, `/releases/${batchId.parse(req.params.batchId)}`);
+    const { projectId: requestedProject } = detailQuery.parse(req.query);
+    const result = await read(req as AuthenticatedRequest, `/releases/${batchId.parse(req.params.batchId)}`,
+      projectOf(req as AuthenticatedRequest, requestedProject));
     res.set("Cache-Control", "no-store").json(result);
   }));
   return router;

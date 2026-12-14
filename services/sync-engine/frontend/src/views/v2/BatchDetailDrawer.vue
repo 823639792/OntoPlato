@@ -18,13 +18,7 @@
 
         <SyncErrorDetail :text="batch.error_message || ''" :default-open="true" />
 
-        <section v-if="fusionReadOnly" class="batch-detail-section">
-          <h4>任务与回执</h4>
-          <p v-if="!tasks.length && !batch.results?.length">尚未产生任务或回执</p>
-          <p v-for="task in tasks" :key="task.id">任务 #{{ task.id }} · {{ runStatusMeta(task.status, task).label }}</p>
-          <p v-for="receipt in batch.results" :key="receipt.id">回执 #{{ receipt.id }} · {{ receipt.success === true ? '成功' : receipt.success === false ? '失败' : '结果未知' }}</p>
-        </section>
-        <section v-else class="batch-detail-grid">
+        <section class="batch-detail-grid">
           <div><span>目标</span><strong>{{ targetText }}</strong></div>
           <div><span>对象</span><strong>{{ Number(batch.object_write_total || 0) }}</strong></div>
           <div><span>关系</span><strong>{{ Number(batch.relation_write_total || 0) }}</strong></div>
@@ -50,7 +44,7 @@
           </article>
         </section>
 
-        <SyncProgressDetail v-if="!fusionReadOnly" :project-id="projectId" :run="batch" />
+        <SyncProgressDetail :project-id="projectId" :run="batch" />
 
 
       </template>

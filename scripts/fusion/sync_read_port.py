@@ -80,6 +80,47 @@ def authorized_project(tk, platform, governance, internal_token, projects, io, r
 
 
 BATCH_FIELDS = ('id', 'batch_code', 'name', 'status', 'progress_percent', 'created_at', 'updated_at')
+BATCH_DETAIL_FIELDS = (*BATCH_FIELDS, 'source_type', 'scope_type', 'started_at', 'completed_at',
+                       'object_write_total', 'relation_write_total', 'source_issue_rows', 'target_failed_rows')
+
+_SECRET_PATTERNS = (
+    re.compile(r'(?i)(password|pwd)\s*=\s*[^\s;]+'),
+    re.compile(r'(?i)postgres(?:ql)?://[^\s\'"]+'),
+    re.compile(r'(?i)bearer\s+[A-Za-z0-9._-]+'),
+    re.compile(r'(?i)tk\s*[:=]\s*[A-Za-z0-9._-]+'),
+)
+
+
+def clean_text(value, limit=2000):
+    """Keep the human-readable error, drop connection strings and credentials."""
+    if not isinstance(value, str):
+        return ''
+    text = value.strip()
+    for pattern in _SECRET_PATTERNS:
+        text = pattern.sub('[redacted]', text)
+    return text[:limit]
+
+
+_DENY_KEYS = {
+    'auth_config', 'endpoint', 'password', 'api_key', 'apikey', 'token', 'secret',
+    'connection', 'dsn', 'runtime_context', 'publication_plan', 'artifacts', 'logs_root', 'payload', 'logs',
+}
+
+
+def sanitize_detail(value, depth=0):
+    """Recursive read-only projection: drop credentials/config, cap size, redact strings."""
+    if depth > 8:
+        return None
+    if isinstance(value, str):
+        return clean_text(value, 4000)
+    if isinstance(value, bool) or value is None or isinstance(value, (int, float)):
+        return value
+    if isinstance(value, list):
+        return [sanitize_detail(item, depth + 1) for item in value[:200]]
+    if isinstance(value, dict):
+        return {str(key): sanitize_detail(item, depth + 1)
+                for key, item in value.items() if str(key).lower() not in _DENY_KEYS}
+    return str(value)[:200]
 
 
 def public_fields(row, fields):
@@ -109,18 +150,21 @@ def read_release(*, tk, platform, governance, internal_token, engine, engine_tok
     data = result.get('data')
     if not isinstance(data, dict) or data.get('id') != batch_id or data.get('project_id') != project:
         raise Refused(502)
-    output = public_fields(data, BATCH_FIELDS)
-    # Do not return logs, artifacts, arbitrary error text, target configs or result payloads.
-    task_fields = ('id', 'status', 'progress_percent', 'started_at', 'completed_at', 'created_at', 'updated_at')
-    result_fields = ('id', 'task_id', 'status', 'created_at', 'updated_at')
-    for key, fields in (('tasks', task_fields), ('results', result_fields)):
+    output = sanitize_detail(data)
+    # 目标只暴露展示字段；endpoint / auth_config 一律不出桥接。
+    targets = data.get('target_summary')
+    if isinstance(targets, list):
+        output['target_summary'] = [public_fields(row, ('id', 'name', 'target_type', 'target_key'))
+                                    for row in targets if isinstance(row, dict)]
+    for key in ('id', 'project_id', 'status', 'progress_percent'):
+        if key in data:
+            output[key] = data[key]
+    for key in ('tasks', 'results'):
         rows = data.get(key)
-        if not isinstance(rows, list):
-            raise Refused(502)
-        output[key] = [public_fields(row, fields) for row in rows]
-        if key == 'results':
-            for receipt, row in zip(output[key], rows):
-                success = row.get('success')
-                if type(success) is bool or (type(success) is int and success in (0, 1)):
-                    receipt['success'] = bool(success)
+        if isinstance(rows, list):
+            output[key] = [sanitize_detail(row) for row in rows]
+    for receipt, row in zip(output.get('results') or [], data.get('results') or []):
+        success = row.get('success')
+        if type(success) is bool or (type(success) is int and success in (0, 1)):
+            receipt['success'] = bool(success)
     return output
