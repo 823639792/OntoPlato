@@ -58,14 +58,15 @@ done
 
 [ -n "$PLATFORM_PG" ] || { echo "--platform-pg 必填" >&2; exit 2; }
 [ -n "$ENV_FILE" ] || { echo "--env-file 必填" >&2; exit 2; }
-[ -n "$DOMAIN_ID" ] || { echo "--domain-id 必填" >&2; exit 2; }
 
 fails=0
 step() { echo; echo "== $*"; }
 
 step "1/4 投影平台模型"
+model_args=(--platform-pg "$PLATFORM_PG" --env-file "$ENV_FILE")
+[ -n "$DOMAIN_ID" ] && model_args+=(--domain-id "$DOMAIN_ID")
 if DOCKER_HOST="$MODEL_DOCKER_HOST" python3 "$SCRIPT_DIR/project_platform_model.py" \
-  --platform-pg "$PLATFORM_PG" --env-file "$ENV_FILE" --domain-id "$DOMAIN_ID" \
+  "${model_args[@]}" \
   --governance-api "$GOVERNANCE_API" --admin-user "$ADMIN_USER" --admin-password "$ADMIN_PASSWORD"; then
   echo "  ✓ 模型已就绪"
 else
