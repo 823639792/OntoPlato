@@ -128,7 +128,7 @@ class DomainComponentPackageControllerTest {
     }
 
     @Test
-    void multipartSaveAcceptsBothTextAndBlobMetadataAndPreservesRelativeFilePaths() throws Exception {
+    void multipartSaveReadsJsonBlobMetadataAndPreservesRelativeFilePaths() throws Exception {
         var subject = stubActor("d1", "u1");
         String metadataJson = """
                 {
@@ -143,6 +143,8 @@ class DomainComponentPackageControllerTest {
                   "publicationAccess":{"kind":"domain"}
                 }
                 """.formatted(DIGEST);
+        var metadataPart = new MockMultipartFile("metadata", "metadata.json", "application/json",
+                metadataJson.getBytes(StandardCharsets.UTF_8));
 
         when(service.save(any(), any(), eq(subject))).thenAnswer(call -> {
             SaveMetadata meta = call.getArgument(0);
@@ -155,11 +157,11 @@ class DomainComponentPackageControllerTest {
             return new PackageSummary("charts", "1.0.0", DIGEST, List.of("domain-package:charts:Pie"));
         });
 
-        // 1. metadata as plain text field
+        // Native application/json Blob multipart part succeeds
         http.perform(multipart("/internal/product-storage/component-packages/save")
+                        .file(metadataPart)
                         .file(new MockMultipartFile("files", "dist/index.js", "text/javascript", "export const Pie = {};".getBytes(StandardCharsets.UTF_8)))
                         .file(new MockMultipartFile("files", "assets/icon.svg", "image/svg+xml", "<svg/>".getBytes(StandardCharsets.UTF_8)))
-                        .param("metadata", metadataJson)
                         .header(SERVICE_HEADER, SERVICE_TOKEN))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.name").value("charts"))
@@ -167,19 +169,18 @@ class DomainComponentPackageControllerTest {
                 .andExpect(jsonPath("$.digest").value(DIGEST))
                 .andExpect(jsonPath("$.componentIds[0]").value("domain-package:charts:Pie"));
 
-        // 2. metadata as JSON Blob file part
+        // Plain text form field for metadata is rejected (no text compatibility branch)
         http.perform(multipart("/internal/product-storage/component-packages/save")
-                        .file(new MockMultipartFile("metadata", "metadata.json", "application/json", metadataJson.getBytes(StandardCharsets.UTF_8)))
                         .file(new MockMultipartFile("files", "dist/index.js", "text/javascript", "export const Pie = {};".getBytes(StandardCharsets.UTF_8)))
-                        .file(new MockMultipartFile("files", "assets/icon.svg", "image/svg+xml", "<svg/>".getBytes(StandardCharsets.UTF_8)))
+                        .param("metadata", metadataJson)
                         .header(SERVICE_HEADER, SERVICE_TOKEN))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.name").value("charts"));
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
 
         // Traversal filename rejected before reaching service
         http.perform(multipart("/internal/product-storage/component-packages/save")
+                        .file(metadataPart)
                         .file(new MockMultipartFile("files", "../evil.js", "text/javascript", "x".getBytes(StandardCharsets.UTF_8)))
-                        .param("metadata", metadataJson)
                         .header(SERVICE_HEADER, SERVICE_TOKEN))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("COMPONENT_PACKAGE_INVALID"));
