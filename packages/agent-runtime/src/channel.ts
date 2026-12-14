@@ -203,10 +203,19 @@ export class AgentChannel {
     const executions = this.chains.get(this.chainKey(channel))?.executions;
     if (!executions) return;
     const sealed: SealedCancellation[] = [];
+    const idleParents = new Map<string, AgentSessionRef>();
     for (const id of executions) {
       const entry = (await this.facts.task(scope.domainId, id))!;
+      const parent = entry.intent.channel.requestedBy;
+      if (parent && !executions.has(parent.runId)) idleParents.set(parent.runId, parent.session);
       sealed.push(await this.runtime.locked(entry.scope, entry.intent.session.sessionId,
         () => this.sealCancellation(entry.scope, entry.intent.id)));
+    }
+    // A delegator may have finished its turn while its children were still running.
+    // Close its return path without cancelling already settled work at the provider.
+    for (const [id, session] of idleParents) {
+      const parentScope = this.scope(session, scope.domainId);
+      await this.runtime.locked(parentScope, session.sessionId, () => this.sealCancellation(parentScope, id));
     }
     await this.cancelSealed(sealed);
   }
@@ -677,12 +686,11 @@ export class AgentChannel {
       const previous = web ? null : resultRecipientRunId
         ? await this.facts.intent(scope,resultRecipientRunId)
         : latest;
-      const sendingRun=input.role === "notification" && "session" in input.source ? await this.facts.intent(this.scope(input.source.session,scope.domainId),input.source.runId) : null;
-      if(sendingRun?.cancelled || (previous?.cancelled && !requestedBy && !external)) {
-        // An idle conversation keeps the cancellation on the original run, never as input for a later turn.
-        const received = resultRecipientRunId
-          ? await this.facts.receive(scope, target.sessionId, input, { outputRunId: resultRecipientRunId })
-          : await receive();
+      const sendingRun = input.role === "notification" && input.kind !== "agent-result" && "session" in input.source
+        ? await this.facts.intent(this.scope(input.source.session, scope.domainId), input.source.runId)
+        : null;
+      if (sendingRun?.cancelled || (previous?.cancelled && !requestedBy && !external)) {
+        const received = await receive();
         if (userAnswer && isHumanPageActionInput(input)) {
           this.refreshPresentationView(scope.domainId, target, userAnswer.channel, userAnswer.presentationBinding);
         }
@@ -1083,11 +1091,7 @@ export class AgentChannel {
   async stopModel(scope:Scope,runId:string) {
     const intent=await this.facts.intent(scope,runId);
     const children=await this.runtime.locked(scope,intent.session.sessionId,async()=>{
-      const current=await this.facts.intent(scope,runId);current.cancelled=true;current.cancelMode="model";
-      this.dropRunInitialPage(current);
-      if(current.status==="starting") current.status="cancelled";
-      await this.facts.closePending(scope,current.session.sessionId,current.id);
-      await this.facts.update(scope,current);
+      const { intent: current } = await this.sealCancellation(scope, runId, "model");
       return this.facts.children(scope.domainId,{session:current.session,runId});
     });
     const stopped=await Promise.allSettled(children.map(child=>this.cancel(child.scope,child.intent)));
@@ -1096,17 +1100,22 @@ export class AgentChannel {
     const failures=stopped.flatMap(result=>result.status==="rejected"?[result.reason]:[]);
     if(failures.length) throw new AggregateError(failures,"Delegated execution cancellation failed");
   }
-  private async sealCancellation(scope: Scope, id: string): Promise<SealedCancellation> {
+  private async sealCancellation(scope: Scope, id: string, mode?: "model"): Promise<SealedCancellation> {
     const current = await this.facts.intent(scope, id);
-    this.dropRunInitialPage(current);
     const wasStarting = current.status === "starting";
-    const cancelHost = !wasStarting
+    // A terminal run may still be settling at its provider. Only a released one is history.
+    const settled = !wasStarting && current.status !== "running"
+      && !this.chains.get(this.chainKey(current.channel))?.executions.has(id);
+    const cancelHost = !settled && !wasStarting && mode !== "model"
       && (current.status !== "cancelled" || current.cancelMode === "model")
       && await this.facts.hasRun(scope, current.id);
     current.cancelled = true;
-    current.cancelMode = undefined;
-    await this.facts.closePending(scope, current.session.sessionId, current.id);
-    if (wasStarting) current.status = "cancelled";
+    if (!settled) {
+      this.dropRunInitialPage(current);
+      current.cancelMode = mode;
+      await this.facts.closePending(scope, current.session.sessionId, current.id);
+      if (wasStarting) current.status = "cancelled";
+    }
     await this.facts.update(scope, current);
     return { scope, intent: current, cancelHost, wasStarting };
   }

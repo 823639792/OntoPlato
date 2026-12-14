@@ -407,8 +407,13 @@ cancelled (with the failure or cancellation reason where available) and the runt
 to read the result. `read` is the result payload path: it reads the child run's final assistant reply
 and returns it with the exact paths registered during that settlement mapping; it does not repeat the
 mapping. The parent session resolves those paths as artifact references without copying their bytes. Cancel closes eligibility
-before runtime cancellation. Runtime cancellation includes execution descendants and suppresses
-automatic wakeup from that cancellation. No platform task table or delegation budget is added.
+before runtime cancellation and includes execution descendants. Each terminal outcome, including
+cancellation during preparation, goes to the direct delegating execution. The same notification
+reaches a waiting parent or starts a new turn on its original chain if the conversation is idle.
+If that delegating execution was itself cancelled, the runtime neither delivers the result nor
+queues input or starts a turn. Cancelling a chain or subtree also closes the return path to
+finished delegators of active children within it. Their recorded outcomes, replies and deliveries
+remain intact. Later user turns can still delegate to the same child sessions.
 
 ### Admission and external commands
 
