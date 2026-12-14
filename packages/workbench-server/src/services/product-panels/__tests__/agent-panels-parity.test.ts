@@ -54,6 +54,15 @@ describe("agent-settings and agent-detail builtin panels", () => {
       changeSummaryTitle: "detail.changeSummary",
       presentation: "tabs",
     });
+    expect(json.manifest.members.chat).toMatchObject({
+      component: "OperationButton",
+      target: "selected",
+      operation: "agents.createSession",
+      config: { triggerOnly: true, labelKey: "action.chatWithAgent" },
+    });
+    expect(html).toContain('operation="chat.createSession"');
+    expect(html).toContain("trigger-only");
+    expect(html).toContain('@trigger="openChat"');
     expect(html).toContain(':values="{ title: liveTitle, fallbackTitle: selectedKey }"');
     expect(html).toContain("#leading");
 
