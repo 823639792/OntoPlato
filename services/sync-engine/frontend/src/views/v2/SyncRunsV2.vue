@@ -517,7 +517,7 @@ const activeSourceHint = computed(() => ({
   batches: '标准同步记录由「数据发布」创建的标准同步批次；API 源派发也会以批次形式出现在这里。',
   flow: '自定义流程执行来自同步编排：发布流程后运行或按计划触发；左栏胶囊也计入这里。',
 }[activeSource.value] || ''))
-const sourceOptions = computed(() => fusionReadOnly ? [{ key: 'batches', label: '标准同步记录', count: fusionTotal.value }] : [
+const sourceOptions = computed(() => [
   { key: 'batches', label: '标准同步记录', count: batchRuns.value.length },
   { key: 'api', label: 'API 源派发', count: apiDispatches.value.length },
   { key: 'flow', label: '自定义流程', count: flowTasks.value.length },
