@@ -3412,7 +3412,7 @@ onMounted(() => {
    会空出一整行。这里只收紧对话流内部，不改文档/帮助页的阅读间距。 */
 .assistant-turn { padding: 6px 0 4px; }
 .assistant-flow { gap: 4px; }
-.assistant-flow .markdown-body p { margin-bottom: 2px; }
+.assistant-flow .markdown-body :deep(p) { margin-bottom: 2px; }
 .assistant-flow .assistant-output + .assistant-output { margin-top: 2px; }
 .assistant-flow .assistant-inline-step-card { margin: 0; }
 </style>

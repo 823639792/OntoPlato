@@ -28,6 +28,8 @@ export function renderWorkbenchMarkdown(content) {
   // 句末换行由段落间距表达即可，连续换行与纯换行段落一律折掉。
   const html = normalized
     ? wrapMarkdownTables(marked.parse(normalized))
+        // 连续换行在 breaks 模式下会变成多个 <br>，渲染成整行空白；折叠成一个换行。
+        .replace(/(?:<br\s*\/?>\s*){2,}/gi, '<br>')
         .replace(/(?:<br\s*\/?>\s*)+<\/p>/gi, '</p>')
         .replace(/<p>\s*(?:<br\s*\/?>\s*)+<\/p>/gi, '')
     : ''
