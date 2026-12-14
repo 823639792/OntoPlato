@@ -33,6 +33,12 @@ export interface AppAxiosRequestConfig extends AxiosRequestConfig {
 const DATA_SYNC_DISABLED_MESSAGE = t('数据同步插件未启用')
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || '/api'
 
+/** 绝对地址的流式请求也必须走同一基址：融合部署下接口挂在应用子路径。 */
+export function apiUrl(path: string): string {
+  const base = API_BASE_URL.replace(/\/$/, '')
+  return base + (path.startsWith('/') ? path : `/${path}`)
+}
+
 function isDataSyncDisabledMessage(value: unknown): boolean {
   return typeof value === 'string' && value.includes(DATA_SYNC_DISABLED_MESSAGE)
 }

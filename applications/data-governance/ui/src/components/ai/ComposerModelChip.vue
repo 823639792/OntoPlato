@@ -404,6 +404,14 @@ function openPlatformModelConfig() {
   const platformOrigin = embed?.origin
     || (window.location.port === '15175' ? window.location.origin.replace(':15175', ':3000') : '')
   const target = platformOrigin + '/#/settings/model-config'
+  // 沙箱 iframe 不能直接改顶层地址：交给面板中继（它在本页面运行、可导航）。
+  try {
+    const previewToken = new URLSearchParams(window.location.search).get('datagovPreviewReady')
+    if (previewToken && window.parent && window.parent !== window) {
+      window.parent.postMessage({ type: 'datagov:open-route', path: '/settings/model-config', token: previewToken }, window.location.origin)
+      return true
+    }
+  } catch { /* 继续尝试直接导航 */ }
   // 同源部署（生产）：直接带平台路由过去，用户回到模型设置页。
   try {
     if (window.top && window.top.location.origin === window.location.origin) {
