@@ -12,6 +12,7 @@ export interface InquiryTurn { id: string; question: string; answer?: KnowledgeA
 const props = defineProps<{
   spaceId: string; spaceTitle: string; documentCount: number;
   floating?: boolean;
+  canUpload?: boolean;
   request: (path: string, body?: unknown, signal?: AbortSignal) => Promise<any>;
 }>();
 const emit = defineEmits<{ cite: [citation: KnowledgeCitation]; navigate: [view: string]; upload: []; completed: [turn: InquiryTurn]; selected: [id: string] }>();
@@ -149,7 +150,7 @@ defineExpose({ reset, showRecord, collapse, focus: () => input.value?.focus() })
         <div class="knowledge-starters">
           <button @click="startQuestion"><Search :size="18" /><strong>{{ text('带着问题找依据', 'Find supporting evidence') }}</strong><span>{{ text('从制度、记录与业务事实中查证', 'Look across documents and business facts') }}</span></button>
           <button @click="emit('navigate', 'graph')"><Share2 :size="18" /><strong>{{ text('沿着关系探索', 'Explore connections') }}</strong><span>{{ text('发现文档与业务对象的联系', 'See how documents and objects connect') }}</span></button>
-          <button @click="emit('upload')"><Upload :size="18" /><strong>{{ text('让新资料加入知识', 'Bring in new knowledge') }}</strong><span>{{ text('导入文档，提取可追溯的证据', 'Add documents and extract evidence') }}</span></button>
+          <button :disabled="canUpload === false" @click="emit('upload')"><Upload :size="18" /><strong>{{ text('让新资料加入知识', 'Bring in new knowledge') }}</strong><span>{{ text('导入文档，提取可追溯的证据', 'Add documents and extract evidence') }}</span></button>
         </div>
       </div>
       <div v-else class="conversation-turns">

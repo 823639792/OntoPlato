@@ -1,3 +1,4 @@
+import { queryKnowledge } from "../episteme/service";
 import { tForLocale as agentDefinitionOperationText } from "../../i18n";
 import { z } from "zod";
 import type { AgentRef } from "@ontomato/contracts/agent-channel";
@@ -66,6 +67,7 @@ export const agentDefinitionFromRow = (a: AgentRow, locale?: string) =>
     modelSelection: a.model_selection,
     skills: a.skills,
     classNames: a.class_names,
+    knowledgeSpaceIds: a.knowledge_space_ids ?? [],
     enabledMcpServiceIds: a.enabled_mcp_service_ids,
     delegationTargets: a.delegation_targets ?? null,
     sortOrder: a.sort_order,
@@ -228,6 +230,11 @@ export async function checkedDefinition(
     if (!(error instanceof HttpError) || error.status !== 400 || error.code !== "INVALID_REQUEST") throw error;
     throw AgentDefinitionFieldError.fromOption(error, "/modelSelection", "target_unavailable");
   }
+  if (input.knowledgeSpaceIds?.length) {
+    const visible = await queryKnowledge({ ...owner, credentials }, "space");
+    if (input.knowledgeSpaceIds.some(id => !visible.some(space => space.id === id)))
+      throw new AgentDefinitionFieldError(403, "Knowledge scope is unavailable", "KNOWLEDGE_SCOPE_FORBIDDEN", [{ field: "/knowledgeSpaceIds", code: "target_unavailable", message: "Knowledge scope is unavailable" }]);
+  }
   await checkedDelegationTargets(input.delegationTargets, oldDelegationTargets, owner, credentials);
   return { executionUserId, ...await checkedAgentDefinitionSkills(input.skills, owner, credentials, oldSkills, selection) };
 }
@@ -356,6 +363,7 @@ export async function saveAgentDefinitionSnapshot(
     assign("modelSelection", "modelSelection", input.modelSelection);
     assign("icon", "icon", input.icon);
     assign("classNames", "classNames", input.classNames);
+    assign("knowledgeSpaceIds", "knowledgeSpaceIds", input.knowledgeSpaceIds);
     assign("enabledMcpServiceIds", "enabledMcpServiceIds", input.enabledMcpServiceIds);
     assign("delegationTargets", "delegationTargets", input.delegationTargets);
     assign("sortOrder", "sortOrder", input.sortOrder);
@@ -428,6 +436,7 @@ export async function createAgentDefinitionSnapshot(
       modelSelection: input.modelSelection,
       skills,
       classNames: input.classNames,
+      knowledgeSpaceIds: input.knowledgeSpaceIds ?? [],
       enabledMcpServiceIds: input.enabledMcpServiceIds,
       delegationTargets: input.delegationTargets ?? null,
       sortOrder: assistantAgentDefinitionSchema.shape.sortOrder.parse(input.sortOrder),

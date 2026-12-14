@@ -14,6 +14,8 @@ public final class EpistemeLabels {
         Map.entry("episteme_qa", "知识问答记录"), Map.entry("episteme_article", "知识条目"),
         Map.entry("episteme_proposal", "知识提案"), Map.entry("episteme_evaluation", "知识评测题"), Map.entry("episteme_evaluation_run", "知识评测结果"));
     private static final Map<String, String> FIELDS = Map.ofEntries(
+        Map.entry("scope_type", "知识范围类型"), Map.entry("organization_id", "所属部门"), Map.entry("include_descendants", "包含下级部门"),
+        Map.entry("access_json", "共享权限"), Map.entry("document_ids", "场景文档"),
         Map.entry("connector_id", "连接器"), Map.entry("source_id", "同步来源"), Map.entry("external_id", "外部标识"),
         Map.entry("scope_json", "订阅范围"), Map.entry("object_refs_json", "变化关联对象"), Map.entry("synced_at", "同步时间"),
         Map.entry("subscription_id", "知识订阅"), Map.entry("change_id", "知识变化"), Map.entry("model_snapshot", "抽取模型快照"),
@@ -47,6 +49,7 @@ public final class EpistemeLabels {
         case "save-source" -> "维护同步来源"; case "save-source-item" -> "登记来源同步";
         case "save-subscription" -> "维护知识订阅"; case "ack-change" -> "标记知识通知已读";
         case "save-document-relation" -> "维护文档关系";
+        case "move-document" -> "移动知识文档";
         case "save-space" -> "维护知识空间"; case "register" -> "登记文档版本"; case "update-document" -> "更新文档信息";
         case "submit-parsed" -> "解析文档与切分段落"; case "submit-extracted" -> "抽取提及与文档声称";
         case "index" -> "构建检索索引"; case "review" -> "审阅知识关联"; case "publish" -> "发布文档版本";

@@ -33,14 +33,18 @@ function visibleHost(host: HTMLElement) {
   return true;
 }
 
-// Keep one identity in the visible navigation and one in the active content surface.
+// Navigation owns the identity; welcome surfaces may repeat it, ordinary working pages do not.
 function locateHeading() {
-  const hosts = [...(workspace?.querySelectorAll<HTMLElement>("[data-application-identity-host]") ?? [])].filter(visibleHost);
+  const hosts = [...(workspace?.querySelectorAll<HTMLElement>("[data-application-identity-host]") ?? [])].filter(visibleHost)
+    .filter(host => !host.dataset.applicationIdentityFor || host.dataset.applicationIdentityFor === props.application.id);
   const navigation = hosts.find(host => ["menu", "picker", "compact-menu"].includes(host.dataset.applicationIdentityHost!))
     ?? hosts.find(host => host.dataset.applicationIdentityHost === "compact");
-  const content = hosts.find(host => host.dataset.applicationIdentityHost === "welcome")
-    ?? hosts.find(host => ["page", "detail"].includes(host.dataset.applicationIdentityHost!))
-    ?? hosts.find(host => host.dataset.applicationIdentityHost === "conversation");
+  const content = hosts.find(host => host.dataset.applicationIdentityHost === "welcome"
+    || (props.application.id === "app-builder" && host.dataset.applicationIdentityHost === "agent-welcome"))
+    ?? (!navigation && props.application.id !== "episteme"
+      ? hosts.find(host => ["page", "detail"].includes(host.dataset.applicationIdentityHost!))
+        ?? hosts.find(host => host.dataset.applicationIdentityHost === "conversation")
+      : undefined);
   const next = [navigation, content].filter((host): host is HTMLElement => !!host);
   if (next.length !== targets.value.length || next.some((host, index) => host !== targets.value[index])) targets.value = next;
 }
@@ -67,7 +71,7 @@ onBeforeUnmount(() => {
   <span ref="origin" hidden />
   <template v-if="identity">
     <Teleport v-for="target in targets" :key="target.dataset.applicationIdentityHost" :to="target">
-      <span class="product-application-identity" :class="{ 'navigation-heading': navigationKinds.has(target.dataset.applicationIdentityHost ?? ''), 'welcome-heading': target.dataset.applicationIdentityHost === 'welcome' }" :data-application="application.id">
+      <span class="product-application-identity" :class="{ 'navigation-heading': navigationKinds.has(target.dataset.applicationIdentityHost ?? ''), 'welcome-heading': ['welcome', 'agent-welcome'].includes(target.dataset.applicationIdentityHost ?? '') }" :data-application="application.id">
         <span class="product-identity-name">
           <span class="product-identity-chinese">{{ chineseName }}</span>
           <span class="product-identity-english" lang="en">{{ identity.english }}</span>

@@ -1351,7 +1351,7 @@ export const it = {
   "panels.dashboard.metricSource.status": "Stato",
   "panels.dashboard.metricSource.parameters": "Parametri",
   "panels.dashboard.metricSource.noParameters": "Nessun parametro",
-  "assistant.default.analysis.name": "Analista",
+  "assistant.default.analysis.name": "探微 Analysis",
   "assistant.default.knowledge-governance.description": "Esaminare le conoscenze aziendali con evidenze tracciabili",
   "assistant.default.knowledge-governance.name": "Governance delle conoscenze",
   "assistant.default.regular.name": "Assistente",

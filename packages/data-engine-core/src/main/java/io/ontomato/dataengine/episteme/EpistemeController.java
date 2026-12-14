@@ -37,6 +37,7 @@ public class EpistemeController {
             return List.of(new ManagementOperations.Operation("episteme.install", "Install Episteme knowledge package", ManagementOperations.Access.CHANGE));
         }
     }
+    @org.springframework.beans.factory.annotation.Autowired private EpistemeSpaceAccess spaceAccess;
     private final EpistemeSchema schema;
     private final EpistemeActions actions;
     private final SaTokenIdentityService identity;
@@ -124,6 +125,13 @@ public class EpistemeController {
         var body = JSONObject.from(input);
         String kind = body.getString("kind");
         var rows = reads.query(queryAccess.access(request), kind, body.getJSONObject("condition"), body.getIntValue("limit", 1000));
+        if ("space".equals(kind) && spaceAccess != null) {
+            var user = queryAccess.access(request).user();
+            for (Object value : rows) {
+                var row = (JSONObject) value;
+                row.put("access_role", switch (spaceAccess.role(user, row)) { case 3 -> "manager"; case 2 -> "contributor"; default -> "reader"; });
+            }
+        }
         if ("version".equals(kind)) {
             String lang = request.getHeader(ControllerConst.LANG_HEADER_KEY);
             for (int index = 0; index < rows.size(); index++) {
@@ -134,6 +142,12 @@ public class EpistemeController {
             }
         }
         return rows;
+    }
+
+    @PostMapping("/episteme/space-organizations")
+    public Object spaceOrganizations(HttpServletRequest request) {
+        var user = queryAccess.access(request).user();
+        return jdbc.queryForList("SELECT id,name,parent_id FROM sys_org_unit WHERE domain_id=? ORDER BY name,id", user.getDomainId());
     }
 
     @PostMapping("/episteme/search")

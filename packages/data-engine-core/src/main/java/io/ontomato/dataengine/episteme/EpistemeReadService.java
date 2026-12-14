@@ -23,6 +23,7 @@ import org.springframework.web.server.ResponseStatusException;
 /** All returned facts pass the ordinary ontology query engine; the index is disposable. */
 @Service
 public class EpistemeReadService {
+    @org.springframework.beans.factory.annotation.Autowired private EpistemeSpaceAccess spaceAccess;
     private final OntologyQueryService ontology;
     private final EmbeddingService embedding;
     private final JdbcTemplate jdbc;
@@ -46,6 +47,7 @@ public class EpistemeReadService {
     }
 
     public JSONArray query(QueryAccessService.Access access, String kind, JSONObject condition, int limit) {
+        if (spaceAccess != null) condition = spaceAccess.resolveCondition(access.user(), kind, condition);
         String type = "episteme_" + kind;
         var fields = EpistemeSchema.TABLES.get(type);
         if (fields == null || limit < 1 || limit > 10000) throw new IllegalArgumentException("Invalid knowledge query");
@@ -685,15 +687,15 @@ public class EpistemeReadService {
         if (!"vector".equals(mode)) {
             var terms = tokenize(query).trim().split("\\s+");
             String tsquery = String.join(" | ", java.util.Arrays.stream(terms).map(term -> term.replaceAll("[^\\p{L}\\p{N}_]", "")).filter(term -> !term.isBlank()).distinct().toList());
-            if (!tsquery.isBlank()) addRanks(scores, jdbc.queryForList("SELECT id FROM " + table + " WHERE space_id=? AND id = ANY(?) AND lexical @@ to_tsquery('simple',?) ORDER BY ts_rank(lexical,to_tsquery('simple',?)) DESC,id LIMIT 250",
-                String.class, space, new org.springframework.jdbc.support.SqlArrayValue("text", ids.toArray()), tsquery, tsquery));
+            if (!tsquery.isBlank()) addRanks(scores, jdbc.queryForList("SELECT id FROM " + table + " WHERE id = ANY(?) AND lexical @@ to_tsquery('simple',?) ORDER BY ts_rank(lexical,to_tsquery('simple',?)) DESC,id LIMIT 250",
+                String.class, new org.springframework.jdbc.support.SqlArrayValue("text", ids.toArray()), tsquery, tsquery));
         }
         if (!"keyword".equals(mode)) {
             documentsForSearch(access, space, state).values().forEach(this::requireEgress);
             var generation = embedding.selection(access.user().getDomainId());
             float[] vector = embedding.embedding(query, access.user().getDomainId());
-            addRanks(scores, jdbc.queryForList("SELECT id FROM " + table + " WHERE space_id=? AND id=ANY(?) AND dimensions=? AND model_ref=? ORDER BY embedding <=> ?::vector,id LIMIT 250",
-                String.class, space, new org.springframework.jdbc.support.SqlArrayValue("text", ids.toArray()), vector.length, generation.getModelId(), new com.pgvector.PGvector(vector)));
+            addRanks(scores, jdbc.queryForList("SELECT id FROM " + table + " WHERE id=ANY(?) AND dimensions=? AND model_ref=? ORDER BY embedding <=> ?::vector,id LIMIT 250",
+                String.class, new org.springframework.jdbc.support.SqlArrayValue("text", ids.toArray()), vector.length, generation.getModelId(), new com.pgvector.PGvector(vector)));
         }
         var result = new JSONArray();
         var valid = new HashMap<String, JSONObject>();

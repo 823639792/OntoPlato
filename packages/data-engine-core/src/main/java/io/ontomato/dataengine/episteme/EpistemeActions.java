@@ -39,7 +39,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 /** The knowledge package's only fact writer; normal Action admission precedes every invocation. */
 @Component
 public class EpistemeActions implements NativeActionExecutor {
-    public static final List<String> OPERATIONS = List.of("save-space", "save-document-relation", "register", "update-document", "submit-parsed", "submit-extracted", "index", "review", "publish", "offline", "save-term", "feedback", "save-qa", "review-qa", "save-article", "save-evaluation", "save-evaluation-run", "review-feedback", "save-proposal", "review-proposal", "apply-schema-proposal", "adopt-proposal", "adopt-claim", "save-source", "save-source-item", "save-subscription", "ack-change");
+    public static final List<String> OPERATIONS = List.of("save-space", "move-document", "save-document-relation", "register", "update-document", "submit-parsed", "submit-extracted", "index", "review", "publish", "offline", "save-term", "feedback", "save-qa", "review-qa", "save-article", "save-evaluation", "save-evaluation-run", "review-feedback", "save-proposal", "review-proposal", "apply-schema-proposal", "adopt-proposal", "adopt-claim", "save-source", "save-source-item", "save-subscription", "ack-change");
     private static final List<FunctionFile> FILES = List.of(new FunctionFile("main.py", "# ontomato-python:2\nraise RuntimeError('This system Action requires the Episteme native executor')\n"));
     private final JdbcTemplate jdbc;
     private final TransactionTemplate transaction;
@@ -50,6 +50,7 @@ public class EpistemeActions implements NativeActionExecutor {
     private final EpistemeAuthority authority;
     private final EpistemeReadService reads;
     private final EpistemeExtraction extraction;
+    @org.springframework.beans.factory.annotation.Autowired private EpistemeSpaceAccess spaceAccess;
     @org.springframework.beans.factory.annotation.Autowired private EpistemeEvolution evolution;
     @org.springframework.beans.factory.annotation.Autowired private EpistemeParser parser;
     @org.springframework.beans.factory.annotation.Autowired private EpistemeKnowledgeOperations knowledgeOperations;
@@ -160,7 +161,7 @@ public class EpistemeActions implements NativeActionExecutor {
             action.setName(function.getName()); action.setDescription(function.getDescription()); action.setFunction(function);
             action.setOrigin(Action.ORIGIN_SYSTEM); action.setStatus(Action.STATUS_PUBLISHED); action.setAdopted(true);
             action.setApprovalMode(Action.APPROVAL_AUTO); action.setCreatedBy(actorUserId); action.setReviewedBy(actorUserId);
-            if (Set.of("save-document-relation", "update-document", "submit-parsed", "submit-extracted", "index", "review", "publish", "offline").contains(operation))
+            if (Set.of("move-document", "save-document-relation", "update-document", "submit-parsed", "submit-extracted", "index", "review", "publish", "offline").contains(operation))
                 action.setTarget(new ActionTarget("episteme_document", "document_id"));
             actions.saveDraft(action, "zh-CN");
             created.add(operation);
@@ -252,6 +253,15 @@ public class EpistemeActions implements NativeActionExecutor {
         try {
             return transaction.execute(status -> {
                 jdbc.queryForObject("SELECT pg_advisory_xact_lock(hashtext(?))", Object.class, domain + receipt);
+                if (spaceAccess != null && "save-space".equals(operation) && body.getString("id") != null
+                        && jdbc.queryForObject("SELECT count(*) FROM " + table(domain, "space") + " WHERE id=?", Integer.class, body.getString("id")) > 0)
+                    spaceAccess.require(user, body.getString("id"), 3);
+                if (spaceAccess != null && !"save-space".equals(operation)) {
+                    if (body.getString("document_id") != null && !"feedback".equals(operation))
+                        spaceAccess.requireDocumentWrite(user, body.getString("document_id"));
+                    else if (body.getString("space_id") != null)
+                        spaceAccess.require(user, body.getString("space_id"), Set.of("feedback", "save-qa", "save-evaluation-run").contains(operation) ? 1 : 2);
+                }
                 var found = jdbc.queryForList("SELECT request_hash,result FROM " + table(domain, "receipt") + " WHERE id=?", receipt);
                 if (!found.isEmpty()) {
                     if (!hash.equals(found.getFirst().get("request_hash"))) throw new IllegalArgumentException("Idempotency key was reused for different input");
@@ -262,6 +272,7 @@ public class EpistemeActions implements NativeActionExecutor {
                     ? evolution.objectRefs(domain, body.getString("document_id")) : List.<Map<String, Object>>of();
                 Object result = switch (operation) {
                     case "save-space" -> saveSpace(domain, body, user);
+                    case "move-document" -> moveDocument(domain, body, user);
                     case "save-document-relation" -> saveDocumentRelation(domain, body, user);
                     case "register" -> register(domain, body, user, lang);
                     case "update-document" -> updateDocument(domain, body, user, lang);
@@ -301,13 +312,53 @@ public class EpistemeActions implements NativeActionExecutor {
     private Object saveSpace(String domain, JSONObject body, User user) {
         String title = required(body, "title").strip();
         if (title.isEmpty() || title.length() > 200) throw new IllegalArgumentException("Invalid knowledge space title");
-        String id = body.getString("id"); if (id == null) id = UUID.randomUUID().toString();
-        var rows = jdbc.queryForList("SELECT owner_id FROM " + table(domain, "space") + " WHERE id=? FOR UPDATE", id);
-        if (!rows.isEmpty() && !user.getId().equals(rows.getFirst().get("owner_id"))) throw new IllegalArgumentException("Only the space owner may update its metadata");
-        var row = JSONObject.of("id", id, "title", title, "owner_id", user.getId(), "labels", JSON.toJSONString(body.getOrDefault("labels", List.of())), "state", "active");
+        String id = body.getString("id");
+        if (body.getBooleanValue("ensure_personal")) id = UUID.nameUUIDFromBytes(("episteme:personal:" + domain + ":" + user.getId()).getBytes(StandardCharsets.UTF_8)).toString();
+        if (id == null) id = UUID.randomUUID().toString();
+        jdbc.queryForObject("SELECT pg_advisory_xact_lock(hashtext(?))", Object.class, domain + ":space:" + id);
+        var rows = jdbc.queryForList("SELECT * FROM " + table(domain, "space") + " WHERE id=? FOR UPDATE", id);
+        if (!rows.isEmpty() && body.getBooleanValue("ensure_personal")) return JSONObject.from(rows.getFirst());
+        JSONObject previous = rows.isEmpty() ? null : JSONObject.from(rows.getFirst());
+        if (previous != null) {
+            if (spaceAccess != null) spaceAccess.require(user, id, 3);
+            else if (!user.getId().equals(previous.getString("owner_id"))) throw new IllegalArgumentException("Only the space owner may update its metadata");
+            if (!body.containsKey("revision") || body.getIntValue("revision") != previous.getIntValue("revision"))
+                throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.CONFLICT, "Knowledge space changed; reload before saving");
+        }
+        String type = body.getString("scope_type");
+        if (type == null) type = previous == null ? "personal" : previous.getString("scope_type");
+        if (type != null && !EpistemeSpaceAccess.TYPES.contains(type)) throw new IllegalArgumentException("Invalid knowledge space type");
+        if (previous != null && !Objects.equals(type, previous.getString("scope_type"))
+                && ("scenario".equals(type) || "scenario".equals(previous.getString("scope_type"))))
+            throw new IllegalArgumentException("A virtual scope cannot be converted into a physical knowledge base");
+        String org = body.getString("organization_id");
+        if ("department".equals(type)) {
+            if (org == null || jdbc.queryForObject("SELECT count(*) FROM sys_org_unit WHERE domain_id=? AND id=?", Integer.class, domain, org) != 1)
+                throw new IllegalArgumentException("Organization is unavailable in this domain");
+        } else org = null;
+        var grants = body.getJSONArray("access_json");
+        if (grants == null) grants = new JSONArray();
+        if (grants.size() > 200) throw new IllegalArgumentException("Too many access grants");
+        for (Object value : grants) {
+            var grant = JSONObject.from(value);
+            if (EpistemeSpaceAccess.rank(grant.getString("role")) == 0) throw new IllegalArgumentException("Invalid access role");
+            if ("user".equals(grant.getString("kind"))) authority.requireMember(user, required(grant, "id"));
+            else if (!"organization".equals(grant.getString("kind")) || jdbc.queryForObject("SELECT count(*) FROM sys_org_unit WHERE domain_id=? AND id=?", Integer.class, domain, required(grant, "id")) != 1)
+                throw new IllegalArgumentException("Invalid access recipient");
+        }
+        var documentIds = body.getList("document_ids", String.class);
+        if (documentIds == null) documentIds = List.of();
+        if (!"scenario".equals(type) && !documentIds.isEmpty() || documentIds.size() > 1000)
+            throw new IllegalArgumentException("Document selection is only available for virtual scopes (at most 1000 documents)");
+        for (String documentId : documentIds) authority.require(user, "episteme_document", documentId);
+        var row = JSONObject.of("id", id, "title", title, "owner_id", previous == null ? user.getId() : previous.getString("owner_id"),
+            "labels", JSON.toJSONString(body.getOrDefault("labels", List.of())), "state", "active", "scope_type", type,
+            "organization_id", org, "include_descendants", String.valueOf(body.getBooleanValue("include_descendants")),
+            "access_json", grants.toJSONString(), "document_ids", JSON.toJSONString(new LinkedHashSet<>(documentIds)),
+            "revision", previous == null ? 1 : previous.getIntValue("revision") + 1);
         if (rows.isEmpty()) insert(domain, "space", row);
         else {
-            jdbc.update("UPDATE " + table(domain, "space") + " SET title=?,labels=? WHERE id=?", row.getString("title"), row.getString("labels"), id);
+            jdbc.update("UPDATE " + table(domain, "space") + " SET title=?,labels=?,scope_type=?,organization_id=?,include_descendants=?,access_json=?,document_ids=?,revision=? WHERE id=?", title, row.get("labels"), type, org, row.get("include_descendants"), row.get("access_json"), row.get("document_ids"), row.get("revision"), id);
             for (var document : jdbc.queryForList("SELECT id,labels FROM " + table(domain, "document") + " WHERE space_id=? FOR UPDATE", id)) {
                 var labels = new java.util.LinkedHashSet<>(JSON.parseArray((String) document.get("labels"), String.class));
                 labels.addAll(JSON.parseArray(row.getString("labels"), String.class));
@@ -317,7 +368,32 @@ public class EpistemeActions implements NativeActionExecutor {
                     jdbc.update("UPDATE " + table(domain, kind) + " SET labels=? WHERE document_id=?", inherited, document.get("id"));
             }
         }
+        io.ontomato.dataengine.util.SaTokenSession.invalidateAuthorizationCache();
         return row;
+    }
+
+    private Object moveDocument(String domain, JSONObject body, User user) {
+        String document = required(body, "document_id"), destination = required(body, "space_id");
+        authority.require(user, "episteme_document", document);
+        authority.require(user, "episteme_space", destination);
+        var target = spaceAccess.require(user, destination, 2);
+        if ("scenario".equals(target.getString("scope_type"))) throw new IllegalArgumentException("Add references to a virtual scope instead of moving documents into it");
+        var source = one(domain, "document", document);
+        if (!user.getId().equals(source.get("owner_id"))) spaceAccess.require(user, String.valueOf(source.get("space_id")), 3);
+        var labels = new LinkedHashSet<>(JSON.parseArray(Objects.toString(source.get("labels"), "[]"), String.class));
+        labels.addAll(EpistemeSpaceAccess.array(target, "labels").toJavaList(String.class));
+        int changed = jdbc.update("UPDATE " + table(domain, "document") + " SET space_id=?,labels=?,revision=revision+1,updated_at=? WHERE id=? AND revision=?",
+            destination, JSON.toJSONString(labels), Instant.now().toString(), document, body.getIntValue("revision"));
+        if (changed != 1) throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.CONFLICT, "Document changed; reload before moving");
+        for (String kind : List.of("passage", "feedback", "change", "source_item"))
+            jdbc.update("UPDATE " + table(domain, kind) + " SET space_id=? WHERE document_id=?", destination, document);
+        for (String kind : List.of("passage", "mention", "assertion", "extraction", "feedback"))
+            jdbc.update("UPDATE " + table(domain, kind) + " SET labels=? WHERE document_id=?", JSON.toJSONString(labels), document);
+        jdbc.update("UPDATE " + table(domain, "document_relation") + " SET state='removed' WHERE document_id=? OR target_document_id=?", document, document);
+        if (Boolean.TRUE.equals(jdbc.queryForObject("SELECT to_regclass(?) IS NOT NULL", Boolean.class, EpistemeSchema.table(domain, "episteme_index"))))
+            jdbc.update("UPDATE " + EpistemeSchema.table(domain, "episteme_index") + " SET space_id=? WHERE id IN (SELECT id FROM " + table(domain, "passage") + " WHERE document_id=?)", destination, document);
+        io.ontomato.dataengine.util.SaTokenSession.invalidateAuthorizationCache();
+        return JSONObject.of("document_id", document, "space_id", destination);
     }
 
     static JSONObject chunkingOptions(JSONObject supplied) {
@@ -363,6 +439,7 @@ public class EpistemeActions implements NativeActionExecutor {
     private Object register(String domain, JSONObject body, User user, String lang) {
         String chunking = chunkingOptions(body.getJSONObject("chunking")).toJSONString();
         String space = required(body, "space_id"); var spaceRecord = one(domain, "space", space);
+        if ("scenario".equals(spaceRecord.get("scope_type"))) throw new IllegalArgumentException("Choose a physical knowledge base for uploads");
         for (String key : List.of("effective_from", "effective_to", "review_at")) {
             String date = body.getString(key); if (date != null && !date.isBlank()) Instant.parse(date);
         }

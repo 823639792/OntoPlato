@@ -239,12 +239,17 @@ async function send(text: string) {
     <div v-if="empty && !collapsed" class="empty">
       <div class="empty-inner" :class="{ 'custom-welcome': $slots.welcome }">
         <slot name="welcome" :agent="agent">
-          <div v-if="agent" class="empty-agent">
-            <AgentAvatar :icon="agent.icon" :size="36" />
-            <span>{{ agent.name }}</span>
+          <div class="empty-welcome">
+            <div v-if="agent" class="empty-agent">
+              <AgentAvatar :icon="agent.icon" :size="36" />
+              <div class="empty-agent-copy">
+                <div data-application-identity-host="agent-welcome" :data-application-identity-for="agent.applicationId" />
+                <span class="empty-agent-name">{{ agent.name }}</span>
+              </div>
+            </div>
+            <h1 class="greeting">{{ greeting ?? labels.greeting }}</h1>
+            <p v-if="description ?? agent?.description" class="agent-description">{{ description ?? agent?.description }}</p>
           </div>
-          <h1 class="greeting">{{ greeting ?? labels.greeting }}</h1>
-          <p v-if="description ?? agent?.description" class="agent-description">{{ description ?? agent?.description }}</p>
         </slot>
         <div ref="questionHome" style="display: contents" />
         <div v-if="$slots['composer-context']" class="composer-context"><slot name="composer-context" /></div>

@@ -1355,7 +1355,7 @@ export const fr = {
   "panels.dashboard.metricSource.status": "Statut",
   "panels.dashboard.metricSource.parameters": "Paramètres",
   "panels.dashboard.metricSource.noParameters": "Aucun paramètre",
-  "assistant.default.analysis.name": "Analyste",
+  "assistant.default.analysis.name": "探微 Analysis",
   "assistant.default.knowledge-governance.description": "Examiner les connaissances métier à partir de preuves traçables",
   "assistant.default.knowledge-governance.name": "Gouvernance des connaissances",
   "assistant.default.regular.name": "Assistant",

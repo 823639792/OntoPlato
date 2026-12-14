@@ -1266,7 +1266,7 @@ export const ar = {
   "panels.dashboard.metricSource.status": "الحالة",
   "panels.dashboard.metricSource.parameters": "المعاملات",
   "panels.dashboard.metricSource.noParameters": "لا توجد معاملات",
-  "assistant.default.analysis.name": "المحلّل",
+  "assistant.default.analysis.name": "探微 Analysis",
   "assistant.default.knowledge-governance.description": "مراجعة معرفة الأعمال باستخدام أدلة قابلة للتتبّع",
   "assistant.default.knowledge-governance.name": "حوكمة المعرفة",
   "assistant.default.regular.name": "المساعد",

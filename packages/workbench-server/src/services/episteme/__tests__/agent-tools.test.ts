@@ -8,6 +8,23 @@ it("offers no tools without readable knowledge classes", async () => {
   mocks.post.mockResolvedValue({ search: false });
   expect(await agentKnowledgeTools(caller)).toEqual([]);
 });
+it("limits an agent to selected scopes and fails closed after access is revoked", async () => {
+  mocks.post.mockResolvedValue({ search: true, document: true });
+  mocks.query.mockResolvedValue([{ id: "scenario", title: "Shift handover" }, { id: "unselected", title: "Other" }]);
+  mocks.search.mockResolvedValue([]);
+  const tools = await agentKnowledgeTools(caller, ["scenario"]);
+  const list = tools.find(tool => tool.name === "list_knowledge_spaces")!;
+  const search = tools.find(tool => tool.name === "search_knowledge")!;
+  expect(await list.execute({})).toEqual([{ id: "scenario", title: "Shift handover" }]);
+  await expect(search.execute({ space_id: "unselected", query: "handover" })).rejects.toThrow("outside the agent");
+  expect(mocks.search).not.toHaveBeenCalled();
+  await search.execute({ space_id: "scenario", query: "handover", mode: "keyword" });
+  expect(mocks.search).toHaveBeenCalledTimes(1);
+  mocks.query.mockResolvedValue([]);
+  expect(await list.execute({})).toEqual([]);
+  await expect(search.execute({ space_id: "scenario", query: "handover" })).rejects.toThrow("outside the agent");
+  await expect(tools.find(tool => tool.name === "get_document")!.execute({ id: "outside-document" })).rejects.toThrow("outside the agent");
+});
 it("returns source links with evidence and checks export permission using the scoped executor", async () => {
   mocks.post.mockResolvedValue({ search: true, passage: true, document: true, objectKnowledge: true, term: true });
   mocks.search.mockResolvedValue([{ id: "passage/1", document_id: "doc 1", text: "Evidence" }]);

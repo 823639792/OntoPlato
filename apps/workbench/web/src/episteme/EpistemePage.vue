@@ -12,6 +12,7 @@ import { Search, Upload, RefreshCw, Download, Pencil, Plus, X, FileText, ArrowUp
 import { ObjectKnowledge, ObjectBacklinks, KnowledgeEvidence } from "./knowledge";
 import type { BusinessDefinition } from "@ontomato/contracts/business-definitions";
 import { knowledgeAnswerSchema, type KnowledgeCitation, type KnowledgeBacklink } from "@ontomato/contracts/episteme";
+import KnowledgeSpaceFields, { type KnowledgeSpaceDraft } from "./KnowledgeSpaceFields.vue";
 import DocumentLinks from "./DocumentLinks.vue";
 import DocumentReviewList from "./DocumentReviewList.vue";
 import { sourcePassages } from "./source-passages";
@@ -51,6 +52,7 @@ const isReader = computed(() => !!route.value.query.documentId && !!selected.val
 const navOpen = ref(false), inlineCitation = ref(false);
 const conversation = ref<InstanceType<typeof KnowledgeConversation>>();
 const inquiryHistory = ref<(Row & { id: string; question: string })[]>([]), historyError = ref(""), selectedInquiry = ref("");
+const currentSpace = computed(() => spaces.value.find(item => item.id === space.value));
 const spaceTitle = computed(() => spaces.value.find(item => item.id === space.value)?.title ?? t("space"));
 const panelVisible = computed(() => isReader.value || view.value !== "assistant" || inlineCitation.value && citationOpen.value);
 const activeDocumentCount = computed(() => documents.value.filter(item => item.state === "active").length);
@@ -235,6 +237,17 @@ async function pollTasks(initial = false) {
   if (!stopped && requestedSpace === space.value) taskTimer = setTimeout(() => void pollTasks(), 3000);
 }
 function taskStage(task: Row) { return task.state === "cancelled" ? t("processingCancelled") : task.state === "completed" ? t("processingDone") : task.state === "failed" ? t("processingFailed") : task.state === "pending" ? t("processingPending") : t(({ s1: "parseStage", s2: "extractStage", s3: "indexStage", s4: "publishStage" } as const)[task.stage as "s1"] ?? "processing"); }
+const processingStages = ["parseStage", "extractStage", "indexStage", "publishStage"] as const;
+function taskProgress(task: Row) {
+  const total = Number(task.totalSteps) || 4;
+  const completed = Math.max(0, Math.min(total, Number(task.completedSteps) || 0));
+  return { total, completed, percentage: Math.round(completed / total * 100) };
+}
+function taskStepState(task: Row, index: number) {
+  if (task.state === "completed" || index < taskProgress(task).completed) return "done";
+  if (task.stage === `s${index + 1}`) return ["failed", "cancelled"].includes(task.state) ? "failed" : "current";
+  return "pending";
+}
 const activeTaskCount = computed(() => ingestionTasks.value.filter(task => !["completed", "failed", "cancelled"].includes(task.state)).length);
 const latestDocumentTasks = computed(() => {
   const tasks = new Map<string, Row>();
@@ -267,6 +280,41 @@ const emptyMetadata = (): DocumentFieldsValue => ({ title: "", document_type: "m
 const metadata = ref(emptyMetadata());
 const metadataDocument = shallowRef<Row>();
 const spaceName = ref("");
+const editingSpace = ref<Row>();
+const spaceDraft = ref<KnowledgeSpaceDraft>({ title: "", scope_type: "personal", organization_id: "", include_descendants: false, access_json: [], document_ids: [] });
+const moveOpen = ref(false), moveTarget = ref("");
+const agentScopeOpen = ref(false), agentScopeId = ref(""), agentScopeIds = ref<string[]>([]);
+const agentOptions = ref<{ id: string; name: string; spaceIds: string[] }[]>([]);
+function selectAgentScope(id: string) {
+  agentScopeIds.value = [...(agentOptions.value.find(agent => agent.id === id)?.spaceIds ?? [])];
+}
+async function openAgentScope() {
+  await run(async () => {
+    agentOptions.value = await request("/agent-options");
+    agentScopeId.value = ""; agentScopeIds.value = space.value ? [space.value] : [];
+    agentScopeOpen.value = true;
+  });
+}
+async function saveAgentScope() {
+  await run(async () => {
+    await request("/agent-scope", { id: agentScopeId.value, spaceIds: agentScopeIds.value });
+    agentScopeOpen.value = false; ElMessage.success(t("saved"));
+  });
+}
+
+const writableSpaces = computed(() => spaces.value.filter(item => item.scope_type !== "scenario" && item.access_role !== "reader"));
+const canUpload = computed(() => currentSpace.value?.scope_type !== "scenario" && currentSpace.value?.access_role !== "reader");
+async function moveSelectedDocument() {
+  if (!selected.value || !moveTarget.value) return;
+  await run(async () => {
+    await request("/actions/move-document", { document_id: selected.value!.document.id, revision: selected.value!.document.revision, space_id: moveTarget.value });
+    moveOpen.value = false;
+    space.value = moveTarget.value;
+    await loadDocument(selected.value!.document.id);
+    await refresh();
+    ElMessage.success(t("saved"));
+  });
+}
 const chunking = ref({ maxLength: 1600, overlap: 0 });
 const backlinksPanel = ref<{ refresh: () => Promise<void> }>();
 const linkReview = ref<KnowledgeBacklink>();
@@ -293,7 +341,7 @@ function addLinkAlias(link: KnowledgeBacklink) {
 watch(objectTarget, () => { linkReview.value = undefined; });
 const emptyTerm = () => ({ text: "", target_class: "", target_id: "", target_kind: "object", language: locale.value.startsWith("zh") ? "zh" : "en" });
 const term = ref(emptyTerm()), editingTermId = ref("");
-const formSnapshot = () => JSON.stringify({ spaceName: spaceName.value, chunking: chunking.value, metadata: metadata.value, term: term.value, files: files.value.map(file => [file.name, file.size, file.lastModified]), target: uploadTarget.value, activate: activate.value });
+const formSnapshot = () => JSON.stringify({ spaceName: spaceName.value, spaceDraft: spaceDraft.value, chunking: chunking.value, metadata: metadata.value, term: term.value, files: files.value.map(file => [file.name, file.size, file.lastModified]), target: uploadTarget.value, activate: activate.value });
 const dirty = () => !!dialog.value && baseline.value !== formSnapshot() || !!linkReview.value && linkBaseline.value !== linkSnapshot();
 async function discardDialog() {
   if (busy.value) return false;
@@ -304,8 +352,14 @@ async function discardDialog() {
 useUnsavedChanges({ dirty, paths: () => [route.value.path], guardSamePath: async () => !dialog.value && !linkReview.value || await discardDialog() });
 function beforeDialogClose(done: () => void) { void discardDialog().then(ok => { if (ok) done(); }); }
 function showDialog(kind: "upload" | "metadata" | "term" | "space") { dialog.value = kind; baseline.value = formSnapshot(); }
-function openSpace() { spaceName.value = ""; showDialog("space"); }
+function openSpace(row?: Row) {
+  editingSpace.value = row;
+  const list = (value: unknown) => typeof value === "string" ? JSON.parse(value) : value ?? [];
+  spaceDraft.value = { title: row?.title ?? "", scope_type: row ? row.scope_type ?? "legacy" : "personal", organization_id: row?.organization_id ?? "", include_descendants: String(row?.include_descendants) === "true", access_json: list(row?.access_json), document_ids: list(row?.document_ids) };
+  showDialog("space");
+}
 function openUpload(target = "") {
+  if (!canUpload.value) { ElMessage.info(text("请在可维护的来源知识库中上传文档。", "Upload documents in a source knowledge base where you can contribute.")); return; }
   chunking.value = { maxLength: 1600, overlap: 0 };
   files.value = []; metadata.value = emptyMetadata(); uploadTarget.value = target; activate.value = true;
   if (target && selected.value) metadata.value = { ...emptyMetadata(), ...selected.value.document, title: selected.value.document.title, labels: [] };
@@ -350,6 +404,11 @@ async function run(operation: () => Promise<unknown>) { if (busy.value) return; 
 async function refresh() {
   graphRevision.value++;
   spaces.value = await request("/spaces");
+  if (!props.embedded && !spaces.value.some(item => item.scope_type === "personal" && String(item.owner_id) === String(user?.userId ?? user?.id))) {
+    try { await request("/spaces/personal", {}); spaces.value = await request("/spaces"); }
+    catch { /* Existing read-only members can still use their shared knowledge spaces. */ }
+  }
+  spaces.value.sort((a, b) => Number(b.scope_type === "personal" && String(b.owner_id) === String(user?.userId ?? user?.id)) - Number(a.scope_type === "personal" && String(a.owner_id) === String(user?.userId ?? user?.id)));
   if (!spaces.value.some(row => row.id === space.value)) space.value = spaces.value[0]?.id ?? "";
   if (space.value) [documents.value, terms.value] = await Promise.all([request(`/documents?space_id=${encodeURIComponent(space.value)}`), request(`/terms?space_id=${encodeURIComponent(space.value)}`)]);
   else { documents.value = []; terms.value = []; }
@@ -362,7 +421,7 @@ function setSelected(data: Row) {
 }
 async function loadDocument(id: string, passage?: string, preferredVersion?: string) {
   setSelected(await request(`/documents/${encodeURIComponent(id)}`));
-  if (space.value !== selected.value!.document.space_id) { space.value = selected.value!.document.space_id; if (!props.embedded) await refresh(); }
+  if (currentSpace.value?.scope_type !== "scenario" && space.value !== selected.value!.document.space_id) { space.value = selected.value!.document.space_id; if (!props.embedded) await refresh(); }
   version.value = preferredVersion
     ?? selected.value!.passages.find((row: Row) => row.id === passage)?.version_id
     ?? selected.value!.document.current_version_id ?? versions.value[0]?.id ?? "";
@@ -393,9 +452,9 @@ function drop(event: DragEvent) { dragging.value = false; addFiles(Array.from(ev
 async function saveDialog() {
   let uploadedVersionId: string | undefined;
   if (dialog.value === "space") {
-    const name = spaceName.value.trim();
-    if (!name) throw new Error(t("required"));
-    const created = await request("/actions/save-space", { title: name, labels: [] });
+    const name = spaceDraft.value.title.trim();
+    if (!name || spaceDraft.value.access_json.some(grant => !grant.id) || (spaceDraft.value.scope_type === "department" && !spaceDraft.value.organization_id)) throw new Error(t("required"));
+    const created = await request("/actions/save-space", { ...spaceDraft.value, scope_type: spaceDraft.value.scope_type === "legacy" ? undefined : spaceDraft.value.scope_type, title: name, labels: editingSpace.value ? JSON.parse(editingSpace.value.labels || "[]") : [], ...(editingSpace.value ? { id: editingSpace.value.id, revision: editingSpace.value.revision } : {}) });
     dialog.value = null;
     await changeSpace(created.id);
     await refresh();
@@ -502,10 +561,11 @@ const actions = computed<PlatformPageAction[]>(() => isReader.value ? [
   { id: "publish", label: t("publish"), primary: true, disabled: busy.value || !canPublishCurrentVersion.value, onClick: () => run(() => lifecycle("publish")) },
 ] : [
   { id: "refresh", label: t("refresh"), icon: RefreshCw, iconOnly: true, disabled: busy.value, onClick: () => view.value === "governance" ? governancePanel.value?.refresh() : run(refresh) },
-  ...(space.value && view.value === "documents" ? [{ id: "processing", label: processingSummary.value, icon: ListChecks, onClick: openTaskPanel }, { id: "upload", label: t("upload"), icon: Upload, primary: true, onClick: () => openUpload() }] : []),
+  ...(space.value && view.value === "documents" ? [{ id: "processing", label: processingSummary.value, icon: ListChecks, onClick: openTaskPanel }, { id: "upload", label: t("upload"), icon: Upload, primary: true, disabled: !canUpload.value, onClick: () => openUpload() }] : []),
   ...(space.value && view.value === "terms" ? [{ id: "term", label: t("addTerm"), icon: Plus, primary: true, onClick: () => openTerm() }] : []),
 ]);
 const more = computed<PlatformPageAction[]>(() => isReader.value ? [
+  { id: "move", label: text("移动到知识库", "Move to knowledge base"), onClick: () => { moveTarget.value = ""; moveOpen.value = true; } },
   { id: "version", label: t("newVersion"), onClick: () => openUpload(selected.value!.document.id) },
   { id: "offline", label: t("takeOffline"), danger: true, disabled: busy.value || selected.value!.document.state !== "active", onClick: () => run(() => lifecycle("offline")) },
 ] : [{ id: "sync-model", label: t("syncModel"), onClick: () => run(async () => { await request("/refresh-model", {}); ElMessage.success(t("modelSynced")); }) }]);
@@ -545,11 +605,11 @@ watch(citationTab, async () => { await nextTick(); scrollToPassage(); });
 <template>
   <main class="episteme-frame" :class="{ 'citation-reader': embedded }"><div class="episteme">
     <button v-if="!embedded && navOpen" class="knowledge-nav-scrim" :aria-label="text('收起导航', 'Close navigation')" @click="navOpen = false" />
-    <KnowledgeWorkspaceNav v-if="!embedded" :class="{ 'nav-open': navOpen }" :spaces="spaces" :space-id="space" :active="inlineCitation ? '' : isReader && view !== 'graph' ? 'documents' : view" :history="inquiryHistory" :history-error="historyError" :selected-record="selectedInquiry" :busy="busy" @new="newInquiry" @navigate="navigate" @space="changeSpace" @create-space="openSpace" @history="selectInquiry" @retry="loadInquiryHistory" @close="navOpen = false" />
+    <KnowledgeWorkspaceNav v-if="!embedded" :class="{ 'nav-open': navOpen }" :spaces="spaces" :space-id="space" :active="inlineCitation ? '' : isReader && view !== 'graph' ? 'documents' : view" :history="inquiryHistory" :history-error="historyError" :selected-record="selectedInquiry" :busy="busy" @new="newInquiry" @navigate="navigate" @space="changeSpace" @create-space="openSpace()" @manage-space="openSpace(currentSpace)" @configure-agent="openAgentScope" @history="selectInquiry" @retry="loadInquiryHistory" @close="navOpen = false" />
     <div class="knowledge-stage" :class="{ 'has-workspace': !embedded && panelVisible, 'is-embedded': embedded }">
     <button v-if="!embedded" class="knowledge-nav-toggle" :aria-label="text('展开导航', 'Open navigation')" @click="navOpen = !navOpen"><PanelLeft :size="18" /></button>
     <el-alert v-if="!embedded && error && !panelVisible && space" class="knowledge-home-error" :title="error" type="error" show-icon @close="error = ''" />
-    <KnowledgeConversation v-if="!embedded && space" ref="conversation" :floating="panelVisible" :space-id="space" :space-title="spaceTitle" :document-count="activeDocumentCount" :request="request" @navigate="navigate" @upload="openUpload()" @cite="openConversationCitation" @completed="inquiryCompleted" @selected="selectedInquiry = $event" />
+    <KnowledgeConversation v-if="!embedded && space" ref="conversation" :floating="panelVisible" :space-id="space" :space-title="spaceTitle" :document-count="activeDocumentCount" :can-upload="canUpload" :request="request" @navigate="navigate" @upload="openUpload()" @cite="openConversationCitation" @completed="inquiryCompleted" @selected="selectedInquiry = $event" />
     <section v-show="embedded || !space || panelVisible && !inlineCitation" v-loading="busy && !dialog" class="workspace" :aria-label="pageTitle">
       <div v-if="!embedded && panelVisible" class="knowledge-workspace-heading"><PlatformPageHeader :title="pageTitle" :description="pageDescription" :actions="actions" :more="more" :more-label="t('more')" :back-label="isReader ? (view === 'graph' ? t('backToGraph') : t('back')) : undefined" @back="navigate(view === 'graph' ? 'graph' : 'documents')" /><div class="workspace-window-controls"><button :title="text('返回问答', 'Return to inquiry')" :aria-label="text('返回问答', 'Return to inquiry')" @click="closeWorkspace"><X :size="17" /></button></div></div>
       <div v-if="error" class="error-banner platform-page-gutter"><el-alert :title="error" type="error" show-icon @close="error = ''" /></div>
@@ -567,7 +627,7 @@ watch(citationTab, async () => { await nextTick(); scrollToPassage(); });
               <el-table-column :label="t('state')" min-width="150"><template #default="{ row }"><div class="document-state"><el-tag :type="row.state === 'active' ? 'success' : 'info'" effect="light" size="small">{{ stateLabel(row.state) }}</el-tag><button v-if="documentTask(row.id) && documentTask(row.id)!.state !== 'completed'" type="button" class="document-processing" :class="{ failed: documentTask(row.id)!.state === 'failed' }" :aria-label="`${row.title} · ${t('processingProgress')}`" @click.stop="openTaskPanel"><span>{{ taskStage(documentTask(row.id)!) }}</span><ChevronRight :size="12" /></button></div></template></el-table-column>
               <el-table-column :label="t('owner')" min-width="90" show-overflow-tooltip><template #default="{ row }">{{ owner(row) }}</template></el-table-column>
               <el-table-column :label="t('reviewDates')" min-width="190"><template #default="{ row }"><DocumentDeadlineStatus :document="row" @edit="openMetadata(row)" /></template></el-table-column>
-              <template #empty><KnowledgeEmptyState :description="documents.length ? t('noMatches') : t('emptyDocuments')" :hint="documents.length ? t('emptyResultHint') : t('emptyDocumentsHint')"><el-button v-if="documents.length" @click="clearDocumentFilters">{{ t('clearFilters') }}</el-button><el-button v-else type="primary" @click="openUpload()">{{ t('upload') }}</el-button></KnowledgeEmptyState></template>
+              <template #empty><KnowledgeEmptyState :description="documents.length ? t('noMatches') : t('emptyDocuments')" :hint="documents.length ? t('emptyResultHint') : t('emptyDocumentsHint')"><el-button v-if="documents.length" @click="clearDocumentFilters">{{ t('clearFilters') }}</el-button><el-button v-else-if="canUpload" type="primary" @click="openUpload()">{{ t('upload') }}</el-button></KnowledgeEmptyState></template>
             </el-table>
           </div><footer v-if="visibleDocuments.length > 20" class="table-footer"><el-pagination v-model:current-page="page" :page-size="20" :total="visibleDocuments.length" layout="prev, pager, next" /></footer>
         </section>
@@ -627,11 +687,14 @@ watch(citationTab, async () => { await nextTick(); scrollToPassage(); });
       <p class="task-intro">{{ spaceTitle }} · {{ t('processingHint') }}</p>
       <el-alert v-if="taskError" :title="taskError" type="warning" :closable="false" show-icon />
       <KnowledgeEmptyState v-else-if="!ingestionTasks.length" :description="t('noProcessingTasks')" :hint="t('noProcessingTasksHint')" />
-      <div class="task-list">
+      <div class="task-list" aria-live="polite">
         <article v-for="task in ingestionTasks" :key="task.id" class="task-item">
           <div class="task-heading"><FileText :size="16" /><strong>{{ task.title || task.filename }}</strong></div>
-          <div class="task-status"><el-tag :type="task.state === 'completed' ? 'success' : ['failed', 'cancelled'].includes(task.state) ? 'danger' : 'info'" effect="light" size="small">{{ taskStage(task) }}</el-tag><span v-if="!['completed', 'failed', 'cancelled'].includes(task.state)">{{ task.completedSteps }} / {{ task.totalSteps }}</span></div>
-          <el-progress v-if="!['completed', 'failed', 'cancelled'].includes(task.state)" :percentage="Math.round(task.completedSteps / Math.max(1, task.totalSteps) * 100)" :stroke-width="4" :show-text="false" />
+          <div class="task-status"><el-tag :type="task.state === 'completed' ? 'success' : ['failed', 'cancelled'].includes(task.state) ? 'danger' : 'info'" effect="light" size="small">{{ taskStage(task) }}</el-tag><span v-if="!['completed', 'failed', 'cancelled'].includes(task.state)">{{ taskProgress(task).completed }} / {{ taskProgress(task).total }}</span></div>
+          <el-progress v-if="!['completed', 'failed', 'cancelled'].includes(task.state)" :percentage="taskProgress(task).percentage" :indeterminate="!taskProgress(task).completed" :stroke-width="4" :show-text="false" />
+          <ol v-if="!['completed', 'failed', 'cancelled'].includes(task.state)" class="task-stages">
+            <li v-for="(stage, index) in processingStages" :key="stage" :class="taskStepState(task, index)" :aria-current="taskStepState(task, index) === 'current' ? 'step' : undefined"><span class="task-stage-dot" />{{ t(stage) }}</li>
+          </ol>
           <p v-if="task.error" class="task-error">{{ task.error }}</p>
           <el-button v-if="task.documentId" text type="primary" @click="taskPanelOpen = false; openDocument(task.documentId)">{{ t('open') }}<ChevronRight :size="14" /></el-button>
         </article>
@@ -646,6 +709,19 @@ watch(citationTab, async () => { await nextTick(); scrollToPassage(); });
         <template #empty><KnowledgeEmptyState :description="t('noRecords')" /></template></el-table>
       </div>
     </el-drawer>
+    <el-dialog v-model="agentScopeOpen" :title="text('智能体知识范围', 'Agent knowledge scope')" width="560px" :close-on-click-modal="false">
+      <el-form label-position="top">
+        <el-form-item :label="text('选择智能体', 'Select an agent')"><el-select v-model="agentScopeId" :aria-label="text('选择智能体', 'Select an agent')" filterable @change="selectAgentScope"><el-option v-for="agent in agentOptions" :key="agent.id" :value="agent.id" :label="agent.name" /></el-select></el-form-item>
+        <el-form-item :label="text('知识范围', 'Knowledge scope')"><el-select v-model="agentScopeIds" multiple filterable :aria-label="text('知识范围', 'Knowledge scope')"><el-option v-for="item in spaces" :key="item.id" :value="item.id" :label="item.title" /></el-select></el-form-item>
+        <p class="form-hint">{{ text('仅列出你可编辑的智能体。保存将替换其知识范围；留空表示使用执行用户可读的全部知识库。', 'Only editable agents are listed. Saving replaces their knowledge scope; an empty selection uses all bases readable by the executing user.') }}</p>
+      </el-form>
+      <template #footer><el-button @click="agentScopeOpen = false">{{ t('cancel') }}</el-button><el-button type="primary" :disabled="!agentScopeId" :loading="busy" @click="saveAgentScope">{{ t('save') }}</el-button></template>
+    </el-dialog>
+    <el-dialog v-model="moveOpen" :title="text('移动到知识库', 'Move to knowledge base')" width="480px" :close-on-click-modal="false">
+      <p class="form-hint">{{ text('移动后，文档及其版本、段落将继承目标知识库的访问权限。', 'The document, versions and passages will inherit the destination access.') }}</p>
+      <el-select v-model="moveTarget" :aria-label="text('目标知识库', 'Destination knowledge base')"><el-option v-for="item in writableSpaces.filter(item => item.id !== selected?.document.space_id)" :key="item.id" :value="item.id" :label="item.title" /></el-select>
+      <template #footer><el-button @click="moveOpen = false">{{ t('cancel') }}</el-button><el-button type="primary" :loading="busy" :disabled="!moveTarget" @click="moveSelectedDocument">{{ t('save') }}</el-button></template>
+    </el-dialog>
     <el-dialog v-if="!embedded" :model-value="!!linkReview" :title="t('reviewLink')" width="560px" :close-on-click-modal="false" :close-on-press-escape="!busy" :show-close="!busy" :before-close="beforeDialogClose" class="episteme-overlay" @close="linkReview = undefined">
       <template v-if="linkReview">
         <el-alert :title="t('linkScopeHint')" type="info" :closable="false" />
@@ -655,10 +731,10 @@ watch(citationTab, async () => { await nextTick(); scrollToPassage(); });
       </template>
       <template #footer><el-button :disabled="busy" @click="discardDialog">{{ t('cancel') }}</el-button><el-button :disabled="busy" @click="run(() => saveLinkReview('rejected'))">{{ t('reject') }}</el-button><el-button type="primary" :loading="busy" :disabled="!linkClass || !linkObject" @click="run(() => saveLinkReview('confirmed'))">{{ t('confirmed') }}</el-button></template>
     </el-dialog>
-    <el-dialog v-if="!embedded" :model-value="!!dialog" :title="dialog === 'space' ? text('新建知识库', 'New knowledge base') : dialog === 'upload' ? t(uploadTarget ? 'newVersion' : 'upload') : dialog === 'metadata' ? t('edit') : t(editingTermId ? 'editTerm' : 'addTerm')" width="640px" align-center class="episteme-dialog episteme-overlay" :close-on-click-modal="false" :close-on-press-escape="!busy" :show-close="!busy" :before-close="beforeDialogClose" destroy-on-close>
+    <el-dialog v-if="!embedded" :model-value="!!dialog" :title="dialog === 'space' ? (editingSpace ? text('知识库权限与范围', 'Knowledge access and scope') : text('新建知识库', 'New knowledge base')) : dialog === 'upload' ? t(uploadTarget ? 'newVersion' : 'upload') : dialog === 'metadata' ? t('edit') : t(editingTermId ? 'editTerm' : 'addTerm')" width="640px" align-center class="episteme-dialog episteme-overlay" :close-on-click-modal="false" :close-on-press-escape="!busy" :show-close="!busy" :before-close="beforeDialogClose" destroy-on-close>
       <el-alert v-if="error" :title="error" type="error" :closable="false" class="dialog-error" />
       <el-form label-position="top" :disabled="busy" @submit.prevent="run(saveDialog)">
-        <template v-if="dialog === 'space'"><el-form-item :label="text('知识库名称', 'Knowledge base name')" required><el-input v-model="spaceName" maxlength="200" show-word-limit autofocus /></el-form-item><p class="form-hint">{{ text('新知识库拥有独立的文档、检索和图谱范围。访问权限仍由平台权限策略控制。', 'The new knowledge base has its own documents, search and graph scope. Access is governed by platform permission policies.') }}</p></template>
+        <KnowledgeSpaceFields v-if="dialog === 'space'" v-model="spaceDraft" :request="request" :existing="!!editingSpace" />
         <template v-else-if="dialog === 'upload'"><el-form-item :label="t('files')" required><label class="file-drop" :class="{ dragging }" @dragover.prevent="dragging = true" @dragleave.prevent="dragging = false" @drop.prevent="drop"><input type="file" :multiple="!uploadTarget" accept=".pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.md,.markdown,.txt,.htm,.html,.png,.jpg,.jpeg,.tif,.tiff,.bmp,.webp" :disabled="busy" @change="pick" /><Upload :size="24" /><strong>{{ t('dropFiles') }}</strong><span>{{ t('formats') }}</span><small>{{ t('fileLimits') }}</small></label><ul v-if="files.length" class="file-list"><li v-for="(file, index) in files" :key="`${file.name}-${file.size}`"><FileText :size="16" /><span>{{ file.name }}</span><small>{{ (file.size / 1024).toFixed(1) }} KB</small><el-button text :aria-label="`${t('removeFile')} ${file.name}`" @click="files.splice(index, 1)"><X :size="14" /></el-button></li></ul></el-form-item><DocumentFields v-model="metadata" upload /><el-collapse class="chunking-settings"><el-collapse-item name="chunking" :title="text('切片设置', 'Chunk settings')"><div class="form-grid"><el-form-item :label="text('切片长度（字符）', 'Chunk length (characters)')"><el-input-number v-model="chunking.maxLength" :min="200" :max="16000" :step="100" :precision="0" /></el-form-item><el-form-item :label="text('重叠长度（字符）', 'Overlap (characters)')"><el-input-number v-model="chunking.overlap" :min="0" :max="Math.min(2000, chunking.maxLength - 1)" :step="50" :precision="0" /></el-form-item></div><p class="form-hint">{{ text('优先保留段落、标题和页码；超长文本按设置拆分，表格和图片保持完整。设置只影响本次上传的新版本。', 'Preserves paragraphs, headings and page references; splits long text while keeping tables and images intact. Applies only to this uploaded version.') }}</p></el-collapse-item></el-collapse><el-form-item><el-switch v-model="activate" :active-text="t('publishAfter')" /><p class="form-hint">{{ t('draftHint') }}</p></el-form-item></template>
         <template v-else-if="dialog === 'metadata'"><el-alert v-if="metadataDocument && documentDeadlines(metadataDocument).length" class="metadata-deadline-hint" :title="t('reviewDates')" :description="t('reviewReminderHint')" type="warning" show-icon :closable="false" /><DocumentFields v-model="metadata" /></template>
         <template v-else-if="dialog === 'term'"><el-form-item :label="t('term')" required><el-input v-model="term.text" maxlength="200" /></el-form-item><div class="form-grid"><el-form-item :label="t('termKind')"><el-select v-model="term.target_kind" @change="term.target_id = ''"><el-option :label="t('object')" value="object" /><el-option :label="t('objectType')" value="type" /><el-option :label="t('attribute')" value="property" /></el-select></el-form-item><el-form-item :label="t('language')"><el-select v-model="term.language" filterable allow-create><el-option label="中文" value="zh" /><el-option label="English" value="en" /></el-select></el-form-item></div><ObjectPicker v-model:class-name="term.target_class" v-model:object-id="term.target_id" v-model:property-name="term.target_id" :require-object="term.target_kind === 'object'" :show-property="term.target_kind === 'property'" :require-property="term.target_kind === 'property'" @error="error = $event" /></template>
@@ -709,9 +785,15 @@ watch(citationTab, async () => { await nextTick(); scrollToPassage(); });
 .citation-reader .text-document { padding: 0; border: 0; }
 .workspace { container-type: inline-size; display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }
 .task-intro { margin: 0 0 var(--spacing-lg); color: var(--el-text-color-secondary); font-size: var(--text-sm); line-height: var(--leading-base); }
-.task-list { display: flex; flex-direction: column; }
-.task-item { display: flex; flex-direction: column; gap: var(--spacing-sm); padding-block: var(--spacing-lg); border-bottom: 1px solid var(--el-border-color-lighter); }
-.task-item:first-child { padding-top: 0; }
+.task-list { display: flex; flex-direction: column; gap: 12px; }
+.task-item { display: flex; flex-direction: column; gap: 12px; padding: 16px; border: 1px solid var(--el-border-color-lighter); border-radius: 10px; background: var(--el-bg-color); }
+.task-stages { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 8px 12px; }
+.task-stages li { display: flex; align-items: center; gap: 6px; font-size: 12px; line-height: 1.5; color: var(--el-text-color-placeholder); }
+.task-stage-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--el-border-color); flex-shrink: 0; }
+.task-stages .current { color: var(--el-color-primary); }
+.task-stages .current .task-stage-dot { background: var(--el-color-primary); box-shadow: 0 0 0 3px var(--el-color-primary-light-9); }
+.task-stages .done { color: var(--el-text-color-regular); }
+.task-stages .done .task-stage-dot { background: var(--el-color-success); }
 .task-heading { display: flex; align-items: flex-start; gap: var(--spacing-sm); }
 .task-heading svg { flex-shrink: 0; margin-top: 2px; color: var(--el-text-color-secondary); }
 .task-heading strong { font-size: var(--text-sm); font-weight: var(--font-medium); overflow-wrap: anywhere; }
@@ -719,7 +801,9 @@ watch(citationTab, async () => { await nextTick(); scrollToPassage(); });
 .task-item > .el-button { align-self: flex-start; margin-left: -12px; }
 .task-error { margin: 0; color: var(--el-color-danger-text, var(--el-color-danger)); font-size: var(--text-sm); overflow-wrap: anywhere; }
 :global(.episteme-tasks) { max-width: 100vw; }
-:global(.episteme-tasks .el-drawer__body) { overflow-y: auto; }
+:global(.episteme-tasks .el-drawer__body) { overflow-y: auto; padding: 20px; }
+:global(.episteme-tasks .el-alert) { margin-bottom: 16px; }
+:global(.episteme-tasks .el-drawer__header) { margin-bottom: 0; padding: 20px; border-bottom: 1px solid var(--el-border-color-lighter); }
 .page-body { display: flex; flex: 1; flex-direction: column; gap: var(--manager-content-gap, var(--spacing-lg)); min-height: 0; padding-block: var(--manager-content-gap, var(--spacing-lg)) var(--page-content-gap); }
 .deadline-reminder { flex-shrink: 0; }
 .deadline-reminder p { margin: var(--spacing-xs) 0; line-height: var(--leading-base); }

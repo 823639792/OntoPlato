@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { queryKnowledge } from "../episteme/service";
 import type { RuntimeJsonValue } from "@ontomato/contracts/agent-runtime-values";
 import type { RuntimeSkillSelection } from "@ontomato/contracts/agent-runtime-skills";
 import { assistantEngineSchema, assistantAgentInputSchema, assistantAgentPanelValuesSchema as inputSchema, type AssistantAgentDefinition } from "@ontomato/contracts/assistant-chat";
@@ -31,7 +32,7 @@ import type { AssistantOwner } from "./store";
 type CurrentValues = Omit<AssistantAgentDefinition, "id" | "sortOrder" | "applicationId">;
 const initialValues: CurrentValues = {
   name: "", description: "", icon: null, enabled: true, systemPrompt: "",
-  ...assistantAgentInputSchema.pick({ engine: true, modelSelection: true, classNames: true, enabledMcpServiceIds: true }).parse({}),
+  ...assistantAgentInputSchema.pick({ engine: true, modelSelection: true, classNames: true, knowledgeSpaceIds: true, enabledMcpServiceIds: true }).parse({}),
   skills: [], executionUserId: null, delegationTargets: null,
 };
 type Control = PanelFormField["control"];
@@ -57,6 +58,8 @@ const fields = [
   { key: "delegationTargets", path: "/delegationTargets", schema: inputSchema.shape.delegationTargets,
     control: reference(AGENT_DEFINITION, true), section: "capabilities", help: true },
   { key: "executionUserId", path: "/executionUserId", schema: inputSchema.shape.executionUserId, control: reference(USER), section: "execution" },
+  { key: "knowledgeSpaceIds", path: "/knowledgeSpaceIds", schema: inputSchema.shape.knowledgeSpaceIds,
+    control: { kind: "select", multiple: true, options: [] }, section: "data", help: true },
   { key: "classNames", path: "/classNames", schema: inputSchema.shape.classNames,
     control: { kind: "reference", objectType: OBJECT_TYPE, multiple: true, relatedObjectTypes: [RELATIONSHIP] }, section: "data", help: true },
 ] satisfies {
@@ -167,7 +170,13 @@ export async function describeAgentDefinitionForm(
     openOptions ?? readExecutionOptions(credentials, null),
     readModelChoices(owner, credentials, values.modelSelection),
   ]);
-  return presentAgentDefinitionForm(target, values, errors, canEdit, canSetExecutionUser, modelChoices, credentials.locale, agentKind, skillView, publicationOptions);
+  const form = presentAgentDefinitionForm(target, values, errors, canEdit, canSetExecutionUser, modelChoices, credentials.locale, agentKind, skillView, publicationOptions);
+  try {
+    const scopes = await queryKnowledge({ ...owner, credentials }, "space");
+    const field = form.fields.find(field => field.path === "/knowledgeSpaceIds");
+    if (field?.control.kind === "select") field.control.options = scopes.map(scope => ({ value: String(scope.id), label: String(scope.title), description: null, disabled: false, disabledReason: null }));
+  } catch { /* Agent editing remains available when Episteme is not installed or not readable. */ }
+  return form;
 }
 
 export const agentFormExecutionFactsSchema = z.object({
@@ -200,8 +209,8 @@ export function prepareAgentDefinitionFormFromFacts(
     values: PanelFormValues,
     errors: FormFieldError[] = [],
     skillView?: AssistantSkillView,
-  ) =>
-    presentAgentDefinitionForm(target, values, errors, facts.editable, facts.canSetExecutionUser, facts.modelChoices, credentials.locale, agentKind, skillView, facts.firstPublicationOptions);
+  ) => withKnowledgeScopes(
+    presentAgentDefinitionForm(target, values, errors, facts.editable, facts.canSetExecutionUser, facts.modelChoices, credentials.locale, agentKind, skillView, facts.firstPublicationOptions), owner, credentials);
   const shown = { modelSelection: submitted?.modelSelection ?? current.modelSelection };
 
   if (submitted === undefined) {
@@ -256,6 +265,15 @@ export function prepareAgentDefinitionFormFromFacts(
       }
     },
   };
+}
+
+async function withKnowledgeScopes(form: PanelFormDescription, owner: AssistantOwner, credentials: AssistantCredentials) {
+  try {
+    const scopes = await queryKnowledge({ ...owner, credentials }, "space");
+    const field = form.fields.find(field => field.path === "/knowledgeSpaceIds");
+    if (field?.control.kind === "select") field.control.options = scopes.map(scope => ({ value: String(scope.id), label: String(scope.title), description: null, disabled: false, disabledReason: null }));
+  } catch { /* Episteme is optional; the rest of the agent form remains usable. */ }
+  return form;
 }
 
 function parseDraft(target: PanelFormRequest["target"], current: CurrentValues, submitted: PanelFormValues, locale?: string) {

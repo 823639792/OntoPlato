@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import ProductApplicationIdentity from "../edition/ProductApplicationIdentity.vue";
 
 describe("product application identity", () => {
-  it("keeps navigation and content identities visible while following cached pages and mobile menus", async () => {
+  it("avoids duplicate working headings while following cached pages and mobile menus", async () => {
     const workspace = document.createElement("div");
     workspace.className = "platform-app-body";
     workspace.innerHTML = `
@@ -26,14 +26,14 @@ describe("product application identity", () => {
     try {
       await flushPromises();
       expect(hasIdentity("menu")).toBe(true);
-      expect(hasIdentity("catalog")).toBe(true);
+      expect(hasIdentity("catalog")).toBe(false);
       expect(element("menu").querySelector(".product-identity-chinese")?.textContent).toBe("稷下");
-      expect(element("catalog").querySelector(".product-identity-english")?.textContent).toBe("Stoa");
+      expect(element("menu").querySelector(".product-identity-english")?.textContent).toBe("Stoa");
       element("catalog").hidden = true;
       element("detail").hidden = false;
       await flushPromises();
       expect(hasIdentity("catalog")).toBe(false);
-      expect(hasIdentity("detail")).toBe(true);
+      expect(hasIdentity("detail")).toBe(false);
       expect(element("detail").querySelector("h1")?.textContent).toBe("Record");
       expect(element("detail").querySelector("button")?.textContent).toBe("Back");
 
@@ -49,8 +49,11 @@ describe("product application identity", () => {
       element("drawer").className = "identity-test-hidden";
       await flushPromises();
       expect(hasIdentity("compact")).toBe(true);
+      expect(hasIdentity("detail")).toBe(false);
+      expect(workspace.querySelectorAll(".product-application-identity")).toHaveLength(1);
+      element("compact").hidden = true;
+      await flushPromises();
       expect(hasIdentity("detail")).toBe(true);
-      expect(workspace.querySelectorAll(".product-application-identity")).toHaveLength(2);
     } finally {
       wrapper.unmount();
       workspace.remove();
@@ -59,10 +62,10 @@ describe("product application identity", () => {
 
   it("preserves bilingual names across locales and replaces content hosts without changing page controls", async () => {
     const i18n = createI18n({ legacy: false, locale: "zh-CN", messages: {} });
-    const application = { id: "episteme", label: "Knowledge workspace", icon: "book-open", prefix: "/episteme", category: "business" as const };
+    const application = { id: "permissions", label: "Permissions", icon: "book-open", prefix: "/permissions", category: "business" as const };
     const workspace = document.createElement("div");
     workspace.className = "platform-app-body";
-    workspace.innerHTML = '<aside><span data-application-identity-host="menu"></span></aside><header><span data-application-identity-host="page"></span><h1>Current task</h1><button>Page action</button></header><div id="identity-mount"></div>';
+    workspace.innerHTML = '<aside><span data-application-identity-host="menu"></span></aside><header><span data-application-identity-host="welcome"></span><h1>Current task</h1><button>Page action</button></header><div id="identity-mount"></div>';
     document.body.append(workspace);
     const wrapper = mount(ProductApplicationIdentity, { attachTo: workspace.querySelector("#identity-mount")!, props: { application }, global: { plugins: [i18n] } });
     const badge = () => workspace.querySelector<HTMLElement>("header .product-application-identity")!;
@@ -83,7 +86,8 @@ describe("product application identity", () => {
         expect(badge().querySelector(".product-identity-english")).not.toBeNull();
       }
       const replacement = document.createElement("span");
-      replacement.setAttribute("data-application-identity-host", "welcome");
+      replacement.setAttribute("data-application-identity-host", "page");
+      workspace.querySelector("aside")!.hidden = true;
       workspace.querySelector('header [data-application-identity-host]')!.replaceWith(replacement);
       await flushPromises();
       expect(badge().parentElement).toBe(replacement);
@@ -95,4 +99,33 @@ describe("product application identity", () => {
       workspace.remove();
     }
   });
+  it("shows Episteme content branding only in the new inquiry welcome", async () => {
+    const workspace = document.createElement("div");
+    workspace.className = "platform-app-body";
+    workspace.innerHTML = '<aside><span data-application-identity-host="menu"></span></aside><header><span data-application-identity-host="page"></span><h1>Documents</h1></header><section hidden><span data-application-identity-host="welcome"></span></section><div id="identity-mount"></div>';
+    document.body.append(workspace);
+    const wrapper = mount(ProductApplicationIdentity, {
+      attachTo: workspace.querySelector("#identity-mount")!,
+      props: { application: { id: "episteme", label: "Knowledge workspace", icon: "book-open", prefix: "/episteme", category: "business" as const } },
+      global: { plugins: [createI18n({ legacy: false, locale: "zh-CN", messages: {} })] },
+    });
+    try {
+      await flushPromises();
+      expect(workspace.querySelector("aside .product-application-identity")).not.toBeNull();
+      expect(workspace.querySelector("header .product-application-identity")).toBeNull();
+      expect(workspace.querySelector("h1")?.textContent).toBe("Documents");
+      const welcome = workspace.querySelector("section")!;
+      welcome.hidden = false;
+      await flushPromises();
+      expect(welcome.querySelector(".product-application-identity")).not.toBeNull();
+      welcome.hidden = true;
+      workspace.querySelector("header span")!.setAttribute("data-application-identity-host", "conversation");
+      await flushPromises();
+      expect(workspace.querySelectorAll(".product-application-identity")).toHaveLength(1);
+    } finally {
+      wrapper.unmount();
+      workspace.remove();
+    }
+  });
+
 });

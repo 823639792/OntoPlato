@@ -46,6 +46,17 @@ Instance graph browsing queries the data source on demand; startup neither scans
 - This entry point starts only the JVM; PostgreSQL must be ready separately. External MCP servers are configured in the agent runtime.
 - Foreground signal handling matches the full-stack entry: on Unix, `SIGINT`/`SIGTERM` are forwarded to the Maven Wrapper; on Windows, it waits for child processes in the same console to exit.
 
+## Synchronize running versions after code updates
+
+After pulling, merging, or switching code, confirm that local services loaded the current code and then verify page access. An open port or a health endpoint returning 200 does not establish version consistency. `pnpm dev:up` reuses an already running Java service without automatically determining whether its source changed.
+
+1. Record the starting revision and uncommitted changes before updating. Inspect the changed paths and any uncommitted service sources or resources to identify affected services. Preserve local data and unrelated edits.
+2. Changes to Java sources, Maven configuration, resources, generated product catalogs, authorization definitions, or migrations require recompilation and restarting the affected Java service through `node apps/data-engine/dev.mjs`. Confirm that the previous process stopped and wait for startup migrations to complete. The running process must have started after the relevant build.
+3. Confirm that Node service watchers restarted their processes; explicitly synchronize and restart when dependencies, environment, or startup-generated resources changed. Synchronize dependencies when package manifests or lockfiles changed. Frontend-only styles and components normally use Vite hot reload. Rebuild containers only when their build inputs changed.
+4. Check affected business APIs and pages with the current signed-in identity. When shared contracts or authorization changed, verify at least Personal workspace, Agent Platform, and Ontology Manager, including panel loading and authenticated read requests. Investigate unexpected 401/403 responses as version, migration, or request problems instead of bypassing them with broader permissions.
+
+A local update is complete only after running versions, migrations, and access checks pass. Report unresolved failures explicitly; a successful pull or build alone is insufficient.
+
 ## One-command full-stack development entry point
 
 From the repository root, `pnpm dev:up` / `pnpm dev:down` / `pnpm dev:status` / `pnpm dev:logs` manage the entire local development stack in order: PostgreSQL → Java ready → standalone runtime, gateway, and foreground Node processes. Java logs append to `apps/data-engine/.dev/logs/dev-backend.log`. The host must have **Node.js 24+, pnpm 9+, JDK 21, Docker, and Docker Compose v2** pre-installed (the orchestration scripts themselves require no extra third-party runtime tools).

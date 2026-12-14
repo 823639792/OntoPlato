@@ -8,6 +8,8 @@ import { defaultSystemPrompt } from "../prompts";
 import { panelFormDescriptionSchema } from "@ontomato/contracts/panel-projection";
 import { assistantDescription, assistantName, storedAssistantDescription, storedAssistantName } from "../labels";
 
+vi.mock("../../episteme/service", () => ({ queryKnowledge: vi.fn(async () => []) }));
+
 vi.mock("../skills", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../skills")>();
   return {
@@ -57,6 +59,7 @@ function storedDefinition(overrides: Partial<AssistantAgentDefinition> = {}): As
     modelSelection: { modelId: "deepseek-chat" },
     skills: [],
     classNames: [],
+    knowledgeSpaceIds: [],
     enabledMcpServiceIds: [],
     delegationTargets: null,
     sortOrder: 0,
@@ -163,7 +166,7 @@ describe("agent definition form defaultValue rules", () => {
       expect(savedName).toBe(preset.name);
       expect(savedDescription).toBe(preset.description);
       expect(assistantName({ kind, name: savedName }, "en")).toBe(assistantName({ kind, name: preset.name }, "en"));
-      expect(assistantName({ kind, name: savedName }, "en")).not.toBe(byPath.get("/name"));
+      if (kind !== "analysis") expect(assistantName({ kind, name: savedName }, "en")).not.toBe(byPath.get("/name"));
       expect(assistantDescription({ kind, description: savedDescription }, "en"))
         .not.toBe(byPath.get("/description"));
     },

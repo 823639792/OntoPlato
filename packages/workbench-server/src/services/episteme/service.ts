@@ -111,12 +111,16 @@ export async function listIngestions(caller: EpistemeCaller, spaceId: string) {
     const run = await praxisRequest(caller, `/runs/${encodeURIComponent(String(version.run_ref))}`);
     if (!run.actsOn?.some((target: Row) => target.targetClass === "episteme_document" && target.targetId === version.document_id))
       throw new HttpError(403, "Ingestion run does not belong to this document");
-    const current = run.steps?.find((step: Row) => ["running", "ready", "waiting"].includes(String(step.status)));
+    // Praxis v2 records execution in nodes; legacy runs retain step records.
+    const steps: Row[] = run.nodes?.length ? run.nodes.map((node: Row) => ({ ...node, stepRef: node.nodeId })) : run.steps ?? [];
+    const current = steps.find(step => ["running", "routing", "ready", "waiting"].includes(String(step.status)));
+    const totalSteps = steps.length || 4;
+    const completedSteps = run.status === "completed" ? totalSteps : steps.filter(step =>
+      ["done", "completed", "skipped"].includes(String(step.status)) && step.outcome !== "rejected").length;
     return { id: run.id, documentId: version.document_id, versionId: version.id, filename: version.filename,
       title: byId.get(String(version.document_id))?.title, state: run.status, stage: current?.stepRef,
-      completedSteps: run.steps?.filter((step: Row) => step.status === "done").length ?? 0,
-      totalSteps: run.steps?.length ?? 4,
-      error: versionProcessingError(version, caller.credentials.locale) ?? run.error ?? run.steps?.find((step: Row) => step.error)?.error ?? null,
+      completedSteps, totalSteps,
+      error: versionProcessingError(version, caller.credentials.locale) ?? run.error ?? steps.find(step => step.error)?.error ?? run.workItems?.find((item: Row) => item.error)?.error ?? null,
       createdAt: version.created_at };
   }));
 }

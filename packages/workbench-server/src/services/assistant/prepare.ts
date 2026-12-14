@@ -49,7 +49,7 @@ export async function prepareAnalystRun({ a, session, turn, input, inputId, onto
   const { skills, currentPage, callbacks, pageControl } = prepared;
   const retrieval = callbacks.has("retrieval");
   const { businessCredentials, businessCallbacks } = await prepareSkillCallbacks(callbacks,
-    { session, turn, inputId, owner, credentials, executionUserId, executionCredentials }, mark);
+    { session, turn, inputId, owner, credentials, executionUserId, executionCredentials, knowledgeSpaceIds: a.knowledge_space_ids }, mark);
   if(retrieval)ontologyContext=await assistantOntologyContext(a,businessCredentials);
   if (retrieval) mark("ontology-overview");
   const externalContext = externalVariables && Object.keys(externalVariables).length
@@ -97,8 +97,8 @@ export async function prepareAnalystRun({ a, session, turn, input, inputId, onto
  */
 export async function prepareSkillCallbacks(
   callbacks: ReadonlySet<OntoplatoSkillCallback>,
-  { session, turn, inputId, owner, credentials, executionUserId, executionCredentials }: Pick<AssistantPreparation,
-    "session" | "turn" | "inputId" | "owner" | "credentials" | "executionUserId" | "executionCredentials">,
+  { session, turn, inputId, owner, credentials, executionUserId, executionCredentials, knowledgeSpaceIds }: Pick<AssistantPreparation,
+    "session" | "turn" | "inputId" | "owner" | "credentials" | "executionUserId" | "executionCredentials"> & { knowledgeSpaceIds?: string[] },
   mark: (stage: string) => void = () => undefined,
 ) {
   const retrieval = callbacks.has("retrieval");
@@ -112,7 +112,7 @@ export async function prepareSkillCallbacks(
   const userMessages=retrieval?recentUserMessages((await client.session(session.id)).messages,inputId):[];
   if (retrieval) mark("session-context");
   const opened=await new OntologyRetrievalClient(owner,turn.id).open({classNames:turn.class_names,continuationIds:[...continuationIds].sort(),
-    recentUserMessages:userMessages,executionUserId},credentials);
+    recentUserMessages:userMessages,executionUserId,...(knowledgeSpaceIds?.length ? { knowledgeSpaceIds } : {})},credentials);
   await assistantStore.recordRetrievalScope(turn.id,owner,opened.id);
   mark("retrieval-scope");
   turn.retrieval_scope_id=opened.id;

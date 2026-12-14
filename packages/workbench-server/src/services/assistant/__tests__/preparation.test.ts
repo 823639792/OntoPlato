@@ -87,6 +87,11 @@ it('opens a retrieval caller even when the run carries only the page operator',a
  expect(mocks.open).toHaveBeenCalledWith(expect.objectContaining({classNames:['Person'],executionUserId:null}),input.credentials);
  expect(mocks.record).toHaveBeenCalledWith('run',input.owner,'run');
 });
+it('freezes selected knowledge scopes on the trusted retrieval caller',async()=>{
+ const input=request(); input.a.knowledge_space_ids=['scenario-1'];
+ await prepareAnalystRun(input);
+ expect(mocks.open).toHaveBeenCalledWith(expect.objectContaining({knowledgeSpaceIds:['scenario-1']}),input.credentials);
+});
 
 it('states the configured class scope only when the agent has one',async()=>{
  const scoped=await prepareAnalystRun(request());

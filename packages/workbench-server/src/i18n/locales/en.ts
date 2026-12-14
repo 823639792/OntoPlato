@@ -135,6 +135,8 @@ export const en = {
   "panels.agentForm.engine": "Execution engine",
   "panels.agentForm.modelSelection": "Model",
   "panels.agentForm.skills": "Skills",
+  "panels.agentForm.knowledgeSpaceIds": "Knowledge scope",
+  "panels.agentForm.help.knowledgeSpaceIds": "Leave empty to use readable knowledge bases. A selection limits retrieval to these bases or scenarios and never expands source access.",
   "panels.agentForm.classNames": "Data scope",
   "panels.agentForm.enabledMcpServiceIds": "MCP services",
   "panels.agentForm.delegationTargets": "Delegation targets",
@@ -565,7 +567,7 @@ export const en = {
   "assistant.default.knowledge-governance.name": "Knowledge governance",
   "assistant.default.knowledge-governance.description": "Review business knowledge with traceable evidence",
   "assistant.default.regular.name": "Assistant",
-  "assistant.default.analysis.name": "Analyst",
+  "assistant.default.analysis.name": "探微 Analysis",
   "assistant.default.regular.description": "Ask questions about your data",
   "assistant.default.analysis.description": "Investigate questions and produce reports",
   // Branch labels
