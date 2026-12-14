@@ -1557,6 +1557,112 @@ class PermissionPolicyGovernancePanelSvcTest {
                 result.getJSONArray("options").getJSONObject(0).getString("description"));
     }
 
+    @Test
+    void policyTypeSchemaIncludesObjectPolicyType() {
+        JSONObject createForm = owner.form(actor, null, null, COPY);
+        JSONObject typeField = fieldByPath(createForm.getJSONArray("fields"), "/postType");
+        List<Integer> enumValues = typeField.getJSONObject("valueSchema").getList("enum", Integer.class);
+        assertTrue(enumValues.containsAll(List.of(PolicyTypes.MANAGEMENT, PolicyTypes.BUSINESS_DATA, PolicyTypes.OBJECT)));
+    }
+
+    @Test
+    void preservesUntouchedDeletedActionGrantsOnSaveAndSurfacesMissingObjectsInCatalog() {
+        post.setPostType(PolicyTypes.OBJECT);
+        setupDataCatalog();
+
+        Action existingAction = new Action();
+        existingAction.setId("act-live-1");
+        existingAction.setName("Modify app");
+        existingAction.setDomainId(DOMAIN);
+        existingAction.setStatus(Action.STATUS_PUBLISHED);
+
+        Action addedAction = new Action();
+        addedAction.setId("act-live-2");
+        addedAction.setName("Create app");
+        addedAction.setDomainId(DOMAIN);
+        addedAction.setStatus(Action.STATUS_PUBLISHED);
+
+        when(actionDao.queryList(null, null, null, DOMAIN)).thenReturn(List.of(
+                new Object[]{existingAction}, new Object[]{addedAction}));
+        when(actionDao.queryById("act-live-1")).thenReturn(new Object[]{existingAction});
+        when(actionDao.queryById("act-live-2")).thenReturn(new Object[]{addedAction});
+        when(actionDao.queryById("act-deleted-1")).thenReturn(null);
+        when(actionDao.queryById("act-deleted-2")).thenReturn(null);
+        when(actionDao.queryById("act-brand-new-missing")).thenReturn(null);
+
+        // Policy holds 1 live action grant + 2 legacy grants for deleted actions (one explicit ALL, one legacy null scope).
+        ObjectGrant liveGrant = new ObjectGrant(POST, new ObjectTarget(DOMAIN, Kind.ACTION, "act-live-1"), Verb.EXECUTE, GrantScope.ALL);
+        ObjectGrant deletedGrantAll = new ObjectGrant(POST, new ObjectTarget(DOMAIN, Kind.ACTION, "act-deleted-1"), Verb.EXECUTE, GrantScope.ALL);
+        ObjectGrant deletedGrantNullScope = new ObjectGrant(POST, new ObjectTarget(DOMAIN, Kind.ACTION, "act-deleted-2"), Verb.EXECUTE, null);
+        ObjectGrant deletedPanelGrant = new ObjectGrant(POST, new ObjectTarget(DOMAIN, Kind.PANEL, "panel-deleted-1"), Verb.USE, null);
+        store.grantObject(liveGrant);
+        store.grantObject(deletedGrantAll);
+        store.grantObject(deletedGrantNullScope);
+        store.grantObject(deletedPanelGrant);
+
+        // 1. Form objectCatalog surfaces deleted saved objects with missing=true and localized missingBadge so admins can clean them up.
+        JSONObject form = owner.form(actor, POST, null, COPY);
+        JSONArray catalog = form.getJSONObject("values").getJSONArray("objectCatalog");
+        Map<String, JSONObject> catalogById = new LinkedHashMap<>();
+        for (int i = 0; i < catalog.size(); i++) {
+            JSONObject row = catalog.getJSONObject(i);
+            catalogById.put(row.getString("kind") + ":" + row.getString("id"), row);
+        }
+        assertFalse(catalogById.get("ACTION:act-live-1").getBooleanValue("missing"));
+        assertTrue(catalogById.get("ACTION:act-deleted-1").getBooleanValue("missing"));
+        assertEquals(COPY.get("policy.object.missingBadge"), catalogById.get("ACTION:act-deleted-1").getString("missingBadge"));
+        assertTrue(catalogById.get("ACTION:act-deleted-2").getBooleanValue("missing"));
+        assertTrue(catalogById.get("PANEL:panel-deleted-1").getBooleanValue("missing"));
+        assertEquals(COPY.get("policy.object.missingBadge"), catalogById.get("PANEL:panel-deleted-1").getString("missingBadge"));
+
+        // 2. Saving a new live action while keeping untouched legacy deleted action grants succeeds.
+        owner.save(actor, JSONObject.of(
+                "id", POST,
+                "submittedFields", JSONArray.of("/actionGrants"),
+                "actionGrants", JSONArray.of(
+                        JSONObject.of("actionId", "act-live-1", "scopeKind", "all", "className", "", "field", ""),
+                        JSONObject.of("actionId", "act-deleted-1", "scopeKind", "all", "className", "", "field", ""),
+                        JSONObject.of("actionId", "act-deleted-2", "scopeKind", "all", "className", "", "field", ""),
+                        JSONObject.of("actionId", "act-live-2", "scopeKind", "all", "className", "", "field", ""))), COPY);
+        Set<String> grantedActionIds = store.policyObjectGrants(DOMAIN, POST).stream()
+                .filter(g -> g.target().kind() == Kind.ACTION && g.verb() == Verb.EXECUTE)
+                .map(g -> g.target().id())
+                .collect(java.util.stream.Collectors.toSet());
+        assertEquals(Set.of("act-live-1", "act-live-2", "act-deleted-1", "act-deleted-2"), grantedActionIds);
+
+        // 3. Adding a brand-new missing action is still refused with target_unavailable.
+        GovernancePanelRefusal addedMissing = assertThrows(GovernancePanelRefusal.class, () -> owner.save(actor, JSONObject.of(
+                "id", POST,
+                "submittedFields", JSONArray.of("/actionGrants"),
+                "actionGrants", JSONArray.of(
+                        JSONObject.of("actionId", "act-live-1", "scopeKind", "all", "className", "", "field", ""),
+                        JSONObject.of("actionId", "act-brand-new-missing", "scopeKind", "all", "className", "", "field", ""))), COPY));
+        assertEquals("/actionGrants/1/actionId", addedMissing.fieldErrors().get(0).get("field").asText());
+        assertEquals("target_unavailable", addedMissing.fieldErrors().get(0).get("code").asText());
+
+        // 4. Altering the scope of an existing deleted action is still refused with target_unavailable.
+        GovernancePanelRefusal alteredMissing = assertThrows(GovernancePanelRefusal.class, () -> owner.save(actor, JSONObject.of(
+                "id", POST,
+                "submittedFields", JSONArray.of("/actionGrants"),
+                "actionGrants", JSONArray.of(
+                        JSONObject.of("actionId", "act-deleted-1", "scopeKind", "self_organization", "className", "Order", "field", "dept_id"))), COPY));
+        assertEquals("/actionGrants/0/actionId", alteredMissing.fieldErrors().get(0).get("field").asText());
+        assertEquals("target_unavailable", alteredMissing.fieldErrors().get(0).get("code").asText());
+
+        // 5. Removing deleted actions from actionGrants cleans them up cleanly.
+        owner.save(actor, JSONObject.of(
+                "id", POST,
+                "submittedFields", JSONArray.of("/actionGrants"),
+                "actionGrants", JSONArray.of(
+                        JSONObject.of("actionId", "act-live-1", "scopeKind", "all", "className", "", "field", ""),
+                        JSONObject.of("actionId", "act-live-2", "scopeKind", "all", "className", "", "field", ""))), COPY);
+        Set<String> cleanedActionIds = store.policyObjectGrants(DOMAIN, POST).stream()
+                .filter(g -> g.target().kind() == Kind.ACTION && g.verb() == Verb.EXECUTE)
+                .map(g -> g.target().id())
+                .collect(java.util.stream.Collectors.toSet());
+        assertEquals(Set.of("act-live-1", "act-live-2"), cleanedActionIds);
+    }
+
     private static final class InMemoryAuthorizationStore extends JdbcAuthorizationStore {
         private final Map<String, List<PolicyRef>> rolePolicies = new LinkedHashMap<>();
         private final Map<String, Set<String>> managementOperations = new LinkedHashMap<>();

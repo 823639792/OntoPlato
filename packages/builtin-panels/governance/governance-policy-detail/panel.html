@@ -579,6 +579,12 @@
     color: var(--sdk-color-danger);
   }
 
+  .policy-inline-badge.is-missing {
+    border-color: var(--sdk-color-warning-light-5, var(--sdk-color-warning));
+    background: var(--sdk-color-warning-light-9, rgba(230, 162, 60, 0.1));
+    color: var(--sdk-color-warning);
+  }
+
   .policy-restriction-hint {
     font-size: var(--text-xs, 12px);
     color: var(--sdk-text-color-secondary);
@@ -1343,6 +1349,9 @@
                                 <span v-if="obj.builtin" class="policy-inline-badge" data-builtin-badge>
                                   {{ t("detail.builtinTag") }}
                                 </span>
+                                <span v-if="obj.missing && obj.missingBadge" class="policy-inline-badge is-missing" data-missing-badge>
+                                  {{ obj.missingBadge }}
+                                </span>
                               </div>
                               <div>
                                 <template v-if="obj.kind !== 'ACTION'">
@@ -1374,7 +1383,7 @@
                                   <sdk-checkbox
                                     v-if="canActionExecute(obj)"
                                     :model-value="Boolean(draftActionExecRow(obj))"
-                                    :disabled="!canEditField(obj.field)"
+                                    :disabled="!canEditField(obj.field) || (Boolean(obj.missing) && !draftActionExecRow(obj))"
                                     :data-action-execute="obj.id"
                                     @update:model-value="(val) => toggleActionExecute(obj, Boolean(val))"
                                   >
@@ -1385,7 +1394,7 @@
                                       size="small"
                                       class="policy-action-scope"
                                       :model-value="draftActionExecRow(obj).scopeKind"
-                                      :disabled="!canEditField(obj.field)"
+                                      :disabled="!canEditField(obj.field) || Boolean(obj.missing)"
                                       :data-action-scope="obj.id"
                                       @update:model-value="(val) => updateActionScope(obj, { scopeKind: val })"
                                     >
@@ -1396,7 +1405,7 @@
                                         size="small"
                                         class="policy-action-scope-input"
                                         :model-value="draftActionExecRow(obj).className"
-                                        :disabled="!canEditField(obj.field)"
+                                        :disabled="!canEditField(obj.field) || Boolean(obj.missing)"
                                         :placeholder="t('detail.scopeClassPlaceholder')"
                                         @update:model-value="(val) => updateActionScope(obj, { className: val })"
                                       ></sdk-input>
@@ -1404,7 +1413,7 @@
                                         size="small"
                                         class="policy-action-scope-input"
                                         :model-value="draftActionExecRow(obj).field"
-                                        :disabled="!canEditField(obj.field)"
+                                        :disabled="!canEditField(obj.field) || Boolean(obj.missing)"
                                         :placeholder="t('detail.scopeFieldPlaceholder')"
                                         @update:model-value="(val) => updateActionScope(obj, { field: val })"
                                       ></sdk-input>
@@ -1413,7 +1422,7 @@
                                   <sdk-checkbox
                                     v-if="canActionEdit(obj)"
                                     :model-value="draftActionEdit(obj)"
-                                    :disabled="!canEditField(obj.editField)"
+                                    :disabled="!canEditField(obj.editField) || (Boolean(obj.missing) && !draftActionEdit(obj))"
                                     :data-action-edit="obj.id"
                                     @update:model-value="(val) => toggleActionEdit(obj, Boolean(val))"
                                   >

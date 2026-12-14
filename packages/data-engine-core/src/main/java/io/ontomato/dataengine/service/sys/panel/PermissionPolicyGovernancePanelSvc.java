@@ -85,7 +85,8 @@ public class PermissionPolicyGovernancePanelSvc {
     private static final Pattern MATRIX_GRANT_POINTER = Pattern.compile(
             "/(?:panelGrants|projectionGrants|componentGrants|applicationGrants|metricGrants|readFunctionGrants"
                     + "|agentGrants|actionEditGrants|workflowGrants|writeFunctionGrants|triggerGrants)(?:/[^/]+)?");
-    private static final JSONObject TYPE_SCHEMA = JSONObject.of("type", "integer", "enum", JSONArray.of(1, 2));
+    private static final JSONObject TYPE_SCHEMA = JSONObject.of("type", "integer",
+            "enum", JSONArray.of(PolicyTypes.MANAGEMENT, PolicyTypes.BUSINESS_DATA, PolicyTypes.OBJECT));
 
     private final PostSvc postSvc;
     private final PermissionPolicyDataForm dataForm;
