@@ -43,8 +43,8 @@ import type { ObjectListRef } from "@ontomato/panel-runtime/core/object-list-typ
  * state), drawn again from there; a node never placed is placed by its relations, the most connected first, and nothing
  * is written for it. What the panel highlights (`pathFrom`/`pathTo` or `highlightedNodes`/`highlightedEdges`) stands
  * out and the rest fades, without being chosen; when neither is active, choosing a node or edge keeps its direct
- * neighbourhood crisp while dimming unrelated elements without showing a highlight bar. The view opens on the chosen
- * node, else the most connected, never smaller than names can be read at: a graph too large for that is panned. On an
+ * neighbourhood crisp while dimming unrelated elements without showing a highlight bar. Model overviews fit every
+ * component; other views open around the chosen or most connected node while keeping names readable. On an
  * editable graph a line drawn with Shift from one node to another hands the panel its two ends (`connectFrom`,
  * `connectTo`) for the owner's new edge — the canvas draws no edge of its own and writes nothing to the owner.
  *
@@ -71,6 +71,8 @@ const props = withDefaults(defineProps<{
   styleOverrides?: GraphCanvasStyleOverrides;
   /** Internal toolbar layout supplied by dedicated platform graph components (never exposed on `RecordGraph`). */
   toolbarPlacement?: "floating" | "top-four";
+  /** Internal overview policy for model canvases: keep the entire topology in view instead of a readable local area. */
+  fitWholeGraph?: boolean;
   /** Internal hover connection-port overlay enabled only by `ModelingGraphEditor`. */
   connectPorts?: boolean;
   /** Internal uncommitted visual pending edge preview enabled only by `ModelingGraphEditor`. */
@@ -88,6 +90,7 @@ const props = withDefaults(defineProps<{
   exportFilename: undefined,
   styleOverrides: undefined,
   toolbarPlacement: "floating",
+  fitWholeGraph: false,
   connectPorts: false,
   showPendingEdge: false,
   pendingEdge: null,
@@ -753,12 +756,16 @@ const portPreviewPath = computed(() => {
 });
 
 const canvas = ref<InstanceType<typeof G6GraphCanvas> | null>(null);
-/** The whole graph, or — where it would be too small to read — the part around the chosen node, else the most connected. */
+/** Model overviews fit every component; other graphs retain a readable view around their chosen node. */
 function fit() {
   if (!canvas.value) return;
   const chosen = drawnChosen.value;
   const maxZoom = layoutMode.value === "force" ? 1 : 1.15;
-  void canvas.value.fit({ maxZoom, keepNames: true, padding: FIT_PADDING, around: chosen ?? computedLayout.value.root })
+  void canvas.value.fit({
+    maxZoom,
+    padding: FIT_PADDING,
+    ...(!props.fitWholeGraph && { keepNames: true as const, around: chosen ?? computedLayout.value.root }),
+  })
     .then((whole) => {
       partial.value = !whole;
       moved.value = false;
@@ -772,8 +779,14 @@ function fit() {
 const partial = ref(false);
 const moved = ref(false);
 let fitted = false;
-// The view a reader opens the graph on.
-watch(canvas, (drawn) => drawn && fit(), { flush: "post" });
+// A topology replacement (such as changing model layers) needs a new overview; moving nodes does not.
+const overviewTopology = computed(() => props.fitWholeGraph ? JSON.stringify([
+  view.value.nodes.map(node => node.id).sort(),
+  view.value.links.map(edge => [edge.id, edge.source, edge.target]).sort(),
+]) : "");
+watch([canvas, overviewTopology], ([drawn]) => {
+  if (drawn) void nextTick(fit);
+}, { flush: "post" });
 /** The part a reader chose, in the middle of the view. */
 function focusChosen() {
   void canvas.value!.focus(drawnChosen.value!);

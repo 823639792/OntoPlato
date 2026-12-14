@@ -354,6 +354,7 @@ export const panelReadParameterSchemas = {
   layers: platformOntologyNeighborsRequestSchema.shape.layers.unwrap(),
   ontologyType: platformOntologyObjectsRequestSchema.shape.type,
   className: panelObjectRefSchema.shape.className,
+  modelLayer: z.enum(["all", "business", "knowledge"]),
   neighborsLimit: platformOntologyNeighborsRequestSchema.shape.limit.unwrap(),
   neighborDirection: platformOntologyNeighborsRequestSchema.shape.direction.unwrap(),
   nonNegativeInt: platformOntologyNeighborsRequestSchema.shape.offset.unwrap(),
@@ -409,6 +410,7 @@ export function panelReadInputMatches(parameter: PanelReadParameterId, input: Re
     case "workspaceDiffTarget":
     case "ontologyType":
     case "className":
+    case "modelLayer":
     case "neighborDirection":
     case "cursor":
     case "scheduledRunId":
