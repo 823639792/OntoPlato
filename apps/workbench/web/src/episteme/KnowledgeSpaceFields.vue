@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from "vue";
 import { Plus, Trash2 } from "lucide-vue-next";
+import { nodeApiRequest } from "@ontomato/platform-core/utils/api";
 import KnowledgeMemberPicker from "./KnowledgeMemberPicker.vue";
 import { useKnowledgeLabels } from "./knowledge-links";
 
@@ -26,8 +27,15 @@ const kinds = [
   { value: "enterprise", label: text("企业共享知识库", "Company shared"), description: text("当前数据域成员可读，维护权限单独授予。", "Domain members can read; contribution requires an explicit grant.") },
   { value: "scenario", label: text("场景知识范围", "Scenario scope"), description: text("圈选已有文档，不复制原文，也不扩大原文访问权限。", "Select existing documents without copying them or expanding their access.") },
 ];
+async function loadOrganizations(): Promise<{ id: string; name: string }[]> {
+  const response = await nodeApiRequest("/api/data-query/platform/governance/organization", {
+    method: "POST", body: "{}",
+  });
+  const payload = await response.json() as { units?: { id: string; name: string }[] };
+  return (payload.units ?? []).map(unit => ({ id: unit.id, name: unit.name }));
+}
 onMounted(async () => {
-  const results = await Promise.allSettled([props.request("/space-organizations"), props.request("/scope-documents")]);
+  const results = await Promise.allSettled([loadOrganizations(), props.request("/scope-documents")]);
   if (results[0].status === "fulfilled") organizations.value = results[0].value;
   if (results[1].status === "fulfilled") documents.value = results[1].value;
   if (results.some(result => result.status === "rejected")) loadError.value = text("部分选项未能加载，请关闭后重试。", "Some options could not be loaded. Close and retry.");

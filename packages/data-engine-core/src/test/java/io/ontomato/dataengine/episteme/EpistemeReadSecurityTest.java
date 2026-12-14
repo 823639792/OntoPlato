@@ -92,4 +92,38 @@ class EpistemeReadSecurityTest {
         assertTrue(reads.query(access, "feedback", null, 100).isEmpty());
     }
 
+    @Test void readableSpaceOptionsHonorInstallationAndPermissionAndExposeFailures() {
+        var ontology = mock(OntologyQueryService.class);
+        var authority = mock(EpistemeAuthority.class);
+        var schema = mock(EpistemeSchema.class);
+        var reads = new EpistemeReadService(ontology, null, null, false, "public");
+        org.springframework.test.util.ReflectionTestUtils.setField(reads, "authority", authority);
+        org.springframework.test.util.ReflectionTestUtils.setField(reads, "schema", schema);
+
+        when(schema.isInstalled("domain-a")).thenReturn(false);
+        assertTrue(reads.readableSpaceOptions("domain-a", "user-1").isEmpty());
+        verifyNoInteractions(authority, ontology);
+
+        when(schema.isInstalled("domain-a")).thenReturn(true);
+        var access = mock(QueryAccessService.Access.class);
+        when(authority.access(any())).thenReturn(access);
+        when(ontology.rule(access)).thenReturn(Map.of("classDef", List.of(JSONObject.of("className", "Order"))));
+        assertTrue(reads.readableSpaceOptions("domain-a", "user-1").isEmpty());
+        verify(ontology, never()).execute(any(), any());
+
+        when(ontology.rule(access)).thenReturn(Map.of("classDef", List.of(JSONObject.of("className", "episteme_space"))));
+        when(ontology.execute(any(), eq(access))).thenReturn(Map.of("data", List.of(Map.of("answer", List.of(
+            JSONObject.of("id", "space-1", "title", "Engineering"))))));
+        var options = reads.readableSpaceOptions("domain-a", "user-1");
+        assertEquals(1, options.size());
+        assertEquals("space-1", options.getFirst().getString("value"));
+        assertEquals("Engineering", options.getFirst().getString("label"));
+        assertEquals(false, options.getFirst().getBoolean("disabled"));
+        assertNull(options.getFirst().get("description"));
+        assertNull(options.getFirst().get("disabledReason"));
+
+        when(ontology.execute(any(), eq(access))).thenThrow(new IllegalStateException("Storage offline"));
+        assertThrows(IllegalStateException.class, () -> reads.readableSpaceOptions("domain-a", "user-1"));
+    }
+
 }
