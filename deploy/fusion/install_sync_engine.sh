@@ -46,6 +46,7 @@ start_api() {
   "${DOCKER[@]}" run -d --name "$API" \
     --network "$DATA_SYNC_NETWORK_HOST" --restart unless-stopped \
     --env-file "$ENV_FILE" \
+    -e "DATA_SYNC_SOURCE_DATABASE_URL=$SOURCE_DB_URL" \
     "$DATA_SYNC_IMAGE" python -m uvicorn app.main:app --host 0.0.0.0 --port 19081 >/dev/null
   "${DOCKER[@]}" network connect --alias data-sync-backend "$DATA_SYNC_NETWORK_APP" "$API" >/dev/null
 }
