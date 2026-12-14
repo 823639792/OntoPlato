@@ -53,6 +53,42 @@ def rsa_encrypt_dataagent(plaintext: str) -> str:
     return base64.b64encode(ciphertext).decode()
 
 
+def rsa_encrypt_with_key(plaintext: str, public_key: str) -> str:
+    """用目标实例当前公布的公钥加密；支持 Base64 DER（/api/auth/publicKey 返回值）或 PEM。"""
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import padding
+
+    key = str(public_key or "").strip()
+    if not key:
+        return rsa_encrypt_dataagent(plaintext)
+    if key.startswith("-----"):
+        loaded = serialization.load_pem_public_key(key.encode())
+    else:
+        loaded = serialization.load_der_public_key(base64.b64decode(key))
+    ciphertext = loaded.encrypt(str(plaintext).encode("utf-8"), padding.PKCS1v15())
+    return base64.b64encode(ciphertext).decode()
+
+
+async def fetch_login_public_key(client: httpx.AsyncClient, base_url: str) -> str:
+    """读取目标实例当前的登录 RSA 公钥；空串表示回退到内置公钥（老版本）。"""
+    for path in ("/api/auth/publicKey", "/api/sso/publicKey"):
+        try:
+            response = await client.get(smartqa_join_url(base_url, path))
+        except Exception:
+            continue
+        if response.status_code >= 400:
+            continue
+        try:
+            payload = response.json()
+        except Exception:
+            continue
+        data = payload.get("data") if isinstance(payload, dict) else None
+        key = data.get("publicKey") if isinstance(data, dict) else data
+        if isinstance(key, str) and len(key) > 100:
+            return key.strip()
+    return ""
+
+
 def smartqa_join_url(base: str, path: str) -> str:
     return f"{base.rstrip('/')}/{str(path or '').lstrip('/')}"
 
@@ -412,9 +448,11 @@ async def _smartqa_login_attempt(
     所以只在确实拿到域 ID 时才提交该字段。
     """
 
+    login_key = await fetch_login_public_key(client, smartqa_endpoint_base(url))
+    encrypt = (lambda value: rsa_encrypt_with_key(value, login_key)) if login_key else rsa_encrypt_dataagent
     body: dict[str, Any] = {
-        "loginCode": rsa_encrypt_dataagent(str(username)),
-        "password": rsa_encrypt_dataagent(str(password)),
+        "loginCode": encrypt(str(username)),
+        "password": encrypt(str(password)),
     }
     normalized_domain = str(domain_id or "").strip()
     if normalized_domain:
