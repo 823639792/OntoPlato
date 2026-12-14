@@ -311,6 +311,16 @@ public class ApplicationController {
     }
 
     public record SourcePublication(PanelRegistration registration, ApplicationPanelReferences.ValidatedReferences validation) {}
+    public record RelocateSourceRequest(PanelEntry entry, List<ApplicationPanelUse> panelUses,
+                                        String framePanelId, ApplicationCatalog.Delivery delivery,
+                                        List<String> ownedPanelIds, List<String> ownedProjectionIds) {}
+
+    @PostMapping("/internal/platform/applications/{id}/relocate")
+    public R<ApplicationRelocation.Plan> relocateSource(@PathVariable String id, @RequestBody RelocateSourceRequest body,
+            HttpServletRequest request) {
+        authentication.authenticate(request);
+        return R.of(catalog.relocatePanelSource(id, body, current()));
+    }
 
     @ManagementEndpoint(value = ObjectSave.APPLICATION, enforced = false)
     @PostMapping("/internal/platform/applications/{id}/source-publication")

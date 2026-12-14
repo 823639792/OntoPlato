@@ -34,7 +34,7 @@ import type { PanelFieldValue } from "@ontomato/panel-runtime/core/state";
 import { PlatformObjectRefusal, selectedKey } from "@ontomato/panel-runtime/core/platform-objects";
 import { isTopLevelRefusal } from "@ontomato/panel-runtime/core/operation-dispatch";
 import { cloneJsonValue, jsonValuesEqual, movedPath, valueAt, withValueAt, withoutValueAt } from "@ontomato/panel-runtime/core/form-values";
-import { DataState, type DataStateResult } from "@ontomato/foundation-ui/data-state";
+import { DataState, ErrorDisplay, type DataStateResult } from "@ontomato/foundation-ui/data-state";
 import { useMember, useMemberObjectRefresh, useMemberOutput } from "@ontomato/panel-runtime/core/member";
 import { missingOperationDescriptorResult } from "@ontomato/panel-runtime/core/member-operations";
 import {
@@ -2485,8 +2485,23 @@ async function saveFromForm() {
  * not said again there — the reader is told how many fields to change, and taken to the first — and only what no field
  * shows is said in full. A refusal that names no field is its own message.
  */
+const refusalErrorBody = computed(() => {
+  if (!refusal.value) return null;
+  if (refusal.value instanceof PlatformObjectRefusal) {
+    if (refusal.value.problem && (!refusal.value.problem.message || refusal.value.problem.detail)) {
+      return refusal.value.problem;
+    }
+    return null;
+  }
+  const caught = errorBodyFromCaught(refusal.value, "FORM_SAVE_FAILED");
+  return !caught.message || caught.detail ? caught : null;
+});
+
 const refusalFoot = computed(() => {
   if (!refusal.value) return null;
+  if (refusalErrorBody.value) {
+    return { title: refusal.value.message, fields: [] as string[], said: [] as string[], problems: [] as { path?: string; message: string }[], errorBody: refusalErrorBody.value };
+  }
   if (!(refusal.value instanceof PlatformObjectRefusal)) {
     return { title: refusal.value.message, fields: [] as string[], said: [refusal.value.message], problems: [] as { path?: string; message: string }[] };
   }
@@ -2751,7 +2766,8 @@ async function write(
           if (savedEntries.length > 0) editGeneration += 1;
         }
         takeSavedFields(refusalReason);
-        if (isTopLevelRefusal(refusalReason)) {
+        const hasTechnicalErrorDisplay = Boolean(refusalReason.problem && (!refusalReason.problem.message || refusalReason.problem.detail));
+        if (isTopLevelRefusal(refusalReason) && !hasTechnicalErrorDisplay) {
           refusal.value = null;
           errors.value = {};
           panel.notify({ kind: "error", text: refusalReason.message });
@@ -3342,8 +3358,13 @@ const slotScope = computed<ObjectFormSlotScope>(() => ({
           {{ t("platform.panelDraftChanged", { fields: changedLabels }) }}
         </p>
         <div v-if="refusalFoot" class="sdk-owner-form-refusal" role="alert">
+          <ErrorDisplay
+            v-if="refusalFoot.errorBody"
+            :error="refusalFoot.errorBody"
+            :labels="labels.error"
+          />
           <el-alert
-            v-if="refusalFoot.problems.length > 0"
+            v-else-if="refusalFoot.problems.length > 0"
             type="error"
             :closable="false"
             show-icon

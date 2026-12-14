@@ -24,6 +24,8 @@ import {
   builderPublishHooks,
   builderWrites,
   formRefusal,
+  importPackageRefusal,
+  normalizeBuilderImpactError,
   publishRefusal,
   releaseInput,
 } from "./project-operation-calls";
@@ -69,16 +71,20 @@ export const builderProjectOperations: readonly PanelServerOperation[] = [
     targetType: APPLICATION, targetSchema: z.null(), inputSchema: importPackageInput, resultSchema: importPackageResult,
     uploads: [{ input: "/file", accept: [{ mime: "application/zip", extension: ".zip" }], maxBytes: 20 * 1024 * 1024 }],
     inspectImpact: inspectImpact(APPLICATION_IMPORT_PACKAGE, async ({ initiator, locale }, [call]) => {
-      const inspected = await inspectBuilderPackage(initiator.owner, initiator.credentials, (call.input.file as PanelUploadedFile).bytes);
-      const dependencies = inspected.dependencyChecks.map(item => `${item.kind}: ${item.id} [${item.state}]`).join("; ") || tForLocale(locale, "panels.appBuilder.packageNoDependencies");
-      return { summary: tForLocale(locale, "panels.appBuilder.packageImportImpact", { name: inspected.manifest.name, count: inspected.dependencies.length, dependencies }), total: 1, objects: [] };
+      try {
+        const inspected = await inspectBuilderPackage(initiator.owner, initiator.credentials, (call.input.file as PanelUploadedFile).bytes);
+        const dependencies = inspected.dependencyChecks.map(item => `${item.kind}: ${item.id} [${item.state}]`).join("; ") || tForLocale(locale, "panels.appBuilder.packageNoDependencies");
+        return { summary: tForLocale(locale, "panels.appBuilder.packageImportImpact", { name: inspected.manifest.name, count: inspected.dependencies.length, dependencies }), total: 1, objects: [] };
+      } catch (error) {
+        normalizeBuilderImpactError(error, locale ?? initiator.credentials.locale, "APPLICATION_PACKAGE_INVALID");
+      }
     }),
     execute(host: PanelOperationHost, _target: null, input: Record<string, unknown>) {
       return runWithHttpRefusal(async () => {
         const data = importPackageResult.parse(await importBuilderPackage(host.executor.owner, host.executor.credentials, (input.file as PanelUploadedFile).bytes));
         const created = { objectType: APPLICATION, primaryKey: data.appId };
         return { kind: "success", data, created, affected: { objects: [created], objectTypes: [APPLICATION] }, message: tForLocale(host.locale, "panels.appBuilder.packageImported") };
-      }, codeRefusal("APPLICATION_PACKAGE_INVALID"));
+      }, error => importPackageRefusal(error, host));
     },
   },
   {

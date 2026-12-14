@@ -143,6 +143,14 @@ public class ApplicationCatalog {
             return uses.stream().filter(use -> !entries.containsKey(use.pageKey())).toList();
         }
 
+        boolean isReserved(String pageKey) {
+            return entries.containsKey(pageKey);
+        }
+
+        String localizedConflict(String pageKey, Locale locale) {
+            return entries.containsKey(pageKey) ? ApplicationRefusals.pageKeyReservedMessage(locale, pageKey) : null;
+        }
+
         String conflict(String pageKey, String domainId, String applicationId) {
             var owner = entries.get(pageKey);
             return owner == null ? null : owner.conflict(domainId, applicationId);
@@ -861,21 +869,21 @@ public class ApplicationCatalog {
                 if (!maintain && !canEnter(source, subject, pageKeys))
                     throw new ResponseStatusException(HttpStatus.NOT_FOUND, ApplicationCatalogueForm.notFoundMessage(locale));
                 if (!canCopy(source))
-                    throw bad(form.builtinCopyNotAllowedMessage());
+                    throw ApplicationRefusals.builtinCopyNotAllowed(locale);
                 var newId = resolveCopyDraftId(request.values(), target.id());
                 validateId(newId);
                 if (!newId.startsWith("app-")) throw bad("A domain application requires an app- ID");
                 var values = request.values() != null
                     ? request.values()
                     : buildCopyDraft(source, newId, subject, maintain, pageKeys);
-                return form.create(newId, values, key -> pageKeys.conflict(key, subject.actor.domainId(), newId));
+                return form.create(newId, values, key -> pageKeys.localizedConflict(key, locale));
             }
             if (!"draft".equals(target.kind())) throw bad("A domain application draft is required");
             var id = target.id() == null ? "app-" + UUID.randomUUID() : target.id();
             validateId(id);
             if (!id.startsWith("app-")) throw bad("A domain application requires an app- ID");
             var pageKeys = new BuiltinPageKeys(all());
-            return form.create(id, request.values(), key -> pageKeys.conflict(key, subject.actor.domainId(), id));
+            return form.create(id, request.values(), key -> pageKeys.localizedConflict(key, locale));
         }
 
         if (!"object".equals(target.kind()) || !"platform:Application".equals(target.objectType()))
@@ -890,13 +898,13 @@ public class ApplicationCatalog {
                 if (!panelManaged(app)) throw bad("Only panel applications can edit their entry table");
                 var pageKeys = new BuiltinPageKeys(apps);
                 yield form.entries(app, request.values(),
-                    key -> pageKeys.conflict(key, subject.actor.domainId(), app.getString("id")));
+                    key -> pageKeys.localizedConflict(key, locale));
             }
             case "entry" -> {
                 if (!panelManaged(app)) throw bad("Only panel applications can edit their entry table");
                 var pageKeys = new BuiltinPageKeys(apps);
                 yield form.entry(app, request.entryId(), request.values(),
-                    key -> pageKeys.conflict(key, subject.actor.domainId(), app.getString("id")));
+                    key -> pageKeys.localizedConflict(key, locale));
             }
             default -> throw bad("Unknown application catalogue form section");
         };
@@ -915,26 +923,28 @@ public class ApplicationCatalog {
     }
 
     private JSONObject buildCopyDraft(JSONObject source, String newId, ApplicationSubject subject, boolean maintain, BuiltinPageKeys pageKeys) {
-        var root = assignedPanelRoot(newId);
         var sourceEntry = publicEntry(source);
         var sourceRoot = sourceEntry != null && sourceEntry.get("path") instanceof String p ? p : "";
-        var visibleUses = catalogueEntries(source, subject, maintain, pageKeys);
-        var copiedUses = new ArrayList<JSONObject>();
-        var usedPaths = new HashSet<String>();
-        var usedGroupKeys = new HashSet<String>();
-        for (var use : visibleUses) {
-            if (!use.panelEntry() || use.panelId() == null || use.panelId().isBlank()) continue;
-            var suffix = relativeCopyEntrySuffix(use.path(), sourceRoot, use.id());
-            var candidatePath = suffix.isEmpty() ? root : root + "/" + suffix;
-            if (!usedPaths.add(candidatePath)) {
-                candidatePath = root + "/" + use.id();
-                usedPaths.add(candidatePath);
+        var eligibleUses = catalogueEntries(source, subject, maintain, pageKeys).stream()
+            .filter(use -> use.panelEntry() && use.panelId() != null && !use.panelId().isBlank())
+            .toList();
+        var settings = source.getJSONObject("panelSettings");
+        String copyFramePanelId = null;
+        if (settings != null && settings.containsKey("framePanelId")) {
+            var framePanelId = settings.getString("framePanelId");
+            if (framePanelId != null && !framePanelId.isBlank() && (maintain || panelManaged(source) || BuiltinProductIds.isValid(framePanelId))) {
+                copyFramePanelId = framePanelId;
             }
+        }
+        var plan = ApplicationRelocation.relocate(newId, sourceRoot, eligibleUses, copyFramePanelId, null, List.of(), List.of());
+        var copiedUses = new ArrayList<JSONObject>();
+        var usedGroupKeys = new HashSet<String>();
+        for (var use : plan.panelUses()) {
             var entry = JSONObject.of(
                 "id", use.id(),
-                "pageKey", newId + ":" + use.id(),
+                "pageKey", use.pageKey(),
                 "panelId", use.panelId(),
-                "path", candidatePath);
+                "path", use.path());
             entry.put("names", new JSONObject(use.names()));
             if (use.inMenu() != null) entry.put("inMenu", use.inMenu());
             if (use.descriptions() != null && !use.descriptions().isEmpty()) entry.put("descriptions", new JSONObject(use.descriptions()));
@@ -968,35 +978,32 @@ public class ApplicationCatalog {
                 "icon", icon,
                 "groups", copiedGroups),
             "allowStandalone", allowsStandalone(source),
-            "entry", JSONObject.of("path", root, "renderer", "panels"),
-            "initialOpenEntryIds", List.of(),
+            "entry", JSONObject.of("path", plan.entry().path(), "renderer", plan.entry().renderer()),
+            "initialOpenEntryIds", plan.initialOpenEntryIds(),
             "panelUses", copiedUses);
-        var settings = source.getJSONObject("panelSettings");
-        if (settings != null) {
-            if (settings.containsKey("framePanelId")) {
-                var framePanelId = settings.getString("framePanelId");
-                if (framePanelId != null && !framePanelId.isBlank() && (maintain || panelManaged(source) || BuiltinProductIds.isValid(framePanelId))) {
-                    draft.put("framePanelId", framePanelId);
-                }
-            }
-            if (settings.containsKey("theme") && settings.get("theme") != null) {
-                draft.put("theme", settings.get("theme"));
-            }
+        if (plan.framePanelId() != null) {
+            draft.put("framePanelId", plan.framePanelId());
+        }
+        if (settings != null && settings.containsKey("theme") && settings.get("theme") != null) {
+            draft.put("theme", settings.get("theme"));
         }
         return draft;
     }
 
-    private static String relativeCopyEntrySuffix(String path, String sourceRoot, String fallbackId) {
-        if (path == null || path.isBlank()) return fallbackId;
-        String tail = path;
-        if (sourceRoot != null && !sourceRoot.isBlank()) {
-            var normalizedRoot = sourceRoot.endsWith("/") ? sourceRoot.substring(0, sourceRoot.length() - 1) : sourceRoot;
-            if (tail.equals(normalizedRoot)) return "";
-            if (tail.startsWith(normalizedRoot + "/")) tail = tail.substring(normalizedRoot.length() + 1);
+    /** Relocates an existing panel-application source for a new domain application using the single owner rule. */
+    public ApplicationRelocation.Plan relocatePanelSource(String targetAppId, ApplicationController.RelocateSourceRequest body, User user) {
+        if (user == null || user.getDomainId() == null) throw bad("A domain application requires an app- ID and domain");
+        if (body == null || body.entry() == null || body.panelUses() == null) {
+            throw bad("Source relocation requires entry and panelUses");
         }
-        while (tail.startsWith("/")) tail = tail.substring(1);
-        while (tail.endsWith("/")) tail = tail.substring(0, tail.length() - 1);
-        return tail;
+        return ApplicationRelocation.relocate(
+            targetAppId,
+            body.entry().path(),
+            body.panelUses(),
+            body.framePanelId(),
+            body.delivery(),
+            body.ownedPanelIds(),
+            body.ownedProjectionIds());
     }
 
     public ApplicationController.IdentityUpdate updateIdentity(String id, ApplicationController.IdentityUpdate update, User user) {
@@ -1550,7 +1557,7 @@ public class ApplicationCatalog {
         var keys = new HashSet<>(groups.stream().map(Group::key).toList());
         for (var use : uses) {
             if (use.groupKey() != null && !keys.contains(use.groupKey()))
-                throw bad("Unknown group " + use.groupKey() + " on panel entry " + use.pageKey());
+                throw ApplicationRefusals.entryGroupUnknown(use.id(), use.groupKey());
         }
     }
 
@@ -1581,10 +1588,10 @@ public class ApplicationCatalog {
     static void validate(Declaration d) {
         if (d == null || !validLocalizedNames(d.names())
             || d.descriptions() == null || d.icon() == null || d.icon().length() > ApplicationCatalogueForm.ICON_MAX_LENGTH
-            || d.groups() == null) throw bad("Invalid application declaration");
+            || d.groups() == null) throw ApplicationRefusals.declarationInvalid();
         Set<String> groups = new HashSet<>();
         for (var group : d.groups()) {
-            if (group.key() == null || !validLocalizedNames(group.names()) || !groups.add(group.key())) throw bad("Invalid application group");
+            if (group.key() == null || !validLocalizedNames(group.names()) || !groups.add(group.key())) throw ApplicationRefusals.groupInvalid();
         }
     }
 
@@ -1595,7 +1602,7 @@ public class ApplicationCatalog {
         var panelPages = new HashSet<String>();
         for (var app : applications)
             for (var use : pageKeys.activeUses(app))
-                if (!panelPages.add(use.pageKey())) throw bad("Panel use page keys must be unique in the domain");
+                if (!panelPages.add(use.pageKey())) throw ApplicationRefusals.pageKeyConflict(use.pageKey());
     }
 
     private void validateMappings(String id, String domain, JSONObject entry, List<ApplicationPanelUse> panelUses) {
@@ -1605,8 +1612,7 @@ public class ApplicationCatalog {
         var pageKeys = new BuiltinPageKeys(apps);
         if (domain != null) {
             for (var use : panelUses) {
-                var conflict = pageKeys.conflict(use.pageKey(), domain, id);
-                if (conflict != null) throw bad(conflict);
+                if (pageKeys.isReserved(use.pageKey())) throw ApplicationRefusals.pageKeyReserved(use.pageKey());
             }
         }
         var domains = new HashSet<String>(); domains.add(domain);
@@ -1634,10 +1640,10 @@ public class ApplicationCatalog {
         for (var app : applications) {
             if (!hasAssignedPanelPaths(app)) continue;
             for (var use : pageKeys.activeUses(app)) {
-                if (!paths.add(use.path())) throw bad("Duplicate panel path: " + use.path());
+                if (!paths.add(use.path())) throw ApplicationRefusals.entryPathConflict(use.path());
                 for (var root : roots.entrySet())
                     if (!root.getKey().equals(app.getString("id")) && !inAssignedSpace(use.path()) && ApplicationPanelUse.under(use.path(), root.getValue()))
-                        throw bad("Panel path belongs to " + root.getKey() + ": " + use.path());
+                        throw ApplicationRefusals.entryPathReserved(use.path());
             }
         }
     }
@@ -1943,7 +1949,7 @@ public class ApplicationCatalog {
         var entryPath = ApplicationPanelUse.canonicalPath(body.entry().path());
         var uses = ApplicationPanelUse.canonical(body.panelUses());
         if (!ApplicationPanelUse.under(entryPath, root) || uses.stream().anyMatch(use -> !ApplicationPanelUse.under(use.path(), root)))
-            throw bad("Panel entry and uses must be in the assigned application space: " + root);
+            throw ApplicationRefusals.entryPathOutOfSpace(root);
         var supplied = body.declaration();
         if (existing.isEmpty() && (supplied == null || body.initialOpenEntryIds() == null)) throw bad("New applications require metadata and initialOpenEntryIds");
         if (supplied != null && !supplied.panelUses().isEmpty()) throw bad("Supply panelUses only once");
@@ -1964,7 +1970,7 @@ public class ApplicationCatalog {
             if (old == null && (supplied == null || body.initialOpenEntryIds() == null)) throw bad("New applications require metadata and initialOpenEntryIds");
             var useIds = new HashSet<>(uses.stream().map(ApplicationPanelUse::id).toList());
             if (old == null && !useIds.containsAll(body.initialOpenEntryIds()))
-                throw bad("initialOpenEntryIds must identify declared entries");
+                throw ApplicationRefusals.initialOpenEntriesInvalid();
             if (uses.stream().anyMatch(use -> use.groupKey() != null))
                 validateUseGroups(uses, supplied == null ? old.getList("groups", Group.class) : supplied.groups());
             var entry = JSONObject.of("path", entryPath, "renderer", "panels");
@@ -1980,7 +1986,7 @@ public class ApplicationCatalog {
                 changedUses, settings.delivery(), settings.theme(), icon, openingRoots);
             if (validation == null) return JSONObject.of("references", references);
             if (!references.equals(validation.references()))
-                throw new ResponseStatusException(HttpStatus.CONFLICT, "Application registration changed since validation");
+                throw ApplicationRefusals.registrationChanged();
             boolean allowStandalone = body.allowStandalone() != null ? body.allowStandalone() : (old == null || allowsStandalone(old));
             JSONObject stored;
             if (old != null && supplied == null) {
@@ -2014,7 +2020,7 @@ public class ApplicationCatalog {
     }
 
     private static ResponseStatusException applicationAlreadyExists(String id) {
-        return new ResponseStatusException(HttpStatus.CONFLICT, "Application " + id + " already exists");
+        return ApplicationRefusals.alreadyExists(id);
     }
 
     static String assignedPanelRoot(String id) { return "/applications/" + id; }
@@ -2034,5 +2040,5 @@ public class ApplicationCatalog {
         db.queryForObject("SELECT pg_advisory_xact_lock(hashtextextended(?,0))", Object.class, CATALOG_LOCK);
     }
     public static ResponseStatusException bad(String reason) { return new ResponseStatusException(HttpStatus.BAD_REQUEST, reason); }
-    public static ResponseStatusException denied() { return new ResponseStatusException(HttpStatus.FORBIDDEN, "Application access denied"); }
+    public static ResponseStatusException denied() { return ApplicationRefusals.forbidden(); }
 }

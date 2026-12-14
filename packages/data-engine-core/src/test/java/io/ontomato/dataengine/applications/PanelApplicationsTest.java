@@ -416,8 +416,9 @@ class PanelApplicationsTest {
     @Test void rejectsAnUnnamedEntryAndIdentifiesIt() {
         var unnamed = new ApplicationPanelUse("unnamed-entry", "unnamed", "panel-p",
             "/applications/app-panel-a/unnamed", null, null);
-        var error = assertThrows(ResponseStatusException.class, () -> ApplicationPanelUse.validate(List.of(unnamed)));
-        assertTrue(error.getReason().contains("unnamed-entry names"));
+        var error = assertThrows(io.ontomato.dataengine.config.PlatformRefusalException.class, () -> ApplicationPanelUse.validate(List.of(unnamed)));
+        assertEquals("APPLICATION_ENTRY_NAMES_REQUIRED", error.code());
+        assertTrue(error.getReason().contains("unnamed-entry"));
     }
 
     @Test void validatesUseLocators() {

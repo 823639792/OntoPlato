@@ -14,6 +14,7 @@ import io.ontomato.dataengine.applications.ApplicationController.CatalogueFormRe
 import io.ontomato.dataengine.applications.ApplicationController.CatalogueFormTarget;
 import io.ontomato.dataengine.applications.ApplicationController.IdentityUpdate;
 import io.ontomato.dataengine.applications.ApplicationController.PanelRegistration;
+import io.ontomato.dataengine.config.PlatformRefusalException;
 import io.ontomato.dataengine.core.bean.User;
 import io.ontomato.dataengine.paneloperations.PanelOperationBundles;
 import io.ontomato.dataengine.service.FormFields;
@@ -106,6 +107,9 @@ public final class ApplicationPanelOperations {
 
     private static JSONObject writeRefusal(ResponseStatusException error) {
         if (!error.getStatusCode().is4xxClientError()) throw error;
+        if (error instanceof PlatformRefusalException platformRefusal) {
+            return refusal(platformRefusal.code(), platformRefusal.getReason());
+        }
         var code = error.getStatusCode().value() == 403 ? "FORBIDDEN" : "PRODUCT_WRITE_REFUSED";
         return refusal(code, error.getReason());
     }

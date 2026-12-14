@@ -236,7 +236,7 @@ export async function validateProjectionForSave(
         tForLocale(credentials.locale, "panels.productCatalog.validation.projectionAgentNotFound", params),
         "INVALID_PANEL_REFERENCE",
         params,
-        { params },
+        { localized: true, params },
       );
     }
   }
@@ -369,7 +369,7 @@ export async function validateApplicationPanelReferences(request: ApplicationRef
         }),
         "INVALID_PANEL_THEME",
         params,
-        { params },
+        { localized: true, params },
       );
     }
   }
@@ -407,7 +407,7 @@ async function validateApplicationReferences(client: PoolClient,
           tForLocale(locale, "panels.productCatalog.validation.panelUseForbidden", { panelId }),
           decision.code,
           { panelId },
-          { params: { panelId } },
+          { localized: true, params: { panelId } },
         );
       }
     }
@@ -449,6 +449,8 @@ async function validateApplicationReferences(client: PoolClient,
       400,
       tForLocale(locale, "panels.productCatalog.validation.frameConversationPanelRequired"),
       "INVALID_FRAME_CONVERSATION_ENTRY",
+      undefined,
+      { localized: true },
     );
   }
   const frame = framePanelId === undefined ? undefined : panels.get(framePanelId)!;
@@ -462,7 +464,7 @@ async function validateApplicationReferences(client: PoolClient,
         tForLocale(locale, "panels.productCatalog.validation.entryDualAgentChat", params),
         "INVALID_PANEL_ENTRY_DUAL_AGENT_CHAT",
         params,
-        { params },
+        { localized: true, params },
       );
     }
     if (entryHasAgentChat && use.pageComposer !== "none") {
@@ -472,7 +474,7 @@ async function validateApplicationReferences(client: PoolClient,
         tForLocale(locale, "panels.productCatalog.validation.entryPageComposerRequired", params),
         "INVALID_PANEL_ENTRY_PAGE_COMPOSER",
         params,
-        { params },
+        { localized: true, params },
       );
     }
     const { state } = panels.get(use.panelId)!.manifest;
@@ -484,7 +486,7 @@ async function validateApplicationReferences(client: PoolClient,
           tForLocale(locale, "panels.productCatalog.validation.entryInputRequiresFrame", params),
           "INVALID_PANEL_ENTRY_INPUT",
           params,
-          { params },
+          { localized: true, params },
         );
       }
       const field = state[name];
@@ -498,7 +500,7 @@ async function validateApplicationReferences(client: PoolClient,
           tForLocale(locale, "panels.productCatalog.validation.entryInputIncompatible", params),
           "INVALID_PANEL_ENTRY_INPUT",
           params,
-          { params },
+          { localized: true, params },
         );
       }
     }
@@ -523,7 +525,7 @@ async function validateApplicationReferences(client: PoolClient,
       tForLocale(locale, `panels.productCatalog.defaultAgent.${reason}`),
       "PAGE_DEFAULT_AGENT_UNAVAILABLE",
       { useId: use.id },
-      { params: { useId: use.id } },
+      { localized: true, params: { useId: use.id } },
     );
     const choice = resolveDefaultAgent(definitions, defaultAgent);
     if ("reason" in choice) throw unavailable(choice.reason);
@@ -540,7 +542,7 @@ async function validateApplicationReferences(client: PoolClient,
         tForLocale(locale, "panels.productCatalog.validation.deliveryPanelUnreachable", params),
         "INVALID_PANEL_DELIVERY",
         params,
-        { params },
+        { localized: true, params },
       );
     }
   }
@@ -552,7 +554,7 @@ async function validateApplicationReferences(client: PoolClient,
         tForLocale(locale, "panels.productCatalog.validation.deliveryProjectionUnreachable", params),
         "INVALID_PANEL_DELIVERY",
         params,
-        { params },
+        { localized: true, params },
       );
     }
   }
@@ -576,7 +578,7 @@ async function validateApplicationReferences(client: PoolClient,
     const manifest = domainId !== null && "applicationId" in request && request.applicationId
       ? await applicationAssetsStore.listManifest(domainId, request.applicationId, client)
       : {};
-    assertPanelAssetReferencesExist(assetTargets, new Set(Object.keys(manifest)));
+    assertPanelAssetReferencesExist(assetTargets, new Set(Object.keys(manifest)), locale);
   }
 
 }
@@ -588,6 +590,6 @@ function missingApplicationPanel(panelId: string, locale?: string) {
     tForLocale(locale, "panels.productCatalog.validation.panelNotFound", params),
     "INVALID_PANEL_REFERENCE",
     params,
-    { params },
+    { localized: true, params },
   );
 }

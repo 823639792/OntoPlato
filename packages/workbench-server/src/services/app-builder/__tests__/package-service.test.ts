@@ -3,11 +3,14 @@ import { createApplicationPackage, inspectApplicationPackage } from "../applicat
 import { serializeApplicationSource } from "../source-codec";
 import { exportBuilderPackage, importBuilderPackage, inspectBuilderPackage } from "../package-service";
 
-const mocks = vi.hoisted(() => ({ access: vi.fn(), authorize: vi.fn(), request: vi.fn(), insert: vi.fn(), runtime: vi.fn() }));
+const mocks = vi.hoisted(() => ({ access: vi.fn(), authorize: vi.fn(), request: vi.fn(), insert: vi.fn(), runtime: vi.fn(), relocateSource: vi.fn() }));
 vi.mock("../access", () => ({ assertAppBuilderAccess: mocks.access }));
 vi.mock("../project-service", () => ({ authorizeBuilderProject: mocks.authorize, appRuntimeClient: mocks.runtime }));
 vi.mock("../project-store", () => ({ appBuilderProjectStore: { insertProject: mocks.insert } }));
 vi.mock("../sdk", () => ({ readCurrentAppSdkRelease: async () => ({ manifest: { version: "1.1", executionContext: 1, hostTransport: 1, messageBridge: 1 } }) }));
+vi.mock("../../product-panels/application-catalogue", () => ({
+  applicationCatalogueClient: () => ({ relocateSource: mocks.relocateSource }),
+}));
 vi.mock("../../product-panels/type-table", () => ({ readPanelTypeTable: async () => ({ objectTypes: {} }) }));
 vi.mock("../../product-panels/component-catalogue", () => ({ readPanelComponentCatalogue: async () => ({ components: new Map() }) }));
 vi.mock("../../../infrastructure/product-current", () => ({ findCurrentProducts: async () => new Map() }));
@@ -26,6 +29,15 @@ beforeEach(() => {
   mocks.runtime.mockReturnValue({ request: mocks.request });
   mocks.request.mockImplementation(async (path: string) => path.endsWith("/export") ? { commit: workspace.headCommit, files } : path.endsWith("/import") ? { commit: "b".repeat(40) } : workspace);
   mocks.authorize.mockResolvedValue({ runtime: { request: mocks.request }, project: { workspaceId: workspace.id }, metadata: { names: { en: "Portable app" } } });
+  mocks.relocateSource.mockImplementation(async (appId: string) => ({
+    entry: { path: `/applications/${appId}`, renderer: "panels" },
+    panelUses: [{ id: "main", pageKey: `${appId}:main`, path: `/applications/${appId}/main`, panelId: `${appId}-panel-1`, names: { en: "Main" } }],
+    initialOpenEntryIds: [],
+    panelIdMap: { portable: `${appId}-panel-1` },
+    projectionIdMap: {},
+    pathMap: { "/portable": `/applications/${appId}`, "/portable/main": `/applications/${appId}/main` },
+    pageKeyMap: { main: `${appId}:main` },
+  }));
 });
 it("exports an immutable commit without materializing or writing the workspace", async () => {
   const file = await exportBuilderPackage(owner, credentials, "app-old");
@@ -34,11 +46,17 @@ it("exports an immutable commit without materializing or writing the workspace",
   expect(inspectApplicationPackage(Buffer.from(file.bytes), sdk).source.kind).toBe("panel-app");
   expect(mocks.insert).not.toHaveBeenCalled();
 });
-it("imports into the target author scope as a new draft without publishing or modifying the source", async () => {
+it("imports into the target author scope as a new draft via the single owner relocation rule without publishing or modifying the source", async () => {
   const result = await importBuilderPackage(owner, credentials, createApplicationPackage("Portable app", files, sdk));
+  expect(mocks.relocateSource).toHaveBeenCalledWith(result.appId, expect.objectContaining({
+    ownedPanelIds: ["portable"],
+    ownedProjectionIds: [],
+  }));
   expect(mocks.runtime).toHaveBeenCalledWith(owner, result.appId);
   expect(mocks.insert).toHaveBeenCalledWith(expect.objectContaining({ domainId: owner.domainId, createdBy: owner.userId, appId: result.appId, draftMeta: expect.objectContaining({ names: { en: "Portable app" } }) }));
   const imported = mocks.request.mock.calls.find(call => call[0].endsWith("/import"))![2].files;
+  const appJson = JSON.parse(imported.find((file: { path: string }) => file.path === "application.json").content);
+  expect(appJson.panelUses[0].pageKey).toBe(`${result.appId}:main`);
   expect(imported.find((file: { path: string }) => file.path === "IMPORT.md")).toBeDefined();
   expect(mocks.request.mock.calls.some(call => call[0].includes("publish"))).toBe(false);
 });

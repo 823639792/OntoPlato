@@ -1467,6 +1467,13 @@ test("a dispatched success carries the owner's message alongside the result data
   assert.deepEqual(panelHumanOperationDispatchResponseSchema.parse(reply), reply);
   assert.deepEqual(panelOperationOutcomeSchema.parse({ kind: "success", data: {} }), { kind: "success", data: {} });
   assert.equal(panelOperationOutcomeSchema.safeParse({ ...reply.outcome, message: { key: "started" } }).success, false);
+  const refusalWithError = {
+    kind: "refusal",
+    code: "PUBLISH_REFUSED",
+    message: "Request failed. Please try again.",
+    error: { code: "PUBLISH_REFUSED", correlationId: "corr-1", detail: "Raw upstream prose" },
+  };
+  assert.deepEqual(panelOperationOutcomeSchema.parse(refusalWithError), refusalWithError);
 });
 
 test("success receipts carry a strictly shaped created object identity", () => {
