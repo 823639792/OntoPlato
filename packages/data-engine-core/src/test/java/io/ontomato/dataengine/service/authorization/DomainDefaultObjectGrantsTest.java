@@ -51,6 +51,7 @@ class DomainDefaultObjectGrantsTest {
     void memberEntriesIncludeAgentCreationSettingsAndAreDisjointFromRoleEntries() {
         assertTrue(DomainDefaultObjectGrants.memberEntries().containsAll(Set.of(
                 "home/home",
+                "home/home-object-detail-body",
                 "agents/agents",
                 "agents/agents-agent-settings",
                 "agents/agents-agent-detail",
@@ -74,6 +75,7 @@ class DomainDefaultObjectGrantsTest {
         var tree = mapper.readTree(contractFile.toFile());
         assertEquals(new TreeSet<>(DomainDefaultObjectGrants.allBuiltinEntries()), readStrings(tree.get("administratorEntries")));
         assertEquals(new TreeSet<>(DomainDefaultObjectGrants.memberEntries()), readStrings(tree.get("memberEntries")));
+        assertNull(tree.get("detailEntries"));
         assertEquals(
                 DomainDefaultObjectGrants.administratorCreateKinds().stream().map(Enum::name).collect(Collectors.toCollection(TreeSet::new)),
                 readStrings(tree.get("administratorCreateKinds")));

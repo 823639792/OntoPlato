@@ -6,6 +6,7 @@ import {
   applicationEntrySettings, productProjectionUsedBySchema, productPanelUsedBySchema,
 } from "./product-catalogue-values";
 import { z } from "zod";
+import { platformErrorBodySchema } from "./error-body";
 import { initialEntryRootSchema } from "./entry-dependencies";
 import { firstPublicationAccessSchema } from "./object-publication";
 import { domainComponentIdSchema, domainComponentRuntimeSchema } from "./domain-component-runtime";
@@ -426,8 +427,7 @@ export const updateChartProjectionSourceRequestSchema = z.object({
 export const CHART_SOURCE_IN_USE = "CHART_SOURCE_IN_USE";
 export const chartSourceInUseErrorSchema = z.object({
   success: z.literal(false),
-  error: z.string(),
-  code: z.literal(CHART_SOURCE_IN_USE),
+  error: platformErrorBodySchema.extend({ code: z.literal(CHART_SOURCE_IN_USE) }).strict(),
   details: z.object({ projectionIds: z.array(id).nonempty() }).strict(),
 }).strict();
 
@@ -658,8 +658,7 @@ export const PROJECTION_REUSE_PANEL_HEADER = "X-Ontomato-Projection-Reuse-Panel"
 export const PRODUCT_IN_USE = "PRODUCT_IN_USE";
 const productInUseErrorSchema = z.object({
   success: z.literal(false),
-  error: z.string(),
-  code: z.literal(PRODUCT_IN_USE),
+  error: platformErrorBodySchema.extend({ code: z.literal(PRODUCT_IN_USE) }).strict(),
 }).strict();
 export const productProjectionInUseErrorSchema = productInUseErrorSchema.extend({
   details: productProjectionUsedBySchema,

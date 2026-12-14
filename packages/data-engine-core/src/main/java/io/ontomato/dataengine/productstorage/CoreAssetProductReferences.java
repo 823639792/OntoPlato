@@ -24,7 +24,7 @@ public class CoreAssetProductReferences {
     public enum Asset {
         ACTION("action", TargetKind.ACTION),
         METRIC_VIEW("metricView", TargetKind.METRIC),
-        FUNCTION("function", TargetKind.READ_FUNCTION, TargetKind.WRITE_FUNCTION),
+        FUNCTION("function", TargetKind.READ_FUNCTION),
         OBJECT_TYPE("objectType", TargetKind.OBJECT_TYPE);
 
         private final String key;
@@ -60,8 +60,7 @@ public class CoreAssetProductReferences {
 
     private record Source(Kind kind, Product product, String ownerId) {
         boolean visible(ObjectVisibilityRange range) {
-            return product.builtin() || range.all() || range.objectIds().contains(product.id())
-                    || ownerId.equals(range.authorId());
+            return range != null && range.admits(product.builtin(), product.id(), ownerId);
         }
 
         static Source stored(StoredRecord row) {
@@ -197,8 +196,7 @@ public class CoreAssetProductReferences {
     }
 
     private ObjectVisibilityRange range(SubjectContext subject, AuthorizationTypes.Kind kind) {
-        return authorization.readObjectRanges(subject, kind, Set.of(AuthorizationTypes.Verb.USE))
-                .get(AuthorizationTypes.Verb.USE);
+        return GovernedProductStorageService.useRange(authorization, subject, kind);
     }
 
     private static boolean isProduct(Kind kind) {

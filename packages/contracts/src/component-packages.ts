@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { platformErrorBodySchema } from "./error-body";
 import { runtimeJsonValueSchema, runtimeRelativePathSchema } from "./agent-runtime-values";
 import { appsSdkBuildSchema, appsSdkComponentCatalogEntrySchema, componentDeclarationSchema } from "./apps-sdk";
 import { DOMAIN_COMPONENT_PREFIX, productCurrentIdParamsSchema } from "./product-record-id";
@@ -114,8 +115,7 @@ const affectedResource = z.object({ id: productId, domainId: productId.nullable(
 /** HTTP 409. Domain diagnostics show visible references; deployment diagnostics show all references. */
 export const componentPackageUpgradeErrorSchema = z.object({
   success: z.literal(false),
-  error: nonblank,
-  code: z.literal(COMPONENT_PACKAGE_INCOMPATIBLE),
+  error: platformErrorBodySchema.extend({ code: z.literal(COMPONENT_PACKAGE_INCOMPATIBLE) }).strict(),
   details: z.object({
     package: componentPackageNameSchema,
     scope: z.enum(["domain", "deployment"]),

@@ -14,9 +14,11 @@ import java.util.function.Function;
 import org.springframework.web.server.ResponseStatusException;
 
 /** Typed forms use the same body shape accepted by the existing application writers. */
-final class ApplicationCatalogueForm {
+public final class ApplicationCatalogueForm {
+    public static final int ICON_MAX_LENGTH = 64;
     private static final String APPLICATIONS = "/platform/applications/";
     private static final JSONObject STRING = PanelFormFields.schema("string");
+    private static final JSONObject ICON_STRING = PanelFormFields.stringSchema(ICON_MAX_LENGTH);
     private static final JSONObject OBJECT = PanelFormFields.schema("object");
     private static final JSONObject BOOLEAN = PanelFormFields.schema("boolean");
     private static final JSONObject INTEGER = PanelFormFields.schema("integer");
@@ -29,12 +31,12 @@ final class ApplicationCatalogueForm {
         objectSchema(JSONObject.of("kind", JSONObject.of("const", "id"), "id", STRING), List.of("kind", "id")),
         objectSchema(JSONObject.of("kind", JSONObject.of("const", "preset"), "agentKind", STRING), List.of("kind", "agentKind"))));
     private static final JSONObject IDENTITY_SCHEMA = objectSchema(JSONObject.of(
-        "names", STRING_MAP, "descriptions", STRING_MAP, "icon", STRING, "allowStandalone", BOOLEAN),
+        "names", STRING_MAP, "descriptions", STRING_MAP, "icon", ICON_STRING, "allowStandalone", BOOLEAN),
         List.of("names", "descriptions", "icon"));
     private static final JSONObject GROUPS_SCHEMA = PanelFormFields.arraySchema(objectSchema(
         JSONObject.of("key", STRING, "names", STRING_MAP, "sort", INTEGER), List.of("key", "names", "sort")));
     private static final JSONObject DECLARATION_SCHEMA = objectSchema(JSONObject.of(
-        "names", STRING_MAP, "descriptions", STRING_MAP, "icon", STRING, "groups", GROUPS_SCHEMA),
+        "names", STRING_MAP, "descriptions", STRING_MAP, "icon", ICON_STRING, "groups", GROUPS_SCHEMA),
         List.of("names", "descriptions", "icon", "groups"));
     private static final JSONObject ENTRY_SCHEMA = objectSchema(JSONObject.of(
         "path", STRING, "renderer", JSONObject.of("const", "panels")), List.of("path", "renderer"));
@@ -51,7 +53,7 @@ final class ApplicationCatalogueForm {
     private final Locale locale;
     private final ResourceBundle copy;
 
-    ApplicationCatalogueForm(Locale requested) {
+    public ApplicationCatalogueForm(Locale requested) {
         var language = Locale.forLanguageTag(requested == null ? "en" : requested.getLanguage());
         locale = requested != null && LOCALES.contains(requested) ? requested
             : LOCALES.contains(language) ? language : Locale.ENGLISH;
@@ -67,13 +69,13 @@ final class ApplicationCatalogueForm {
         return copy.getString("error.builtinCopyNotAllowed");
     }
 
-    JSONObject identity(JSONObject app, JSONObject draft) {
+    public JSONObject identity(JSONObject app, JSONObject draft) {
         var values = draft == null ? JSONObject.of("names", app.getJSONObject("names"),
             "descriptions", app.getJSONObject("descriptions"), "icon", app.getString("icon"),
             "allowStandalone", ApplicationCatalog.allowsStandalone(app)) : draft;
         var fields = identityFields();
         fields.add(allowStandaloneField());
-        return describe(fields, values, draft == null ? List.of() : identityErrors(draft),
+        return describe(fields, values, draft == null ? List.of() : identityErrors(draft, copy),
             APPLICATIONS + app.getString("id") + "/identity", IDENTITY_SCHEMA);
     }
 
@@ -124,7 +126,7 @@ final class ApplicationCatalogueForm {
         return describe(itemFields, values, errors, APPLICATIONS + id + "/panel-uses", USE_SCHEMA);
     }
 
-    JSONObject create(String id, JSONObject draft, Function<String, String> conflicts) {
+    public JSONObject create(String id, JSONObject draft, Function<String, String> conflicts) {
         var values = draft == null ? JSONObject.of(
             "declaration", JSONObject.of("names", new JSONObject(), "descriptions", new JSONObject(),
                 "icon", "pages", "groups", List.of()),
@@ -155,7 +157,7 @@ final class ApplicationCatalogueForm {
         return JSONArray.of(
             field("/names", "name", localizedText(List.of(), false), STRING_MAP, true, "name.help"),
             field("/descriptions", "description", localizedText(List.of(), true), STRING_MAP, true, "description.help"),
-            field("/icon", "icon", JSONObject.of("kind", "application-icon"), STRING, true, "icon.help"));
+            field("/icon", "icon", JSONObject.of("kind", "application-icon"), ICON_STRING, true, "icon.help"));
     }
 
     private JSONObject groupsField() {
@@ -184,7 +186,7 @@ final class ApplicationCatalogueForm {
             entryIdField,
             field("/pageKey", "pageKey", PanelFormFields.text(false), STRING, true),
             field("/path", "address", PanelFormFields.text(false), STRING, true),
-            field("/panelId", "panelId", PanelFormFields.text(false), STRING, true),
+            field("/panelId", "panelId", PanelFormFields.reference("platform:ProductPanel", false), STRING, true),
             field("/names", "entryNames", localizedText(List.of(), false), STRING_MAP, true),
             field("/inMenu", "inMenu", PanelFormFields.switchControl(), BOOLEAN, false),
             field("/descriptions", "entryDescriptions", localizedText(List.of(), true), STRING_MAP, false),
@@ -245,9 +247,13 @@ final class ApplicationCatalogueForm {
             JSONObject.of("method", "PUT", "path", path, "bodySchema", schema));
     }
 
-    static List<ObjectNode> identityErrors(JSONObject values) {
+    public static List<ObjectNode> identityErrors(JSONObject values) {
+        return identityErrors(values, new ApplicationCatalogueForm(Locale.ENGLISH).copy);
+    }
+
+    public static List<ObjectNode> identityErrors(JSONObject values, ResourceBundle bundle) {
         var errors = new PanelFormErrors();
-        validateIdentity(values, "", errors);
+        validateIdentity(values, "", errors, bundle);
         validateAllowStandalone(values, errors);
         return errors.list();
     }
@@ -259,11 +265,17 @@ final class ApplicationCatalogueForm {
         }
     }
 
-    private static void validateIdentity(JSONObject values, String prefix, PanelFormErrors errors) {
+    private static void validateIdentity(JSONObject values, String prefix, PanelFormErrors errors, ResourceBundle bundle) {
         validateNames(values, prefix + "/names", errors);
         var descriptions = errors.requiredObject(values, "descriptions", prefix + "/descriptions");
         if (descriptions != null) validateTranslations(descriptions, prefix + "/descriptions", false, errors);
-        if (!(values.get("icon") instanceof String)) errors.requiredString(values, "icon", prefix + "/icon");
+        if (!(values.get("icon") instanceof String icon)) {
+            errors.requiredString(values, "icon", prefix + "/icon");
+        } else if (icon.length() > ICON_MAX_LENGTH) {
+            errors.valueTooLong(
+                    prefix + "/icon",
+                    PanelFormFields.valueTooLongMessage(bundle.getLocale().toLanguageTag(), ICON_MAX_LENGTH));
+        }
     }
 
     private static void validateNames(JSONObject values, String path, PanelFormErrors errors) {
@@ -282,7 +294,7 @@ final class ApplicationCatalogueForm {
         }
     }
 
-    private static List<ObjectNode> entryErrors(String id, JSONObject values, JSONObject existing,
+    private List<ObjectNode> entryErrors(String id, JSONObject values, JSONObject existing,
             Function<String, String> conflicts) {
         var errors = new PanelFormErrors();
         var root = ApplicationCatalog.assignedPanelRoot(id);
@@ -296,7 +308,7 @@ final class ApplicationCatalogueForm {
         if (existing == null) {
             declaration = errors.requiredObject(values, "declaration", "/declaration");
             if (declaration != null) {
-                validateIdentity(declaration, "/declaration", errors);
+                validateIdentity(declaration, "/declaration", errors, copy);
                 if (!(declaration.get("groups") instanceof List<?> groups) || groups.stream().anyMatch(group -> !(group instanceof Map<?, ?>)))
                     errors.invalidArray("/declaration/groups", "Expected an array of objects");
             }
@@ -309,7 +321,7 @@ final class ApplicationCatalogueForm {
         return errors.list();
     }
 
-    static List<ObjectNode> singleEntryErrors(String id, JSONObject use, JSONObject app, Function<String, String> conflicts) {
+    List<ObjectNode> singleEntryErrors(String id, JSONObject use, JSONObject app, Function<String, String> conflicts) {
         var errors = new PanelFormErrors();
         var root = ApplicationCatalog.assignedPanelRoot(id);
         for (var key : List.of("id", "panelId"))
@@ -347,7 +359,7 @@ final class ApplicationCatalogueForm {
         return errors.list();
     }
 
-    private static void validateUses(JSONObject values, String root, JSONObject declaration,
+    private void validateUses(JSONObject values, String root, JSONObject declaration,
             boolean create, Function<String, String> conflicts, PanelFormErrors errors) {
         if (!(values.get("panelUses") instanceof List<?> uses)) {
             errors.invalidArray("/panelUses", "Expected the complete entry array");
@@ -415,14 +427,59 @@ final class ApplicationCatalogueForm {
         if (conflict != null) errors.invalidOption(field, conflict);
     }
 
-    private static void validatePath(JSONObject values, String field, String root, PanelFormErrors errors) {
-        var path = errors.requiredString(values, "path", field);
-        if (path == null) return;
-        try {
-            if (!ApplicationPanelUse.under(ApplicationPanelUse.canonicalPath(path), root))
-                errors.invalidOption(field, "Path must be within " + root);
-        } catch (ResponseStatusException error) {
-            errors.invalidObject(field, error.getReason());
+    List<ObjectNode> singleEntryPathErrors(String id, JSONObject use) {
+        var errors = new PanelFormErrors();
+        validatePath(use, "/path", ApplicationCatalog.assignedPanelRoot(id), errors);
+        return errors.list();
+    }
+
+    List<ObjectNode> entryInputPathErrors(String id, JSONObject entryInput) {
+        var errors = new PanelFormErrors();
+        validatePath(entryInput, "/entry/path", ApplicationCatalog.assignedPanelRoot(id), errors);
+        return errors.list();
+    }
+
+    List<ObjectNode> entriesPathErrors(String id, JSONObject values) {
+        var errors = new PanelFormErrors();
+        var root = ApplicationCatalog.assignedPanelRoot(id);
+        if (values.get("entry") instanceof Map<?, ?>) {
+            validatePath(values.getJSONObject("entry"), "/entry/path", root, errors);
         }
+        if (values.get("panelUses") instanceof List<?> uses) {
+            var list = values.getJSONArray("panelUses");
+            for (int i = 0; i < uses.size(); i++) {
+                if (uses.get(i) instanceof Map<?, ?>) {
+                    validatePath(list.getJSONObject(i), "/panelUses/" + i + "/path", root, errors);
+                }
+            }
+        }
+        return errors.list();
+    }
+
+    private void validatePath(JSONObject values, String field, String root, PanelFormErrors errors) {
+        Object raw = values.get("path");
+        if (raw == null) {
+            errors.required(field, copy.getString("error.pathRequired"));
+            return;
+        }
+        if (!(raw instanceof String path)) {
+            errors.invalidFormat(field, pathInvalidMessage(root));
+            return;
+        }
+        if (path.isBlank()) {
+            errors.required(field, copy.getString("error.pathRequired"));
+            return;
+        }
+        try {
+            if (!ApplicationPanelUse.under(ApplicationPanelUse.canonicalPath(path), root)) {
+                errors.invalidFormat(field, pathInvalidMessage(root));
+            }
+        } catch (ResponseStatusException error) {
+            errors.invalidFormat(field, pathInvalidMessage(root));
+        }
+    }
+
+    private String pathInvalidMessage(String root) {
+        return copy.getString("error.pathInvalid").replace("{root}", root);
     }
 }

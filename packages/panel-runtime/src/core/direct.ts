@@ -12,8 +12,10 @@ import { directOwnerRead, type DirectProjectionData } from "@ontomato/contracts/
 import type { ApplicationEntryMenu, CurrentApplicationEntry, DirectProjection } from "@ontomato/contracts/product-panels";
 import type { PanelCurrentUser, ProductPanelLiveReadItem, ProductPanelNestedReadRequest, ProductPanelReadRequest, ProductPanelReadResponse } from "@ontomato/contracts/panel-host";
 import { isDomainComponentId } from "@ontomato/contracts/product-record-id";
+import { canOpenEntryAddress } from "../host-ports";
 import { getPanelSdkCatalog } from "../sdk-catalog";
 import { createPanelInstance, type PanelInstance, type PanelInstanceOptions, type PanelOperationCompletion, type PublisherPath } from "./instance";
+import { createNotifyDeduplicator } from "./notify-dedup";
 import type { ComponentPackageReader } from "./component-packages";
 import { stateChildObject, stateObject, stateObjects, type PanelFieldValue, type PanelObjectRef } from "./state";
 import type { PanelText } from "./text";
@@ -58,7 +60,7 @@ export {
 /** The objects and types an operation reports it changed. */
 export type PanelOperationAffected = ReturnType<typeof panelOperationAffectedSchema.parse>;
 
-import { withMemberReadRetry, type MemberDataState, type MemberReadyData } from "./member-data-state";
+import { errorBodyFromCaught, withMemberReadRetry, type MemberDataState, type MemberReadyData } from "./member-data-state";
 
 export { withMemberReadRetry, type MemberDataState, type MemberReadyData };
 
@@ -103,6 +105,8 @@ export interface DirectPanelInstanceOptions extends Omit<PanelInstanceOptions, "
    * comes as `PanelNavigationRefused`, which nobody need say again.
    */
   navigate(address: string): Promise<void>;
+  /** Optional synchronous, reactive check of whether a platform entry address can be opened by the current reader. */
+  canOpenEntry?(address: string): boolean;
   /**
    * Leaves the current detail panel by stepping back one browser history entry when an in-platform previous page
    * exists, otherwise navigating to `fallback`. Defaults to `navigate(fallback)` when omitted.
@@ -249,6 +253,8 @@ export interface DirectPanelInstance extends PanelInstance {
   expandPageComposer(entry: PageComposerRequest, click?: MouseEvent): void | Promise<void>;
   /** Opens one of the platform's addresses, or says on the page why it cannot (see the options). */
   navigate(address: string): Promise<void>;
+  /** Synchronous, reactive check of whether a platform entry address can be opened by the current reader. */
+  canOpenEntry(address: string): boolean;
   /** Leaves the current detail panel using browser history when an in-platform previous page exists, else `fallback`. */
   navigateBack(fallback: string): Promise<void>;
   /** The member's projection, read once for this instance: its fixed one, or the one the panel's state chose. */
@@ -361,17 +367,12 @@ export async function readMemberDatum(
   };
   const pending = owner?.independent ? read(request, true) : read(request);
   const result: MemberDataState = await pending.catch((reason: unknown) => {
-    const code = reason && typeof reason === "object" && typeof (reason as { code?: unknown }).code === "string"
-      ? (reason as { code: string }).code
-      : reason && typeof reason === "object" && (reason as { status?: unknown }).status === 409
-        ? "GRAPH_VERSION_CHANGED"
-        : undefined;
+    const unreachable = reason instanceof TypeError || reason instanceof SyntaxError;
     return {
       status: "error" as const,
-      message: reason instanceof Error ? reason.message : String(reason),
-      ...(code ? { code } : {}),
+      error: errorBodyFromCaught(reason),
       // A browser or gateway failure has no reader-facing explanation.
-      ...(reason instanceof TypeError || reason instanceof SyntaxError ? { unreachable: true as const } : {}),
+      ...(unreachable ? { unreachable: true as const } : {}),
     };
   });
   if (result.status !== "ready") return result;
@@ -482,7 +483,7 @@ export function createDirectPanelInstance(direct: PanelManifest, options: Direct
       ? { member, selection: { stateValue: stateObject(stateValue as PanelFieldValue)! } }
       : segmentOf(member);
   };
-  const notify: NonNullable<PanelInstanceOptions["notify"]> =
+  const rawNotify: NonNullable<PanelInstanceOptions["notify"]> =
     options.notify ?? (({ kind, text }) => {
       // Mount toasts on the page region container (the overlay root's parent) rather than the per-panel overlay root
       // so a toast emitted right before navigating to another panel in the same area (e.g. create -> detail, delete ->
@@ -493,10 +494,10 @@ export function createDirectPanelInstance(direct: PanelManifest, options: Direct
       ElMessage({
         type: kind,
         message: text,
-        grouping: true,
         ...(appendTo ? { appendTo } : {}),
       });
     });
+  const notify: NonNullable<PanelInstanceOptions["notify"]> = createNotifyDeduplicator(rawNotify);
   /** The fields holding what the page is about, each with the field holding where the page leaves for once it is removed. */
   const leaving = new Map(Object.entries(direct.state).flatMap(([name, field]) =>
     field.leaveWhenRemoved === undefined ? [] : [[name, field.leaveWhenRemoved] as const]));
@@ -771,6 +772,7 @@ export function createDirectPanelInstance(direct: PanelManifest, options: Direct
       await options.expandPageComposer(entry);
     },
     navigate: options.navigate,
+    canOpenEntry: (address: string) => (options.canOpenEntry ? options.canOpenEntry(address) : canOpenEntryAddress(address)),
     navigateBack: (fallback: string) => (options.navigateBack ? options.navigateBack(fallback) : options.navigate(fallback)),
     projectionOf(member: string) {
       let found = projections.get(member);
@@ -1110,9 +1112,10 @@ export function createDirectPanelInstance(direct: PanelManifest, options: Direct
           }
           const effectiveState = computed<MemberDataState>(() => {
             if (addressPending.value && hasTarget) return { status: "loading" };
-            const hasTargetData = state.value.status === "ready"
-              || ((state.value.status === "error" || state.value.status === "loading") && state.value.previous !== undefined);
-            if (hasTarget && hasTargetData && datumTargetKeyOf() !== loadedTargetKey.value) {
+            // Any non-loading state (including error/forbidden/empty without `previous`) or a loading state carrying
+            // `previous` belongs to `loadedTargetKey`, never to a newly selected target before its read starts.
+            const hasStaleTargetState = state.value.status !== "loading" || state.value.previous !== undefined;
+            if (hasTarget && hasStaleTargetState && datumTargetKeyOf() !== loadedTargetKey.value) {
               return awaitsInputs(projection, entryData, placement, inputs(), ownForDatum(), ignoreImplicitParams)
                 ? { status: "awaiting" }
                 : { status: "loading" };
@@ -1198,7 +1201,7 @@ export function createDirectPanelInstance(direct: PanelManifest, options: Direct
               },
               end: (response) => {
                 finish(response.status === "ready"
-                  ? { status: "error", message: "Append read ended without a terminal state" }
+                  ? { status: "error", error: { code: "PANEL_LIVE_READ_INCOMPLETE", detail: "Append read ended without a terminal state" } }
                   : response);
               },
             });
@@ -1394,6 +1397,7 @@ export function directPanelContext(instance: DirectPanelInstance): PanelContext 
     // The member's projection is the platform's own record here: its declared entry goes to the page's composer as it is.
     expandPageComposer: async (entry, click) => instance.expandPageComposer(entry, click),
     navigate: (address) => instance.navigate(address),
+    canOpenEntry: (address) => instance.canOpenEntry(address),
     navigateBack: (fallback) => instance.navigateBack(fallback),
     notify: (message) => instance.notify(message),
     // A member here reads through the instance's own port; nothing asks the context for it.

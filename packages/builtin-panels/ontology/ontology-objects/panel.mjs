@@ -98,7 +98,7 @@ const RowTargetSync = defineComponent({
 await mountPanel({
   components: { RowDeleteButton, RowTargetSync },
   setup() {
-    const { instance, t, navigate, notify } = usePanelContext();
+    const { instance, t, navigate } = usePanelContext();
     const rootRef = ref(null);
     const narrow = usePanelNarrow(rootRef);
     const dialogWidth = computed(() => (narrow.value ? "94%" : "520px"));
@@ -303,21 +303,24 @@ await mountPanel({
 
     function onDetailPanelSaved() {
       configureViewDialog.value = false;
-      notify({ kind: "success", text: t("ot.detailPanelSaved") });
     }
 
     function onDetailPanelCleared(outcome) {
       if (outcome?.kind !== "success") return;
       configureViewDialog.value = false;
-      notify({ kind: "success", text: t("ot.detailPanelCleared") });
     }
 
     const openPanelsDirectory = () => {
       configureViewDialog.value = false;
       void navigate("/ontology/panels").catch(() => undefined);
     };
-    const browseData = () =>
-      void navigate(`/browser/data/${encodeURIComponent(selectedKey.value)}`).catch(() => undefined);
+    const browseDataAddress = computed(() =>
+      selectedKey.value ? `/browser/data/${encodeURIComponent(selectedKey.value)}` : "",
+    );
+    const browseData = () => {
+      if (!browseDataAddress.value) return;
+      void navigate(browseDataAddress.value).catch(() => undefined);
+    };
     const openRelation = reference => {
       if (!reference?.primaryKey) return;
       void navigate(panelAddress("/ontology/relations/detail", { selected: reference.primaryKey })).catch(() => undefined);
@@ -361,6 +364,7 @@ await mountPanel({
       handleConfigureViewClose,
       configureView,
       openPanelsDirectory,
+      browseDataAddress,
       browseData,
       openRelation,
     };

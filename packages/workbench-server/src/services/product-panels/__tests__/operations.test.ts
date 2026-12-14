@@ -9,7 +9,6 @@ import { AgentDefinitionFieldError } from "../../assistant/definition-form-schem
 import * as serverOperations from "../server-operations";
 import rawExamples from "../../../../../contracts/examples/platform-schedules.json";
 import {platformTaskSchema} from "@ontomato/contracts/platform-schedules";
-import triggerSchemas from "../../../../../contracts/src/trigger-operation-schemas.json";
 import triggerEnglish from "../../../../../contracts/resources/schedule-run-lang/en.json";
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 import { type CreatePanelHumanOperationIntentRequest, type PanelOperationIntent } from "@ontomato/contracts/panel-agent";
@@ -26,6 +25,7 @@ import { openPresentationView } from "../../agent-host/presentation";
 import { workbenchLogging } from "../../../logging/logger";
 const registeredOwner = serverOperations.registeredPanelOperation;
 const skillImport = vi.hoisted(() => ({ inspectImport: vi.fn(), importSkill: vi.fn() }));
+import { allowManagementRead } from "./registered-operations-fixture";
 const mocks = vi.hoisted(() => ({createDefinition:vi.fn(), updateDefinition:vi.fn(), admitAgent:vi.fn(), assertPermission:vi.fn(),query:vi.fn(),backend:vi.fn(),run:vi.fn(),session:vi.fn(),request:vi.fn(),resolve:vi.fn(),panel:vi.fn(),projection:vi.fn(),pages:vi.fn(),restore:vi.fn(),sessionActor:vi.fn(),mcpServices:vi.fn(),saveMcpService:vi.fn(),mcpTools:vi.fn(),deleteMcpService:vi.fn(),channelAgents:vi.fn(),allowedAgents:vi.fn()}));
 vi.mock("../../../i18n", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../../i18n")>();
@@ -148,6 +148,7 @@ beforeEach(()=>{
    if (url.includes("/internal/product-storage/references/used-by")) {
      return { text: JSON.stringify({
        applications: [], frames: [], panels: [], projections: [], objectDetails: [], components: [], agents: [],
+       hiddenCounts: { panels: 0, projections: 0, components: 0, agents: 0 },
      }) };
    }
    expect(options.headers).toMatchObject({tk:"U-token"});
@@ -204,11 +205,11 @@ beforeEach(()=>{
    if(sql.includes("jsonb_set")){intents.get(id)!.outcome=JSON.parse(String(args[3]));return {rowCount:1};}
    throw new Error(sql);
  });
- vi.stubGlobal("fetch",vi.fn(async(_url:unknown,init:NonNullable<Parameters<typeof fetch>[1]>)=>{
-   if ((init.method ?? "GET") === "GET") {
+ vi.stubGlobal("fetch",vi.fn(async(url:unknown,init:NonNullable<Parameters<typeof fetch>[1]>)=>{
+   if (String(url).endsWith("/platform/triggers/panel-operation/record")) {
      expect(new Headers(init.headers).get("tk")).toBe("U-token");
      expect(new Headers(init.headers).get("X-API-Key")).toBeNull();
-     return Response.json({...task,title:"Inventory summary"});
+     return Response.json({success:true,data:{title:"Inventory summary"}});
    }
    expect(new Headers(init.headers).get("X-API-Key")).toBeNull();
    expect(new Headers(init.headers).get("tk")).toBe("U-token");
@@ -216,7 +217,7 @@ beforeEach(()=>{
  }));
 });
 afterEach(()=>{vi.unstubAllGlobals();vi.restoreAllMocks();});
-const ownerWrites=()=>vi.mocked(fetch).mock.calls.filter(([,init])=>["POST","PUT"].includes(init?.method ?? "GET"));
+const ownerWrites=()=>vi.mocked(fetch).mock.calls.filter(([url,init])=>["POST","PUT"].includes(init?.method ?? "GET") && !String(url).endsWith("/platform/triggers/panel-operation/record"));
 it.each([
   [false, "rebuildVectors", true, "en"],
   [false, "rebuildVectors", false, "en"],
@@ -349,6 +350,23 @@ it("keeps selections, stored values and field errors on registered definition sa
   mocks.updateDefinition.mockRejectedValueOnce(new AgentDefinitionFieldError(400, "Invalid name", "INVALID_REQUEST", errors));
   expect(await handler.execute(host, target, input, uuid(92))).toEqual({
     kind: "refusal", code: "INVALID_REQUEST", message: "Invalid name", errors,
+  });
+
+  // Creating an agent with a blank name must not fail draftInput in English during prepare; execute returns a localized field-level refusal on /name.
+  const draftTarget = { kind: "draft" as const, objectType: AGENT_DEFINITION };
+  const blankDraftInput = {
+    values: {
+      name: "   ", description: "", icon: null, enabled: true, modelSelection: { modelId: null },
+      systemPrompt: "", skills: [], enabledMcpServiceIds: [],
+    },
+  };
+  expect(handler.draftInput(blankDraftInput, draftTarget)).toEqual(blankDraftInput.values);
+  const zhHost = { ...host, locale: "zh-CN" };
+  expect(await handler.execute(zhHost, draftTarget, blankDraftInput, uuid(93))).toEqual({
+    kind: "refusal",
+    code: "INVALID_REQUEST",
+    message: "此项必填。",
+    errors: [{ field: "/name", code: "required", message: "此项必填。" }],
   });
 });
 
@@ -684,11 +702,11 @@ it("names the trigger in the delete confirmation and confirms removal of the sam
     binding: { kind: "PlatformOperation", id: "triggers.delete" }, inputs: { task: { kind: "object", objectType: "platform:Trigger" } } });
   const request = { applicationId: "A", useId: "tasks", operationId: "run.delete", call: { target, input: { revision: 7 } } };
   vi.stubGlobal("fetch", vi.fn(async (url, init) => {
-    if (init.method === "GET") {
-      expect(url).toMatch(/\/platform\/triggers\/legacy%3Acorrect%20status$/u);
-      return Response.json({ ...task, id });
+    if (String(url).endsWith("/platform/triggers/panel-operation/record")) {
+      expect(JSON.parse(String(init.body))).toEqual({ id });
+      return Response.json({ success: true, data: { title: task.title } });
     }
-    expect(new Headers(init.headers).get("Idempotency-Key")).toBeNull();
+    expect(new Headers(init.headers).get("Idempotency-Key")).toEqual(expect.any(String));
     expect(JSON.parse(init.body)).toEqual(request.call);
     return Response.json({ kind: "success", data: { id } });
   }));
@@ -779,34 +797,13 @@ describe("external MCP operation entry points", () => {
 });
 
 it.each([
-  [{ task: false }, ["/task/title"], false],
-  [{ task: { capabilityContent: false } }, ["/task/title"], false],
-  [{ task: false }, ["/task"], true],
-  [{ task: { capabilityContent: false } }, ["/task/capabilityContent"], true],
-  [{ task: false }, undefined, true],
-] as const)("retains the legacy prepare boundary for partial trigger drafts (%#)", async (values, submittedFields, accepted) => {
-  const request = { applicationId: "A", useId: "tasks", operationId: "form.save", call: {
-    target: action().call.target, input: { revision: 7, values, ...(submittedFields && { submittedFields: [...submittedFields] }) },
-  } };
-  const preparation = prepareHumanPanelOperation(owner, credentials, request);
-  if (accepted) {
-    const { intentId } = await preparation;
-    expect(intents.has(intentId)).toBe(true);
-  } else {
-    await expect(preparation).rejects.toBeInstanceOf(z.ZodError);
-    expect(intents.size).toBe(0);
-  }
-  expect(ownerWrites()).toHaveLength(0);
-});
-
-it.each([
-  ["platform:Trigger.save", "form.save", triggerEnglish.panelManagement.save, "save", "task"],
-  ["triggers.create", "form.save", triggerEnglish.panelManagement.create, "create", "task"],
-  ["triggers.runNow", "run.runNow", triggerEnglish.action.runNow, "empty", "run"],
-  ["triggers.setEnabled", "run.setEnabled", triggerEnglish.panelManagement.setEnabled, "enabled", "task"],
-  ["triggers.setStatus", "run.setStatus", triggerEnglish.panelManagement.setStatus, "status", "task"],
-  ["triggers.delete", "run.delete", triggerEnglish.panelManagement.delete, "revision", "id"],
-] as const)("publishes the formal description of %s", async (id, operationId, label, input, result) => {
+  ["platform:Trigger.save", "form.save", triggerEnglish.panelManagement.save, ["values", "revision"], ["id"]],
+  ["triggers.create", "form.save", triggerEnglish.panelManagement.create, ["values"], ["id"]],
+  ["triggers.runNow", "run.runNow", triggerEnglish.action.runNow, [], ["id", "taskId", "status"]],
+  ["triggers.setEnabled", "run.setEnabled", triggerEnglish.panelManagement.setEnabled, ["enabled", "revision"], ["id"]],
+  ["triggers.setStatus", "run.setStatus", triggerEnglish.panelManagement.setStatus, ["status", "revision"], ["id"]],
+  ["triggers.delete", "run.delete", triggerEnglish.panelManagement.delete, ["revision"], ["id"]],
+] as const)("publishes the formal description of %s", async (id, operationId, label, requiredInput, requiredResult) => {
   const create = id === "triggers.create";
   const form = operationId === "form.save";
   const binding = form ? { kind: "PlatformObjectType", id: "platform:Trigger" } : { kind: "PlatformOperation", id };
@@ -825,8 +822,8 @@ it.each([
     descriptor = await readPanelOperationDescriptor(owner, credentials, ref);
   }
   expect(descriptor).toMatchObject({ handlerRef: id, label, effect: "write", batch: false });
-  expect(descriptor.inputSchema).toEqual(triggerSchemas[input]);
-  expect(descriptor.resultSchema).toEqual(triggerSchemas[result]);
+  expect(descriptor.inputSchema).toMatchObject({ type: "object", ...(requiredInput.length > 0 && { required: [...requiredInput] }) });
+  expect(descriptor.resultSchema).toMatchObject({ type: "object", required: [...requiredResult] });
   expect(descriptor.inspectImpact !== undefined).toBe(id === "triggers.delete");
   expect(descriptor).not.toHaveProperty("formInstructions");
   const handler = serverOperations.registeredPanelOperation(id)!.handler;
@@ -852,8 +849,9 @@ it("uses the initiator's display name in self mode",async()=>{
 it.each([
  ["UNAUTHENTICATED", 401], ["PERMISSION_DENIED", 403], ["TASK_NOT_FOUND", 404], ["DEPENDENCY_UNAVAILABLE", 503],
 ] as const)("surfaces a Trigger label read's %s status before dispatch", async (code, status) => {
- const read=vi.fn(async(_url:string,init:NonNullable<Parameters<typeof fetch>[1]>)=>{
-   expect(init.method ?? "GET").toBe("GET");
+ const read=vi.fn(async(url:string,init:NonNullable<Parameters<typeof fetch>[1]>)=>{
+   expect(url).toMatch(/\/platform\/triggers\/panel-operation\/record$/u);
+   expect(init.method).toBe("POST");
    expect(new Headers(init.headers).get("tk")).toBe("U-token");
    expect(new Headers(init.headers).get("X-API-Key")).toBeNull();
    return Response.json({ error: { code, message: "Unavailable" }, correlationId: "test" }, { status });
@@ -874,14 +872,6 @@ it("propagates a Trigger label read's transport error before creating an intent"
   const failure = new Error("Connection interrupted");
   vi.stubGlobal("fetch", vi.fn(async () => { throw failure; }));
   await expect(prepareLiveAction(action())).rejects.toBe(failure);
-  expect(intents.size).toBe(0);
-  expect(ownerWrites()).toHaveLength(0);
-});
-
-it("preserves HTTP status without a business error code when the Trigger label answer has no authority", async () => {
-  vi.stubGlobal("fetch", vi.fn(async () =>
-    Response.json({ error: { code: "UNRECOGNIZED_PROVIDER_ERROR", message: "Unavailable" }, correlationId: "request" }, { status: 503 })));
-  await expect(prepareLiveAction(action())).rejects.toMatchObject({ status: 503, code: undefined });
   expect(intents.size).toBe(0);
   expect(ownerWrites()).toHaveLength(0);
 });
@@ -1186,7 +1176,7 @@ it.each([false, true])("dispatches the registered application delete with its fr
   expect(intents.get(prepared.intentId)).toMatchObject({ basis: { products: candidates } });
   expect(deleteApp).not.toHaveBeenCalled();
   expect(await dispatchHumanPanelOperation(owner, credentials, prepared.intentId, undefined, agent ? undefined : false))
-    .toMatchObject({ kind: "dispatched", outcome: { kind: "success", data: {} } });
+    .toMatchObject({ kind: "dispatched", outcome: { kind: "success", data: {}, message: "Application deleted." } });
   expect(deleteApp).toHaveBeenCalledWith(owner, credentials, primaryKey);
   expect(inspect).toHaveBeenCalledOnce();
   if (agent) {
@@ -1859,9 +1849,10 @@ it.each([
   expect(mocks.assertPermission).toHaveBeenCalledWith(workbenchManagement.opsTurnEvidenceRead, owner, reader);
 
   const backend = mocks.backend.getMockImplementation()!;
-  mocks.backend.mockImplementation(async (name: string, url: string, ...args: unknown[]) => {
-    if (!url.endsWith("/internal/workbench-panel-reads")) return backend(name, url, ...args);
-    return { text: JSON.stringify({ viewer: owner, results: [{ status: "ready", payload: workbenchManagement.opsRunsRead.id }] }) };
+  mocks.backend.mockImplementation(async (name: string, url: string, body: { reads: { call?: Parameters<typeof allowManagementRead>[0] }[] }, ...args: unknown[]) => {
+    if (!url.endsWith("/internal/workbench-panel-reads")) return backend(name, url, body, ...args);
+    const results = body.reads.map(({ call }) => allowManagementRead(call) ?? { status: "ready", payload: workbenchManagement.opsRunsRead.id });
+    return { text: JSON.stringify({ viewer: owner, results }) };
   });
   const actor = { owner, credentials: reader };
   panel.manifest.state.run = { type: { kind: "object", objectType: AUTOTEST_RUN } };

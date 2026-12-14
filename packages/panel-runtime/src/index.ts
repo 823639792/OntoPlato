@@ -56,6 +56,7 @@ export * from "./host/local-draft-store";
 export * from "./host/panel-session-runs";
 
 export {
+  canOpenEntryAddress,
   configurePanelRuntimeHost,
   getPanelRuntimeHost,
   type ApplicationPreviewFrameHostPort,
@@ -75,6 +76,7 @@ export {
   type PanelSdkCatalogPort,
 } from "./sdk-catalog";
 
+export { useDataStateLabels } from "./core/data-state-labels";
 export {
   provideUnsavedChanges,
   useLeaveConfirmation,

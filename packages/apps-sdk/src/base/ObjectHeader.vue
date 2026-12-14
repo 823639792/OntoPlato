@@ -27,7 +27,7 @@ import {
   agentOperationSecretRefusal,
   agentOperationUploadRefusal,
 } from "@ontomato/panel-runtime/core/operation-dispatch";
-import { hasAgentOperationSecretInput } from "@ontomato/panel-runtime/core/operation-input-schema";
+import { hasAgentOperationSecretInput, operationInputDescription } from "@ontomato/panel-runtime/core/operation-input-schema";
 import OperationButton from "./OperationButton.vue";
 import OperationBatchReceipt from "./OperationBatchReceipt.vue";
 import OperationInputDialog from "./OperationInputDialog.vue";
@@ -215,9 +215,11 @@ const {
   failure: moreFailure,
   read: moreRead,
   receipt: moreReceipt,
+  lastResponse: moreLastResponse,
   outcome: moreOutcome,
   named: moreNamed,
   inputDialogOpen: moreInputDialogOpen,
+  inputFieldErrors: moreInputFieldErrors,
   pendingDescriptor: morePendingDescriptor,
   pendingInputFields: morePendingInputFields,
   said,
@@ -300,7 +302,7 @@ if (member.value) {
   useMemberOutput("status", () => recordData?.value.status ?? (record.value ? "ready" : null));
   useMemberOutput("errorMessage", () => {
     const current = recordData?.value;
-    return current?.status === "error" ? current.message : null;
+    return current?.status === "error" ? (current.error.message || t("platform.errorGenericFallback")) : null;
   });
 }
 
@@ -404,7 +406,7 @@ watch(
             };
           }
           const status = await runMoreOperation(operationName, item.descriptor, filteredInput, agentContext);
-          const dispatchedResponse = moreReceipt.value ?? agentContext?.completed?.response;
+          const dispatchedResponse = moreLastResponse.value ?? moreReceipt.value ?? agentContext?.completed?.response;
           if (dispatchedResponse) {
             return classifyDispatchResponseForAction(dispatchedResponse);
           }
@@ -519,7 +521,9 @@ onBeforeUnmount(clearHeaderActionHandlers);
         v-if="morePendingInputFields.length > 0"
         v-model="moreInputDialogOpen"
         :title="morePendingDescriptor?.label"
+        :description="operationInputDescription(morePendingDescriptor?.inputSchema)"
         :fields="morePendingInputFields"
+        :server-errors="moreInputFieldErrors"
         :busy="moreRunning"
         @confirm="confirmMoreInput"
       ></operation-input-dialog>

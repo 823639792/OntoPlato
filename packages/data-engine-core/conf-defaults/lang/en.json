@@ -497,7 +497,7 @@
   },
   {
     "key": "panels.objectDetail.classTableNotFound",
-    "value": "The backing table or view for this object type does not exist in the data source."
+    "value": "The physical table or view for this object type does not exist in the data source yet. Create the physical table in the data source, or bind this object type to an existing table or view."
   },
   {
     "key": "panels.objectDetail.classColumnNotFound",
@@ -517,7 +517,7 @@
   },
   {
     "key": "panels.objectDetail.classForbidden",
-    "value": "You do not have permission to read this object type."
+    "value": "You do not have business data permission for this object type. Please contact an administrator to grant access in a business data policy."
   },
   {
     "key": "panels.objectDetail.classReadFailed",
@@ -709,7 +709,7 @@
   },
   {
     "key": "Data.dataPermission.noPermission",
-    "value": "You do not have data permission"
+    "value": "You do not have business data permission for this object type. Please contact an administrator to grant access in a business data policy."
   },
   {
     "key": "Data.object.notExist",
@@ -1013,7 +1013,7 @@
   },
   {
     "key": "Admin.form.fromclass",
-    "value": "Source type"
+    "value": "Source object"
   },
   {
     "key": "Admin.form.fromField",
@@ -1021,7 +1021,7 @@
   },
   {
     "key": "Admin.form.toclass",
-    "value": "Target type"
+    "value": "Target object"
   },
   {
     "key": "Admin.form.toField",
@@ -1033,7 +1033,7 @@
   },
   {
     "key": "Admin.form.relationDesc",
-    "value": "Relation description"
+    "value": "Relationship description"
   },
   {
     "key": "Admin.form.selectFromclass",
@@ -2882,5 +2882,41 @@
   {
     "key": "CoreAssetReferences.objectDetailLabel",
     "value": "Object detail configuration · {panel}"
+  },
+  {
+    "key": "PanelForm.error.valueTooLong",
+    "value": "Must be at most {max} characters."
+  },
+  {
+    "key": "Action.trialMissingSampleData",
+    "value": "The sandbox has no sample data for object type \"{0}\". Expand \"Custom sample data (JSON)\" in the trial form to provide sample records and try again."
+  },
+  {
+    "key": "Action.trialMissingSampleDataGeneric",
+    "value": "The sandbox has no sample data for the objects this action accesses. Expand \"Custom sample data (JSON)\" in the trial form to provide sample records and try again."
+  },
+  {
+    "key": "panels.action.trial.fields.output",
+    "value": "Return value"
+  },
+  {
+    "key": "panels.action.trial.fields.technicalDetail",
+    "value": "Technical details"
+  },
+  {
+    "key": "panels.action.trial.completedNoOutput",
+    "value": "Action completed with no extra return value."
+  },
+  {
+    "key": "panels.action.trial.outputRowCount",
+    "value": "Returned {0} items (expand technical details to inspect)."
+  },
+  {
+    "key": "panels.action.trial.executionFailed",
+    "value": "Sandbox trial execution failed (code: ACTION_TRIAL_EXECUTION_FAILED). Expand technical details below for the raw error."
+  },
+  {
+    "key": "panels.action.trial.technicalDetailToggle",
+    "value": "View raw details"
   }
 ]
