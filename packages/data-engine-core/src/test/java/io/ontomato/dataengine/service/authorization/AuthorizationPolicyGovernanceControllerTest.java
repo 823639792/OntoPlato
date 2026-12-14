@@ -83,7 +83,7 @@ class AuthorizationPolicyGovernanceControllerTest {
         var grants = mock(MemberCapabilityGrantLookup.class);
         authorization = new AuthorizationService(subjects, store, operations, grants, mock(UserPermissionSvc.class));
         policies = new AuthorizationPolicies(store, operations, authorization, actions, admin, null, null, null);
-        var inspector = new AuthorizationAccessInspector(authorization, store, policies, workflows, grants, actions);
+        var inspector = new AuthorizationAccessInspector(authorization, store, policies, workflows, grants, actions, catalog);
         entryRoots = new PolicyEntryRoots(authorization, policies, inspector, catalog, store, actions, metrics, functions);
         controller = new AuthorizationPolicyGovernanceController(new WorkbenchServiceAuthentication("workbench"),
                 identity, authorization, policies, inspector, catalog, store, entryRoots, workflows, triggers);
@@ -385,7 +385,8 @@ class AuthorizationPolicyGovernanceControllerTest {
         ReflectionTestUtils.setField(catalog, "authorization", entryAuthorization);
         when(entryAuthorization.resolveSubject(any())).thenReturn(mock(AuthorizationService.SubjectContext.class));
         when(entryAuthorization.decide(any(), any())).thenReturn(Decision.denied("FORBIDDEN", "Access denied"));
-        when(entryAuthorization.decide(any(), eq(new AuthorizationService.Entry(ENTRY)))).thenReturn(Decision.ALLOWED);
+        when(entryAuthorization.decide(any(), argThat(req -> req instanceof AuthorizationService.Entry entry
+                && ENTRY.equals(entry.target())))).thenReturn(Decision.ALLOWED);
         var app = application("app", "domain", "panel", "frame", null);
         app.put("panelUses", List.of(
                 new ApplicationPanelUse("main", "landing", "panel", "/applications/app", null, Map.of("en", "Landing")),

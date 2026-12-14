@@ -656,7 +656,7 @@ public class RoleGovernancePanelSvc {
         Set<String> reservedPolicyIds = reservedPolicyIds(domainId);
         List<AccessRow> rows = new ArrayList<>();
         if (filter == null || CATEGORY_ENTRY.equals(filter)) {
-            rows.addAll(entryRows(attribution, rolesById, policiesById, reservedPolicyIds, domainId, copy));
+            rows.addAll(entryRows(attribution, rolesById, policiesById, reservedPolicyIds, domainId, memberUserId, copy));
         }
         if (filter == null || CATEGORY_SYSTEM_INTERFACE.equals(filter)) {
             rows.addAll(systemInterfaceRows(attribution, rolesById, policiesById, reservedPolicyIds, copy));
@@ -689,7 +689,7 @@ public class RoleGovernancePanelSvc {
             String memberLoginCode,
             JSONObject workbenchCatalog,
             GovernancePanelCopy copy) {
-        long entryCount = countEntryGrants(attribution);
+        long entryCount = countEntryGrants(domainId, attribution, memberUserId);
         long systemInterfaceCount = countSystemInterfaces(attribution);
         long objectCount = countObjectTargets(domainId, attribution, memberUserId, memberLoginCode, workbenchCatalog, copy);
         long businessDataCount = dataPermission.isFullData() ? 1L : dataClassNames(dataPermission).size();
@@ -850,14 +850,22 @@ public class RoleGovernancePanelSvc {
         return GovernancePanelFormHelper.record(row.key(), null, row.object(), null, fields, labels, null, null);
     }
 
-    private long countEntryGrants(SubjectAttribution attribution) {
+    List<String> effectiveEntryIds(String domainId, String memberUserId, Collection<AuthorizationTypes.ObjectGrant> grants) {
         Set<String> entryIds = new LinkedHashSet<>();
-        for (PolicyAttribution policy : attribution.policies()) {
-            for (var grant : policy.objectGrants()) {
-                if (grant.target().kind() == Kind.ENTRY) entryIds.add(grant.target().id());
-            }
+        for (var grant : grants) {
+            if (grant.target().kind() == Kind.ENTRY) entryIds.add(grant.target().id());
         }
-        return entryIds.size();
+        if (memberUserId != null && objectPermissionService != null) {
+            entryIds.addAll(objectPermissionService.authoredJavaEntries(domainId, memberUserId));
+        }
+        return entryIds.stream().sorted().toList();
+    }
+
+    private long countEntryGrants(String domainId, SubjectAttribution attribution, String memberUserId) {
+        List<AuthorizationTypes.ObjectGrant> allGrants = attribution.policies().stream()
+                .flatMap(policy -> policy.objectGrants().stream())
+                .toList();
+        return effectiveEntryIds(domainId, memberUserId, allGrants).size();
     }
 
     private long countSystemInterfaces(SubjectAttribution attribution) {
@@ -926,13 +934,20 @@ public class RoleGovernancePanelSvc {
     }
 
     private List<AccessRow> entryRows(SubjectAttribution attribution, Map<String, SysRole> rolesById,
-            Map<String, SysPost> policiesById, Set<String> reservedPolicyIds, String domainId, GovernancePanelCopy copy) {
+            Map<String, SysPost> policiesById, Set<String> reservedPolicyIds, String domainId, String memberUserId,
+            GovernancePanelCopy copy) {
         Map<String, List<AccessSource>> sourcesByEntry = new LinkedHashMap<>();
         for (PolicyAttribution policy : attribution.policies()) {
             List<AccessSource> sources = sourcesOf(policy, rolesById, policiesById, reservedPolicyIds, copy);
             for (var grant : policy.objectGrants()) {
                 if (grant.target().kind() != Kind.ENTRY) continue;
                 sourcesByEntry.computeIfAbsent(grant.target().id(), key -> new ArrayList<>()).addAll(sources);
+            }
+        }
+        if (memberUserId != null && objectPermissionService != null) {
+            for (String entryId : objectPermissionService.authoredJavaEntries(domainId, memberUserId)) {
+                sourcesByEntry.computeIfAbsent(entryId, key -> new ArrayList<>())
+                        .add(AccessSource.plain(copy.get("objectPerm.author")));
             }
         }
         if (sourcesByEntry.isEmpty()) return List.of();

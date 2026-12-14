@@ -443,6 +443,47 @@ class ObjectAuthorizationControllerTest {
         verifyNoInteractions(subjects, store);
     }
 
+    @Test
+    void authoredJavaEntriesIncludesAllEntriesOfAuthoredAndCoauthoredDomainAppsOnly() {
+        var applications = mock(io.ontomato.dataengine.applications.ApplicationCatalog.class);
+        var authoredApp = com.alibaba.fastjson2.JSONObject.of(
+                "id", "app-authored", "domainId", "domain", "ownerUserId", "author-1", "coauthorIds", List.of());
+        var coauthoredApp = com.alibaba.fastjson2.JSONObject.of(
+                "id", "app-coauthored", "domainId", "domain", "ownerUserId", "other", "coauthorIds", List.of("author-1"));
+        var othersApp = com.alibaba.fastjson2.JSONObject.of(
+                "id", "app-other", "domainId", "domain", "ownerUserId", "other", "coauthorIds", List.of());
+        var builtinApp = com.alibaba.fastjson2.JSONObject.of(
+                "id", "home", "ownerUserId", "author-1", "coauthorIds", List.of());
+        var mainUse = new io.ontomato.dataengine.applications.ApplicationPanelUse(
+                "main", "main", "p1", "/applications/app-authored/main", null, Map.of("en", "Main"),
+                null, null, null, null, null, null, true);
+        var detailUse = new io.ontomato.dataengine.applications.ApplicationPanelUse(
+                "detail", "detail", "p2", "/applications/app-authored/detail", null, Map.of("en", "Detail"),
+                null, null, null, null, null, null, false);
+        var coUse = new io.ontomato.dataengine.applications.ApplicationPanelUse(
+                "overview", "overview", "p3", "/applications/app-coauthored/overview", null, Map.of("en", "Overview"),
+                null, null, null, null, null, null, true);
+        var otherUse = new io.ontomato.dataengine.applications.ApplicationPanelUse(
+                "main", "main", "p4", "/applications/app-other/main", null, Map.of("en", "Main"),
+                null, null, null, null, null, null, true);
+        var builtinUse = new io.ontomato.dataengine.applications.ApplicationPanelUse(
+                "home", "home", "p5", "/home", null, Map.of("en", "Home"),
+                null, null, null, null, null, null, true);
+        when(applications.entriesInDomain("domain")).thenReturn(List.of(
+                new io.ontomato.dataengine.applications.ApplicationCatalog.ApplicationEntries(authoredApp, List.of(mainUse, detailUse)),
+                new io.ontomato.dataengine.applications.ApplicationCatalog.ApplicationEntries(coauthoredApp, List.of(coUse)),
+                new io.ontomato.dataengine.applications.ApplicationCatalog.ApplicationEntries(othersApp, List.of(otherUse)),
+                new io.ontomato.dataengine.applications.ApplicationCatalog.ApplicationEntries(builtinApp, List.of(builtinUse))));
+
+        var svc = new ObjectPermissionService(null, null, store, subjects, principals,
+                applications, null, null, null, null, null);
+        assertEquals(List.of("app-authored/main", "app-authored/detail", "app-coauthored/overview"),
+                svc.authoredJavaEntries("domain", "author-1"));
+        assertEquals(List.of("app-coauthored/overview", "app-other/main"),
+                svc.authoredJavaEntries("domain", "other"));
+        assertEquals(List.of(), svc.authoredJavaEntries("domain", "outsider"));
+    }
+
     private void objectPolicy() {
         when(subjects.resolveRoles("domain", "user")).thenReturn(
                 new RoleResolution(Set.of("test-role"), Set.of("test-role"), List.of(), Set.of(), Map.of(), false));
