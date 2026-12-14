@@ -19,6 +19,7 @@ import io.ontomato.dataengine.controller.AuthorizationPolicyGovernanceController
 import io.ontomato.dataengine.controller.AuthorizationPolicyGovernanceController.RegistrationRequest;
 import io.ontomato.dataengine.controller.AuthorizationPolicyGovernanceController.RegistrationTarget;
 import io.ontomato.dataengine.core.bean.User;
+import io.ontomato.dataengine.episteme.EpistemeStartupReconciler;
 import io.ontomato.dataengine.service.BuiltinProductIds;
 import io.ontomato.dataengine.service.FunctionService;
 import io.ontomato.dataengine.service.MetricViewService;
@@ -87,23 +88,62 @@ public class DomainConfigImportService {
                 SELECT id, name, function_id, status FROM metric_view
                 WHERE domain_id = (SELECT id FROM package_domain) AND workflow_source IS NOT NULL
             ),
+            system_metrics AS (
+                SELECT id, name, function_id, status FROM metric_view
+                WHERE domain_id = (SELECT id FROM package_domain) AND workflow_source IS NULL AND origin = '%s'
+            ),
+            excluded_metrics AS (
+                SELECT id, name, function_id, status FROM workflow_metrics
+                UNION ALL
+                SELECT id, name, function_id, status FROM system_metrics
+            ),
+            system_actions AS (
+                SELECT id, name, function_id FROM action
+                WHERE domain_id = (SELECT id FROM package_domain) AND origin = '%s'
+            ),
             product_functions AS (
                 SELECT id, name FROM "function"
                 WHERE domain_id = (SELECT id FROM package_domain) AND operation = '%s'
             ),
+            system_functions AS (
+                SELECT id, name FROM "function"
+                WHERE domain_id = (SELECT id FROM package_domain)
+                  AND operation <> '%s'
+                  AND id NOT IN (SELECT function_id FROM workflow_metrics WHERE function_id IS NOT NULL)
+                  AND (
+                      origin = '%s'
+                      OR (source_artifact IS NOT NULL AND source_artifact <> 'null'::jsonb)
+                      OR id IN (SELECT function_id FROM system_actions WHERE function_id IS NOT NULL)
+                      OR id IN (SELECT function_id FROM system_metrics WHERE function_id IS NOT NULL)
+                  )
+            ),
             excluded_functions AS (
-                SELECT function_id AS id, id AS metric_id FROM workflow_metrics WHERE function_id IS NOT NULL
+                SELECT function_id AS id, id AS metric_id, NULL::varchar AS product_function_id
+                FROM workflow_metrics WHERE function_id IS NOT NULL
                 UNION ALL
-                SELECT id, NULL AS metric_id FROM product_functions
+                SELECT id, NULL::varchar AS metric_id, id AS product_function_id FROM product_functions
+                UNION ALL
+                SELECT id, NULL::varchar AS metric_id, NULL::varchar AS product_function_id FROM system_functions
             ),
             excluded_targets AS (
                 SELECT 'METRIC' AS target_kind, id AS target_key, id AS metric_id, NULL::varchar AS product_function_id
                 FROM workflow_metrics
                 UNION ALL
-                SELECT kinds.target_kind, f.id, f.metric_id, CASE WHEN f.metric_id IS NULL THEN f.id END
+                SELECT 'METRIC' AS target_kind, id AS target_key, NULL::varchar AS metric_id, NULL::varchar AS product_function_id
+                FROM system_metrics
+                UNION ALL
+                SELECT 'ACTION' AS target_kind, id AS target_key, NULL::varchar AS metric_id, NULL::varchar AS product_function_id
+                FROM system_actions
+                UNION ALL
+                SELECT kinds.target_kind, f.id, f.metric_id, f.product_function_id
                 FROM excluded_functions f CROSS JOIN (VALUES ('READ_FUNCTION'), ('WRITE_FUNCTION')) kinds(target_kind)
             )
-            """.formatted(Function.OPERATION_PRODUCT);
+            """.formatted(
+                    MetricView.ORIGIN_SYSTEM,
+                    Action.ORIGIN_SYSTEM,
+                    Function.OPERATION_PRODUCT,
+                    Function.OPERATION_PRODUCT,
+                    Function.ORIGIN_SYSTEM);
     private static final String REASON_NON_MIGRATED_OBJECT_TYPE = "non_migrated_object_type";
     private static final String REASON_RETAINED_ASSET = "retained_asset";
     private static final String REASON_UNPUBLISHED_METRIC = "unpublished_metric";
@@ -244,13 +284,14 @@ public class DomainConfigImportService {
     private final RoleSvc roles;
     private final PostPermissionSvc permissions;
     private final GovernedProductStorageService products;
+    private final EpistemeStartupReconciler episteme;
 
     public DomainConfigImportService(JdbcTemplate jdbc, TransactionTemplate transactions, ObjectMapper json, UserSvc users,
             FunctionService functions, MetricViewService metrics, VectorRebuildService vectors,
             OntologyScheduleReferences schedules, AuthorizationPolicyGovernanceController registrations,
             AuthorizationPolicies policies, AdminService admin, ActionService actions, KnowledgeService knowledge,
             OrganizationSvc organizations, PostSvc posts, RoleSvc roles, PostPermissionSvc permissions,
-            GovernedProductStorageService products) {
+            GovernedProductStorageService products, EpistemeStartupReconciler episteme) {
         this.jdbc = jdbc;
         this.transactions = transactions;
         this.json = json;
@@ -269,6 +310,7 @@ public class DomainConfigImportService {
         this.roles = roles;
         this.permissions = permissions;
         this.products = products;
+        this.episteme = episteme;
     }
 
     public record ImportRequest(String targetDomainId, JsonNode bundle, JsonNode expectedTables) {}
@@ -299,9 +341,11 @@ public class DomainConfigImportService {
                     'embedding', %s,
                     'tables', %s,
                     'excluded', jsonb_build_object(
-                        'metric_view', (SELECT count(*) FROM workflow_metrics%s),
+                        'metric_view', (SELECT count(*) FROM excluded_metrics%s),
                         'function', (SELECT count(DISTINCT function_id) FROM workflow_metrics),
                         'product_function', (SELECT count(*) FROM product_functions),
+                        'system_action', (SELECT count(*) FROM system_actions),
+                        'system_function', (SELECT count(*) FROM system_functions),
                         'object_policy_grant', %s,
                         'object_policy_grant_details', %s))::text
                 """.formatted(FORMAT, VERSION, kind, EMBEDDING_JSON, tablesJson(release),
@@ -322,11 +366,13 @@ public class DomainConfigImportService {
         List<String> parts = new ArrayList<>();
         boolean excludedAssets = excluded.path("metric_view").asLong(0) > 0
                 || excluded.path("function").asLong(0) > 0
-                || excluded.path("product_function").asLong(0) > 0;
+                || excluded.path("product_function").asLong(0) > 0
+                || excluded.path("system_action").asLong(0) > 0
+                || excluded.path("system_function").asLong(0) > 0;
         if (excludedAssets) {
             parts.add(english
-                    ? "Excluded workflow-owned metrics and product-published functions that stay in the target domain."
-                    : "排除了由工作流或产品发布拥有的指标与函数，这些资产留在各自域内。");
+                    ? "Excluded workflow-owned metrics, product-published functions, and system-owned assets that stay in the target domain."
+                    : "排除了由工作流、产品发布或系统安装器拥有的指标、动作与函数，这些资产留在各自域内。");
         }
         if (excluded.get("object_policy_grant_details") instanceof ArrayNode details) {
             for (JsonNode item : details) {
@@ -360,9 +406,9 @@ public class DomainConfigImportService {
                             + "); those objects stay in their own domains and are not included in the package."
                     : "跳过 " + count + " 条指向不随域配置迁移的对象实例的授权（" + kinds + "），这些对象留在各自域内、不在配置包中。";
             case REASON_RETAINED_ASSET -> english
-                    ? "Skipped " + count + " object grant(s) referencing workflow metrics or product functions (" + kinds
+                    ? "Skipped " + count + " object grant(s) referencing workflow metrics, product functions, or system-owned assets (" + kinds
                             + "); those retained assets are excluded from release packages."
-                    : "跳过 " + count + " 条指向工作流指标或产品函数的授权（" + kinds + "），这些保留资产不随发布包迁移。";
+                    : "跳过 " + count + " 条指向工作流指标、产品函数或系统保留资产的授权（" + kinds + "），这些保留资产不随发布包迁移。";
             case REASON_UNPUBLISHED_METRIC -> english
                     ? "Skipped " + count + " object grant(s) referencing unpublished metrics (" + kinds
                             + "); release packages include only published metrics."
@@ -502,7 +548,7 @@ public class DomainConfigImportService {
                 default -> null;
             };
             String key = grant.target().id();
-            if (retained && (owner != FUNCTION && owner != METRIC_VIEW))
+            if (retained && owner == null)
                 throw row.invalid("invalid retained asset target " + kind + "/" + key);
             if (retained && byId.get(owner).containsKey(key))
                 throw row.invalid("retained_asset_target refers to a definition already in the package: " + kind + "/" + key);
@@ -566,6 +612,9 @@ public class DomainConfigImportService {
     private ImportResult apply(Prepared prepared, ImportRequest request, User actor, Locale locale, boolean dryRun) {
         var bundle = prepared.bundle();
         String domain = actor.getDomainId();
+        if (!dryRun && episteme != null) {
+            episteme.acquireReconciliationLock();
+        }
         String lockMode = dryRun ? "ROW EXCLUSIVE" : "SHARE ROW EXCLUSIVE";
         jdbc.execute("LOCK TABLE " + TABLES.stream().map(DomainDataTable::sql).collect(Collectors.joining(", "))
                 + " IN " + lockMode + " MODE");
@@ -583,8 +632,13 @@ public class DomainConfigImportService {
         remapRows(bundle, domain, ids, memberIds);
         deleteReplacedRows(bundle, domain);
         var counts = restoreRows(bundle, domain, ids, memberIds, locale);
+        EpistemeStartupReconciler.ReconcileStep epistemeStep =
+                !dryRun && episteme != null ? episteme.reconcileSchemaAndActionsIfInstalled(domain) : null;
         List<SkippedGrant> skipped = restoreGrants(prepared.grants(), domain, ids, bundle);
         if (dryRun) return null;
+        if (epistemeStep != null) {
+            episteme.reconcileGovernanceAndWorkflowInTransaction(domain, epistemeStep);
+        }
 
         counts.put(OBJECT_POLICY_GRANT.key(), jdbc.queryForObject(
                 "SELECT count(*) FROM object_policy_grant WHERE domain_id = ?", Integer.class, domain));
@@ -867,10 +921,17 @@ public class DomainConfigImportService {
                 function.setFrozenWriteClasses(row.payload("frozen_write_classes"));
                 return functions.insertDomainConfig(function, lang);
             } catch (IllegalArgumentException refusal) {
-                if (!Function.OPERATION_PRODUCT.equals(row.text("operation"))) throw refusal;
-                throw invalid("en".equals(locale.getLanguage())
-                        ? "This package contains functions registered by product operations. Export it again with the new version."
-                        : "包含产品操作登记的函数，请用新版重新导出。");
+                if (Function.OPERATION_PRODUCT.equals(row.text("operation"))) {
+                    throw invalid("en".equals(locale.getLanguage())
+                            ? "This package contains functions registered by product operations. Export it again with the new version."
+                            : "包含产品操作登记的函数，请用新版重新导出。");
+                }
+                if (Function.ORIGIN_SYSTEM.equals(row.text("origin")) || row.payload("source_artifact") != null) {
+                    throw row.invalid("en".equals(locale.getLanguage())
+                            ? "This package contains system-owned functions. Export it again with the new version."
+                            : "包含系统拥有的函数，请用新版重新导出。");
+                }
+                throw refusal;
             }
         });
     }

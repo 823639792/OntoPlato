@@ -288,7 +288,8 @@ public enum DomainDataTable {
     String packageWhere() {
         return switch (this) {
             case JSON_RULE -> "id = " + PACKAGE_DOMAIN;
-            case METRIC_VIEW -> "domain_id = " + PACKAGE_DOMAIN + " AND id NOT IN (SELECT id FROM workflow_metrics)";
+            case METRIC_VIEW -> "domain_id = " + PACKAGE_DOMAIN + " AND id NOT IN (SELECT id FROM excluded_metrics)";
+            case ACTION -> "domain_id = " + PACKAGE_DOMAIN + " AND id NOT IN (SELECT id FROM system_actions)";
             case FUNCTION -> "domain_id = " + PACKAGE_DOMAIN + " AND id NOT IN (SELECT id FROM excluded_functions)";
             case METRIC_VIEW_BINDING -> "metric_view_id IN (SELECT id FROM metric_view WHERE " + METRIC_VIEW.packageWhere() + ")";
             case SYS_DATA_PERMISSION -> "post_id IN (SELECT id FROM sys_post WHERE domain_id = " + PACKAGE_DOMAIN + ")";

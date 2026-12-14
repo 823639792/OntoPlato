@@ -5,6 +5,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -54,7 +55,7 @@ class DomainConfigControllerTest {
             null, identity, null, policyOwner, null, null, null, null, null, null);
     private final DomainConfigImportService imports = new DomainConfigImportService(
             jdbc, transactions, json, null, null, null, vectors, null, policies, policyOwner,
-            null, null, null, null, null, null, null, null);
+            null, null, null, null, null, null, null, null, null);
     private final MockMvc mvc = MockMvcBuilders
             .standaloneSetup(new DomainConfigController(identity, memberships, imports))
             .setMessageConverters(new MappingJackson2HttpMessageConverter(json)).build();
@@ -177,6 +178,15 @@ class DomainConfigControllerTest {
             grant.put("domain_id", "target");
             mvc.perform(post("/domain-config/preflight").contentType(MediaType.APPLICATION_JSON)
                     .content(request.toString())).andExpect(status().isOk());
+            grant.put("target_kind", "ACTION").put("target_key", "system-action").put("verb", "EXECUTE")
+                    .set("scope", json.createObjectNode().put("kind", "all"));
+            mvc.perform(post("/domain-config/preflight").contentType(MediaType.APPLICATION_JSON)
+                    .content(request.toString())).andExpect(status().isOk());
+            grant.put("target_kind", "ENTRY").put("target_key", "episteme/episteme").put("verb", "ENTER").putNull("scope");
+            mvc.perform(post("/domain-config/preflight").contentType(MediaType.APPLICATION_JSON)
+                    .content(request.toString())).andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.message").value("object_policy_grant row 1: invalid retained asset target ENTRY/episteme/episteme"));
+            grant.put("target_kind", "METRIC").put("target_key", "removed-metric").put("verb", "USE").putNull("scope");
             var functions = tables.withArray("function");
             functions.addObject().put("id", "package-function").put("domain_id", "target").put("operation", "READ");
             grant.put("target_kind", "READ_FUNCTION").put("target_key", "package-function");
@@ -192,7 +202,7 @@ class DomainConfigControllerTest {
                     .content(request.toString())).andExpect(status().isBadRequest())
                     .andExpect(jsonPath("$.message").value("sys_org_unit row 2: unknown column unknown"));
         }
-        verify(transactions).executeWithoutResult(any());
+        verify(transactions, times(2)).executeWithoutResult(any());
         verifyNoInteractions(jdbc);
     }
 

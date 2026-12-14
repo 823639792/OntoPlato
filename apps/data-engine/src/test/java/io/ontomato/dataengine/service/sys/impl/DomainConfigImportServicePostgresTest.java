@@ -24,6 +24,7 @@ import io.ontomato.dataengine.dao.KnowledgeDao;
 import io.ontomato.dataengine.dao.MetricViewDao;
 import io.ontomato.dataengine.dao.sys.*;
 import io.ontomato.dataengine.dao.sys.impl.*;
+import io.ontomato.dataengine.episteme.EpistemeStartupReconciler;
 import io.ontomato.dataengine.service.BuiltinProductIds;
 import io.ontomato.dataengine.productstorage.GovernedProductStorageService;
 import io.ontomato.dataengine.productstorage.ProductStorageTypes;
@@ -94,6 +95,7 @@ class DomainConfigImportServicePostgresTest {
     private OrganizationSvcImpl organizations;
     private UserSvcImpl users;
     private PostPermissionSvcImpl dataPermissions;
+    private EpistemeStartupReconciler episteme;
 
     @BeforeEach
     void open() throws Exception {
@@ -214,10 +216,11 @@ class DomainConfigImportServicePostgresTest {
             return (kind == ProductStorageTypes.Kind.PANEL || kind == ProductStorageTypes.Kind.PROJECTION)
                     && BuiltinProductIds.isValid(call.getArgument(2));
         });
+        episteme = mock(EpistemeStartupReconciler.class);
         imports = new DomainConfigImportService(jdbc, transactions, json, users, functions, metrics, vectors,
                 mock(OntologyScheduleReferences.class), registrations, authorization, admin, actions, knowledge, organizations,
                 new PostSvcImpl(postDao, dataPermissions, rolePosts, domainPolicy), roles, dataPermissions,
-                products);
+                products, episteme);
     }
 
     @AfterEach
@@ -985,6 +988,121 @@ class DomainConfigImportServicePostgresTest {
         String plainTargetAfter = jdbc.queryForObject(
                 "SELECT content FROM business_config WHERE id = ?", String.class, DOMAIN);
         assertFalse(plainTargetAfter.contains("episteme"), plainTargetAfter);
+    }
+
+    @Test
+    void systemOwnedActionsAndFunctionsStayOutOfPackagesAndRoundTripWithRetainedActionGrants() throws Exception {
+        seedFullDomainFixture();
+        // Legacy FunctionDao.save() stored JSONB literal 'null' for user functions without sourceArtifact;
+        // verify it is still treated as a user-owned function, not a system-owned one.
+        jdbc.update("UPDATE \"function\" SET source_artifact = 'null'::jsonb WHERE id = 'fn-read'");
+        String filesJson = "[{\"path\":\"main.py\",\"content\":" + com.alibaba.fastjson2.JSON.toJSONString(PYTHON_CODE) + "}]";
+        String sysFnId = "episteme-fn-register";
+        String sysActId = "episteme-act-register";
+        jdbc.update("""
+                INSERT INTO "function"(id, name, origin, description, operation, parameters, return_def, files,
+                    source_artifact, domain_id, created_by, published, create_timestamp, modify_timestamp)
+                VALUES (?, 'Episteme Register', 'SYSTEM', 'System fn', ?, '[{"name":"document_id","type":"TYPE_STRING"}]',
+                    '{"isVoid":true}', ?, '{"kind":"episteme-native","version":1,"operation":"register"}'::jsonb, ?, ?, true, 1000, 1000)
+                """, sysFnId, Function.OPERATION_WRITE, filesJson, DOMAIN, ADMIN);
+        jdbc.update("""
+                INSERT INTO action(id, name, description, origin, function_id, status, domain_id, created_by,
+                    approval_mode, adopted, create_timestamp, modify_timestamp)
+                VALUES (?, 'Episteme Register', 'System action', 'SYSTEM', ?, ?, ?, ?, 'auto', true, 1000, 1000)
+                """, sysActId, sysFnId, Action.STATUS_PUBLISHED, DOMAIN, ADMIN);
+        jdbc.update("INSERT INTO sys_post(id, domain_id, parent_id, post_name, post_type, full_data) VALUES ('episteme-ops', ?, '0', 'Episteme operators', ?, 0)",
+                DOMAIN, PolicyTypes.OBJECT);
+        insertGrant(DOMAIN, "episteme-ops", "ACTION", sysActId, "EXECUTE", "{\"kind\":\"all\"}");
+        insertGrant(DOMAIN, POLICY, "ACTION", sysActId, "EXECUTE", "{\"kind\":\"all\"}");
+
+        // 1. Backup snapshot excludes system-owned Action & Function and marks grants pointing to them as retained_asset_target.
+        var backupBundle = backup();
+        assertEquals(1, backupBundle.path("excluded").path("system_action").intValue());
+        assertEquals(1, backupBundle.path("excluded").path("system_function").intValue());
+        for (JsonNode fn : tables(backupBundle).withArray("function")) {
+            assertNotEquals(sysFnId, fn.path("id").asText());
+        }
+        for (JsonNode act : tables(backupBundle).withArray("action")) {
+            assertNotEquals(sysActId, act.path("id").asText());
+        }
+        int retainedSysActionGrants = 0;
+        for (JsonNode grant : tables(backupBundle).withArray("object_policy_grant")) {
+            if ("ACTION".equals(grant.path("target_kind").asText()) && sysActId.equals(grant.path("target_key").asText())) {
+                assertTrue(grant.path("retained_asset_target").booleanValue());
+                retainedSysActionGrants++;
+            }
+        }
+        assertEquals(2, retainedSysActionGrants);
+
+        // 2. Same-domain backup preflight and replace both succeed, keeping system Action/Function intact and restoring grants.
+        var step = new EpistemeStartupReconciler.ReconcileStep(null, ADMIN, null);
+        when(episteme.reconcileSchemaAndActionsIfInstalled(DOMAIN)).thenReturn(step);
+        var beforeTables = backup().path("tables");
+        preflight(backupBundle);
+        assertEquals(beforeTables, backup().path("tables"));
+        verify(episteme, never()).reconcileSchemaAndActionsIfInstalled(anyString());
+
+        ImportResult restored = replace(backupBundle);
+        assertTrue(restored.authorizationChanges().skippedGrants().isEmpty());
+        verify(episteme).acquireReconciliationLock();
+        verify(episteme).reconcileSchemaAndActionsIfInstalled(DOMAIN);
+        verify(episteme).reconcileGovernanceAndWorkflowInTransaction(DOMAIN, step);
+        assertEquals(1L, jdbc.queryForObject(
+                "SELECT count(*) FROM \"function\" WHERE id = ? AND origin = 'SYSTEM' AND source_artifact IS NOT NULL",
+                Long.class, sysFnId));
+        assertEquals(1L, jdbc.queryForObject(
+                "SELECT count(*) FROM action WHERE id = ? AND origin = 'SYSTEM'",
+                Long.class, sysActId));
+        assertEquals(2L, jdbc.queryForObject(
+                "SELECT count(*) FROM object_policy_grant WHERE domain_id = ? AND target_kind = 'ACTION' AND target_key = ?",
+                Long.class, DOMAIN, sysActId));
+
+        // 3. Release snapshot also excludes system-owned Action/Function and filters grants pointing to them as retained_asset.
+        var releaseBundle = (ObjectNode) imports.snapshot(DOMAIN, "release", Locale.ENGLISH);
+        assertEquals(1, releaseBundle.path("excluded").path("system_action").intValue());
+        assertEquals(1, releaseBundle.path("excluded").path("system_function").intValue());
+        assertEquals(2, releaseBundle.path("excluded").path("object_policy_grant").intValue());
+        assertEquals("retained_asset", releaseBundle.path("excluded").path("object_policy_grant_details").get(0).path("reasonCode").asText());
+        assertEquals(2, releaseBundle.path("excluded").path("object_policy_grant_details").get(0).path("kinds").path("ACTION").intValue());
+        for (JsonNode grant : tables(releaseBundle).withArray("object_policy_grant")) {
+            assertNotEquals(sysActId, grant.path("target_key").asText());
+        }
+
+        // 4. Legacy or tampered packages containing system-owned Function (with source_artifact or origin=SYSTEM) or Action are rejected.
+        assertParityRefusal("system function with source_artifact", "function row ", "system-owned functions", bundle -> {
+            tables(bundle).withArray("function").addObject()
+                    .put("id", "legacy-sys-fn")
+                    .put("name", "Legacy System Function")
+                    .put("origin", "SYSTEM")
+                    .put("operation", Function.OPERATION_WRITE)
+                    .put("files", filesJson)
+                    .put("parameters", "[]")
+                    .put("domain_id", DOMAIN)
+                    .put("published", true)
+                    .set("source_artifact", json.createObjectNode().put("kind", "episteme-native").put("version", 1).put("operation", "register"));
+        });
+        assertParityRefusal("system function without source_artifact", "function row ", "system-owned functions", bundle -> {
+            tables(bundle).withArray("function").addObject()
+                    .put("id", "legacy-sys-fn-no-artifact")
+                    .put("name", "Legacy System Function")
+                    .put("origin", "SYSTEM")
+                    .put("operation", Function.OPERATION_WRITE)
+                    .put("files", filesJson)
+                    .put("parameters", "[]")
+                    .put("domain_id", DOMAIN)
+                    .put("published", true);
+        });
+        assertParityRefusal("system action", "action row ", "ACTION_SYSTEM_OWNED", bundle -> {
+            tables(bundle).withArray("action").addObject()
+                    .put("id", "legacy-sys-act")
+                    .put("name", "Legacy System Action")
+                    .put("origin", "SYSTEM")
+                    .put("function_id", "fn-write")
+                    .put("status", Action.STATUS_PUBLISHED)
+                    .put("domain_id", DOMAIN)
+                    .put("approval_mode", "auto")
+                    .put("adopted", true);
+        });
     }
 
     private ObjectNode makeReleaseBundleFrom(ObjectNode backupBundle, String sourceDomain) {

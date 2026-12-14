@@ -206,6 +206,9 @@ public class FunctionServiceImpl implements FunctionService {
 
     @Override
     public Function insertDomainConfig(Function function, String lang) {
+        if (Function.ORIGIN_SYSTEM.equals(function.getOrigin()) || function.getSourceArtifact() != null)
+            throw new OwnerRefusal("FUNCTION_SYSTEM_OWNED",
+                    "System-owned Functions are managed by their own installer or publication service");
         requireEditableOperation(function);
         FunctionForm.requireValidParametersForOperation(function, "");
         if (functionDao.queryByIds(java.util.Set.of(function.getId())).containsKey(function.getId()))

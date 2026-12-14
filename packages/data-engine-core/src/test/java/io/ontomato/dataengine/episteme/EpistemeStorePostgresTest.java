@@ -236,16 +236,19 @@ class EpistemeStorePostgresTest extends PostgresTestDatabase {
                 return saved.getId() == null ? "generated-" + saved.getClassName() : saved.getId();
             });
 
+            var actions = mock(EpistemeActions.class);
+            when(actions.enabledOperations()).thenReturn(EpistemeActions.OPERATIONS);
+            when(actions.reconcile(eq(installedDomain), anyString()))
+                    .thenReturn(new EpistemeActions.ReconcileResult(Map.of(), List.of(), List.of()));
+
             var governance = new EpistemeGovernance(mock(PostSvc.class), posts, mock(SysRolePostRltDao.class),
-                    mock(ActionAuthorization.class), mock(JdbcAuthorizationStore.class), mock(SysRoleDao.class), dataPermissions);
+                    mock(ActionAuthorization.class), mock(JdbcAuthorizationStore.class), mock(SysRoleDao.class),
+                    dataPermissions, actions);
 
             var domains = mock(SysDomainDao.class);
             var d1 = new SysDomain(); d1.setId(installedDomain);
             when(domains.queryList(any())).thenReturn(List.of(d1));
 
-            var actions = mock(EpistemeActions.class);
-            when(actions.reconcile(eq(installedDomain), anyString()))
-                    .thenReturn(new EpistemeActions.ReconcileResult(Map.of(), List.of(), List.of()));
             var workflow = mock(EpistemeWorkflow.class);
             when(workflow.reconcile(eq(installedDomain), anyString(), any()))
                     .thenReturn(new EpistemeWorkflow.ReconcileResult("wf", false, List.of()));
