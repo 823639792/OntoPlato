@@ -150,6 +150,9 @@ Source: `packages/data-engine-core/src/main/resources/applications/ontology.json
 | --- | --- | --- | --- |
 | 本体增强知识库 | Ontology-enhanced knowledge base | `packages/data-engine-core/src/main/resources/applications/episteme.json` | Knowledge application |
 | 相关知识 | Related knowledge | `packages/builtin-panels/ontology/object-detail/panel.json` | Object knowledge projection |
+| 新建知识库 | New knowledge base | `apps/workbench/web/src/episteme/KnowledgeWorkspaceNav.vue` | Creates and selects a knowledge space. |
+| 切片设置 | Chunk settings | `apps/workbench/web/src/episteme/EpistemePage.vue` | Per-upload text chunk length and overlap. |
+| 文档间关系 | Document relationships | `apps/workbench/web/src/episteme/DocumentRelations.vue` | Explicit links between documents. |
 | 文档库 | Documents | `apps/workbench/web/src/episteme/text.ts` | Episteme workspace |
 | 知识检索 | Knowledge search | `apps/workbench/web/src/episteme/text.ts` | Episteme workspace |
 | 术语表 | Terms | `apps/workbench/web/src/episteme/text.ts` | Episteme workspace |

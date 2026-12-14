@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from "vue";
-import { SquarePen, Files, Share2, Search, Network, Tags, ShieldCheck, MessageSquare, X } from "lucide-vue-next";
+import { SquarePen, Files, Share2, Search, Network, Tags, ShieldCheck, MessageSquare, X, Plus } from "lucide-vue-next";
 import { useEpistemeText } from "./text";
 import { useKnowledgeLabels } from "./knowledge-links";
 const props = defineProps<{
@@ -12,7 +12,7 @@ const props = defineProps<{
   historyError?: string;
   busy: boolean;
 }>();
-const emit = defineEmits<{ navigate: [view: string]; space: [id: string]; new: []; history: [id: string]; retry: []; close: [] }>();
+const emit = defineEmits<{ navigate: [view: string]; space: [id: string]; new: []; history: [id: string]; retry: []; close: []; createSpace: [] }>();
 const t = useEpistemeText(), { text } = useKnowledgeLabels();
 const entries = computed(() => [
   { id: "documents", icon: Files, label: t("documents") },
@@ -25,7 +25,7 @@ const entries = computed(() => [
   <aside class="knowledge-nav" :aria-label="t('app')">
     <header class="knowledge-nav-brand"><div class="knowledge-brand-copy"><strong>{{ text('致知', 'Episteme') }}</strong><span>{{ t('app') }}</span></div><span data-application-identity-host="menu" /><button class="nav-close" :aria-label="text('收起导航', 'Close navigation')" @click="emit('close')"><X :size="18" /></button></header>
     <button type="button" class="knowledge-new" :class="{ selected: active === 'assistant' && !selectedRecord }" :disabled="busy" @click="emit('new')"><SquarePen :size="16" aria-hidden="true" /><span>{{ text('新问答', 'New inquiry') }}</span></button>
-    <div class="knowledge-space"><label for="workspace-knowledge-space">{{ text('当前知识库', 'Knowledge space') }}</label><el-select id="workspace-knowledge-space" :model-value="spaceId" :disabled="busy" :aria-label="t('space')" @change="emit('space', $event)"><el-option v-for="item in spaces" :key="item.id" :value="item.id" :label="item.title === '知识空间 / Knowledge space' ? t('space') : item.title" /></el-select></div>
+    <div class="knowledge-space"><div class="space-label"><label for="workspace-knowledge-space">{{ text('当前知识库', 'Knowledge space') }}</label><button class="space-create" :disabled="busy" :aria-label="text('新建知识库', 'New knowledge base')" :title="text('新建知识库', 'New knowledge base')" @click="emit('createSpace')"><Plus :size="15" /></button></div><el-select id="workspace-knowledge-space" :model-value="spaceId" :disabled="busy" :aria-label="t('space')" @change="emit('space', $event)"><el-option v-for="item in spaces" :key="item.id" :value="item.id" :label="item.title === '知识空间 / Knowledge space' ? t('space') : item.title" /></el-select></div>
     <div class="knowledge-nav-scroll">
       <nav :aria-label="text('知识工作区', 'Knowledge workspace')"><p class="nav-label">{{ text('工作区', 'Workspace') }}</p><button v-for="entry in entries" :key="entry.id" :class="{ selected: active === entry.id }" :aria-current="active === entry.id ? 'page' : undefined" @click="emit('navigate', entry.id)"><component :is="entry.icon" :size="16" /><span>{{ entry.label }}</span></button></nav>
       <nav class="knowledge-history" :aria-label="t('qaRecords')"><p class="nav-label">{{ t('qaRecords') }}</p><button v-for="item in props.history.slice(0, 12)" :key="item.id" :class="{ selected: selectedRecord === item.id }" :title="item.question" @click="emit('history', item.id)"><MessageSquare :size="14" /><span>{{ item.question }}</span></button><p v-if="historyError" class="history-note" role="status">{{ historyError }} <button class="retry-history" @click="emit('retry')">{{ text('重试', 'Retry') }}</button></p><p v-else-if="!history.length" class="history-note">{{ text('你的问题会出现在这里', 'Your questions will appear here') }}</p></nav>
@@ -34,6 +34,9 @@ const entries = computed(() => [
   </aside>
 </template>
 <style scoped>
+.space-label { display: flex; align-items: center; justify-content: space-between; }
+.space-create { display: inline-flex; border: 0; background: transparent; color: var(--el-text-color-secondary); padding: 4px; border-radius: var(--radius-sm); cursor: pointer; }
+.space-create:hover { background: var(--el-fill-color); color: var(--el-color-primary); }
 .knowledge-nav { box-sizing: border-box; display: flex; flex-direction: column; width: 236px; flex: 0 0 236px; min-height: 0; padding: var(--spacing-lg) var(--spacing-md) var(--spacing-md); background: var(--shell-panel-bg, var(--el-fill-color-lighter)); border-inline-end: 1px solid var(--el-border-color-lighter); }
 .knowledge-nav-brand { display: flex; flex-shrink: 0; align-items: center; gap: var(--spacing-sm); padding: var(--spacing-sm) var(--spacing-sm) var(--spacing-xs); margin-bottom: 10px; }
 .knowledge-nav-brand > [data-application-identity-host] { flex: 1; min-width: 0; }
