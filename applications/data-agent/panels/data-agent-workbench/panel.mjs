@@ -18,7 +18,13 @@ await mountPanel({
     const allTasks = computed(() => values.value.allTasks === true);
     const artifact = computed(() => values.value.artifact);
     const selectedName = usePanelOutput("agents", "selectedLabel");
+    const hasReportSkill = usePanelOutput("chat", "reportSkill");
     const chat = ref(null);
+    const previewValues = computed(() => (
+      hasReportSkill.value === true
+        ? { createPpt: message => chat.value?.component?.requestArtifactAction(message) }
+        : {}
+    ));
     const returnToSchedule = computed(() => Boolean(values.value.resultTaskId && values.value.sessionId));
     const accountName = computed(() => currentUser.value?.displayName || currentUser.value?.userName || "当前用户");
     const set = patch => state.setState(patch);
@@ -69,6 +75,6 @@ await mountPanel({
         void set({ mode: "chat", session: null, artifact: null });
       }
     });
-    return { appIcon, scheduleTitle, mode, allTasks, artifact, selectedName, chat, accountName, returnToSchedule, selectAgent, showAll, newConversation, openSession, openSchedule, newSchedule, scheduleConversation, backToChat, backToSchedule, refreshTasks, openDashboards: () => navigate("/applications/app-data-agent-workbench/dashboards"), openAgents: () => navigate("/applications/app-data-agent-workbench/agents") };
+    return { appIcon, scheduleTitle, mode, allTasks, artifact, selectedName, chat, previewValues, accountName, returnToSchedule, selectAgent, showAll, newConversation, openSession, openSchedule, newSchedule, scheduleConversation, backToChat, backToSchedule, refreshTasks, openDashboards: () => navigate("/applications/app-data-agent-workbench/dashboards"), openAgents: () => navigate("/applications/app-data-agent-workbench/agents") };
   },
 });

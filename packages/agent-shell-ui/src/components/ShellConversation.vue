@@ -253,7 +253,7 @@ async function send(text: string) {
         </slot>
         <div ref="questionHome" style="display: contents" />
         <div v-if="$slots['composer-context']" class="composer-context"><slot name="composer-context" /></div>
-        <ShellComposer :key="composerKey" v-model:draft="draft" :busy="busy" :sending="sending" :disabled="!agent?.enabled" autofocus :labels="labels" :tray="tray" :shortcuts="agent?.shortcuts" :entry="entry" @send="send" @stop="emit('stop')" />
+        <ShellComposer :key="composerKey" v-model:draft="draft" :busy="busy" :sending="sending" :disabled="!agent?.enabled" autofocus :labels="labels" :tray="tray" :entry="entry" @send="send" @stop="emit('stop')" />
         <p v-if="sendError" class="send-error" role="alert"><CircleAlert :size="14" />{{ sendError }}</p>
       </div>
     </div>
@@ -320,7 +320,7 @@ async function send(text: string) {
         <div ref="questionHome" style="display: contents" />
         <div v-if="$slots['composer-context']" class="composer-context"><slot name="composer-context" /></div>
         <div @click="expandFromComposer">
-          <ShellComposer :key="composerKey" v-model:draft="draft" :busy="busy" :sending="sending" :disabled="!agent?.enabled" :floating="collapsed" :min-lines="collapsed ? 1 : undefined" :labels="labels" :tray="tray" :shortcuts="agent?.shortcuts" :entry="entry" @send="send" @stop="emit('stop')" />
+          <ShellComposer :key="composerKey" v-model:draft="draft" :busy="busy" :sending="sending" :disabled="!agent?.enabled" :floating="collapsed" :min-lines="collapsed ? 1 : undefined" :labels="labels" :tray="tray" :entry="entry" @send="send" @stop="emit('stop')" />
         </div>
       </div>
     </template>

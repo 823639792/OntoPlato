@@ -2,8 +2,10 @@
 export default {
   conversationResults: {
     "dashboard": "إنشاء لوحة معلومات",
+    "ppt": "إنشاء عرض PPT",
     "pdf": "تنزيل PDF",
     "dashboardName": "لوحة التحليل",
+    "pptRequest": "أعد قراءة المهارة الحالية ontoplato-report وأعد إنشاء PowerPoint لهذا التقرير، حتى لو كان عرض موجودا. حافظ على الأدلة ونطاق التحليل وأعد رابط ملف .pptx الجديد. التقرير: {source}",
     "dashboardSaved": "تم الحفظ في لوحات المعلومات.",
     "dashboardSavedWithoutSomeCharts": "تم حفظ لوحة المعلومات. لم تُضف المخططات التي ليس لها مصدر بيانات.",
     "openDashboardFailed": "تم حفظ لوحة المعلومات، ولكن تعذر فتحها. افتحها من صفحة لوحات المعلومات.",

@@ -2,8 +2,10 @@
 export default {
   conversationResults: {
     "dashboard": "Créer un tableau de bord",
+    "ppt": "Créer un PPT",
     "pdf": "Télécharger le PDF",
     "dashboardName": "Tableau de bord analytique",
+    "pptRequest": "Relis la compétence actuelle ontoplato-report et régénère ce rapport en PowerPoint, même si un PPT existe déjà. Conserve les preuves et le périmètre et renvoie le lien du nouveau fichier .pptx. Rapport : {source}",
     "dashboardSaved": "Enregistré dans vos tableaux de bord.",
     "dashboardSavedWithoutSomeCharts": "Le tableau de bord a été enregistré. Les graphiques sans source de données ont été omis.",
     "openDashboardFailed": "Le tableau de bord est enregistré, mais ne peut pas être ouvert. Consultez la page des tableaux de bord.",
