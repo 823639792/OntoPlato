@@ -103,6 +103,8 @@ afterEach(async () => {
   document.body.innerHTML = "";
   delete (globalThis as Record<string, unknown>).__packageUiCapture;
   delete (globalThis as Record<string, unknown>).__packageMemberCapture;
+  delete (globalThis as Record<string, unknown>).__packagePropsCapture;
+  delete (globalThis as Record<string, unknown>).__packageWrapperPingCount;
   clearAuth();
   vi.unstubAllGlobals();
   restoreUrlMethods();
@@ -181,6 +183,172 @@ it("draws an installed platform package component with managed assets, scoped st
     expect(revokedUrls).toEqual(createdUrls);
     expect(packageStyleElements()).toHaveLength(0);
   });
+});
+
+it("passes declared projection props through the package wrapper and filters undeclared values", async () => {
+  const propsName = "@example/props-pkg";
+  const propsId = `${propsName}:List`;
+  const propsRoot = "/apps-sdk/component-packages/example-props/1.0.0/";
+  const prop = (propName: string) => ({ name: propName, type: "json", description: propName, required: false });
+  const propsDeclaration = {
+    componentId: propsId,
+    module: propsName,
+    exportName: "List",
+    role: "presentation",
+    meaning: "List",
+    data: {},
+    ports: {
+      props: ["layout", "pageSize", "pagination", "border", "stripe", "dynamicColumns", "searchable"].map(prop),
+      events: [],
+      slots: [],
+    },
+  };
+  const propsRelease: ComponentPackageResponse = {
+    name: propsName,
+    version: "1.0.0",
+    author: "Example",
+    digest: "c".repeat(64),
+    artifactRoot: propsRoot,
+    components: [propsDeclaration] as never,
+    entries: { [propsName]: "dist/list.mjs" },
+    styles: [],
+  };
+  vi.stubGlobal("fetch", platformFetch({
+    [`${propsRoot}dist/list.mjs`]: [
+      'import { h } from "vue";',
+      'export const List = {',
+      '  props: ["layout", "pageSize", "pagination", "border", "stripe", "dynamicColumns", "searchable"],',
+      '  setup(props, { attrs }) {',
+      '    globalThis.__packagePropsCapture = { props: { ...props }, attrs: { ...attrs } };',
+      '    return () => h("div", {',
+      '      class: "package-props",',
+      '      "data-layout": props.layout,',
+      '      "data-page-size": String(props.pageSize),',
+      '      "data-border": String(props.border),',
+      '    }, `${props.layout}|${props.pagination}|${props.pageSize}|${props.border}|${props.stripe}|${props.dynamicColumns}|${props.searchable}`);',
+      '  },',
+      '};',
+    ].join("\n"),
+  }));
+  const reader: ComponentPackageReader = { resolve: async () => propsRelease };
+  const projection: DirectProjection = {
+    ...record,
+    id: "package-props",
+    name: "Package props",
+    componentId: propsId,
+    inputs: {},
+    outputs: {},
+    config: {
+      layout: "table",
+      pageSize: 100,
+      pagination: "pages",
+      border: true,
+      stripe: true,
+      dynamicColumns: true,
+      searchable: false,
+      undeclaredValue: "drop",
+    },
+    data: {},
+  };
+  const manifest: DirectPanelManifest = { state: {}, members: { example: { target: { projectionId: projection.id } } } };
+  const instance = createDirectPanelInstance(manifest, {
+    pageKey: "package-props",
+    url: () => "/package-props",
+    label: () => "Package props",
+    initial: {},
+    text: createPanelText({}, ref("en"), "en"),
+    ...noOperations,
+    readProjection: async () => projection,
+    readComponentPackage: reader,
+    read: async () => ({ status: "ready", value: {} as never }),
+  });
+  const element = document.createElement("div");
+  document.body.append(element);
+  const app = createApp({ render: () => h(PanelMember, { instance, member: "example" }) });
+  app.use(createI18n({ legacy: false, locale: "en", messages: { en: publicEn } }));
+  cleanups.push(() => app.unmount());
+  app.mount(element);
+
+  const drawn = await vi.waitFor(() => {
+    const found = element.querySelector<HTMLElement>(".package-props");
+    if (!found) throw new Error("The package props component is not drawn");
+    return found;
+  });
+  expect(drawn.textContent).toBe("table|pages|100|true|true|true|false");
+  expect(drawn.dataset).toMatchObject({ layout: "table", pageSize: "100", border: "true" });
+  const capture = (globalThis as Record<string, unknown>).__packagePropsCapture as {
+    props: Record<string, unknown>;
+    attrs: Record<string, unknown>;
+  };
+  expect(capture.props).toMatchObject({
+    layout: "table",
+    pageSize: 100,
+    pagination: "pages",
+    border: true,
+    stripe: true,
+    dynamicColumns: true,
+    searchable: false,
+  });
+  expect(capture.props.undeclaredValue).toBeUndefined();
+  expect(capture.attrs.undeclaredValue).toBeUndefined();
+});
+
+it("keeps package events, slots and exposed refs transparent across the wrapper", async () => {
+  const transparentName = "@example/transparent-pkg";
+  const transparentId = `${transparentName}:Transparent`;
+  const transparentRoot = "/apps-sdk/component-packages/example-transparent/1.0.0/";
+  const transparentRelease: ComponentPackageResponse = {
+    name: transparentName,
+    version: "1.0.0",
+    author: "Example",
+    digest: "8".repeat(64),
+    artifactRoot: transparentRoot,
+    components: [{
+      componentId: transparentId,
+      module: transparentName,
+      exportName: "Transparent",
+      role: "presentation",
+      meaning: "Transparent",
+      data: {},
+      ports: { props: [], events: [{ name: "probe", type: "string", description: "Probe" }], slots: [{ name: "default", type: "unknown", description: "Content" }] },
+    }] as never,
+    entries: { [transparentName]: "dist/entry.mjs" },
+    styles: [],
+  };
+  vi.stubGlobal("fetch", platformFetch({
+    [`${transparentRoot}dist/entry.mjs`]: [
+      'import { h } from "vue";',
+      'export const Transparent = {',
+      '  emits: ["probe"],',
+      '  setup(_, { emit, slots, expose }) {',
+      '    globalThis.__packageWrapperPingCount = 0;',
+      '    expose({ ping: () => { globalThis.__packageWrapperPingCount += 1; return "pong"; } });',
+      '    return () => h("button", { class: "package-transparent", onClick: () => emit("probe", "payload") }, slots.default?.());',
+      '  },',
+      '};',
+    ].join("\n"),
+  }));
+  const component = await packageComponent(transparentId, { resolve: async () => transparentRelease });
+  const listener = vi.fn();
+  const exposed = ref<Record<string, unknown> | null>(null);
+  const element = document.createElement("div");
+  document.body.append(element);
+  const app = createApp({
+    render: () => h(component, { onProbe: listener, ref: exposed }, { default: () => "transparent slot" }),
+  });
+  cleanups.push(() => app.unmount());
+  app.mount(element);
+
+  const trigger = await vi.waitFor(() => {
+    const found = element.querySelector<HTMLElement>(".package-transparent");
+    if (!found) throw new Error("The transparent package component is not drawn");
+    return found;
+  });
+  expect(trigger.textContent).toBe("transparent slot");
+  trigger.click();
+  expect(listener).toHaveBeenCalledWith("payload");
+  expect((exposed.value?.ping as () => string)()).toBe("pong");
+  expect((globalThis as Record<string, unknown>).__packageWrapperPingCount).toBe(1);
 });
 
 it("gives component packages the live SDK UI modules and rejects direct element-plus imports", async () => {

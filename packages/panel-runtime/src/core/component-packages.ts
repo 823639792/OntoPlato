@@ -18,6 +18,7 @@ import {
 import {
   COMPONENT_PACKAGE_ROOT_ATTR, COMPONENT_PACKAGE_SCOPE_ATTR, componentPackageScopeKey, retainComponentPackageScopeTracking,
 } from "./component-package-scope";
+import { declaredComponentProps } from "./projection-attrs";
 import { unavailableTemplateComponent } from "./unavailable-template-component";
 
 /*
@@ -627,10 +628,12 @@ function wrapPackageComponent(
   declaration: ComponentPackageComponent,
   componentId: string,
 ): Component {
+  const propNames = [...new Set([...declaredComponentProps(component), ...declaration.ports.props.map(({ name }) => name)])];
   return defineComponent({
     name: `ComponentPackageScope(${runtime.packageName})`,
     inheritAttrs: false,
-    setup(_, { attrs, slots, expose }) {
+    props: propNames,
+    setup(props, { attrs, slots, expose }) {
       provide(componentPackageScopeKey, runtime.scopeToken);
       const release = acquireRuntime(runtime);
       onBeforeUnmount(release);
@@ -650,13 +653,14 @@ function wrapPackageComponent(
       const inner = shallowRef<Record<PropertyKey, unknown> | null>(null);
       expose(new Proxy({}, {
         get: (_target, property) => inner.value?.[property],
+        has: (_target, property) => inner.value != null && property in inner.value,
       }));
       return () => runtime.invalidated.value ? [] : h("span", {
         [COMPONENT_PACKAGE_SCOPE_ATTR]: runtime.scopeToken,
         [COMPONENT_PACKAGE_ROOT_ATTR]: "",
         style: "display: contents",
       }, current.value ? [
-        h(current.value.component, { ...attrs, ref: inner }, forwardedSlots(slots)),
+        h(current.value.component, { ...props, ...attrs, ref: inner }, forwardedSlots(slots)),
       ] : reloadFailed.value ? [h(unavailable)] : []);
     },
   });
