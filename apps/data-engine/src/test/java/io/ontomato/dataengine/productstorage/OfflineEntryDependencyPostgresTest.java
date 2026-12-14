@@ -11,6 +11,7 @@ import io.ontomato.dataengine.applications.ApplicationAccess;
 import io.ontomato.dataengine.applications.ApplicationCatalog;
 import io.ontomato.dataengine.applications.ApplicationCatalogUpgrade;
 import io.ontomato.dataengine.applications.ApplicationIconCatalog;
+import io.ontomato.dataengine.service.QueryAccessService;
 import io.ontomato.dataengine.core.db.jdbc.AbsJdbcBaseDao;
 import io.ontomato.dataengine.dao.sys.SysDomain;
 import io.ontomato.dataengine.dao.sys.SysPost;
@@ -24,9 +25,7 @@ import io.ontomato.dataengine.episteme.EpistemeGovernance;
 import io.ontomato.dataengine.productstorage.ProductStorageTypes.Key;
 import io.ontomato.dataengine.service.authorization.ApplicationEntryPolicies;
 import io.ontomato.dataengine.service.authorization.AuthorizationService;
-import io.ontomato.dataengine.service.authorization.AuthorizationService.CredentialLimit;
-import io.ontomato.dataengine.service.authorization.AuthorizationService.SubjectContext;
-import io.ontomato.dataengine.service.authorization.AuthorizationService.VerifiedIdentity;
+import io.ontomato.dataengine.service.authorization.AuthorizationSubjects;
 import io.ontomato.dataengine.service.authorization.AuthorizationTypes.Kind;
 import io.ontomato.dataengine.service.authorization.AuthorizationTypes.ObjectGrant;
 import io.ontomato.dataengine.service.authorization.AuthorizationTypes.ObjectTarget;
@@ -185,7 +184,10 @@ class OfflineEntryDependencyPostgresTest {
             new GovernedProductStorageSchema(jdbc).createTables();
             var objects = new GovernedProductStore(jdbc, json);
             var grants = new JdbcAuthorizationStore(jdbc, members);
-            var authorization = new AuthorizationService(null, grants, null, null, null);
+            var subjects = mock(AuthorizationSubjects.class);
+            when(subjects.resolveRoles(domain, "restricted-user")).thenReturn(
+                    new RoleResolution(Set.of("restricted-role"), Set.of(), List.of(), Set.of(), Map.of(), false));
+            var authorization = new AuthorizationService(subjects, grants, null, null, null);
             var access = new ApplicationAccess(null, new ApplicationRegistry(), grants, null);
             var builtinProducts = new BuiltinProductCatalog(json);
             var catalog = new ApplicationCatalog(jdbc, transactions, access, "{}", new ApplicationIconCatalog(json),
@@ -199,22 +201,31 @@ class OfflineEntryDependencyPostgresTest {
             new ApplicationCatalogUpgrade.Builtins(catalog, entryPolicies).reconcile();
 
             // Create a legacy Episteme operators policy that has the entry grant but lacks its frame panel dependency.
+            var restrictedRole = new SysRole();
+            restrictedRole.setId("restricted-role");
+            restrictedRole.setDomainId(domain);
+            restrictedRole.setRoleName("Restricted Episteme");
+            restrictedRole.setRoleType(0);
+            roleDao.insert(restrictedRole);
             var operatorPost = new SysPost();
             operatorPost.setDomainId(domain);
             operatorPost.setPostName(EpistemeGovernance.OPERATOR_POLICY_NAME);
             operatorPost.setPostType(PolicyTypes.OBJECT);
             operatorPost.setFullData(0);
             String operatorPolicyId = posts.saveOrUpdate(operatorPost);
+            links.insert(SysRolePostRlt.builder()
+                    .id("link-restricted-episteme")
+                    .roleId(restrictedRole.getId())
+                    .postId(operatorPolicyId)
+                    .postType(PolicyTypes.OBJECT)
+                    .build());
             grants.grantObject(new ObjectGrant(operatorPolicyId,
                     ApplicationCatalog.entryTarget(domain, "episteme", "episteme"), Verb.ENTER, null));
 
-            var restrictedSubject = new SubjectContext(
-                    new VerifiedIdentity(domain, "restricted-user", CredentialLimit.UNRESTRICTED),
-                    new RoleResolution(Set.of("restricted-role"), Set.of(), List.of(), Set.of(), Map.of(), false),
-                    Map.of(), Set.of(operatorPolicyId), Set.of());
+            var restrictedUser = new QueryAccessService.GrantUser("restricted-user", domain);
             var frameTarget = new ObjectTarget(domain, Kind.PANEL, ApplicationCatalog.DEFAULT_FRAME_PANEL_ID);
             assertTrue(grants.objectGrants(frameTarget, Verb.USE, Set.of(operatorPolicyId)).isEmpty());
-            assertFalse(catalog.admitOpenableEntry("episteme", "episteme", restrictedSubject).allowed());
+            assertFalse(catalog.canEnter("episteme", restrictedUser));
 
             var actions = mock(EpistemeActions.class);
             when(actions.enabledOperations()).thenReturn(List.of());
@@ -227,7 +238,7 @@ class OfflineEntryDependencyPostgresTest {
             assertEquals(1, first.addedOperatorGrants());
             assertEquals(0, first.removedOperatorGrants());
             assertFalse(grants.objectGrants(frameTarget, Verb.USE, Set.of(operatorPolicyId)).isEmpty());
-            assertTrue(catalog.admitOpenableEntry("episteme", "episteme", restrictedSubject).allowed());
+            assertTrue(catalog.canEnter("episteme", restrictedUser));
 
             // Subsequent reconciliation is idempotent with zero writes.
             var second = governance.reconcile(domain, Map.of());
