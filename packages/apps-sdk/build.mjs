@@ -102,6 +102,8 @@ const CHECK_EXPORTS = [
   "checkProjectionConfigSources", "projectionPlacementGuidance",
   "SDK_UI_COMPONENTS", "SDK_UI_DIRECTIVES", "SDK_THEME_TOKENS", "SDK_RENAMED_EXPORTS", "SDK_UI_ENTRY_SPECIFIER",
   "applicationIconKeys", "domainApplicationIconKeys", "applicationCatalogueRecordSchema", "applicationIdentityUpdateSchema", "draftReadOperationIds",
+  "componentPackageRef", "componentPackageRefSchema", "componentReferenceIdSchema",
+  "packageComponentId", "parseComponentPackageRef", "parseComponentReference",
   "COMPONENT_PACKAGES_PATH", "componentPackageNameSchema",
   "componentPackageDeclarationSchema", "componentPackageResponseSchema",
   "APPLICATION_ASSET_ALLOWED_EXTENSIONS", "APPLICATION_ASSET_HTML_ATTRIBUTES", "APPLICATION_ASSET_MAX_FILE_BYTES",

@@ -51,6 +51,10 @@ export {
   builtinApplicationPanelUseSchema, builtinNativeEntrySchema, frameConversationEntrySchema, builtinProductPanelInputSchema, builtinProductProjectionInputSchema,
 } from "./product-panels";
 export {
+  componentPackageRef, componentPackageRefSchema, componentReferenceIdSchema,
+  packageComponentId, parseComponentPackageRef, parseComponentReference,
+} from "./component-reference";
+export {
   COMPONENT_PACKAGES_PATH, componentPackageNameSchema, componentPackageManifestSchema,
   componentPackageComponentsSchema, componentPackageDeclarationSchema, componentPackageResponseSchema,
 } from "./component-packages";

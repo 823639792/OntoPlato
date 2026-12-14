@@ -38,7 +38,7 @@ export type ComponentScope = {
   componentUsable?: (row: CurrentProductRow) => boolean | undefined;
 };
 
-type AuthorComponentDeclaration = ComponentDeclaration & Partial<Pick<AppsSdkComponentCatalogEntry, "module" | "exportName" | "group">>;
+type AuthorComponentDeclaration = ComponentDeclaration & Partial<Pick<AppsSdkComponentCatalogEntry, "module" | "exportName">>;
 type AuthorComponentEntry = { declaration: AuthorComponentDeclaration; label: string; packageName?: string };
 
 const SDK_COMPONENT_GROUP_ORDER = new Map<AppsSdkComponentGroup, number>(
@@ -46,7 +46,8 @@ const SDK_COMPONENT_GROUP_ORDER = new Map<AppsSdkComponentGroup, number>(
 );
 
 function sdkComponentGroupLabel(group: AppsSdkComponentGroup | undefined, locale: string | undefined): string | undefined {
-  return group ? tForLocale(locale, `panels.sdkComponent.group.${group}`) : undefined;
+  if (!group || !SDK_COMPONENT_GROUP_ORDER.has(group)) return group;
+  return tForLocale(locale, `panels.sdkComponent.group.${group}`);
 }
 
 function sdkComponentRoleLabel(role: ComponentDeclaration["role"], locale: string | undefined): string {
@@ -55,10 +56,6 @@ function sdkComponentRoleLabel(role: ComponentDeclaration["role"], locale: strin
     : role === "control"
       ? tForLocale(locale, "panels.sdkComponent.roleControl")
       : role;
-}
-
-function sdkComponentGroupRank(group: AppsSdkComponentGroup | undefined): number {
-  return group ? (SDK_COMPONENT_GROUP_ORDER.get(group) ?? APPS_SDK_COMPONENT_GROUPS.length) : APPS_SDK_COMPONENT_GROUPS.length;
 }
 
 type PanelComponentCatalogue = { version: string; digest: string; components: Map<string, AppsSdkComponentCatalogEntry> };
@@ -233,6 +230,7 @@ export async function listSdkComponents(
     bindsElement: word("bindsElement"),
   };
   const panelUsableLabel = word("panelUsableYes");
+  const groupOrder = new Map(SDK_COMPONENT_GROUP_ORDER);
   const matched: Array<{ rank: number; record: PanelRecord }> = [];
   for (const [primaryKey, { label, declaration, packageName }] of components) {
     const { role, group, bindsElement, meaning, effects } = declaration;
@@ -258,8 +256,9 @@ export async function listSdkComponents(
       continue;
     }
     const summarizedBindsElement = summarizeBindsElement(bindsElement);
+    if (group && !groupOrder.has(group)) groupOrder.set(group, groupOrder.size);
     matched.push({
-      rank: sdkComponentGroupRank(group),
+      rank: group ? groupOrder.get(group)! : Number.MAX_SAFE_INTEGER,
       record: {
         primaryKey,
         label,
