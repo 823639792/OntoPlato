@@ -69,12 +69,12 @@ export async function readModuleFacts(source: string, name?: string) {
 
 /** Resolve the static argument of new URL(path, import.meta.url) at a lexer-provided import.meta span. */
 export function staticModuleAsset(source: string, start: number, end: number) {
-  const suffix = /^\s*\.url\s*\)/u.exec(source.slice(end));
+  const suffix = /^\s*\.\s*url\s*,?\s*\)/u.exec(source.slice(end));
   if (!suffix) return;
   const prefix = source.slice(0, start);
   const match = /\bnew\s+URL\s*\(\s*(?:"([^"\\]*)"|'([^'\\]*)'|`([^`\\]*)`)\s*,\s*$/u.exec(prefix);
   if (!match) {
-    if (/\bnew\s+URL\s*\([^;]*,\s*$/u.test(prefix))
+    if (/\bnew\s+URL\s*\([^;()]*,\s*$/u.test(prefix))
       throw new Error(`Expected a static asset path at offset ${start}`);
     return;
   }
@@ -191,6 +191,7 @@ interface TemplateAttribute {
 
 interface TemplateOpeningTag {
   readonly parentIndex?: number;
+  hasTextChild?: boolean;
   readonly tagName: string;
   readonly nameOffset: number;
   readonly tagStart: number;
@@ -242,6 +243,10 @@ function scanTemplateOpeningTags(sanitized: string): TemplateOpeningTag[] {
 
   while (i < len) {
     const ch = sanitized[i]!;
+    if (ch !== "<" && ancestors.length && !/\s/u.test(ch)) {
+      // Includes Vue interpolation. Comments and script/style bodies have already been blanked.
+      tags[ancestors[ancestors.length - 1]!.index]!.hasTextChild = true;
+    }
     if (ch === "{" && sanitized[i + 1] === "{") {
       const end = findMustacheEnd(sanitized, i);
       i = end !== -1 ? end : i + 2;
@@ -640,6 +645,7 @@ export function templateComponentBindings(template: string, components: Record<s
     if (!componentId) continue;
     const use = { componentId, props: new Set<string>(), events: new Set<string>(), slots: new Set<string>() };
     bindings.set(index, use);
+    if (tag.hasTextChild) use.slots.add("default");
     for (const attr of tag.attributes) {
       const name = attr.name.split(".")[0]!;
       if (name === "v-bind" || name === "v-on") {

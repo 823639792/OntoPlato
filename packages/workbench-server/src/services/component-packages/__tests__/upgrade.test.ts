@@ -140,3 +140,19 @@ it("checks direct tag bindings while permitting unused prop changes", async () =
   expect(changes.map(item => item.field)).toEqual(["ports.props.status", "ports.props.value"]);
   expect(changes.every(item => item.panels[0]?.id === alphaPanel.id)).toBe(true);
 });
+
+it("protects a default slot with direct text or interpolation but ignores empty markup", async () => {
+  const id = component.componentId;
+  const withSlot = { ...component, ports: { ...component.ports, slots: [{ name: "default", description: "Caption", type: "text" }] } };
+  const old = { ...previous, components: [withSlot] as [ComponentPackageComponent] };
+  const items = ["OK", "{{ status }}", " <!-- no caption --> "].map((content, i) => ({
+    id: "label-" + i, domainId: "alpha",
+    definition: {
+      manifest: { components: { "status-pill": id } },
+      content: { html: `<status-pill>${content}</status-pill>` },
+    },
+  }));
+  mocks.listStoredProducts.mockImplementation(async ({ kind }) => ({ items: kind === "PANEL" ? items : [] }));
+  const changes = await checkComponentPackageUpgrade(old, previous, { ...caller, diagnosticsScope: "deployment" });
+  expect(changes).toMatchObject([{ field: "ports.slots.default", panelIds: ["label-0", "label-1"] }]);
+});
