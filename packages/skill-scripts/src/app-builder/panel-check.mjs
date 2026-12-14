@@ -166,45 +166,29 @@ export async function checkBuiltinPanelSource(
 
 const UNCONFIRMED_IMPORT_PREFIX = "unconfirmed:";
 
-function assertConfirmedReference(location, value) {
-  if (typeof value === "string" && value.startsWith(UNCONFIRMED_IMPORT_PREFIX)) {
+function assertConfirmedReference(location, value, kind, checks) {
+  if (typeof value !== "string" || !value.startsWith(UNCONFIRMED_IMPORT_PREFIX)) return;
+  const original = value.slice(UNCONFIRMED_IMPORT_PREFIX.length);
+  const isDomainRef = kind === "package"
+    ? checks.componentPackageRefSchema.safeParse(original).success
+      && checks.parseComponentPackageRef(original).scope === "domain"
+    : checks.componentReferenceIdSchema.safeParse(original).success
+      && ["domain-package", "domain-component"].includes(checks.parseComponentReference(original).source);
+  if (isDomainRef) {
     throw new Error(`${location}: unconfirmed imported reference '${value}'. Run 'component list' to choose a target-domain entry and replace it before checking.`);
   }
 }
 
-function parseComponentRef(componentId, checks) {
-  if (checks?.parseComponentReference) return checks.parseComponentReference(componentId);
-  if (componentId.startsWith("domain-component:")) return { source: "domain-component", componentId };
-  const separator = componentId.lastIndexOf(":");
-  const packageRef = componentId.slice(0, separator);
-  const memberName = componentId.slice(separator + 1);
-  if (packageRef.startsWith("domain-package:")) {
-    const packageName = packageRef.slice("domain-package:".length);
-    return {
-      source: "domain-package",
-      componentId,
-      packageRef,
-      packageName,
-      memberName,
-      declarationId: `${packageName}:${memberName}`,
-    };
+function assertScopedReferenceChecks(checks) {
+  if (
+    typeof checks?.parseComponentReference !== "function"
+    || typeof checks?.parseComponentPackageRef !== "function"
+    || typeof checks?.packageComponentId !== "function"
+    || !checks?.componentReferenceIdSchema
+    || !checks?.componentPackageRefSchema
+  ) {
+    throw new Error("Use an SDK release that exports scoped component reference parsers");
   }
-  if (packageRef === "@ontomato/sdk") return { source: "sdk", componentId, memberName };
-  return {
-    source: "platform-package",
-    componentId,
-    packageRef,
-    packageName: packageRef,
-    memberName,
-    declarationId: componentId,
-  };
-}
-
-function parsePackageRef(packageRef, checks) {
-  if (checks?.parseComponentPackageRef) return checks.parseComponentPackageRef(packageRef);
-  return packageRef.startsWith("domain-package:")
-    ? { scope: "domain", name: packageRef.slice("domain-package:".length) }
-    : { scope: "platform", name: packageRef };
 }
 
 function pushUnchecked(unchecked, item) {
@@ -223,7 +207,7 @@ async function resolveCheckedComponent(componentId, location, {
   resolvedDomainMembers,
   unchecked,
 }) {
-  const ref = parseComponentRef(componentId, checks);
+  const ref = checks.parseComponentReference(componentId);
   if (ref.source === "sdk") {
     const component = sdkComponents.get(componentId);
     if (!component) {
@@ -345,7 +329,7 @@ export async function expandInlineProjections(
   const declared = Object.entries(manifest?.members ?? {}).filter(([, member]) => member?.component !== undefined);
   if (!declared.length) return { manifest, inline: [], charts: new Map() };
   for (const [member, item] of declared) {
-    assertConfirmedReference(`${descriptorFile}: manifest.members.${member}.component`, item.component);
+    assertConfirmedReference(`${descriptorFile}: manifest.members.${member}.component`, item.component, "component", checks);
     if (item.id !== undefined) requireDomainProductId(`Member ${member} id ${item.id}`, item.id, checks);
   }
   const [[first]] = declared;
@@ -366,7 +350,7 @@ export async function expandInlineProjections(
   const domainComponentIds = new Set();
   for (const [, member] of declared) {
     if (!member.component.includes(":")) continue;
-    const ref = parseComponentRef(member.component, checks);
+    const ref = checks.parseComponentReference(member.component);
     if (ref.source === "platform-package") platformPackages.add(ref.packageName);
     else if (ref.source === "domain-package") {
       domainPackages.add(ref.packageName);
@@ -386,7 +370,7 @@ export async function expandInlineProjections(
   const domainPkgComponents = [
     ...installedDomain.flatMap(release => (release?.components ?? []).map(c => ({
       ...c,
-      componentId: checks.packageComponentId ? checks.packageComponentId("domain", c.componentId) : `domain-package:${c.componentId}`,
+      componentId: checks.packageComponentId("domain", c.componentId),
     }))),
     ...[...resolvedDomainMap.entries()].filter(([, decl]) => Boolean(decl)).map(([id, decl]) => ({
       ...decl,
@@ -430,7 +414,7 @@ async function workspaceDefinition(
   }
   const { content = {}, manifest, ...descriptor } = document;
   for (const [tag, compId] of Object.entries(manifest?.components ?? {})) {
-    assertConfirmedReference(`${descriptorFile}: manifest.components.${tag}`, compId);
+    assertConfirmedReference(`${descriptorFile}: manifest.components.${tag}`, compId, "component", checks);
   }
   if (appSource) {
     const inline = Object.entries(manifest?.members ?? {}).find(([, member]) => member?.component !== undefined);
@@ -783,7 +767,7 @@ async function readApplicationWorkspace(directory, checks) {
   const file = resolve(directory, "application.json");
   const rawApplication = await readJson(file);
   for (const pkgRef of rawApplication?.delivery?.packages ?? []) {
-    assertConfirmedReference(`${file}: delivery.packages`, pkgRef);
+    assertConfirmedReference(`${file}: delivery.packages`, pkgRef, "package", checks);
   }
   const result = checks.applicationSourceManifestSchema.safeParse(rawApplication);
   if (!result.success) throw new Error(`${file}: ${result.error.message}`);
@@ -829,7 +813,7 @@ async function readApplicationWorkspace(directory, checks) {
       );
     }
     const rawProjection = await readJson(file);
-    assertConfirmedReference(`${file}: componentId`, rawProjection?.componentId);
+    assertConfirmedReference(`${file}: componentId`, rawProjection?.componentId, "component", checks);
     const result = checks.productProjectionInputSchema.safeParse(rawProjection);
     if (!result.success) {
       throw new Error(`${file}: ${result.error.message}`);
@@ -903,6 +887,7 @@ export async function checkPanelWorkspace(directory, options) {
     checks, catalogue, version, digest, typeTable, lookup, materialPath,
     loadPackage, loadDomainPackage, loadDomainPackageComponents, checkDomainPackage, loadDomainComponent,
   } = options;
+  assertScopedReferenceChecks(checks);
   if (catalogue.version !== version) {
     throw new Error(`Expected SDK catalogue ${version}, found ${catalogue.version}`);
   }
@@ -933,7 +918,7 @@ export async function checkPanelWorkspace(directory, options) {
     }
     const appFile = resolve(directory, "application.json");
     for (const pkgRef of application.delivery?.packages ?? []) {
-      const { scope, name } = parsePackageRef(pkgRef, checks);
+      const { scope, name } = checks.parseComponentPackageRef(pkgRef);
       if (scope === "platform") {
         const release = loadPackage ? await loadPackage(name) : undefined;
         if (release === null) {
@@ -1058,12 +1043,12 @@ async function checkWorkspacePanel(workspace, applications, records, {
   for (const [kind, id] of references.values()) {
     const record = records.get(kind)?.get(id) ?? (lookup && await lookup(kind, id));
     resolvedReferences.set(`${kind}:${id}`, record);
-    if (kind === "projection" && record && parseComponentRef(record.componentId, checks).source === "domain-package") {
+    if (kind === "projection" && record && checks.parseComponentReference(record.componentId).source === "domain-package") {
       pendingDomainPackageIds.add(record.componentId);
     }
   }
   for (const componentId of Object.values(manifest.components ?? {})) {
-    if (parseComponentRef(componentId, checks).source === "domain-package") {
+    if (checks.parseComponentReference(componentId).source === "domain-package") {
       pendingDomainPackageIds.add(componentId);
     }
   }

@@ -239,6 +239,68 @@ describe("portable application package", () => {
     ]);
   });
 
+  it("does not misclassify a platform package named 'unconfirmed' or 'domain-package' as unconfirmed or domain-relative", () => {
+    const edgeSource: PackageSource = {
+      ...source,
+      application: {
+        ...source.application,
+        delivery: {
+          panels: [],
+          projections: [],
+          packages: ["unconfirmed", "domain-package"],
+          agents: [],
+          skills: [],
+        },
+      },
+      panels: [{
+        id: "inspection-panel",
+        input: {
+          ...source.panels[0].input,
+          manifest: {
+            ...source.panels[0].input.manifest,
+            components: {
+              "unconfirmed-badge": "unconfirmed:Pill",
+              "domain-pkg-named-badge": "domain-package:Pill",
+            },
+          },
+        },
+      }],
+      projections: [
+        {
+          id: "inspection-list",
+          input: {
+            ...source.projections[0].input,
+            componentId: "unconfirmed:Pie",
+          },
+        },
+        {
+          id: "second-list",
+          input: {
+            ...source.projections[0].input,
+            componentId: "domain-package:Pie",
+          },
+        },
+      ],
+    };
+
+    const plan: ApplicationRelocationPlan = {
+      ...ownerRelocationPlan("app-edge"),
+      projectionIdMap: { "inspection-list": "app-edge-projection-1", "second-list": "app-edge-projection-2" },
+    };
+    const relocatedFiles = applyPackageRelocation(edgeSource, "app-edge", plan);
+    expect(findUnconfirmedImportReferences(relocatedFiles)).toEqual([]);
+
+    const appDoc = JSON.parse(relocatedFiles.find(f => f.path === "application.json")!.content);
+    const panelDoc = JSON.parse(relocatedFiles.find(f => f.path === "panels/app-edge-panel-1/panel.json")!.content);
+    const proj1 = JSON.parse(relocatedFiles.find(f => f.path === "projections/app-edge-projection-1.json")!.content);
+    const proj2 = JSON.parse(relocatedFiles.find(f => f.path === "projections/app-edge-projection-2.json")!.content);
+    expect(appDoc.delivery.packages).toEqual(["unconfirmed", "domain-package"]);
+    expect(panelDoc.manifest.components["unconfirmed-badge"]).toBe("unconfirmed:Pill");
+    expect(panelDoc.manifest.components["domain-pkg-named-badge"]).toBe("domain-package:Pill");
+    expect(proj1.componentId).toBe("unconfirmed:Pie");
+    expect(proj2.componentId).toBe("domain-package:Pie");
+  });
+
   it("applies the owner relocation plan so two imports have independent IDs, pageKeys, routes and private defaults", () => {
     const first = parseApplicationSource(applyPackageRelocation(source, "app-first", ownerRelocationPlan("app-first")));
     const second = parseApplicationSource(applyPackageRelocation(source, "app-second", ownerRelocationPlan("app-second")));

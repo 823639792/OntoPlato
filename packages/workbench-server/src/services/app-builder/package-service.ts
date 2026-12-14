@@ -235,10 +235,6 @@ export async function inspectBuilderPackage(owner: AssistantOwner, credentials: 
     createOperatorComponentContext(owner, localizedCredentials),
     readPanelTypeTable(owner, localizedCredentials),
   ]);
-  const domainPackageComponentIds = inspected.dependencies
-    .filter(dep => dep.kind === "COMPONENT" && dep.source === "domain-package")
-    .map(dep => dep.id);
-  await componentCtx.preloadDomainPackages?.(domainPackageComponentIds);
 
   let availableCandidatesPromise: Promise<AvailableComponentCandidate[]> | undefined;
   const getAvailableCandidates = () => {

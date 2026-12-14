@@ -1,35 +1,28 @@
-import { appsSdkComponentDatum } from "@ontomato/contracts/apps-sdk";
 import type { ComponentDeclaration } from "@ontomato/contracts/component-declaration";
 import {
   componentPackageRefSchema,
+  isDomainOwnedComponent,
   parseComponentPackageRef,
   parseComponentReference,
 } from "@ontomato/contracts/component-reference";
 import { createPlatformErrorBody } from "@ontomato/contracts/error-body";
-import { directReadDeclaration } from "@ontomato/contracts/panel-projection";
-import { PANEL_RESULT_FROM_BINDING, panelComponentAcceptsResult } from "@ontomato/contracts/panel-read-results";
-import { panelReadResultIdSchema } from "@ontomato/contracts/panel-operations";
 import type { ProductPanelInput, ProductProjectionInput } from "@ontomato/contracts/product-panels";
 import type { WorkspaceFile } from "@ontomato/contracts/workspaces";
 import { tForLocale } from "../../i18n";
-import {
-  storedRecordToCurrentProductRow,
-  type CurrentProductRow,
-} from "../../infrastructure/product-current";
 import { listStoredProducts } from "../../infrastructure/product-storage-client";
 import type { AssistantCredentials } from "../../platform/agent-runtime/runtime";
 import { HttpError } from "../../utils/errors";
 import type { AssistantOwner } from "../assistant/store";
-import { domainPackageMembers } from "../component-packages/domain-read";
-import { listComponentPackages } from "../component-packages/store";
-import { domainComponentRecord, findDomainComponent } from "../domain-components/store";
-import { readObjectRanges } from "../product-governance/authorization";
-import { definitionVisibleInRange, type DefinitionVisibilityRange } from "../product-panels/access";
+import { findDomainComponent } from "../domain-components/store";
 import {
   readAuthorComponentCatalogue,
-  readPanelComponentCatalogue,
-  validateComponentResultReferences,
+  readReleasedAuthorComponents,
 } from "../product-panels/component-catalogue";
+import {
+  checkDirectSlotComponentCompatibility,
+  checkProjectionComponentCompatibility,
+  type ComponentWiringIssue,
+} from "../product-panels/component-wiring";
 import {
   findUnconfirmedImportReferences,
   type ComponentDependencySource,
@@ -37,18 +30,11 @@ import {
 } from "./application-package";
 import { APPLICATION_SOURCE_FILE, PANELS_SOURCE_DIR, PROJECTIONS_SOURCE_DIR } from "./source-codec";
 
-export interface ComponentWiringIssue {
-  reason:
-    | "notProjectable"
-    | "dataRequired"
-    | "dataUnknown"
-    | "dataResultUndeclared"
-    | "dataResultMismatch"
-    | "directSlotDataForbidden"
-    | "directSlotSdkForbidden";
-  field?: string;
-  detail: string;
-}
+export {
+  checkDirectSlotComponentCompatibility,
+  checkProjectionComponentCompatibility,
+  type ComponentWiringIssue,
+};
 
 export interface AvailableComponentCandidate {
   componentId: string;
@@ -70,7 +56,6 @@ export type PackageAvailability =
   | { status: "forbidden"; source: "platform-package" | "domain-package" };
 
 export interface OperatorComponentContext {
-  preloadDomainPackages?(componentIds: readonly string[]): Promise<void>;
   resolveComponent(componentId: string): Promise<ComponentAvailability>;
   resolvePackage(packageRef: string): Promise<PackageAvailability>;
   listAvailableComponents(): Promise<AvailableComponentCandidate[]>;
@@ -123,249 +108,89 @@ export function assertNoUnconfirmedImportReferences(files: readonly WorkspaceFil
   );
 }
 
-/** Checks projection-to-component wiring compatibility using the same rules as projection validation. */
-export function checkProjectionComponentCompatibility(
-  projection: ProductProjectionInput,
-  declaration: ComponentDeclaration,
-): ComponentWiringIssue | null {
-  const { data } = declaration;
-  if (data === undefined) {
-    return {
-      reason: "notProjectable",
-      detail: `Component '${declaration.componentId}' does not declare projection data`,
-    };
-  }
-  for (const [name, spec] of Object.entries(data)) {
-    if (spec.required && !Object.hasOwn(projection.data, name)) {
-      return {
-        reason: "dataRequired",
-        field: `data.${name}`,
-        detail: `Field 'data.${name}' is required by component '${declaration.componentId}'`,
-      };
-    }
-  }
-  try {
-    validateComponentResultReferences(projection.componentId, data);
-  } catch (error) {
-    return {
-      reason: "dataResultUndeclared",
-      detail: error instanceof Error ? error.message : String(error),
-    };
-  }
-  for (const [name, read] of Object.entries(projection.data)) {
-    const spec = appsSdkComponentDatum(data, name);
-    if (!spec) {
-      return {
-        reason: "dataUnknown",
-        field: `data.${name}`,
-        detail: `Field 'data.${name}' is not declared by component '${declaration.componentId}'`,
-      };
-    }
-    const readDecl = directReadDeclaration(projection, read);
-    const result = readDecl?.result;
-    if (!result || !panelReadResultIdSchema.safeParse(result).success) {
-      return {
-        reason: "dataResultUndeclared",
-        field: `data.${name}`,
-        detail: `Field 'data.${name}' has no declared result schema`,
-      };
-    }
-    if (!panelComponentAcceptsResult(spec.results, result)) {
-      const accepted = spec.results === PANEL_RESULT_FROM_BINDING ? "the actual binding result" : spec.results.join(", ");
-      return {
-        reason: "dataResultMismatch",
-        field: `data.${name}`,
-        detail: `Field 'data.${name}' returns '${result}'; component '${declaration.componentId}' accepts ${accepted}`,
-      };
-    }
-  }
-  return null;
-}
-
-/** Direct slot tags in `manifest.components` are only for presentation-only components that do not read business data. */
-export function checkDirectSlotComponentCompatibility(
-  componentId: string,
-  declaration: ComponentDeclaration,
-): ComponentWiringIssue | null {
-  const ref = parseComponentReference(componentId);
-  if (ref.source === "sdk") {
-    return {
-      reason: "directSlotSdkForbidden",
-      detail: `SDK component '${componentId}' cannot be declared in manifest.components`,
-    };
-  }
-  if (declaration.data !== undefined && Object.keys(declaration.data).length > 0) {
-    return {
-      reason: "directSlotDataForbidden",
-      detail: `Component '${componentId}' declares projection data and must be placed via a projection, not manifest.components`,
-    };
-  }
-  return null;
-}
-
-async function resolveDomainPackageDeclarations(
-  domainId: string,
-  componentIds: readonly string[],
-  credentials: AssistantCredentials,
-): Promise<Map<string, { declaration: ComponentDeclaration; packageRef: string; label: string }>> {
-  const unique = [...new Set(componentIds)].sort();
-  const resolved = new Map<string, { declaration: ComponentDeclaration; packageRef: string; label: string }>();
-  if (!unique.length) return resolved;
-
-  const members = await domainPackageMembers(domainId, credentials, unique);
-  for (const [fullId, { declaration }] of members) {
-    const ref = parseComponentReference(fullId);
-    if (ref.source !== "domain-package") continue;
-    resolved.set(fullId, {
-      declaration,
-      packageRef: ref.packageRef,
-      label: declaration.componentId,
-    });
-  }
-  return resolved;
-}
-
 /**
- * Creates a request-scoped component resolver for the current operator in `owner.domainId`.
- * Separately distinguishes missing vs. forbidden (no USE grant) and never falls back from domain packages to platform packages.
+ * Creates a request-scoped component resolver backed by the unified authorized component catalogue.
+ * Checks existence only for entries absent from the operator's catalogue to distinguish missing vs. forbidden,
+ * and never falls back from domain packages to platform packages.
  */
 export async function createOperatorComponentContext(
   owner: AssistantOwner,
   credentials: AssistantCredentials,
 ): Promise<OperatorComponentContext> {
-  const [sdkCatalogue, platformPackages, useRange] = await Promise.all([
-    readPanelComponentCatalogue(),
-    listComponentPackages(),
-    readObjectRanges("COMPONENT", ["USE"], credentials).then(ranges => ranges.USE),
-  ]);
+  const catalogue = await readAuthorComponentCatalogue(owner, credentials);
 
-  const platformByName = new Map(platformPackages.map(pkg => [pkg.name, pkg]));
-  const platformMembers = new Map<string, { declaration: ComponentDeclaration; packageRef: string; label: string }>();
-  for (const pkg of platformPackages) {
-    for (const component of pkg.components) {
-      platformMembers.set(component.componentId, {
-        declaration: component,
-        packageRef: pkg.name,
-        label: component.componentId,
-      });
-    }
-  }
+  let releasedPromise: ReturnType<typeof readReleasedAuthorComponents> | undefined;
+  const loadReleased = () => (releasedPromise ??= readReleasedAuthorComponents());
 
-  let allDomainComponentRowsPromise: Promise<CurrentProductRow[]> | undefined;
-  const loadAllDomainComponentRows = () => {
-    allDomainComponentRowsPromise ??= listStoredProducts({
+  let domainComponentIdsPromise: Promise<string[]> | undefined;
+  const loadDomainComponentIds = () => {
+    domainComponentIdsPromise ??= listStoredProducts({
       domainId: owner.domainId,
       allDomains: false,
       kind: "COMPONENT",
-      includeDefinition: true,
-    }).then(response => response.items.map(storedRecordToCurrentProductRow));
-    return allDomainComponentRowsPromise;
+      includeDefinition: false,
+    }).then(response => response.items.map(item => item.id));
+    return domainComponentIdsPromise;
   };
 
-  const domainRowsCache = new Map<string, CurrentProductRow | null>();
-  const domainPackageResolvedCache = new Map<string, { declaration: ComponentDeclaration; packageRef: string; label: string } | null>();
-
-  async function findDomainComponentRow(componentId: string): Promise<CurrentProductRow | null> {
-    if (!domainRowsCache.has(componentId)) {
+  const domainExistenceCache = new Map<string, boolean>();
+  async function domainComponentExists(componentId: string): Promise<boolean> {
+    if (!domainExistenceCache.has(componentId)) {
       const row = await findDomainComponent(owner.domainId, componentId);
-      domainRowsCache.set(componentId, row ?? null);
+      domainExistenceCache.set(componentId, row !== undefined);
     }
-    return domainRowsCache.get(componentId)!;
-  }
-
-  async function resolveDomainPackageMember(componentId: string) {
-    if (!domainPackageResolvedCache.has(componentId)) {
-      const map = await resolveDomainPackageDeclarations(owner.domainId, [componentId], credentials);
-      domainPackageResolvedCache.set(componentId, map.get(componentId) ?? null);
-    }
-    return domainPackageResolvedCache.get(componentId)!;
-  }
-
-  function visibleForOperator(row: Pick<CurrentProductRow, "id" | "domainId" | "ownerId">, range: DefinitionVisibilityRange): boolean {
-    return definitionVisibleInRange(row, range, owner.domainId);
+    return domainExistenceCache.get(componentId)!;
   }
 
   return {
-    async preloadDomainPackages(componentIds: readonly string[]): Promise<void> {
-      const domainIds = [...new Set(componentIds)].filter(id =>
-        parseComponentReference(id).source === "domain-package" && !domainRowsCache.has(id),
-      );
-      if (!domainIds.length) return;
-      const rows = await Promise.all(domainIds.map(id => findDomainComponent(owner.domainId, id)));
-      const usableIds: string[] = [];
-      for (const [index, id] of domainIds.entries()) {
-        const row = rows[index] ?? null;
-        domainRowsCache.set(id, row);
-        if (row && visibleForOperator(row, useRange)) usableIds.push(id);
-      }
-      if (!usableIds.length) return;
-      const resolved = await resolveDomainPackageDeclarations(owner.domainId, usableIds, credentials);
-      for (const id of usableIds) {
-        domainPackageResolvedCache.set(id, resolved.get(id) ?? null);
-      }
-    },
-
     async resolveComponent(componentId: string): Promise<ComponentAvailability> {
       const ref = parseComponentReference(componentId);
-      if (ref.source === "sdk") {
-        const declaration = sdkCatalogue.components.get(componentId);
-        if (!declaration) return { status: "missing", source: "sdk" };
-        if (!visibleForOperator({ id: componentId, domainId: null, ownerId: null }, useRange)) {
-          return { status: "forbidden", source: "sdk" };
-        }
-        return { status: "available", source: "sdk", label: declaration.componentId, declaration };
+      const entry = catalogue.get(componentId);
+      if (entry) {
+        return {
+          status: "available",
+          source: ref.source,
+          label: entry.label,
+          declaration: entry.declaration,
+          ...("packageRef" in ref ? { packageRef: ref.packageRef } : {}),
+        };
       }
-
-      if (ref.source === "platform-package") {
-        const member = platformMembers.get(componentId);
-        if (!member) return { status: "missing", source: "platform-package" };
-        if (!visibleForOperator({ id: componentId, domainId: null, ownerId: null }, useRange)) {
-          return { status: "forbidden", source: "platform-package" };
-        }
-        return { status: "available", source: "platform-package", ...member };
+      if (!isDomainOwnedComponent(componentId)) {
+        const released = await loadReleased();
+        return { status: released.has(componentId) ? "forbidden" : "missing", source: ref.source };
       }
-
-      if (ref.source === "domain-component") {
-        const row = await findDomainComponentRow(componentId);
-        if (!row) return { status: "missing", source: "domain-component" };
-        if (!visibleForOperator(row, useRange)) return { status: "forbidden", source: "domain-component" };
-        const record = domainComponentRecord(row, false);
-        return { status: "available", source: "domain-component", label: record.name, declaration: record.declaration };
-      }
-
-      // Domain-owned component package member: never fall back to platform packages.
-      const row = await findDomainComponentRow(componentId);
-      if (!row) return { status: "missing", source: "domain-package" };
-      if (!visibleForOperator(row, useRange)) return { status: "forbidden", source: "domain-package" };
-      const resolved = await resolveDomainPackageMember(componentId);
-      if (!resolved) return { status: "missing", source: "domain-package" };
-      return { status: "available", source: "domain-package", ...resolved };
+      const exists = await domainComponentExists(componentId);
+      return { status: exists ? "forbidden" : "missing", source: ref.source };
     },
 
     async resolvePackage(packageRef: string): Promise<PackageAvailability> {
       const parsed = parseComponentPackageRef(packageRef);
-      if (parsed.scope === "platform") {
-        const pkg = platformByName.get(parsed.name);
-        if (!pkg) return { status: "missing", source: "platform-package" };
-        const hasUsableMember = pkg.components.some(component =>
-          visibleForOperator({ id: component.componentId, domainId: null, ownerId: null }, useRange),
-        );
-        return hasUsableMember
-          ? { status: "available", source: "platform-package" }
-          : { status: "forbidden", source: "platform-package" };
+      const source = parsed.scope === "domain" ? "domain-package" : "platform-package";
+      for (const componentId of catalogue.keys()) {
+        const ref = parseComponentReference(componentId);
+        if (ref.source === source && ref.packageName === parsed.name) {
+          return { status: "available", source };
+        }
       }
-
-      const prefix = `domain-package:${parsed.name}:`;
-      const domainRows = (await loadAllDomainComponentRows()).filter(row => row.id.startsWith(prefix));
-      if (!domainRows.length) return { status: "missing", source: "domain-package" };
-      const usable = domainRows.some(row => visibleForOperator(row, useRange));
-      return usable
-        ? { status: "available", source: "domain-package" }
-        : { status: "forbidden", source: "domain-package" };
+      if (parsed.scope === "platform") {
+        const released = await loadReleased();
+        for (const componentId of released.keys()) {
+          const ref = parseComponentReference(componentId);
+          if (ref.source === "platform-package" && ref.packageName === parsed.name) {
+            return { status: "forbidden", source };
+          }
+        }
+        return { status: "missing", source };
+      }
+      const ids = await loadDomainComponentIds();
+      const exists = ids.some(componentId => {
+        const ref = parseComponentReference(componentId);
+        return ref.source === "domain-package" && ref.packageName === parsed.name;
+      });
+      return { status: exists ? "forbidden" : "missing", source };
     },
 
     async listAvailableComponents(): Promise<AvailableComponentCandidate[]> {
-      const catalogue = await readAuthorComponentCatalogue(owner, credentials, useRange);
       const candidates: AvailableComponentCandidate[] = [];
       for (const [componentId, entry] of catalogue) {
         const ref = parseComponentReference(componentId);
@@ -414,12 +239,6 @@ export async function verifyApplicationComponentDependencies(
   if (!hasPackages && !hasProjections && !hasDirectComponents) return;
 
   const ctx = context ?? await createOperatorComponentContext(owner, credentials);
-
-  const referencedComponentIds = [
-    ...input.projections.map(({ input: projection }) => projection.componentId),
-    ...input.panels.flatMap(({ input: panel }) => Object.values(panel.manifest.components ?? {})),
-  ];
-  await ctx.preloadDomainPackages?.(referencedComponentIds);
 
   for (const pkgRef of input.application.delivery?.packages ?? []) {
     const parsedRef = componentPackageRefSchema.safeParse(pkgRef);
