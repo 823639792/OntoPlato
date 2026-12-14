@@ -51,7 +51,7 @@ export {
   type SessionRunPort,
 } from "./host";
 export type { PageSkillContext } from "@ontomato/contracts/page-context";
-export type { AgentArtifactTarget, AgentHostAgent, AgentRunComplete, AgentSkillShortcut } from "@ontomato/contracts/agent-host";
+export type { AgentArtifactTarget, AgentHostAgent, AgentRunComplete } from "@ontomato/contracts/agent-host";
 export type {
   ArtifactActionsSlotScope,
   ArtifactLinkSlotScope,
