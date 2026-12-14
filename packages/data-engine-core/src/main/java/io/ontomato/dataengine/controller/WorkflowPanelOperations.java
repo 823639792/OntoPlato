@@ -68,6 +68,7 @@ public final class WorkflowPanelOperations {
         return operation(TYPE + ".save", "save", "form.save", DRAFT, List.of(),
                 PanelOperationSchemas.formSaveInput(), SAVED_ID)
                 .fluentPut("create", true)
+                .fluentPut("requiredManagement", io.ontomato.dataengine.service.authorization.ObjectSave.WORKFLOW)
                 .fluentPut("request", of("path", SAVE_PATH, "response", "ownerReceipt"))
                 .fluentPut("result", savedResult());
     }
@@ -94,7 +95,7 @@ public final class WorkflowPanelOperations {
     private static JSONObject operation(String id, String verb, String kind, JSONObject target, Object permission,
                                         JSONObject inputSchema, JSONObject resultSchema) {
         return of("id", id, "objectType", TYPE, "labelKey", COPY + "operations." + verb,
-                "kind", kind, "effect", "write", "batch", false, "target", target, "permission", permission,
+                "kind", kind, "effect", "write", "batch", false, "target", target, "requiredManagement", permission,
                 "inputSchema", inputSchema, "resultSchema", resultSchema);
     }
 
