@@ -993,6 +993,9 @@ class DomainConfigImportServicePostgresTest {
     @Test
     void systemOwnedActionsAndFunctionsStayOutOfPackagesAndRoundTripWithRetainedActionGrants() throws Exception {
         seedFullDomainFixture();
+        // Legacy FunctionDao.save() stored JSONB literal 'null' for user functions without sourceArtifact;
+        // verify it is still treated as a user-owned function, not a system-owned one.
+        jdbc.update("UPDATE \"function\" SET source_artifact = 'null'::jsonb WHERE id = 'fn-read'");
         String filesJson = "[{\"path\":\"main.py\",\"content\":" + com.alibaba.fastjson2.JSON.toJSONString(PYTHON_CODE) + "}]";
         String sysFnId = "episteme-fn-register";
         String sysActId = "episteme-act-register";

@@ -111,7 +111,7 @@ public class DomainConfigImportService {
                   AND id NOT IN (SELECT function_id FROM workflow_metrics WHERE function_id IS NOT NULL)
                   AND (
                       origin = '%s'
-                      OR source_artifact IS NOT NULL
+                      OR (source_artifact IS NOT NULL AND source_artifact <> 'null'::jsonb)
                       OR id IN (SELECT function_id FROM system_actions WHERE function_id IS NOT NULL)
                       OR id IN (SELECT function_id FROM system_metrics WHERE function_id IS NOT NULL)
                   )
