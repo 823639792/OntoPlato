@@ -391,3 +391,36 @@ html:hover {
 .ant-modal .ant-modal-content {
   box-shadow: 0 8px 24px rgba(15, 23, 42, 0.16);
 }
+
+/* ── 嵌入面板里的全局提示（2026-12-14）──
+   数据同步等模块会以窄栏嵌入工作台；原来的 top:76px 是按整页头部算的，
+   在窄栏里正好压住页面标题。窄视口统一改成右下角浮层，避开标题与标签栏。 */
+.ant-message-notice-content {
+  border-radius: 10px;
+  box-shadow: 0 10px 28px rgba(2, 6, 23, .16);
+}
+
+@media (max-width: 960px) {
+  .ant-message {
+    top: auto !important;
+    bottom: 16px !important;
+    right: 16px;
+    left: auto;
+    width: min(360px, calc(100vw - 32px));
+  }
+
+  .ant-notification {
+    top: auto !important;
+    bottom: 16px !important;
+    right: 16px;
+    left: auto;
+  }
+
+  .ant-notification-notice,
+  .ant-notification-notice.global-feedback-notification {
+    width: auto;
+    min-width: 260px;
+    max-width: calc(100vw - 32px);
+    border-radius: 10px;
+  }
+}
