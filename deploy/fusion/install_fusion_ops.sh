@@ -71,13 +71,27 @@ fi
 step "安装模型投影定时任务"
 if [[ -n "${MODEL_SYNC_CRON:-}" ]]; then
   cron_file=/etc/cron.d/ontoplato-model-sync
-  cron_line="$MODEL_SYNC_CRON root PLATFORM_PG=$PLATFORM_PG ENV_FILE=$PLATFORM_ENV_FILE GOVERNANCE_API=$GOVERNANCE_API GOVERNANCE_ADMIN_USER=${GOVERNANCE_ADMIN_USER:-admin} GOVERNANCE_ADMIN_PASSWORD=${GOVERNANCE_ADMIN_PASSWORD:-admin123} DOCKER_CLI=$docker_cli $OPS_DIR/sync_platform_models.sh >> $OPS_DIR/logs/model-sync.log 2>&1"
+  env_dir=/etc/ontoplato-fusion
+  env_file="$env_dir/model-sync.env"
+  # 密码等敏感值放 root-only 环境文件，cron 行里不出现凭据。
   if [[ "$DRY_RUN" == "true" ]]; then
-    echo "[dry-run] write $cron_file: $cron_line"
+    echo "[dry-run] write $env_file (0600) and $cron_file"
   else
-    printf '# 平台模型 -> 治理侧 LLM 配置（幂等，安装器生成）\n%s\n' "$cron_line" > "$cron_file"
+    install -d -m 700 "$env_dir"
+    umask 077
+    cat > "$env_file" <<ENV
+PLATFORM_PG=$PLATFORM_PG
+ENV_FILE=$PLATFORM_ENV_FILE
+GOVERNANCE_API=$GOVERNANCE_API
+GOVERNANCE_ADMIN_USER=${GOVERNANCE_ADMIN_USER:-admin}
+GOVERNANCE_ADMIN_PASSWORD=${GOVERNANCE_ADMIN_PASSWORD:-}
+DOCKER_CLI=$docker_cli
+ENV
+    chmod 600 "$env_file"
+    printf '# 平台模型 -> 治理侧 LLM 配置（幂等，安装器生成）\n%s root /bin/sh -c ". %s && exec %s/sync_platform_models.sh >> %s/logs/model-sync.log 2>&1"\n' \
+      "$MODEL_SYNC_CRON" "$env_file" "$OPS_DIR" "$OPS_DIR" > "$cron_file"
     chmod 644 "$cron_file"
-    echo "wrote $cron_file"
+    echo "wrote $cron_file (credentials in $env_file, mode 600)"
   fi
 else
   echo "MODEL_SYNC_CRON 为空，跳过"

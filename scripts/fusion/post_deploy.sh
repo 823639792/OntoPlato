@@ -7,7 +7,7 @@
 # 用法：
 #   ./post_deploy.sh --platform-pg <pg容器> --env-file <平台.env> --domain-id <域> \
 #     --governance-api http://127.0.0.1:18080 \
-#     [--network-check 10.203.1.175:23306 --backend-container <后端容器>] \
+#     [--network-check <host>:<port> --backend-container <后端容器>] \
 #     [--sync-container datagov-fusion-sync-api] \
 #     [--verify ./verify_fusion.sh --preview http://host:15175 --token <tk>]
 set -uo pipefail
@@ -26,7 +26,7 @@ ENV_FILE=""
 DOMAIN_ID=""
 GOVERNANCE_API="http://127.0.0.1:18080"
 ADMIN_USER="admin"
-ADMIN_PASSWORD="admin123"
+ADMIN_PASSWORD=${GOVERNANCE_ADMIN_PASSWORD:-}
 NETWORK_TARGETS=()
 VERIFY_CMD=()
 
@@ -54,6 +54,7 @@ done
 
 [ -n "$PLATFORM_PG" ] || { echo "--platform-pg 必填" >&2; exit 2; }
 [ -n "$ENV_FILE" ] || { echo "--env-file 必填" >&2; exit 2; }
+[ -n "$ADMIN_PASSWORD" ] || { echo "缺少治理管理员密码：--admin-password 或 GOVERNANCE_ADMIN_PASSWORD" >&2; exit 2; }
 
 fails=0
 step() { echo; echo "== $*"; }

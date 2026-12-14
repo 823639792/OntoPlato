@@ -13,9 +13,9 @@
     --platform-pg ontoplato-fusion-test-postgres-1 \
     --agent-runtime ontoplato-fusion-test-agent-runtime-1 \
     --governance-api http://127.0.0.1:18080 \
-    --admin-user admin --admin-password admin123 \
-    --env-file /data/ontoplato-fusion-test/.env \
-    --domain-id 641489841650000
+    --admin-user admin --admin-password "$GOVERNANCE_ADMIN_PASSWORD" \
+    --env-file /path/to/fusion.env \
+    --domain-id <平台域ID>
 
 安全：密钥只在进程内存里使用，不打印、不落盘、不写日志。
 """
@@ -150,7 +150,18 @@ def upsert(args, token: str, scene: str, name: str, base_url: str, model_name: s
     existing = api(args, "GET", "/api/v1/llm-configs", None, token)
     rows = existing if isinstance(existing, list) else (existing.get("data") or [])
     target = next((row for row in rows if row.get("name") == name), None)
-    config = {"context_window_tokens": 128000, "max_input_tokens": 120000, "timeout_seconds": 120}
+    # context_window_k 是运行时判断“上下文超限”的权威字段，必须与 tokens 一致；
+    # 之前固定写 32，导致 128k 的模型在 32k 就被判定超限。
+    declared = next((int(entry["model"].get(key) or 0) for entry in settings["models"]
+                     for key in ("contextWindow", "contextWindowTokens", "maxInputTokens")
+                     if int(entry["model"].get(key) or 0) > 0), 0)
+    context_window_tokens = declared or int(os.environ.get("PLATFORM_MODEL_CONTEXT_TOKENS", "128000"))
+    config = {
+        "context_window_tokens": context_window_tokens,
+        "context_window_k": max(8, context_window_tokens // 1000),
+        "max_input_tokens": int(context_window_tokens * 0.9375),
+        "timeout_seconds": 120,
+    }
     body = {"name": name, "scene": scene, "base_url": base_url, "model_name": model_name,
             "api_key": api_key, "is_active": True, "make_default": make_default, "config": config}
     if target:
@@ -166,7 +177,7 @@ def main() -> int:
     parser.add_argument("--agent-runtime", help="保留参数，当前未使用")
     parser.add_argument("--governance-api", default="http://127.0.0.1:18080")
     parser.add_argument("--admin-user", default="admin")
-    parser.add_argument("--admin-password", default="admin123")
+    parser.add_argument("--admin-password", default=os.environ.get("GOVERNANCE_ADMIN_PASSWORD", ""))
     parser.add_argument("--env-file", required=True)
     parser.add_argument("--domain-id", help="留空则自动选择平台里已配置默认模型的首个域")
     parser.add_argument("--all-domains", action="store_true", help="投影所有已配置默认模型的域（全局配置，后者覆盖前者）")
@@ -182,6 +193,8 @@ def main() -> int:
         domains = domains[:1]
     if not domains:
         raise SystemExit("平台里没有已配置默认模型的域")
+    if not args.admin_password:
+        raise SystemExit("缺少治理管理员密码：传 --admin-password 或设置 GOVERNANCE_ADMIN_PASSWORD")
     token = read_env_token(args.env_file)
     access = login(args)
     if len(domains) > 1:

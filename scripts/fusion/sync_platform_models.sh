@@ -20,6 +20,6 @@ exec python3 "$SCRIPT_DIR/project_platform_model.py" \
   --env-file "$ENV_FILE" \
   --governance-api "${GOVERNANCE_API:-http://127.0.0.1:18080}" \
   --admin-user "${GOVERNANCE_ADMIN_USER:-admin}" \
-  --admin-password "${GOVERNANCE_ADMIN_PASSWORD:-admin123}" \
+  --admin-password "${GOVERNANCE_ADMIN_PASSWORD:?GOVERNANCE_ADMIN_PASSWORD is required}" \
   --docker "${DOCKER_CLI:-docker}" \
   "$@"

@@ -5,7 +5,7 @@
 # 容器访问宿主机之外的网络被 FORWARD 尾部 REJECT（外部数据库全部不可达）。
 #
 # 用法（宿主机上执行）：
-#   ./check_host_network.sh --host-ip 10.203.1.175 \
+#   ./check_host_network.sh --host-ip <平台主机IP> \
 #     --backend-container datagov-4410-backend-1 \
 #     --host-port 23306 [--host-port 5432] \
 #     [--external-host 10.10.1.20 --external-port 5432] \
