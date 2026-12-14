@@ -18,6 +18,7 @@ import DocumentReviewList from "./DocumentReviewList.vue";
 import { sourcePassages } from "./source-passages";
 import DocumentGraph from "./DocumentGraph.vue";
 import KnowledgeConversation, { type InquiryTurn } from "./KnowledgeConversation.vue";
+import KnowledgeFeedbackActions from "./KnowledgeFeedbackActions.vue";
 import KnowledgeWorkspaceNav from "./KnowledgeWorkspaceNav.vue";
 import { useKnowledgeLabels } from "./knowledge-links";
 import GovernancePanel from "./GovernancePanel.vue";
@@ -652,7 +653,7 @@ watch(citationTab, async () => { await nextTick(); scrollToPassage(); });
               <el-tag size="small" effect="light">{{ t('reviewedAnswers') }}</el-tag><h3>{{ answer.question }}</h3>
               <p class="reading-text">{{ answer.answer }}</p>
               <el-button v-for="citation in reviewedCitations(answer)" :key="citation.id" text type="primary" @click="showAnswerCitation(citation)">{{ citation.title }}</el-button>
-            </article><p v-if="results.length" class="result-count">{{ results.length }} {{ t('results') }}</p><article v-for="result in results" :key="result.id" class="search-result"><button class="text-link result-title" @click="showPassageCitation(result.document_id, result.id, documents.find(row => row.id === result.document_id)?.title, result.version_id)"><FileText :size="16" />{{ documents.find(row => row.id === result.document_id)?.title || t('sourceDocument') }}<ArrowUpRight :size="14" /></button><el-tag v-if="result.historical" type="warning" effect="light" size="small">{{ t('historicalVersions') }} · {{ t('version') }} {{ result.version_no }}</el-tag><p class="reading-text">{{ result.text }}</p><div class="source-caption">{{ heading(result.heading_path) }}<span>{{ locationLabel(result.location) }}</span></div><div class="result-feedback"><el-button text size="small" :disabled="busy" @click="feedbackResult(result, true)">{{ t('helpful') }}</el-button><el-button text size="small" :disabled="busy" @click="feedbackResult(result, false)">{{ t('sendFeedback') }}</el-button></div></article></template></div>
+            </article><p v-if="results.length" class="result-count">{{ results.length }} {{ t('results') }}</p><article v-for="result in results" :key="result.id" class="search-result"><button class="text-link result-title" @click="showPassageCitation(result.document_id, result.id, documents.find(row => row.id === result.document_id)?.title, result.version_id)"><FileText :size="16" />{{ documents.find(row => row.id === result.document_id)?.title || t('sourceDocument') }}<ArrowUpRight :size="14" /></button><el-tag v-if="result.historical" type="warning" effect="light" size="small">{{ t('historicalVersions') }} · {{ t('version') }} {{ result.version_no }}</el-tag><p class="reading-text">{{ result.text }}</p><div class="source-caption">{{ heading(result.heading_path) }}<span>{{ locationLabel(result.location) }}</span></div><KnowledgeFeedbackActions class="result-feedback" :disabled="busy" @feedback="feedbackResult(result, $event)" /></article></template></div>
         </section>
         <section v-else-if="isReader" class="reader">
           <div v-if="embedded" class="citation-toolbar platform-page-gutter">
@@ -840,7 +841,7 @@ watch(citationTab, async () => { await nextTick(); scrollToPassage(); });
 .scroll-content > .knowledge-empty:only-child { flex: 1; }
 .search-results { border-top: 1px solid var(--el-border-color-lighter); }
 .search-result { padding: var(--manager-module-padding, var(--spacing-lg)) 0; border-bottom: 1px solid var(--el-border-color-lighter); }
-.result-feedback { display: flex; gap: var(--spacing-sm); margin-top: var(--spacing-sm); }
+.result-feedback { margin-top: var(--spacing-sm); }
 .result-title { display: inline-flex; gap: 8px; align-items: center; font-weight: 500; max-width: 100%; overflow-wrap: anywhere; }
 .result-title svg { flex-shrink: 0; }
 .reading-text { display: block; white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--text-reading, 15px); line-height: var(--leading-reading, 26px); }
