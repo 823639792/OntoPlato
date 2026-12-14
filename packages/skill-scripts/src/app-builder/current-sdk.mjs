@@ -23,6 +23,7 @@ export function currentSdkClient({ workbenchUrl, headers }) {
   }
 
   const packages = new Map();
+  const domainMembers = new Map();
   return {
     componentPackage(name, checks) {
       if (!checks.componentPackageNameSchema) throw new Error("This SDK release does not declare component packages");
@@ -36,6 +37,53 @@ export function currentSdkClient({ workbenchUrl, headers }) {
         }));
       }
       return packages.get(packageName);
+    },
+    async domainComponentPackages(componentIds, checks) {
+      const missing = [...new Set(componentIds)].filter(id => !domainMembers.has(id));
+      if (missing.length) {
+        const resolvePath = checks.DOMAIN_COMPONENT_PACKAGE_PATHS?.resolve ?? "/api/domain-component-packages/resolve";
+        const url = `${workbenchUrl}${resolvePath}`;
+        for (let offset = 0; offset < missing.length; offset += 200) {
+          const batch = missing.slice(offset, offset + 200);
+          const response = await fetch(url, {
+            method: "POST",
+            headers: { ...headers, Accept: "application/json", "Content-Type": "application/json" },
+            body: JSON.stringify({ componentIds: batch }),
+            redirect: "error",
+          });
+          if (!response.ok) {
+            throw new Error(`POST ${url} failed: ${response.status} ${await response.text()}`);
+          }
+          const json = await response.json();
+          const parsed = checks.domainPackageResolveResponseSchema
+            ? checks.domainPackageResolveResponseSchema.parse(json)
+            : json;
+          for (const pkg of parsed.packages ?? []) {
+            for (const component of pkg.components ?? []) {
+              const fullId = checks.packageComponentId
+                ? checks.packageComponentId("domain", component.componentId)
+                : `domain-package:${component.componentId}`;
+              domainMembers.set(fullId, component);
+            }
+          }
+          for (const id of batch) {
+            if (!domainMembers.has(id)) domainMembers.set(id, null);
+          }
+        }
+      }
+      return new Map(componentIds.map(id => [id, domainMembers.get(id) ?? null]));
+    },
+    async componentCatalogue(query, checks) {
+      const cataloguePath = checks.COMPONENT_CATALOGUE_PATH ?? "/api/component-catalogue";
+      const params = new URLSearchParams();
+      if (query?.search !== undefined && query.search !== null) params.set("search", String(query.search));
+      if (query?.offset !== undefined && query.offset !== null) params.set("offset", String(query.offset));
+      if (query?.limit !== undefined && query.limit !== null) params.set("limit", String(query.limit));
+      const suffix = params.size ? `?${params}` : "";
+      const json = await (await get(`${workbenchUrl}${cataloguePath}${suffix}`)).json();
+      return checks.componentCatalogueResponseSchema
+        ? checks.componentCatalogueResponseSchema.parse(json)
+        : json;
     },
     async current() {
       return (await get(`${workbenchUrl}/api/apps-sdk/current`)).json();

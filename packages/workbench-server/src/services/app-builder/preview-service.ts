@@ -37,6 +37,10 @@ import {
   serializeApplicationSource,
   type ParsedApplicationSource,
 } from "./source-codec";
+import {
+  assertNoUnconfirmedImportReferences,
+  verifyApplicationComponentDependencies,
+} from "./component-dependencies";
 
 export const appPreviewQuerySchema = z.object({
   ref: z.union([z.literal("working"), workspaceCommitSchema]).default("working"),
@@ -83,12 +87,13 @@ async function loadPreviewSource(
   if (ctx.project) {
     const workspaceId = ctx.project.workspaceId;
     const files = await readAllWorkingFiles(ctx.runtime, workspaceId, ref);
+    assertNoUnconfirmedImportReferences(files, credentials.locale);
     return {
       appId,
       materialized: true,
       workspaceId,
       ref,
-      parsed: parseApplicationSource(files),
+      parsed: parseApplicationSource(files, credentials.locale),
     };
   }
 
@@ -170,8 +175,14 @@ async function buildApplicationPanelCandidate(
     ...[...externalPanelIds].map(id => readCurrentPanelRecord(owner, credentials, id)),
   ]);
 
+  const directDomainComponents = panel.manifest.components
+    ? Object.fromEntries(Object.entries(panel.manifest.components).filter(([, componentId]) => isDomainComponentId(componentId)))
+    : undefined;
   const [domainComponents, projections] = await Promise.all([
-    readPanelDomainComponents({ domainId: componentDomainId, credentials }, panel.manifest.components),
+    readPanelDomainComponents(
+      { domainId: componentDomainId, credentials },
+      directDomainComponents && Object.keys(directDomainComponents).length ? directDomainComponents : undefined,
+    ),
     buildCandidateProjections(owner, credentials, sourceProjections),
   ]);
 
@@ -257,6 +268,12 @@ export async function readApplicationPreviewDescriptor(
       previewContext: { kind: "preview" },
     };
   }
+
+  await verifyApplicationComponentDependencies(owner, credentials, {
+    application: source.parsed.application,
+    panels: source.parsed.panels,
+    projections: source.parsed.projections,
+  });
 
   const applicationAssets = manifestFromApplicationAssets(source.parsed.assets);
   const sourcePanels = new Map(source.parsed.panels.map(panel => [panel.id, panel.input]));
@@ -394,6 +411,11 @@ export async function resolveApplicationPreviewPath(
   const frameRoot = query.panel === "frame";
 
   if (source.parsed.kind === "panel-app") {
+    await verifyApplicationComponentDependencies(owner, credentials, {
+      application: source.parsed.application,
+      panels: source.parsed.panels,
+      projections: source.parsed.projections,
+    });
     sourcePanels = new Map(source.parsed.panels.map(panel => [panel.id, panel.input]));
     sourceProjections = new Map(source.parsed.projections.map(projection => [projection.id, projection.input]));
     const panelEntries = source.parsed.application.panelUses.filter(isApplicationPanelUse);
