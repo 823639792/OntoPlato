@@ -33,6 +33,8 @@ public class ApplicationEntryPolicies {
     static final String BASELINE_TABLE = "builtin_entry_dependency_baseline";
     private static final long RECONCILE_LOCK_KEY = 0x6275696c74696eL;
 
+    public record EntryGrantResult(int addedGrants, List<SavePermissionReconfiguration.MissingTarget> missingTargets) {}
+
     record DependencyKey(String objectType, String objectKey, String verb) {}
 
     private final DomainMemberPolicy members;
@@ -100,7 +102,7 @@ public class ApplicationEntryPolicies {
     List<SavePermissionReconfiguration.MissingTarget> initializeDomainMemberDefaults(String domainId) {
         String policyId = members.require(domainId).policyId();
         grantMemberManagementDefaults(domainId);
-        return grantEntries(domainId, policyId, DomainDefaultObjectGrants.memberEntries());
+        return grantEntries(domainId, policyId, DomainDefaultObjectGrants.memberEntries()).missingTargets();
     }
 
     void grantMemberManagementOperation(String domainId, String operation) {
@@ -274,17 +276,37 @@ public class ApplicationEntryPolicies {
         return policyId;
     }
 
-    private List<SavePermissionReconfiguration.MissingTarget> grantEntries(String domainId, String policyId, Set<String> targetKeys) {
+    /** Grants each entry and expands its dependencies through the single entry-dependency implementation. */
+    public EntryGrantResult grantEntries(String domainId, String policyId, Set<String> targetKeys) {
+        if (targetKeys.isEmpty()) return new EntryGrantResult(0, List.of());
+        var policy = Set.of(policyId);
+        int added = 0;
         for (String key : targetKeys) {
-            store.grantObject(new ObjectGrant(policyId, new ObjectTarget(domainId, Kind.ENTRY, key), Verb.ENTER, null));
+            var target = new ObjectTarget(domainId, Kind.ENTRY, key);
+            if (!store.objectGrantsForVerbs(target, Set.of(Verb.ENTER), policy).isEmpty()) continue;
+            store.grantObject(new ObjectGrant(policyId, target, Verb.ENTER, null));
+            added++;
         }
-        return grantEntryDependencies(domainId, policyId, targetKeys);
+        var deps = applyEntryDependencies(domainId, policyId, dependencies.readRegistered(domainId, targetKeys));
+        return new EntryGrantResult(added + deps.addedGrants(), deps.missingTargets());
     }
 
     public List<SavePermissionReconfiguration.MissingTarget> grantEntryDependencies(String domainId, String policyId,
             List<GovernedEntryDependencies.Entry> entries) {
+        return applyEntryDependencies(domainId, policyId, entries).missingTargets();
+    }
+
+    public List<SavePermissionReconfiguration.MissingTarget> grantEntryDependencies(
+            String domainId, String policyId, Set<String> entryIds) {
+        return entryIds.isEmpty() ? List.of()
+                : grantEntryDependencies(domainId, policyId, dependencies.readRegistered(domainId, entryIds));
+    }
+
+    private EntryGrantResult applyEntryDependencies(String domainId, String policyId,
+            List<GovernedEntryDependencies.Entry> entries) {
         var policy = Set.of(policyId);
         var missing = new java.util.ArrayList<SavePermissionReconfiguration.MissingTarget>();
+        int added = 0;
         for (var entry : entries) {
             for (var dependency : entry.dependencies()) {
                 var kind = Kind.valueOf(dependency.objectType());
@@ -299,14 +321,9 @@ public class ApplicationEntryPolicies {
                 if (!store.objectGrantsForVerbs(target, satisfying, policy).isEmpty()) continue;
                 var grant = new ObjectGrant(policyId, target, verb, verb == Verb.EXECUTE ? GrantScope.ALL : null);
                 store.grantObject(grant);
+                added++;
             }
         }
-        return List.copyOf(missing);
-    }
-
-    public List<SavePermissionReconfiguration.MissingTarget> grantEntryDependencies(
-            String domainId, String policyId, Set<String> entryIds) {
-        return entryIds.isEmpty() ? List.of()
-                : grantEntryDependencies(domainId, policyId, dependencies.readRegistered(domainId, entryIds));
+        return new EntryGrantResult(added, List.copyOf(missing));
     }
 }
