@@ -13,11 +13,12 @@ import * as panelEntry from "../panel-entry";
 import * as panelMember from "./member";
 import { currentAuthScopeKey } from "./auth-scope";
 import {
-  isAbsolutePackageAsset, resolvePackageRelativePath, scanCssAssetReferences, type CssAssetReference,
+  isAbsolutePackageAsset, packageStylesheetReferences, resolvePackageRelativePath, type CssAssetReference,
 } from "@ontomato/contracts/asset-references";
 import {
   COMPONENT_PACKAGE_ROOT_ATTR, COMPONENT_PACKAGE_SCOPE_ATTR, componentPackageScopeKey, retainComponentPackageScopeTracking,
 } from "./component-package-scope";
+import { unavailableTemplateComponent } from "./unavailable-template-component";
 
 /*
  * A component a deployment or domain installed from a package, drawn like an official one: the approved current release
@@ -238,15 +239,35 @@ function installedId(state: PackageState, declarationId: string): string {
   return packageComponentId(state.packageScope, declarationId);
 }
 
+function copyRelease(release: ComponentPackageRelease): ComponentPackageRelease {
+  return {
+    ...release,
+    components: [...release.components],
+    entries: { ...release.entries },
+    ...(release.styles ? { styles: [...release.styles] } : {}),
+  } as ComponentPackageRelease;
+}
+
+/** Accumulates separately approved members of one immutable digest without making those members approved by itself. */
+function mergeReleaseMembers(runtime: PackageRuntime, release: ComponentPackageRelease): void {
+  const components = new Map(runtime.release.components.map(component => [component.componentId, component]));
+  for (const component of release.components) components.set(component.componentId, component);
+  runtime.release.components = [...components.values()] as typeof runtime.release.components;
+  runtime.release.entries = { ...runtime.release.entries, ...release.entries };
+}
+
 function ensureRuntime(state: PackageState, release: ComponentPackageRelease, reader: ComponentPackageReader): PackageRuntime {
   const existing = state.releases.get(release.digest);
-  if (existing) return existing;
+  if (existing) {
+    mergeReleaseMembers(existing, release);
+    return existing;
+  }
   const source = state.packageScope === "domain" ? "domain-package" : "platform-package";
   const runtime: PackageRuntime = {
     key: `${state.key} ${release.digest}`,
     state,
     reader,
-    release,
+    release: copyRelease(release),
     source,
     packageRef: state.packageRef,
     packageName: state.packageName,
@@ -488,19 +509,12 @@ async function rewriteStylesheet(
     throw new Error(`Package '${runtime.packageName}' imports its own styles in a cycle: ${[...through, path].join(" → ")}`);
   }
   const source = await readPackageText(runtime, path, componentId);
-  const references = scanCssAssetReferences(source);
+  const references = packageStylesheetReferences(source, path);
   const replacements = await Promise.all(references.map(async (reference) => {
-    if (isAbsolutePackageAsset(reference.value)) {
-      if (reference.kind === "import") {
-        throw new Error(`Package '${runtime.packageName}' stylesheet ${path} imports external CSS '${reference.value}', which cannot be scoped to the component`);
-      }
-      return { reference, replacement: reference.value };
-    }
-    const resolved = resolvePackageRelativePath(path, reference.value);
-    if (!resolved) return { reference, replacement: reference.value };
+    if (reference.path === null) return { reference, replacement: reference.value };
     const replacement = reference.kind === "import"
-      ? await rewrittenStylesheetUrl(runtime, resolved, componentId, [...through, path])
-      : await packageAssetUrl(runtime, resolved, componentId, reference.value);
+      ? await rewrittenStylesheetUrl(runtime, reference.path, componentId, [...through, path])
+      : await packageAssetUrl(runtime, reference.path, componentId, reference.value);
     return { reference, replacement };
   }));
   return scopedStylesheetSource(runtime.scopeToken, source, replacements);
@@ -623,11 +637,14 @@ function wrapPackageComponent(
       // A member hidden long enough releases the release's managed URLs and sheets. Shown again through a cached
       // definition, it reloads that export before drawing rather than reviving revoked blob URLs.
       const current = shallowRef<{ component: Component } | null>(runtime.resources ? { component } : null);
+      const reloadFailed = shallowRef(false);
+      const unavailable = unavailableTemplateComponent(componentId);
       if (!current.value && !runtime.invalidated.value) {
         void loadPackageExport(runtime, declaration, componentId).then((reloaded) => {
           current.value = { component: reloaded };
         }).catch(() => {
-          // A hidden member whose reload fails stays empty rather than drawing bytes whose managed URLs were reclaimed.
+          // A hidden member whose reload fails says so in its own place rather than drawing bytes whose managed URLs were reclaimed.
+          reloadFailed.value = true;
         });
       }
       const inner = shallowRef<Record<PropertyKey, unknown> | null>(null);
@@ -640,7 +657,7 @@ function wrapPackageComponent(
         style: "display: contents",
       }, current.value ? [
         h(current.value.component, { ...attrs, ref: inner }, forwardedSlots(slots)),
-      ] : []);
+      ] : reloadFailed.value ? [h(unavailable)] : []);
     },
   });
 }
@@ -675,9 +692,6 @@ async function loadDeclaredComponent(
 function declarationOf(runtime: PackageRuntime, componentId: string): ComponentPackageComponent | undefined {
   return runtime.release.components.find(component => installedId(runtime.state, component.componentId) === componentId);
 }
-
-/** The package a component ID names: everything before its last `:`. Kept for existing callers. */
-export const packageOf = (componentId: string) => componentId.slice(0, componentId.lastIndexOf(":"));
 
 /**
  * Starts a fresh release check for a new panel use while keeping in-flight and same-digest artifact reuse.

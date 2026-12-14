@@ -12,7 +12,7 @@ import PanelMember from "@ontomato/panel-runtime/core/PanelMember.vue";
 import { createPanelText } from "@ontomato/panel-runtime/core/text";
 import { packageComponent, packageComponents, revalidateComponentPackageReleases, type ComponentPackageReader } from "@ontomato/panel-runtime/core/component-packages";
 import { componentPackageReader } from "@ontomato/panel-runtime/core/platform-requests";
-import { COMPONENT_PACKAGE_SCOPE_ATTR } from "@ontomato/panel-runtime/core/component-package-scope";
+import { COMPONENT_PACKAGE_ROOT_ATTR, COMPONENT_PACKAGE_SCOPE_ATTR } from "@ontomato/panel-runtime/core/component-package-scope";
 import { createPanelOverlayRoot } from "@ontomato/panel-runtime";
 import { panelModuleFor } from "../../../../../packages/apps-sdk/src/direct";
 import { noOperations, directRun } from "./panel-frame";
@@ -370,6 +370,111 @@ it("resolves domain package members in one batch and reads every file through th
   expect(element.querySelector<HTMLElement>(".domain-first")?.dataset.icon).toMatch(/^blob:component-package-/u);
 });
 
+it("merges separately approved members of one domain digest across sequential resolutions", async () => {
+  const domainName = "@example/sequential-domain";
+  const packageRef = `domain-package:${domainName}`;
+  const pieId = `${packageRef}:Pie`;
+  const barId = `${packageRef}:Bar`;
+  const declarations = {
+    Pie: {
+      componentId: `${domainName}:Pie`, module: `${domainName}/pie`, exportName: "Pie",
+      role: "presentation", meaning: "Pie", data: {}, ports: { props: [], events: [], slots: [] },
+    },
+    Bar: {
+      componentId: `${domainName}:Bar`, module: `${domainName}/bar`, exportName: "Bar",
+      role: "presentation", meaning: "Bar", data: {}, ports: { props: [], events: [], slots: [] },
+    },
+  } as const;
+  const entry = (member: "Pie" | "Bar") => `${domainName}/${member.toLowerCase()}`;
+  const path = (member: "Pie" | "Bar") => `dist/${member.toLowerCase()}.mjs`;
+  const assets: Record<string, string> = {
+    [path("Pie")]: 'import { h } from "vue"; export const Pie = { setup: () => () => h("p", { class: "sequential-pie" }, "Pie") };',
+    [path("Bar")]: 'import { h } from "vue"; export const Bar = { setup: () => () => h("p", { class: "sequential-bar" }, "Bar") };',
+  };
+  const resolveBodies: { componentIds: string[] }[] = [];
+  const assetPaths: string[] = [];
+  const requests = {
+    request: async (requestPath: string, init: RequestInit) => {
+      if (requestPath === "/domain-component-packages/resolve") {
+        const body = JSON.parse(String(init.body)) as { componentIds: string[] };
+        resolveBodies.push(body);
+        const members = body.componentIds.map(id => id.endsWith(":Pie") ? "Pie" as const : "Bar" as const);
+        return Response.json({
+          packages: [{
+            name: domainName,
+            version: "1.0.0",
+            digest: "a0".repeat(32),
+            components: members.map(member => declarations[member]),
+            entries: Object.fromEntries(members.map(member => [entry(member), path(member)])),
+            styles: [],
+          }],
+        });
+      }
+      if (requestPath === "/domain-component-packages/asset") {
+        const body = JSON.parse(String(init.body)) as { path: string };
+        assetPaths.push(body.path);
+        const content = assets[body.path];
+        if (content === undefined) return Response.json({ error: { message: "missing" } }, { status: 404 });
+        return new Response(content, { headers: { "content-type": "application/octet-stream" } });
+      }
+      throw new Error(`Nothing at ${requestPath}`);
+    },
+  };
+  vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("A domain package file must not use the public artifact root"); }));
+  const reader = componentPackageReader(requests);
+
+  const pie = await packageComponent(pieId, reader);
+  const bar = await packageComponent(barId, reader);
+  expect(resolveBodies).toEqual([{ componentIds: [pieId] }, { componentIds: [barId] }]);
+  expect(assetPaths).toEqual([path("Pie"), path("Bar")]);
+
+  const pieView = mountComponent(pie);
+  const barView = mountComponent(bar);
+  await vi.waitFor(() => expect(pieView.element.querySelector(".sequential-pie")?.textContent).toBe("Pie"));
+  await vi.waitFor(() => expect(barView.element.querySelector(".sequential-bar")?.textContent).toBe("Bar"));
+});
+
+it("merges entries from every oversized domain resolve chunk", async () => {
+  const domainName = "@example/chunked-domain";
+  const packageRef = `domain-package:${domainName}`;
+  const ids = Array.from({ length: 201 }, (_, index) => `${packageRef}:Member${String(index).padStart(3, "0")}`);
+  const moduleOf = (index: number) => `${domainName}/member-${index}`;
+  const pathOf = (index: number) => `dist/member-${index}.mjs`;
+  const resolveBodies: { componentIds: string[] }[] = [];
+  const requests = {
+    request: async (requestPath: string, init: RequestInit) => {
+      if (requestPath !== "/domain-component-packages/resolve") throw new Error(`Nothing at ${requestPath}`);
+      const body = JSON.parse(String(init.body)) as { componentIds: string[] };
+      resolveBodies.push(body);
+      const indexes = body.componentIds.map(id => Number(/Member(\d+)$/u.exec(id)?.[1]));
+      return Response.json({
+        packages: [{
+          name: domainName,
+          version: "1.0.0",
+          digest: "b0".repeat(32),
+          components: indexes.map(index => ({
+            componentId: `${domainName}:Member${String(index).padStart(3, "0")}`,
+            module: moduleOf(index),
+            exportName: "Member",
+            role: "presentation",
+            meaning: `Member ${index}`,
+            data: {},
+            ports: { props: [], events: [], slots: [] },
+          })),
+          entries: Object.fromEntries(indexes.map(index => [moduleOf(index), pathOf(index)])),
+          styles: [],
+        }],
+      });
+    },
+  };
+
+  const resolved = await componentPackageReader(requests).resolve(packageRef, ids);
+  expect(resolveBodies.map(({ componentIds }) => componentIds.length)).toEqual([200, 1]);
+  expect(resolved.components).toHaveLength(201);
+  expect(resolved.entries[moduleOf(0)]).toBe(pathOf(0));
+  expect(resolved.entries[moduleOf(200)]).toBe(pathOf(200));
+});
+
 it("shows only an unapproved template tag as unavailable without reading its component", async () => {
   const element = document.createElement("div");
   document.body.append(element);
@@ -467,6 +572,52 @@ it("direct-places a pure display package member, forwards its slots and attribut
 
 
 
+it("does not guess overlay ownership from the only active package and clears it after outside interaction", async () => {
+  vi.stubGlobal("fetch", platformFetch(files));
+  const overlay = createPanelOverlayRoot("package-ownership", () => true);
+  cleanups.push(() => overlay.dispose());
+  const reader: ComponentPackageReader = { resolve: async () => release };
+  const component = await packageComponent(`${name}:Example`, reader);
+  const view = mountComponent(component);
+  await vi.waitFor(() => {
+    if (!view.element.querySelector(".package-example")) throw new Error("The package component is not drawn");
+  });
+  const scopeRoot = view.element.querySelector<HTMLElement>(`[${COMPONENT_PACKAGE_SCOPE_ATTR}]`)!;
+  const token = scopeRoot.getAttribute(COMPONENT_PACKAGE_SCOPE_ATTR);
+  expect(token).toBeTruthy();
+
+  const unattributed = document.createElement("div");
+  unattributed.className = "el-popper";
+  overlay.element.append(unattributed);
+  await settle();
+  expect(unattributed.getAttribute(COMPONENT_PACKAGE_SCOPE_ATTR)).toBeNull();
+
+  scopeRoot.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
+  const triggered = document.createElement("div");
+  triggered.className = "el-popper";
+  overlay.element.append(triggered);
+  await settle();
+  expect(triggered.getAttribute(COMPONENT_PACKAGE_SCOPE_ATTR)).toBe(token);
+
+  document.body.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
+  const embedded = document.createElement("div");
+  embedded.className = "el-popper";
+  const embeddedPackage = document.createElement("span");
+  embeddedPackage.setAttribute(COMPONENT_PACKAGE_SCOPE_ATTR, token!);
+  embeddedPackage.setAttribute(COMPONENT_PACKAGE_ROOT_ATTR, "");
+  embedded.append(embeddedPackage);
+  overlay.element.append(embedded);
+  await settle();
+  expect(embedded.getAttribute(COMPONENT_PACKAGE_SCOPE_ATTR)).toBeNull();
+
+  document.body.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
+  const outside = document.createElement("div");
+  outside.className = "el-popper";
+  overlay.element.append(outside);
+  await settle();
+  expect(outside.getAttribute(COMPONENT_PACKAGE_SCOPE_ATTR)).toBeNull();
+});
+
 it("carries its scope into an initially open SDK dialog even when another package is active", async () => {
   const makeRelease = (pkg: string, digit: string): ComponentPackageResponse => ({
     name: pkg, version: "1.0.0", author: "Example", digest: digit.repeat(64), artifactRoot: `/apps-sdk/component-packages/${pkg.replace(/^@/u, "").replaceAll("/", "-")}/`,
@@ -499,6 +650,45 @@ it("carries its scope into an initially open SDK dialog even when another packag
   const token = owner.closest(`[${COMPONENT_PACKAGE_SCOPE_ATTR}]`)?.getAttribute(COMPONENT_PACKAGE_SCOPE_ATTR);
   expect(token).toBeTruthy();
   expect(document.body.querySelector(".el-dialog")?.getAttribute(COMPONENT_PACKAGE_SCOPE_ATTR)).toBe(token);
+  expect(document.body.querySelector(".el-overlay")?.getAttribute(COMPONENT_PACKAGE_SCOPE_ATTR)).toBe(token);
+});
+
+it("shows a local unavailable state when reloading a released package fails", async () => {
+  const reloadName = "@example/reload-pkg";
+  const reloadId = `${reloadName}:Example`;
+  const reloadRoot = "/apps-sdk/component-packages/example-reload/1.0.0/";
+  const reloadRelease: ComponentPackageResponse = {
+    name: reloadName, version: "1.0.0", author: "Example", digest: "f".repeat(64), artifactRoot: reloadRoot,
+    components: [{ componentId: reloadId, module: reloadName, exportName: "Example", role: "presentation", meaning: "Reload", data: {}, ports: { props: [], events: [], slots: [] } }] as never,
+    entries: { [reloadName]: "dist/entry.mjs" },
+    styles: [],
+  };
+  const entryPath = `${reloadRoot}dist/entry.mjs`;
+  const table: Record<string, string> = {
+    [entryPath]: 'import { h } from "vue"; export const Example = { setup: () => () => h("p", { class: "reload-package" }, "Reloaded") };',
+  };
+  vi.stubGlobal("fetch", platformFetch(table));
+  const loaded = await packageComponent(reloadId, { resolve: async () => reloadRelease });
+  const mountWithI18n = () => {
+    const element = document.createElement("div");
+    document.body.append(element);
+    const app = createApp({ render: () => h(loaded) });
+    app.use(createI18n({ legacy: false, locale: "en", messages: { en: publicEn } }));
+    cleanups.push(() => app.unmount());
+    app.mount(element);
+    return { app, element };
+  };
+
+  const first = mountWithI18n();
+  await vi.waitFor(() => expect(first.element.querySelector(".reload-package")?.textContent).toBe("Reloaded"));
+  first.app.unmount();
+  await settle();
+  delete table[entryPath];
+
+  const second = mountWithI18n();
+  await vi.waitFor(() => {
+    if (!second.element.textContent?.includes("This is not available here")) throw new Error("The failed reload did not show its local unavailable state");
+  });
 });
 
 it("checks the selected release again for a new panel use while same-release artifacts stay reused", async () => {

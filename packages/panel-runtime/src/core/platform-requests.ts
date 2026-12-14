@@ -183,10 +183,12 @@ async function resolveDomainPackage(
     throw new Error(`Domain component package '${name}' changed while it was being resolved`);
   }
   const components = new Map(first.components.map(component => [component.componentId, component]));
+  const entries: Record<string, string> = { ...first.entries };
   for (const release of matches.slice(1)) {
     for (const component of release.components) components.set(component.componentId, component);
+    Object.assign(entries, release.entries);
   }
-  return { ...first, components: [...components.values()] as ResolvedDomainPackage["components"] };
+  return { ...first, components: [...components.values()] as ResolvedDomainPackage["components"], entries };
 }
 
 /** The authenticated package reader a directly rendered panel uses for platform-installed and domain-installed members. */
