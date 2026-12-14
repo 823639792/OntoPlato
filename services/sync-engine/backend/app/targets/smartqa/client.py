@@ -1553,10 +1553,23 @@ async def grant_jsonrule_data_permissions(
     post_id: str | None = None,
 ) -> dict[str, Any]:
     post_id = str(post_id or "").strip()
-    if post_id:
-        existing = await smartqa_get_existing_data_permissions(endpoint, auth, client, tk, post_id)
-    else:
-        post_id, existing = await _resolve_smartqa_data_permission_post(endpoint, auth, client, tk)
+    try:
+        if post_id:
+            existing = await smartqa_get_existing_data_permissions(endpoint, auth, client, tk, post_id)
+        else:
+            post_id, existing = await _resolve_smartqa_data_permission_post(endpoint, auth, client, tk)
+    except ValueError as exc:
+        # 融合平台已用平台策略管理数据权限，不再提供旧的岗位/权限接口（404）。
+        # 这不是发布失败：语义结构已写入，权限授权跳过并如实回报。
+        return {
+            "status": "skipped",
+            "reason": str(exc),
+            "post_id": post_id,
+            "class_count": len(jsonrule_data_permission_fields(jsonrule)),
+            "counts": {"create": 0, "update": 0, "skip": 0, "fail": 0},
+            "items": [],
+            "generated_at": _now_iso(),
+        }
     desired_classes = jsonrule_data_permission_fields(jsonrule)
     save_urls = smartqa_business_url_candidates(
         endpoint,
