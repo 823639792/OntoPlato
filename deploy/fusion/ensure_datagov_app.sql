@@ -11,7 +11,10 @@
 BEGIN;
 
 UPDATE sys_application
-SET kind = 'native', domain_id = NULL
+SET kind = 'native', domain_id = NULL,
+    entry_path = '/applications/app-datagov-workbench',
+    entry = jsonb_set(entry::jsonb, '{path}', '"/applications/app-datagov-workbench"'::jsonb)::json,
+    panel_uses = jsonb_set(panel_uses::jsonb, '{0,path}', '"/applications/app-datagov-workbench"'::jsonb)::json
 WHERE id = 'app-datagov-workbench';
 
 -- 以每个域已授权的 home 条目为模板，取该域的成员策略
