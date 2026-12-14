@@ -227,7 +227,6 @@ POST /episteme/refresh-model	login-or-service-token	domain-operation:episteme.in
 POST /episteme/revalidate	login-or-service-token	handler-owned
 POST /episteme/search	login-or-service-token	handler-owned
 POST /episteme/space-egress	login-or-service-token	handler-owned
-POST /episteme/space-organizations	login-or-service-token	handler-owned
 POST /function/delete	login-or-service-token	handler-owned
 POST /function/explainDraft	login-or-service-token	handler-owned
 POST /function/explanation-backfill	login-or-service-token	super-admin

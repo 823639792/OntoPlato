@@ -346,7 +346,7 @@ export const it = {
   "panels.agentForm.modelSelection": "Modello",
   "panels.agentForm.skills": "Competenze",
   "panels.agentForm.knowledgeSpaceIds": "Ambito delle conoscenze",
-  "panels.agentForm.help.knowledgeSpaceIds": "Lascia vuoto per utilizzare le basi di conoscenza leggibili. Una selezione limita il recupero a queste basi o scenari senza ampliare l’accesso alle fonti.",
+  "panels.agentForm.help.knowledgeSpaceIds": "Lascia vuoto per utilizzare le basi di conoscenza leggibili. Una selezione limita il recupero a queste basi o scenari e non amplia mai l’accesso alle fonti.",
   "panels.agentForm.classNames": "Ambito dei dati",
   "panels.agentForm.enabledMcpServiceIds": "Servizi MCP",
   "panels.agentForm.delegationTargets": "Destinazioni della delega",

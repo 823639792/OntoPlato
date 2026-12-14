@@ -41,10 +41,7 @@ const mocks = vi.hoisted(() => ({
   dashboards: vi.fn(), dashboard: vi.fn(), favoriteKeys: vi.fn(), favoriteState: vi.fn(), isFavorite: vi.fn(), pinnedObjects: vi.fn(),
   sessions: vi.fn(), session: vi.fn(), agents: vi.fn(), knowledgeTree: vi.fn(), knowledgeFile: vi.fn(), getActiveRun: vi.fn(),
   detailMapping: vi.fn(), detailPanel: vi.fn(), currentProduct: vi.fn(), currentProducts: vi.fn(), policyCatalog: vi.fn(),
-  policyFormEntryFacts: vi.fn(), knowledgeScopes: vi.fn(),
-}));
-vi.mock("../../episteme/service", async original => ({
-  ...await original<typeof import("../../episteme/service")>(), queryKnowledge: mocks.knowledgeScopes,
+  policyFormEntryFacts: vi.fn(),
 }));
 vi.mock("../java-panel-reads", async original => ({
   ...await original<typeof import("../java-panel-reads")>(), admitEntryViaJava: mocks.admit, locateViaJava: mocks.locate,
@@ -1618,7 +1615,6 @@ it("reads AgentDefinition createSession availability from AGENT/USE visibility a
 });
 
 it("reads AgentDefinition form and createForm from one admitted second batch", async () => {
-  mocks.knowledgeScopes.mockResolvedValue([{ id: "scope-readable", title: "Readable scope" }]);
   const { assistantStore } = await import("../../assistant/store");
   const visible = { namespace: { kind: "provider", provider: "platform" }, name: "ontoplato-analyst" } as const;
   const analystEntry = publicSkillEntry(visible);
@@ -1650,17 +1646,20 @@ it("reads AgentDefinition form and createForm from one admitted second batch", a
   const modelChoices = { options: [{
     value: { modelId: null }, label: "Follow domain default", description: null, disabled: false, disabledReason: null,
   }] };
+  const knowledgeSpaceOptions = [{
+    value: "space-1", label: "Product docs", description: null, disabled: false, disabledReason: null,
+  }];
   mocks.read.mockResolvedValueOnce({ viewer, results: [
-    { status: "ready", payload: { editable: false, canSetExecutionUser: false, modelChoices } },
+    { status: "ready", payload: { editable: false, canSetExecutionUser: false, modelChoices, knowledgeSpaceOptions } },
     { status: "ready", payload: { retriever: {
       id: RETRIEVAL_AGENT_ID, kind: "retrieval", name: "retriever", applicationId: null, modelSelection: { modelId: null }, editable: false,
     }, modelChoices, definition: { systemPrompt: "Retrieve", skills: [], delegationTargets: [] } } },
-    { status: "ready", payload: { canSetExecutionUser: true, modelChoices } },
+    { status: "ready", payload: { canSetExecutionUser: true, modelChoices, knowledgeSpaceOptions } },
     { status: "forbidden", error: "View revoked" },
     { status: "forbidden", error: "Create revoked" },
-    { status: "ready", payload: { canSetExecutionUser: true, modelChoices } },
-    { status: "ready", payload: { canSetExecutionUser: true, modelChoices, modelAllowed: false, reasoningAllowed: true } },
-    { status: "ready", payload: { canSetExecutionUser: true, modelChoices, modelAllowed: true, reasoningAllowed: true } },
+    { status: "ready", payload: { canSetExecutionUser: true, modelChoices, knowledgeSpaceOptions } },
+    { status: "ready", payload: { canSetExecutionUser: true, modelChoices, knowledgeSpaceOptions, modelAllowed: false, reasoningAllowed: true } },
+    { status: "ready", payload: { canSetExecutionUser: true, modelChoices, knowledgeSpaceOptions, modelAllowed: true, reasoningAllowed: true } },
   ] });
   try {
     const prepared = await prepareRegisteredDataReads(credentials, selections.map(() => request));
@@ -1683,12 +1682,8 @@ it("reads AgentDefinition form and createForm from one admitted second batch", a
       { path: "/name", readOnly: true, readOnlyReason: expect.any(String) },
       { path: "/executionUserId", readOnly: true, readOnlyReason: expect.any(String) },
       { path: "/modelSelection", control: { kind: "select", presentation: "cascade", options: modelChoices.options } },
+      { path: "/knowledgeSpaceIds", control: { kind: "select", multiple: true, options: knowledgeSpaceOptions } },
     ].map(field => expect.objectContaining(field))) });
-    expect(form.value).toMatchObject({ fields: expect.arrayContaining([
-      expect.objectContaining({ path: "/knowledgeSpaceIds", control: expect.objectContaining({
-        options: [expect.objectContaining({ value: "scope-readable" })],
-      }) }),
-    ]) });
     const follow = { modelId: null };
     const explicit = { modelId: "explicit" };
     expect(mocks.read.mock.lastCall?.[1].map(({ call }: JavaPanelRead) => call)).toEqual([
