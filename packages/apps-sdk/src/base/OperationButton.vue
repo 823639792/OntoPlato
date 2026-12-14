@@ -28,7 +28,7 @@ import {
   agentOperationSecretRefusal,
   agentOperationUploadRefusal,
 } from "@ontomato/panel-runtime/core/operation-dispatch";
-import { hasAgentOperationSecretInput } from "@ontomato/panel-runtime/core/operation-input-schema";
+import { hasAgentOperationSecretInput, operationInputDescription } from "@ontomato/panel-runtime/core/operation-input-schema";
 import OperationBatchReceipt from "./OperationBatchReceipt.vue";
 import OperationInputDialog from "./OperationInputDialog.vue";
 import OperationResult from "./OperationResult.vue";
@@ -142,9 +142,11 @@ const {
   failure,
   read,
   receipt,
+  lastResponse,
   outcome,
   named,
   inputDialogOpen,
+  inputFieldErrors,
   said,
   trigger,
   confirmInput,
@@ -368,7 +370,7 @@ const unregisterAction = panel.instance.registerActionHandler(
     }
     if (targetInfo.value.batch) publishBatchReceipt?.(null);
     const status = await run(props.operation, descriptor.value, filteredInput, agentContext);
-    const dispatchedResponse = receipt.value ?? agentContext?.completed?.response;
+    const dispatchedResponse = lastResponse.value ?? receipt.value ?? agentContext?.completed?.response;
     if (dispatchedResponse) {
       return classifyDispatchResponseForAction(dispatchedResponse);
     }
@@ -476,8 +478,10 @@ onBeforeUnmount(unregisterAction);
         v-if="inputFields.length > 0"
         v-model="inputDialogOpen"
         :title="descriptor?.label"
+        :description="operationInputDescription(descriptor?.inputSchema)"
         :fields="inputFields"
         :initial-values="initialValues"
+        :server-errors="inputFieldErrors"
         :busy="running"
         @confirm="confirmInput"
       ></operation-input-dialog>

@@ -71,6 +71,8 @@ import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
+import io.ontomato.dataengine.service.sys.panel.GovernancePanelCopy;
+import org.springframework.context.i18n.LocaleContextHolder;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
@@ -167,6 +169,7 @@ class WorkbenchPanelReadsTest {
                 new WorkbenchPanelRead("example:rows", "query", rowAware),
                 WorkbenchPanelRead.append("example:appends", "tail", appendAdmission, appendReader),
                 backendLogRead(serviceLogStore),
+                new ManagementAvailabilityRead().managementAvailability(authorization),
                 userOptions, userResolve,
                 WorkbenchPanelRead.liveData("customer:ObjectType", "query", customer),
                 WorkbenchPanelRead.callerScopedLiveData("customer:Relationship", "neighbors", relationship),
@@ -194,6 +197,27 @@ class WorkbenchPanelReadsTest {
         when(identity.verifyWorkbenchPanelViewer()).thenReturn(viewer);
         when(identity.workbenchSubjectId(viewer)).thenReturn("u");
         when(authorization.resolveSubject(subject.identity())).thenReturn(subject);
+    }
+
+    @Test
+    void readsBatchedManagementAvailabilityAsTheVerifiedViewer() throws Exception {
+        authenticated();
+        var permissions = List.of("members.save", "members.api-keys.issue-batch");
+        when(authorization.decideManagement(subject, permissions)).thenAnswer(call -> Map.of(
+                "members.save", new Decision(false, "MANAGEMENT_FORBIDDEN",
+                        GovernancePanelCopy.of(LocaleContextHolder.getLocale().toLanguageTag())
+                                .get("authorization.managementForbidden")),
+                "members.api-keys.issue-batch", new Decision(true, null, null)));
+        http.perform(request("""
+                {"kind":"read","viewer":{"userId":"u","domainId":"d"},"reads":[
+                  {"source":{"kind":"direct"},"call":{"type":"internal:ManagementOperation","name":"availability",
+                    "parameters":{"operationIds":["members.save","members.api-keys.issue-batch"]}}}
+                ]}
+                """).header("Accept-Language", "zh-CN"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.results[0].payload['members.save'].code").value("MANAGEMENT_FORBIDDEN"))
+                .andExpect(jsonPath("$.results[0].payload['members.save'].reason").value("你没有执行此管理操作的权限。"))
+                .andExpect(jsonPath("$.results[0].payload['members.api-keys.issue-batch'].allowed").value(true));
     }
 
     private void registration() {
@@ -1291,11 +1315,12 @@ class WorkbenchPanelReadsTest {
     @Test
     void admitEntrySharesTheSameEntryAdmissionDecisionAsPanelReads() throws Exception {
         authenticated();
-        registration();
-        var target = ApplicationCatalog.entryTarget("d", "app-a", "use");
-        when(authorization.decide(same(subject), eq(new Entry(target))))
-            .thenReturn(new Decision(true, null, null))
-            .thenReturn(new Decision(false, "ENTRY_FORBIDDEN", "No access to entry"));
+        when(applications.admitOpenableEntry("app-a", "use", subject))
+            .thenReturn(ApplicationCatalog.EntryOpenDecision.ALLOWED)
+            .thenReturn(ApplicationCatalog.EntryOpenDecision.forbidden("ENTRY_FORBIDDEN", "No access to entry"))
+            .thenReturn(ApplicationCatalog.EntryOpenDecision.forbidden("OBJECT_FORBIDDEN", "The panel cannot be used"));
+        when(applications.admitOpenableEntry("other-app", "use", subject))
+            .thenReturn(ApplicationCatalog.EntryOpenDecision.unavailable("PANEL_ENTRY_NOT_FOUND", "Panel entry not found"));
 
         http.perform(request("""
                 {"kind":"admit-entry","applicationId":"app-a","useId":"use"}
@@ -1311,6 +1336,14 @@ class WorkbenchPanelReadsTest {
             .andExpect(jsonPath("$.status").value("forbidden"))
             .andExpect(jsonPath("$.code").value("ENTRY_FORBIDDEN"))
             .andExpect(jsonPath("$.reason").value("No access to entry"));
+
+        http.perform(request("""
+                {"kind":"admit-entry","applicationId":"app-a","useId":"use"}
+                """))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.status").value("forbidden"))
+            .andExpect(jsonPath("$.code").value("OBJECT_FORBIDDEN"))
+            .andExpect(jsonPath("$.reason").value("The panel cannot be used"));
 
         http.perform(request("""
                 {"kind":"admit-entry","applicationId":"other-app","useId":"use"}
@@ -1334,5 +1367,49 @@ class WorkbenchPanelReadsTest {
         http.perform(unauthenticated.header(WorkbenchServiceAuthentication.HEADER, "service")).andExpect(status().isUnauthorized());
         verify(identity).verifyWorkbenchPanelViewer();
         verifyNoInteractions(authorization, applications, handler);
+    }
+
+    @Test
+    void backendLogsKeywordFilterMatchesMessageStackModuleAndIdentifiers() throws Exception {
+        var store = mock(ServiceLogStore.class);
+        Map<String, Object> rowRecord = new LinkedHashMap<>();
+        rowRecord.put("id", "00000000-0000-4000-8000-000000000010");
+        rowRecord.put("time", "2026-12-11T01:00:00.000Z");
+        rowRecord.put("level", "ERROR");
+        rowRecord.put("module", "ontology.query.Planner");
+        rowRecord.put("instanceId", "ontology-node-7");
+        rowRecord.put("correlationId", "corr-alpha-77");
+        rowRecord.put("runId", "run-beta-88");
+        rowRecord.put("sessionId", "sess-gamma-99");
+        rowRecord.put("line", ServiceLogFormat.line(ServiceLogFormat.normalize(new LinkedHashMap<>(Map.ofEntries(
+            Map.entry("time", "2026-12-11T01:00:00.000Z"),
+            Map.entry("level", "ERROR"),
+            Map.entry("id", "00000000-0000-4000-8000-000000000010"),
+            Map.entry("service", "ontology"),
+            Map.entry("module", "ontology.query.Planner"),
+            Map.entry("instanceId", "ontology-node-7"),
+            Map.entry("correlationId", "corr-alpha-77"),
+            Map.entry("domainId", "d"),
+            Map.entry("userId", "u"),
+            Map.entry("runId", "run-beta-88"),
+            Map.entry("sessionId", "sess-gamma-99"),
+            Map.entry("kind", "app"),
+            Map.entry("message", "Execution aborted"),
+            Map.entry("stack", "IllegalStateException: MissingIndexException at Planner.java:19")
+        )))));
+        var batch = new ServiceLogStore.ResumeBatch(
+            List.of(new ServiceLogStore.ResumeRow(rowRecord)),
+            null, "pos-1", "pos-1", false);
+        when(store.readResumeBatch(any(), anyInt(), anyMap())).thenReturn(batch);
+
+        WorkbenchPanelRead read = backendLogRead(store);
+        for (String keyword : List.of("aborted", "missingindexexception", "planner", "corr-alpha-77", "run-beta-88", "sess-gamma-99")) {
+            var matched = read.appendHandler().append(subject, Map.of("source", "backend", "level", "error", "keyword", keyword), null);
+            assertEquals(1, matched.items().size());
+        }
+        var unmatchedKeyword = read.appendHandler().append(subject, Map.of("source", "backend", "keyword", "does-not-exist"), null);
+        assertEquals(0, unmatchedKeyword.items().size());
+        var unmatchedLevel = read.appendHandler().append(subject, Map.of("source", "backend", "level", "info"), null);
+        assertEquals(0, unmatchedLevel.items().size());
     }
 }

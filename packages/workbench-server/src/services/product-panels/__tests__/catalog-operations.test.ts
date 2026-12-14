@@ -255,7 +255,7 @@ it.each([
   ["not found", { status: "error", code: "APPLICATION_NOT_FOUND", error: "Not found" }, undefined],
   ["forbidden", { status: "forbidden", error: "Forbidden" }, { status: "forbidden", reason: "Forbidden" }],
   ["owner error", { status: "error", code: "PANEL_READ_FAILED", error: "ECONNREFUSED" },
-    { status: "error", code: "PANEL_READ_FAILED", message: "ECONNREFUSED" }],
+    { status: "error", error: { code: "PANEL_READ_FAILED", detail: "ECONNREFUSED" } }],
 ] as const)("refuses applications.delete for a missing application and fails on an owner refusal (%s)", async (_kind, result, failure) => {
   javaReads.answer = () => result;
   const owner = { domainId: "domain", userId: "reader" };
@@ -498,6 +498,7 @@ it("deletes only the application when the option is unchecked or none was offere
   applicationProducts.delete.mockReset();
   const onlyTheApplication = {
     kind: "success", data: {},
+    message: "Application deleted.",
     affected: { objects: [{ objectType: APPLICATION, primaryKey: "app-orders" }], objectTypes: [APPLICATION] },
   };
   await expect(deleteApplication({ products: onlyThisApplication }, false)).resolves.toEqual(onlyTheApplication);

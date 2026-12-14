@@ -505,7 +505,7 @@
   },
   {
     "key": "panels.objectDetail.classTableNotFound",
-    "value": "数据源中不存在该对象类型对应的表或视图。"
+    "value": "数据源中尚不存在该对象类型对应的物理表或视图。请在数据源中创建物理表，或将该对象类型绑定到已有的表或视图。"
   },
   {
     "key": "panels.objectDetail.classColumnNotFound",
@@ -525,7 +525,7 @@
   },
   {
     "key": "panels.objectDetail.classForbidden",
-    "value": "当前账号没有查看该对象类型的权限。"
+    "value": "你还没有这个对象类型的业务数据权限，请联系管理员在业务数据策略中授权。"
   },
   {
     "key": "panels.objectDetail.classReadFailed",
@@ -717,7 +717,7 @@
   },
   {
     "key": "Data.dataPermission.noPermission",
-    "value": "您没有数据权限"
+    "value": "你还没有这个对象类型的业务数据权限，请联系管理员在业务数据策略中授权。"
   },
   {
     "key": "Data.object.notExist",
@@ -2890,5 +2890,41 @@
   {
     "key": "CoreAssetReferences.objectDetailLabel",
     "value": "对象详情配置 · {panel}"
+  },
+  {
+    "key": "PanelForm.error.valueTooLong",
+    "value": "最多 {max} 个字符。"
+  },
+  {
+    "key": "Action.trialMissingSampleData",
+    "value": "沙箱里缺少对象类型「{0}」的数据，无法完成试跑。请展开试跑表单底部的「自定义样例数据（JSON）」补充几条样例记录后再试。"
+  },
+  {
+    "key": "Action.trialMissingSampleDataGeneric",
+    "value": "沙箱里缺少动作所需的对象数据，无法完成试跑。请展开试跑表单底部的「自定义样例数据（JSON）」补充样例记录后再试。"
+  },
+  {
+    "key": "panels.action.trial.fields.output",
+    "value": "返回结果"
+  },
+  {
+    "key": "panels.action.trial.fields.technicalDetail",
+    "value": "技术细节"
+  },
+  {
+    "key": "panels.action.trial.completedNoOutput",
+    "value": "动作执行完成，无额外返回值。"
+  },
+  {
+    "key": "panels.action.trial.outputRowCount",
+    "value": "共返回 {0} 条结果（可展开技术细节查看完整内容）。"
+  },
+  {
+    "key": "panels.action.trial.executionFailed",
+    "value": "动作试跑执行失败（错误码：ACTION_TRIAL_EXECUTION_FAILED）。请展开下方技术细节查看原始报错。"
+  },
+  {
+    "key": "panels.action.trial.technicalDetailToggle",
+    "value": "查看原始技术细节"
   }
 ]

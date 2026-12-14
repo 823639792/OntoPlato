@@ -146,6 +146,11 @@
         },
         {
           "targetKind": "PROJECTION",
+          "targetId": "builtin-product-app-builder-import-package",
+          "usage": "member.projection"
+        },
+        {
+          "targetKind": "PROJECTION",
           "targetId": "builtin-product-app-builder-meta-form",
           "usage": "member.projection"
         },
@@ -782,6 +787,11 @@
           "targetKind": "PROJECTION",
           "targetId": "builtin-product-9a4e6c12-3f7b-4d28-8e15-100000000016",
           "usage": "member.projection"
+        },
+        {
+          "targetKind": "PROJECTION",
+          "targetId": "builtin-product-9a4e6c12-3f7b-4d28-8e15-100000000017",
+          "usage": "member.projection"
         }
       ]
     },
@@ -1302,6 +1312,11 @@
         {
           "targetKind": "PROJECTION",
           "targetId": "builtin-product-9a4e1c2b-7f05-4d8a-9c31-6e2b4d8f1a22",
+          "usage": "member.projection"
+        },
+        {
+          "targetKind": "PROJECTION",
+          "targetId": "builtin-product-9a4e1c2b-7f05-4d8a-9c31-6e2b4d8f1a23",
           "usage": "member.projection"
         },
         {
@@ -2602,6 +2617,11 @@
         {
           "targetKind": "PROJECTION",
           "targetId": "builtin-product-9d3e5b21-4c7a-4e8f-b120-7a9c3e5f1017",
+          "usage": "member.projection"
+        },
+        {
+          "targetKind": "PROJECTION",
+          "targetId": "builtin-product-9d3e5b21-4c7a-4e8f-b120-7a9c3e5f1018",
           "usage": "member.projection"
         },
         {
@@ -6996,6 +7016,23 @@
     },
     {
       "kind": "PROJECTION",
+      "id": "builtin-product-9a4e1c2b-7f05-4d8a-9c31-6e2b4d8f1a23",
+      "name": "Entry panel picker",
+      "references": [
+        {
+          "targetKind": "COMPONENT",
+          "targetId": "@ontomato/sdk:ReferencePicker",
+          "usage": "projection.component"
+        },
+        {
+          "targetKind": "OBJECT_TYPE",
+          "targetId": "platform:ProductPanel",
+          "usage": "projection.object-type"
+        }
+      ]
+    },
+    {
+      "kind": "PROJECTION",
       "id": "builtin-product-9a4e6c12-3f7b-4d28-8e15-100000000001",
       "name": "Organization tree",
       "references": [
@@ -7229,6 +7266,23 @@
       "kind": "PROJECTION",
       "id": "builtin-product-9a4e6c12-3f7b-4d28-8e15-100000000016",
       "name": "Edit grant form",
+      "references": [
+        {
+          "targetKind": "COMPONENT",
+          "targetId": "@ontomato/sdk:ObjectForm",
+          "usage": "projection.component"
+        },
+        {
+          "targetKind": "OBJECT_TYPE",
+          "targetId": "platform:OrgGrant",
+          "usage": "projection.object-type"
+        }
+      ]
+    },
+    {
+      "kind": "PROJECTION",
+      "id": "builtin-product-9a4e6c12-3f7b-4d28-8e15-100000000017",
+      "name": "Organization grant write access",
       "references": [
         {
           "targetKind": "COMPONENT",
@@ -8010,6 +8064,23 @@
         {
           "targetKind": "COMPONENT",
           "targetId": "@ontomato/sdk:ObjectTextReader",
+          "usage": "projection.component"
+        },
+        {
+          "targetKind": "OBJECT_TYPE",
+          "targetId": "platform:TurnEvidence",
+          "usage": "projection.object-type"
+        }
+      ]
+    },
+    {
+      "kind": "PROJECTION",
+      "id": "builtin-product-9d3e5b21-4c7a-4e8f-b120-7a9c3e5f1018",
+      "name": "Session turns",
+      "references": [
+        {
+          "targetKind": "COMPONENT",
+          "targetId": "@ontomato/sdk:ObjectList",
           "usage": "projection.component"
         },
         {
@@ -8907,6 +8978,23 @@
         {
           "targetKind": "COMPONENT",
           "targetId": "@ontomato/sdk:ObjectForm",
+          "usage": "projection.component"
+        },
+        {
+          "targetKind": "OBJECT_TYPE",
+          "targetId": "platform:Application",
+          "usage": "projection.object-type"
+        }
+      ]
+    },
+    {
+      "kind": "PROJECTION",
+      "id": "builtin-product-app-builder-import-package",
+      "name": "importPackage",
+      "references": [
+        {
+          "targetKind": "COMPONENT",
+          "targetId": "@ontomato/sdk:FileUploadControl",
           "usage": "projection.component"
         },
         {

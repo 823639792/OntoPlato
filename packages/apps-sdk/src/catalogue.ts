@@ -453,7 +453,7 @@ const components: readonly ComponentMetadata[] = [
     configProps: [
       "fixedFields", "initialValues", "layout", "labelPosition", "labelWidth", "actions", "presentation", "groups", "cardColumns",
       "activeGroup", "allowStepJump", "unassignedFields", "showToc", "columns", "showChangeSummary", "emptyText",
-      "changeSummaryTitle", "submitLabel", "persistDraft", "unsavedSwitchMode", "disabled",
+      "changeSummaryTitle", "submitLabel", "persistDraft", "unsavedSwitchMode", "mode", "disabled",
     ],
   }),
   defineComponentMeta({
@@ -867,6 +867,20 @@ const components: readonly ComponentMetadata[] = [
       "Draws an application's navigation menu from the entries its frame admits, marking the one the reader is on; use inside an application frame panel.\n\n- It reads the admitted entries and the current entry from the panel host, and navigates through the host too, unless the placement takes the selection over itself.\n- On a narrow screen the same menu becomes a compact selector, where a per-row suffix is plain text and nothing else.\n- What a row shows beside its label is the page's to place, not the menu's: trailing projections keep their own members.",
     effects: "Navigates within the platform through the panel host when the reader selects a menu entry; reads no business data itself.",
     configProps: ["title", "groups", "itemTrailingText", "icons", "foot", "activeId", "ariaLabel", "autoNavigate"],
+  }),
+  defineComponentMeta({
+    componentId: "EntryLink",
+    module: "@ontomato/sdk/base",
+    exportName: "EntryLink",
+    role: "control",
+    group: "layout",
+    meaning:
+      "Links to a platform entry or referenced object only when the current reader can open that entry; renders non-clickable plain text (or omits itself with `hideWhenUnavailable`) otherwise.",
+    effects: "Navigates through the panel host when clicked; reads only the platform's loaded navigation catalogue.",
+    configProps: [
+      "to", "reference", "targetPath", "targetPaths", "label", "appearance", "buttonType", "buttonSize",
+      "hideWhenUnavailable", "disabled", "stopPropagation",
+    ],
   }),
   defineComponentMeta({
     componentId: "TypedValue",

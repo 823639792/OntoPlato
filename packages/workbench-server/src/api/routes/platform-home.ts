@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { z } from "zod";
 import {
+  homeBuiltAppOrderSchema,
   homeDashboardsSchema,
   homeFavoritesSchema,
   homePanelPreferenceSchema,
@@ -12,11 +13,14 @@ import {
   readHome,
   readHomePanel,
   recordApplicationOpen,
+  saveBuiltAppOrder,
   saveDashboards,
   saveFavorites,
   saveHomePanel,
 } from "../../services/platform-home/service";
 import { context, wrap } from "../utils/agent-host";
+import { HttpError } from "../../utils/errors";
+import { sendError } from "../../utils/http-error-response";
 
 const router: ReturnType<typeof Router> = Router();
 const applicationId = z.string().min(1);
@@ -57,6 +61,14 @@ router.put(
   }),
 );
 
+router.put(
+  "/built-app-order",
+  wrap(async (req, res) => {
+    const { ids } = homeBuiltAppOrderSchema.parse(req.body);
+    res.json(await saveBuiltAppOrder(context(req).owner, ids));
+  }),
+);
+
 router.post(
   "/applications/:applicationId/open",
   wrap(async (req, res) => {
@@ -81,7 +93,7 @@ router.post(
   wrap(async (req, res) => {
     const parsed = recentWorkInputSchema.safeParse(req.body);
     if (!parsed.success) {
-      res.status(400).json({ error: "INVALID_RECENT_WORK" });
+      sendError(res, new HttpError(400, "INVALID_RECENT_WORK", "INVALID_RECENT_WORK"), 400);
       return;
     }
     const item = { ...parsed.data, visitedAt: new Date().toISOString() };

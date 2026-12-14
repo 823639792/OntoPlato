@@ -477,6 +477,16 @@ test("panel records carry optional className and strongly typed field values", a
     },
   };
   assert.deepEqual(panelRecordSchema.parse(record), record);
+  const erroredRecord = {
+    primaryKey: "k-err",
+    className: "Order",
+    label: "",
+    fields: { className: "Order", primaryKey: "k-err", unavailable: false },
+    error: { code: "CUSTOMER_OBJECT_READ_FAILED", correlationId: "req-1", detail: "Upstream timeout" },
+  };
+  assert.deepEqual(panelRecordSchema.parse(erroredRecord), erroredRecord);
+  assert.equal(panelRecordSchema.safeParse({ ...erroredRecord, error: { code: "" } }).success, false);
+  assert.equal(panelRecordSchema.safeParse({ ...erroredRecord, error: { code: "ERR", extra: true } }).success, false);
 
   // Empty values must omit the key rather than carrying null or undefined; non-finite numbers are rejected.
   assert.equal(panelRecordFieldValueSchema.safeParse(null).success, false);
@@ -2232,7 +2242,7 @@ test("the chart client is restricted to its chart projection and bound metric", 
 
 test("a blocked chart source removal reports the referring projection IDs", () => {
   const refusal = {
-    success: false, error: "Chart source is in use", code: "CHART_SOURCE_IN_USE",
+    success: false, error: { code: "CHART_SOURCE_IN_USE", message: "Chart source is in use" },
     details: { projectionIds: ["projection-a"] },
   };
   assert.deepEqual(chartSourceInUseErrorSchema.parse(refusal).details.projectionIds, ["projection-a"]);
@@ -3257,7 +3267,7 @@ test("a refused component package upgrade reports the changed shape and its affe
     projections: [{ id: "save-task", domainId: "domain" }], panels: [{ id: "manage-tasks", domainId: "domain" }],
   };
   const response = {
-    success: false, error: "The task input is still in use", code: COMPONENT_PACKAGE_INCOMPATIBLE,
+    success: false, error: { code: COMPONENT_PACKAGE_INCOMPATIBLE, message: "The task input is still in use" },
     details: { package: "@acme/widgets", scope: "deployment", changes: [change] },
   };
   assert.deepEqual(componentPackageUpgradeErrorSchema.parse(response), response);

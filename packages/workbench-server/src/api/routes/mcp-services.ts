@@ -6,22 +6,23 @@ import type { AuthenticatedRequest } from "../../utils/request-identity";
 import { mcpServiceWriteSchema } from "@ontomato/contracts/agent-runtime-mcp";
 import { RuntimeClient } from "../../infrastructure/agent-runtime/client";
 import { HttpError } from "../../utils/errors";
+import { sendError } from "../../utils/http-error-response";
 
 const router: ReturnType<typeof Router> = Router();
 const domain = (req: Request) => (req as AuthenticatedRequest).domainId!;
 const client = (req: Request) => new RuntimeClient(domain(req));
 
 function fail(res: Response, error: unknown): void {
-  res.status(error instanceof HttpError ? error.status : 500).json({
-    success: false,
-    code: error instanceof HttpError ? error.code : "MCP_CONFIG_FAILED",
-    error: error instanceof HttpError ? error.message : "Unable to access MCP configuration",
-  });
+  if (error instanceof HttpError) {
+    sendError(res, error);
+    return;
+  }
+  sendError(res, new HttpError(500, "Unable to access MCP configuration", "MCP_CONFIG_FAILED"), 500);
 }
 
 router.use((req, res, next) => {
   if (!domain(req)) {
-    res.status(403).json({ success: false, error: "Domain required" });
+    sendError(res, new HttpError(403, "Domain required", "DOMAIN_REQUIRED"), 403);
     return;
   }
   next();
@@ -39,12 +40,11 @@ router.get("/names", async (req, res) => {
 function mcpAdmission(operation: { id: string }) {
   return requireManagement(operation, (res, error) => {
     const status = error instanceof HttpError ? error.status : 502;
-    res.status(status).json({
-      success: false,
-      error: status === 403 ? "MCP management permission required"
-        : status === 401 ? "MCP management credentials rejected"
-        : "Unable to verify MCP management permission",
-    });
+    const code = status === 403 ? "FORBIDDEN" : status === 401 ? "UNAUTHORIZED" : "DEPENDENCY_UNAVAILABLE";
+    const message = status === 403 ? "MCP management permission required"
+      : status === 401 ? "MCP management credentials rejected"
+      : "Unable to verify MCP management permission";
+    sendError(res, new HttpError(status, message, code), status);
   });
 }
 

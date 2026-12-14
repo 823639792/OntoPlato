@@ -3,10 +3,13 @@ package io.ontomato.dataengine.config;
 import java.io.InputStream;
 import java.io.PrintWriter;
 import java.nio.charset.StandardCharsets;
+import java.util.LinkedHashMap;
+import java.util.Map;
 
 import org.springframework.core.MethodParameter;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageConverter;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.http.server.ServerHttpRequest;
@@ -20,8 +23,12 @@ import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseBodyAdvice;
 
 import com.alibaba.fastjson2.JSON;
+import com.alibaba.fastjson2.JSONObject;
 import io.ontomato.dataengine.core.bean.R;
 import io.ontomato.dataengine.core.exception.CoreException;
+import io.ontomato.dataengine.logging.ServiceLogContext;
+import io.ontomato.dataengine.service.OwnerRefusal;
+import io.ontomato.dataengine.service.authorization.ManagementRequestAccess.Denied;
 
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -56,6 +63,32 @@ public class BaseControllerAdvice implements ResponseBodyAdvice<Object> {
         } catch (Exception e) {
             log.error(e.getMessage(), e);
         }
+    }
+
+    @ExceptionHandler(Denied.class)
+    public ResponseEntity<Map<String, Object>> managementDenied(Denied exception) {
+        var body = new LinkedHashMap<String, Object>();
+        body.put("code", exception.code());
+        String message = exception.getReason();
+        if (message != null && !message.isBlank()) {
+            body.put("message", message);
+        }
+        String correlationId = ServiceLogContext.capture().get("correlationId");
+        if (correlationId != null && !correlationId.isBlank()) {
+            body.put("correlationId", correlationId);
+        }
+        return ResponseEntity.status(exception.getStatusCode()).body(body);
+    }
+
+    @ExceptionHandler(OwnerRefusal.class)
+    public ResponseEntity<JSONObject> ownerRefusal(OwnerRefusal refusal) {
+        JSONObject body = new JSONObject();
+        refusal.writeTo(body);
+        String correlationId = ServiceLogContext.capture().get("correlationId");
+        if (correlationId != null && !correlationId.isBlank()) {
+            body.put("correlationId", correlationId);
+        }
+        return ResponseEntity.ok(body);
     }
 
     // /** Unified exception wrapping **/

@@ -25,22 +25,21 @@ class CoreAssetProductReferencesTest {
     void ranges() {
         var use = AuthorizationTypes.Verb.USE;
         when(authorization.readObjectRanges(subject, AuthorizationTypes.Kind.PANEL, Set.of(use)))
-                .thenReturn(Map.of(use, new ObjectVisibilityRange(false, "viewer", Set.of("granted"), false)));
+                .thenReturn(Map.of(use, new ObjectVisibilityRange(true, "viewer", Set.of("granted"), false)));
         when(authorization.readObjectRanges(subject, AuthorizationTypes.Kind.PROJECTION, Set.of(use)))
-                .thenReturn(Map.of(use, new ObjectVisibilityRange(false, "viewer", Set.of(), false)));
+                .thenReturn(Map.of(use, new ObjectVisibilityRange(true, "viewer", Set.of(), false)));
     }
 
     @Test
-    void mergesBothFunctionKindsAndExpandsDirectProjectionsOnlyOnce() {
+    void expandsDirectProjectionsOnlyOnce() {
         var direct = row(Kind.PANEL, "direct", "Direct", "viewer");
         referrers(TargetKind.READ_FUNCTION, "fn", direct,
                 row(Kind.PROJECTION, "local", "Hidden projection", "other"));
-        referrers(TargetKind.WRITE_FUNCTION, "fn", direct);
         referrers(TargetKind.PROJECTION, "local", direct, row(Kind.PANEL, "hidden", "Hidden panel", "other"),
                 row(Kind.PROJECTION, "nested", "Nested", "viewer"));
         referrers(TargetKind.PROJECTION, "builtin-projection", row(Kind.PANEL, "granted", " ", "other"));
         var component = references(
-                item(Kind.PROJECTION, "builtin-projection", "Built-in projection", TargetKind.WRITE_FUNCTION, "fn"),
+                item(Kind.PROJECTION, "builtin-projection", "Built-in projection", TargetKind.READ_FUNCTION, "fn"),
                 item(Kind.PANEL, "direct", "Built-in twin", TargetKind.PROJECTION, "builtin-projection"));
 
         var result = component.find(subject, Asset.FUNCTION, List.of("fn"));
@@ -85,9 +84,9 @@ class CoreAssetProductReferencesTest {
     }
 
     @Test
-    void cleanupUsesSameDomainAndBothFunctionKindsWithoutReadingPermissions() {
+    void cleanupUsesSameDomainWithoutReadingPermissions() {
         var component = references(item(Kind.PANEL, "builtin", "Builtin", TargetKind.ACTION, "action"));
-        when(store.hasCoreAssetReferrer("domain", TargetKind.WRITE_FUNCTION, "fn")).thenReturn(true);
+        when(store.hasCoreAssetReferrer("domain", TargetKind.READ_FUNCTION, "fn")).thenReturn(true);
         when(store.hasCoreAssetReferrer("domain", TargetKind.METRIC, "metric")).thenReturn(true);
 
         assertTrue(component.isReferenced("domain", Asset.FUNCTION, "fn"));

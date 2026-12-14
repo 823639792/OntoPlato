@@ -2,6 +2,7 @@ import { computed, nextTick, ref, watch } from "vue";
 import {
   mountPanel,
   panelAddress,
+  provideEntryTargets,
   usePanelContext,
   usePanelFormDraft,
   usePanelOutput,
@@ -15,6 +16,11 @@ const CATALOG_PATH = "/ontology/applications";
 const ApplicationDetailPanel = {
   setup() {
     const { instance, navigate, navigateBack, notify, t } = usePanelContext();
+    provideEntryTargets({
+      [PANEL]: "/ontology/panels/detail",
+      [PROJECTION]: "/ontology/projections/detail",
+      [APPLICATION]: "/ontology/applications/detail",
+    });
     const values = instance.state.values;
 
     const selected = computed(() => values.value.selected ?? null);
@@ -166,18 +172,14 @@ const ApplicationDetailPanel = {
       instance.refreshObjects();
     }
 
-    function onSaved() {
-      notify({ kind: "success", text: t("notify.saved") });
-    }
+    function onSaved() {}
 
     function onEntriesFormSaved() {
       entriesViewModel.value = "list";
-      notify({ kind: "success", text: t("entries.saved") });
     }
 
     function onEntryFormSaved() {
       editingEntryId.value = "";
-      notify({ kind: "success", text: t("entries.saved") });
     }
 
     function closeEntryDialog() {
@@ -200,7 +202,6 @@ const ApplicationDetailPanel = {
 
     async function onDeleteDone(outcome) {
       if (outcome?.kind !== "success") return;
-      notify({ kind: "success", text: t("notify.deleted") });
       if (selectedKey.value) instance.state.set("selected", null);
       await nextTick();
       void navigateBack(CATALOG_PATH);
@@ -234,13 +235,12 @@ const ApplicationDetailPanel = {
       instance.state.set("copyDialog", false);
     }
 
-    function onCopied(saved, result) {
+    function onCopied(saved) {
       copyNameSeededFor.value = "";
       instance.state.setState({
         copyDialog: false,
         ...(saved?.primaryKey ? { selected: { className: APPLICATION, primaryKey: saved.primaryKey } } : {}),
       });
-      notify({ kind: "success", text: result?.message ?? t("notify.copied") });
     }
 
     function onUsedPanelRowAction({ id, ref: rowRef }) {
@@ -285,11 +285,14 @@ const ApplicationDetailPanel = {
       return "";
     }
 
-    function openEntryPolicyGrants() {
-      const target = domainPolicyId.value
+    const entryPolicyGrantsPath = computed(() =>
+      domainPolicyId.value
         ? panelAddress("/permissions/policies/detail", { selected: domainPolicyId.value, tab: "entry" })
-        : "/permissions/policies";
-      void navigate(target);
+        : "/permissions/policies",
+    );
+
+    function openEntryPolicyGrants() {
+      void navigate(entryPolicyGrantsPath.value);
     }
 
     function openAllPolicies() {
@@ -312,6 +315,7 @@ const ApplicationDetailPanel = {
       canEditEntries,
       canCopy,
       openPath,
+      entryPolicyGrantsPath,
       canReadPolicies,
       domainPolicyId,
       entryTotal,

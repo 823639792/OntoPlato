@@ -1,12 +1,13 @@
 package io.ontomato.dataengine.applications;
 import java.util.Map;
 import org.slf4j.LoggerFactory;
+import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 /** Preserve HTTP refusal semantics for browser and gateway requests. */
-@Order(org.springframework.core.Ordered.HIGHEST_PRECEDENCE)
+@Order(Ordered.HIGHEST_PRECEDENCE + 10)
 @RestControllerAdvice(basePackageClasses=ApplicationController.class)
 public class ApplicationErrors {
     @ExceptionHandler(Exception.class)

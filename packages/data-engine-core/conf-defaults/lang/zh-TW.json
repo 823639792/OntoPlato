@@ -505,7 +505,7 @@
   },
   {
     "key": "panels.objectDetail.classTableNotFound",
-    "value": "資料來源中不存在該物件類型對應的表或檢視表。"
+    "value": "資料來源中尚不存在該物件類型對應的實體表或檢視表。請在資料來源中建立實體表，或將該物件類型繫結至已有的表或檢視表。"
   },
   {
     "key": "panels.objectDetail.classColumnNotFound",
@@ -525,7 +525,7 @@
   },
   {
     "key": "panels.objectDetail.classForbidden",
-    "value": "目前帳號沒有檢視該物件類型的權限。"
+    "value": "你還沒有這個物件類型的業務資料權限，請聯絡管理員在業務資料策略中授權。"
   },
   {
     "key": "panels.objectDetail.classReadFailed",
@@ -713,7 +713,7 @@
   },
   {
     "key": "Data.dataPermission.noPermission",
-    "value": "您沒有資料權限"
+    "value": "你還沒有這個物件類型的業務資料權限，請聯絡管理員在業務資料策略中授權。"
   },
   {
     "key": "Data.object.notExist",
@@ -2890,5 +2890,41 @@
   {
     "key": "CoreAssetReferences.objectDetailLabel",
     "value": "物件詳情設定 · {panel}"
+  },
+  {
+    "key": "PanelForm.error.valueTooLong",
+    "value": "最多 {max} 個字元。"
+  },
+  {
+    "key": "Action.trialMissingSampleData",
+    "value": "沙箱裡缺少物件類型「{0}」的資料，無法完成試跑。請展開試跑表單底部的「自訂範例資料（JSON）」補充幾筆範例記錄後再試。"
+  },
+  {
+    "key": "Action.trialMissingSampleDataGeneric",
+    "value": "沙箱裡缺少動作所需的物件資料，無法完成試跑。請展開試跑表單底部的「自訂範例資料（JSON）」補充範例記錄後再試。"
+  },
+  {
+    "key": "panels.action.trial.fields.output",
+    "value": "回傳結果"
+  },
+  {
+    "key": "panels.action.trial.fields.technicalDetail",
+    "value": "技術細節"
+  },
+  {
+    "key": "panels.action.trial.completedNoOutput",
+    "value": "動作執行完成，無額外回傳值。"
+  },
+  {
+    "key": "panels.action.trial.outputRowCount",
+    "value": "共回傳 {0} 筆結果（可展開技術細節查看完整內容）。"
+  },
+  {
+    "key": "panels.action.trial.executionFailed",
+    "value": "動作試跑執行失敗（錯誤碼：ACTION_TRIAL_EXECUTION_FAILED）。請展開下方技術細節查看原始錯誤。"
+  },
+  {
+    "key": "panels.action.trial.technicalDetailToggle",
+    "value": "查看原始技術細節"
   }
 ]

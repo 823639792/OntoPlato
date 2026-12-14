@@ -68,6 +68,12 @@
           "objectType": "platform:OrgGrant"
         }
       },
+      "selectedOrgGrant": {
+        "type": {
+          "kind": "object",
+          "objectType": "platform:OrgGrant"
+        }
+      },
       "treeSearch": {
         "type": {
           "kind": "scalar",
@@ -193,47 +199,7 @@
               "minWidth": 200,
               "wrap": true
             }
-          ],
-          "rowActions": {
-            "labelKey": "common.operation",
-            "minWidth": 220,
-            "maxVisible": 3,
-            "items": [
-              {
-                "kind": "local",
-                "id": "viewPermissions",
-                "labelKey": "members.viewPermissions"
-              },
-              {
-                "kind": "operation",
-                "operation": "lockMember",
-                "labelKey": "members.lock",
-                "when": {
-                  "field": "locked",
-                  "equals": false
-                }
-              },
-              {
-                "kind": "operation",
-                "operation": "unlockMember",
-                "labelKey": "members.unlock",
-                "when": {
-                  "field": "locked",
-                  "equals": true
-                }
-              },
-              {
-                "kind": "operation",
-                "operation": "removeMember",
-                "labelKey": "members.remove",
-                "tone": "danger",
-                "when": {
-                  "field": "locked",
-                  "equals": false
-                }
-              }
-            ]
-          }
+          ]
         },
         "name": "Direct organization members",
         "description": "Direct members of the selected organization unit, their lock state, held positions, and membership actions",
@@ -497,6 +463,20 @@
         "name": "Edit grant form",
         "description": "Edit one organization grant: its roles, one relative data scope counted from where the recipient sits and fixed organizations, positions or members whose data it shares, with a preview of whose data that is",
         "id": "builtin-product-9a4e6c12-3f7b-4d28-8e15-100000000016"
+      },
+      "grantAccess": {
+        "component": "ObjectForm",
+        "target": "selectedOrgGrant",
+        "data": {
+          "form": "form"
+        },
+        "operation": "platform:OrgGrant.save",
+        "config": {
+          "actions": "none"
+        },
+        "name": "Organization grant write access",
+        "description": "Not shown; its save operation availability decides whether organization and position grant edit entries are enabled",
+        "id": "builtin-product-9a4e6c12-3f7b-4d28-8e15-100000000017"
       }
     }
   },
