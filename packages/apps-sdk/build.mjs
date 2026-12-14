@@ -26,9 +26,13 @@ import {
   uiPrimitivesMarkdown,
 } from "./reference.mjs";
 import { buildUiCatalogue } from "./ui-catalogue.mjs";
+import { baseComponents } from "./src/base-components.ts";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const require = createRequire(import.meta.url);
+
+// Direct panels install Projection themselves, then the SDK's template loaders.
+const templateComponents = new Set(["Projection", ...Object.keys(baseComponents)]);
 
 /** The third-party libraries apps program against directly; their versions are part of an SDK version's contract. */
 const LIBRARIES = ["vue", "element-plus", "echarts"];
@@ -117,10 +121,11 @@ async function buildCheck(outDir) {
   await build({
     configFile: false,
     root: HERE,
+    define: { "import.meta.env.PANEL_TEMPLATE_COMPONENTS": JSON.stringify([...templateComponents]) },
     logLevel: "warn",
     ssr: { noExternal: true, target: "node" },
     build: {
-      ssr: join(HERE, "../contracts/src/panel-check.ts"),
+      ssr: join(HERE, "panel-check.mjs"),
       outDir: join(outDir, dirname(CHECK)),
       emptyOutDir: false,
       target: "node22",
@@ -228,12 +233,12 @@ async function main() {
   // Two-layer component docs: a compact overview (`docs/components.md`) listing panel-usable components by group, plus
   // one standalone page per component (`docs/components/<ComponentId>.md`) with full data, config, slots, and events.
   const configTypes = exportedTypeDefinitions({ root: HERE, tsconfig: join(HERE, "tsconfig.json"), entries: publicEntries });
-  writeFileSync(join(outDir, "docs/components.md"), render(catalogueMarkdown(version, catalogue), version));
+  writeFileSync(join(outDir, "docs/components.md"), render(catalogueMarkdown(version, catalogue, templateComponents), version));
   mkdirSync(join(outDir, "docs/components"), { recursive: true });
   for (const component of catalogue.components) {
     writeFileSync(
       join(outDir, "docs/components", `${component.componentId}.md`),
-      render(componentPageMarkdown(version, component, configTypes), version),
+      render(componentPageMarkdown(version, component, templateComponents, configTypes), version),
     );
   }
   writeFileSync(join(outDir, "docs/components/ui-primitives.md"), render(uiPrimitivesMarkdown(version, catalogue), version));

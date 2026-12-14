@@ -158,6 +158,8 @@ export interface SdkAuthoringViolation {
 
 export interface CheckAuthoringTemplateOptions {
   readonly allowedSdkTags?: ReadonlySet<string>;
+  /** The SDK release supplies its template registry, including the author's local components. */
+  readonly isRegisteredTag?: (name: string) => boolean;
 }
 
 export interface CheckAuthoringScriptOptions {
@@ -672,6 +674,14 @@ export function checkAuthoringTemplate(
 
   const openingTags = scanTemplateOpeningTags(sanitized);
 
+  function checkRegisteredTag(name: string, offset: number) {
+    if (!options.isRegisteredTag || options.isRegisteredTag(name)) return;
+    violations.push(makeViolation(
+      template, file, offset, "unknown-sdk-tag", name, null,
+      `Unknown panel tag <${name}>. Choose a registered component from the SDK catalogue or declare a local component. Bind business data through a projection.`,
+    ));
+  }
+
   for (const tag of openingTags) {
     const attrs = tag.attributes;
     const rawTag = tag.tagName;
@@ -721,7 +731,7 @@ export function checkAuthoringTemplate(
           template, file, tag.nameOffset, "forbidden-export", rawTag, `<${renamed.sdkTag}>`,
           `Replace renamed component tag <${rawTag}> with <${renamed.sdkTag}>`,
         ));
-      }
+      } else checkRegisteredTag(rawTag, tag.nameOffset);
     }
 
     // 3. Check dynamic component `is="..."` / `:is="'...'"` / `v-bind:is="'...'"` and forbidden directives.
@@ -740,7 +750,7 @@ export function checkAuthoringTemplate(
         ));
       }
       if ((lowerAttr === "is" || lowerAttr === ":is" || lowerAttr === "v-bind:is") && attr.value !== undefined) {
-        const raw = attr.value.trim().replace(/^['"]|['"]$/gu, "");
+        const raw = attr.value.trim().replace(/^['"`]|['"`]$/gu, "");
         const isKebab = toKebabCase(raw);
         const offset = tag.tagStart + attr.nameOffset;
         if (isKebab.startsWith("el-")) {
@@ -759,6 +769,10 @@ export function checkAuthoringTemplate(
               template, file, offset, "forbidden-export", raw, renamed.sdkTag,
               `Replace renamed component '${raw}' with '${renamed.sdkTag}'`,
             ));
+          } else if (rawTag.toLowerCase() === "component" &&
+            (lowerAttr === "is" || /^(['"`])[\w.:-]+\1$/u.test(attr.value.trim())) &&
+            !sdkUiComponentByTag(isKebab)) {
+            checkRegisteredTag(raw, offset);
           }
         }
         continue;
