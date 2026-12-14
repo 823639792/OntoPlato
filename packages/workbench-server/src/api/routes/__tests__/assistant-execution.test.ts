@@ -549,10 +549,14 @@ it("carries the verified execution marker to the credential owner and returns it
 
 it("discovers knowledge tools using the active run's scoped execution identity", async () => {
  mocks.knowledge.mockResolvedValue([]);
+ const upstream = vi.fn(async (_url: string, _init?: RequestInit) => Response.json({ spaceIds: ['selected-space'] }));
+ vi.stubGlobal('fetch', upstream);
  const response=await nativeFetch(base+`/api/assistant/executions/${run}/knowledge`,{method:'POST',headers:{'content-type':'application/json',accept:'application/json, text/event-stream','X-Ontomato-Callback-Credential':credential('knowledge'),'X-Ontomato-Run-Id':run},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/list',params:{}})});
  expect(response.status).toBe(200);
  expect(await response.text()).toContain('"tools":[]');
- expect(mocks.knowledge).toHaveBeenCalledWith({domainId:'domain',userId:'V',credentials:{apiKey:'selected-user-key',locale:'en',headers:{'X-Ontomato-Retrieval-Caller-Id':run}}});
+ expect(mocks.knowledge).toHaveBeenCalledWith({domainId:'domain',userId:'V',credentials:{apiKey:'selected-user-key',locale:'en',headers:{'X-Ontomato-Retrieval-Caller-Id':run}}}, ['selected-space']);
+ expect(upstream).toHaveBeenCalledWith(`http://ontology.test/ontology/retrieval-callers/${run}/knowledge-scope`, expect.objectContaining({ method: 'GET' }));
+ expect(new Headers(upstream.mock.calls[0]?.[1]?.headers).get('X-Ontomato-Retrieval-Caller-Id')).toBe(run);
 });
 it("rejects a completed run before knowledge discovery", async () => {
  mocks.runtimeRun.mockResolvedValue({run:{id:run,status:'stopped'}});

@@ -66,6 +66,7 @@ GET /ontology/model/relationships [countOnly=true && !className]	login-or-servic
 GET /ontology/query/outputs/{id}	login-or-service-token	handler-owned
 GET /ontology/query/overview	login-or-service-token	handler-owned
 GET /ontology/retrieval-callers/{id}	login-or-service-token	handler-owned
+GET /ontology/retrieval-callers/{id}/knowledge-scope	login-or-service-token	handler-owned
 GET /ontology/retrieval-callers/{id}/quality	login-or-service-token	handler-owned
 GET /ontology/retrievals/runtime-context	login-or-service-token	query-grant
 GET /ontology/retrievals/{id}	login-or-service-token	handler-owned
@@ -226,6 +227,7 @@ POST /episteme/refresh-model	login-or-service-token	domain-operation:episteme.in
 POST /episteme/revalidate	login-or-service-token	handler-owned
 POST /episteme/search	login-or-service-token	handler-owned
 POST /episteme/space-egress	login-or-service-token	handler-owned
+POST /episteme/space-organizations	login-or-service-token	handler-owned
 POST /function/delete	login-or-service-token	handler-owned
 POST /function/explainDraft	login-or-service-token	handler-owned
 POST /function/explanation-backfill	login-or-service-token	super-admin

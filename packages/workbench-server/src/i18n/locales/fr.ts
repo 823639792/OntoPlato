@@ -345,6 +345,8 @@ export const fr = {
   "panels.agentForm.engine": "Moteur d’exécution",
   "panels.agentForm.modelSelection": "Modèle",
   "panels.agentForm.skills": "Compétences",
+  "panels.agentForm.knowledgeSpaceIds": "Périmètre des connaissances",
+  "panels.agentForm.help.knowledgeSpaceIds": "Laissez vide pour utiliser les bases de connaissances accessibles en lecture. Une sélection limite la recherche à ces bases ou scénarios sans élargir l’accès aux sources.",
   "panels.agentForm.classNames": "Périmètre des données",
   "panels.agentForm.enabledMcpServiceIds": "Services MCP",
   "panels.agentForm.delegationTargets": "Cibles de délégation",

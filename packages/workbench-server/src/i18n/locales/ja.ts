@@ -345,6 +345,8 @@ export const ja = {
   "panels.agentForm.engine": "実行エンジン",
   "panels.agentForm.modelSelection": "モデル",
   "panels.agentForm.skills": "スキル",
+  "panels.agentForm.knowledgeSpaceIds": "ナレッジの範囲",
+  "panels.agentForm.help.knowledgeSpaceIds": "未選択の場合は読み取り可能なナレッジベースを使用します。選択すると検索対象がそのベースまたはシナリオに限定され、元の資料へのアクセス権限は拡大されません。",
   "panels.agentForm.classNames": "データ範囲",
   "panels.agentForm.enabledMcpServiceIds": "MCP サービス",
   "panels.agentForm.delegationTargets": "委任対象",

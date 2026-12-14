@@ -112,7 +112,7 @@ class EpistemeStorePostgresTest extends PostgresTestDatabase {
             assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM " + EpistemeSchema.table(domain, "episteme_passage"), Integer.class));
             assertEquals(version, jdbc.queryForObject("SELECT current_version_id FROM " + EpistemeSchema.table(domain, "episteme_document") + " WHERE id=?", String.class, document));
             jdbc.update("INSERT INTO " + EpistemeSchema.table(domain, "episteme_extraction") + " (id,document_id,labels) VALUES (?,?,?)", "trace", document, "[]");
-            write(actions, definitions, user, "save-space", JSONObject.of("id", space.get("id"), "title", "Protected space", "labels", List.of("restricted")), "protect-space");
+            write(actions, definitions, user, "save-space", JSONObject.of("id", space.get("id"), "revision", space.get("revision"), "title", "Protected space", "labels", List.of("restricted")), "protect-space");
             assertEquals("[\"restricted\"]", jdbc.queryForObject("SELECT labels FROM " + EpistemeSchema.table(domain, "episteme_passage") + " WHERE id='p1'", String.class));
             assertEquals("[\"restricted\"]", jdbc.queryForObject("SELECT labels FROM " + EpistemeSchema.table(domain, "episteme_extraction") + " WHERE id='trace'", String.class));
             assertThrows(IllegalArgumentException.class, () -> write(actions, definitions, user, "update-document",

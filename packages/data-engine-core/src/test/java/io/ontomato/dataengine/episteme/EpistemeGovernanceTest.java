@@ -426,10 +426,9 @@ class EpistemeGovernanceTest {
         List<String> disabledOps = EpistemeActions.OPERATIONS.stream()
                 .filter(op -> !enabledOps.contains(op))
                 .toList();
-        assertEquals(22, enabledOps.size());
-        assertEquals(5, disabledOps.size());
+        assertEquals(Set.of("save-proposal", "review-proposal", "apply-schema-proposal", "adopt-proposal", "adopt-claim"), Set.copyOf(disabledOps));
 
-        // 1. Fresh bootstrap writes grants ONLY for the 22 enabled operations + 1 entry grant.
+        // 1. Fresh bootstrap writes grants only for enabled operations + 1 entry grant.
         var admin = new SysRole(); admin.setId("admin-role"); admin.setRoleType(1);
         when(roles.queryList(any())).thenReturn(List.of(admin));
         when(posts.queryList(any())).thenReturn(List.of());
@@ -456,8 +455,8 @@ class EpistemeGovernanceTest {
                     "Disabled operation must not be granted: " + op);
         }
 
-        // 2. Existing domain with 27 legacy Episteme ACTION grants + 1 custom user ACTION grant:
-        //    reconcile prunes the 5 disabled Episteme grants while preserving all 22 enabled grants and the custom grant.
+        // 2. Existing domain with legacy Episteme ACTION grants + 1 custom user ACTION grant:
+        //    reconcile prunes the 5 disabled Episteme grants while preserving all enabled grants and the custom grant.
         clearInvocations(grants);
         var opPolicy = new SysPost();
         opPolicy.setId("op-policy");
@@ -498,7 +497,7 @@ class EpistemeGovernanceTest {
                 removedIds);
         assertFalse(removedIds.contains("custom-user-action"));
 
-        // 3. Subsequent reconcile with only the 22 enabled grants + entry + custom grant performs zero writes.
+        // 3. Subsequent reconcile with only enabled grants + entry + custom grant performs zero writes.
         clearInvocations(grants);
         var alignedGrants = legacyGrants.stream()
                 .filter(g -> g.target().kind() != Kind.ACTION || !removedIds.contains(g.target().id()))

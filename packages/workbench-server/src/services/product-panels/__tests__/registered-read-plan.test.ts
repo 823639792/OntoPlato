@@ -41,7 +41,10 @@ const mocks = vi.hoisted(() => ({
   dashboards: vi.fn(), dashboard: vi.fn(), favoriteKeys: vi.fn(), favoriteState: vi.fn(), isFavorite: vi.fn(), pinnedObjects: vi.fn(),
   sessions: vi.fn(), session: vi.fn(), agents: vi.fn(), knowledgeTree: vi.fn(), knowledgeFile: vi.fn(), getActiveRun: vi.fn(),
   detailMapping: vi.fn(), detailPanel: vi.fn(), currentProduct: vi.fn(), currentProducts: vi.fn(), policyCatalog: vi.fn(),
-  policyFormEntryFacts: vi.fn(),
+  policyFormEntryFacts: vi.fn(), knowledgeScopes: vi.fn(),
+}));
+vi.mock("../../episteme/service", async original => ({
+  ...await original<typeof import("../../episteme/service")>(), queryKnowledge: mocks.knowledgeScopes,
 }));
 vi.mock("../java-panel-reads", async original => ({
   ...await original<typeof import("../java-panel-reads")>(), admitEntryViaJava: mocks.admit, locateViaJava: mocks.locate,
@@ -1615,6 +1618,7 @@ it("reads AgentDefinition createSession availability from AGENT/USE visibility a
 });
 
 it("reads AgentDefinition form and createForm from one admitted second batch", async () => {
+  mocks.knowledgeScopes.mockResolvedValue([{ id: "scope-readable", title: "Readable scope" }]);
   const { assistantStore } = await import("../../assistant/store");
   const visible = { namespace: { kind: "provider", provider: "platform" }, name: "ontoplato-analyst" } as const;
   const analystEntry = publicSkillEntry(visible);
@@ -1680,6 +1684,11 @@ it("reads AgentDefinition form and createForm from one admitted second batch", a
       { path: "/executionUserId", readOnly: true, readOnlyReason: expect.any(String) },
       { path: "/modelSelection", control: { kind: "select", presentation: "cascade", options: modelChoices.options } },
     ].map(field => expect.objectContaining(field))) });
+    expect(form.value).toMatchObject({ fields: expect.arrayContaining([
+      expect.objectContaining({ path: "/knowledgeSpaceIds", control: expect.objectContaining({
+        options: [expect.objectContaining({ value: "scope-readable" })],
+      }) }),
+    ]) });
     const follow = { modelId: null };
     const explicit = { modelId: "explicit" };
     expect(mocks.read.mock.lastCall?.[1].map(({ call }: JavaPanelRead) => call)).toEqual([
