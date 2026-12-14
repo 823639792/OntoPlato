@@ -596,7 +596,7 @@ export const ja = {
   "panels.trigger.fields.nextRunAt": "次回実行",
   "panels.trigger.fields.lastFiredAt": "前回実行",
   "panels.trigger.fields.createdBy": "作成者",
-  "panels.trigger.fields.reviewedBy": "最終公開者",
+  "panels.trigger.fields.reviewedBy": "レビュー担当者",
   "panels.trigger.fields.updatedAt": "更新日時",
   "panels.trigger.operations.save": "保存",
   "panels.trigger.operations.setStatus": "ステータスを変更",

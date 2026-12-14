@@ -596,7 +596,7 @@ export const it = {
   "panels.trigger.fields.nextRunAt": "Prossima esecuzione",
   "panels.trigger.fields.lastFiredAt": "Ultimo avvio",
   "panels.trigger.fields.createdBy": "Creato da",
-  "panels.trigger.fields.reviewedBy": "Ultima pubblicazione di",
+  "panels.trigger.fields.reviewedBy": "Revisionato da",
   "panels.trigger.fields.updatedAt": "Aggiornato",
   "panels.trigger.operations.save": "Salva",
   "panels.trigger.operations.setStatus": "Cambia stato",

@@ -601,7 +601,7 @@ export const zhTW = {
   "panels.trigger.fields.nextRunAt": "下次執行",
   "panels.trigger.fields.lastFiredAt": "上次觸發",
   "panels.trigger.fields.createdBy": "建立者",
-  "panels.trigger.fields.reviewedBy": "最近發布者",
+  "panels.trigger.fields.reviewedBy": "審閱者",
   "panels.trigger.fields.updatedAt": "最近更新",
   "panels.trigger.operations.save": "儲存",
   "panels.trigger.operations.setStatus": "變更狀態",
