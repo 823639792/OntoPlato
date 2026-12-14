@@ -5,6 +5,8 @@ import fs from "node:fs";
 import path from "node:path";
 
 const MARKER = ".ontoplato-sync.json";
+// Skill names as the platform registers them; anything else from the instance never becomes a local path.
+const SKILL_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u;
 // Root files that belong to this machine: the sync marker and the user's own connection settings.
 const LOCAL_FILES = new Set([MARKER, "application.yml"]);
 
@@ -72,8 +74,10 @@ function applyPackage(dir, files, digest) {
   const config = path.join(dir, "application.yml");
   if (fs.existsSync(config)) fs.copyFileSync(config, path.join(staging, "application.yml"));
   writeMarker(staging, digest);
-  fs.rmSync(dir, { recursive: true, force: true });
+  const previous = `${dir}.previous-${process.pid}`;
+  fs.renameSync(dir, previous);
   fs.renameSync(staging, dir);
+  fs.rmSync(previous, { recursive: true, force: true });
   return true;
 }
 
@@ -101,6 +105,9 @@ export async function syncInstalledSkills({ env = process.env, skillDir, rootUrl
   const versionsFor = async (language) => {
     if (!versions.has(language)) {
       const body = await getJson(`${rootUrl}/api/platform-skills?language=${language}`, headers, fetchImpl);
+      if (body?.skills.some((skill) => !SKILL_NAME.test(skill.id))) {
+        throw new Error(`The OntoPlato instance listed an invalid skill name: ${JSON.stringify(body.skills.map((skill) => skill.id))}`);
+      }
       versions.set(language, body && new Map(body.skills.map((skill) => [skill.id, skill.digest])));
     }
     return versions.get(language);

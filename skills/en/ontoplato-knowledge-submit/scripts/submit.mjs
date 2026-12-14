@@ -35,6 +35,7 @@ import path2 from "node:path";
 import fs2 from "node:fs";
 import path from "node:path";
 var MARKER = ".ontoplato-sync.json";
+var SKILL_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u;
 var LOCAL_FILES = /* @__PURE__ */ new Set([MARKER, "application.yml"]);
 function skillLanguage(skillDir) {
   const text = fs2.readFileSync(path.join(skillDir, "SKILL.md"), "utf8").replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/u, "");
@@ -86,8 +87,10 @@ function applyPackage(dir, files, digest) {
   const config = path.join(dir, "application.yml");
   if (fs2.existsSync(config)) fs2.copyFileSync(config, path.join(staging, "application.yml"));
   writeMarker(staging, digest);
-  fs2.rmSync(dir, { recursive: true, force: true });
+  const previous = `${dir}.previous-${process.pid}`;
+  fs2.renameSync(dir, previous);
   fs2.renameSync(staging, dir);
+  fs2.rmSync(previous, { recursive: true, force: true });
   return true;
 }
 function markedDigest(dir) {
@@ -102,6 +105,9 @@ async function syncInstalledSkills({ env = process.env, skillDir, rootUrl, heade
   const versionsFor = async (language) => {
     if (!versions.has(language)) {
       const body = await getJson(`${rootUrl}/api/platform-skills?language=${language}`, headers, fetchImpl);
+      if (body?.skills.some((skill) => !SKILL_NAME.test(skill.id))) {
+        throw new Error(`The OntoPlato instance listed an invalid skill name: ${JSON.stringify(body.skills.map((skill) => skill.id))}`);
+      }
       versions.set(language, body && new Map(body.skills.map((skill) => [skill.id, skill.digest])));
     }
     return versions.get(language);
