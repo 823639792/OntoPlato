@@ -36,8 +36,8 @@ const t = useEpistemeText();
 </template>
 
 <style scoped>
-.field-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--manager-module-gap, var(--spacing-lg)); }
+.field-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--spacing-lg) var(--manager-module-gap, var(--spacing-lg)); }
 .el-select, :deep(.el-date-editor.el-input) { width: 100%; }
-small { color: var(--el-text-color-secondary); line-height: 20px; margin-top: 4px; }
+small { width: 100%; color: var(--el-text-color-secondary); line-height: 20px; margin-top: var(--spacing-xs); }
 @media (max-width: 600px) { .field-grid { grid-template-columns: 1fr; } }
 </style>
