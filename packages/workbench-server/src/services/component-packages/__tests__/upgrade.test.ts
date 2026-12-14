@@ -95,3 +95,22 @@ it("limits an author's diagnostics to granted records in that domain", async () 
   expect(mocks.usableCurrentIds).toHaveBeenCalledWith("panel", "alpha", [alphaPanel.id, hiddenPanel.id], caller.credentials);
   expect(mocks.usableCurrentIds).toHaveBeenCalledWith("projection", "alpha", [alpha.id], caller.credentials);
 });
+
+it("protects the domain package's direct panel references without exposing hidden panels", async () => {
+  const id = "domain-package:" + component.componentId;
+  mocks.listStoredProducts.mockImplementation(async ({ kind, targetFilter, domainId, allDomains }) => {
+    expect(targetFilter.targetIds).toEqual([id]);
+    expect({ domainId, allDomains }).toEqual({ domainId: "alpha", allDomains: false });
+    const items = kind === "PANEL" ? [alphaPanel, hiddenPanel].map(panel => ({
+      ...panel, references: [{ usage: "member.component", targetKind: "COMPONENT", targetId: id }],
+    })) : [];
+    return { items, total: items.length };
+  });
+  const changes = await checkComponentPackageUpgrade(previous, null, {
+    ...caller, domainId: "alpha", diagnosticsScope: "domain",
+  });
+  expect(changes).toEqual([{
+    component: id, field: "component", before: component.componentId,
+    projections: [], projectionIds: [], panels: [alphaPanel], panelIds: [alphaPanel.id], hiddenPanelCount: 1,
+  }]);
+});
