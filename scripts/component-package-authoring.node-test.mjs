@@ -24,7 +24,7 @@ test("offline panel check expands a qualified component from its package declara
   const objectType = "platform:Trigger";
   const item = {
     componentId: packageName + ":ScheduleCards", module: packageName, exportName: "ScheduleCards",
-    role: "control", meaning: "Shows scheduled tasks and starts one.",
+    role: "control", group: "Automation", meaning: "Shows scheduled tasks and starts one.",
     data: { rows: { results: ["panelRecordList"], required: true } },
     operations: [{ name: "runNow", handlerRef: operation }],
     ports: { props: [], events: [], slots: [] },

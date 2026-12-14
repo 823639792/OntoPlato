@@ -97,6 +97,7 @@ vi.mock("../../component-packages/store", () => ({
           componentId: "@acme/widgets:ActionCard",
           role: "control",
           meaning: "Runs a declared package operation.",
+          group: "Geography",
           bindsElement: [
             "PlatformObjectType:*",
             "ObjectType:*",
@@ -275,6 +276,9 @@ it("lists components in canonical purpose group order with summary attributes an
   expect(byOverflowBinding[0]?.tags?.bindsElement).toEqual(["PlatformObjectType:*", "ObjectType:*", "Action:*", "+2"]);
 
   const detail = panelRecordSchema.parse(await readSdkComponentRecord(owner, "@acme/widgets:ActionCard", { locale: "zh-CN" }));
+  expect(detail.fields.group).toBe("Geography");
+  const custom = await listSdkComponents(owner, { locale: "zh-CN" }, "geography");
+  expect(custom.map(row => row.fields.group)).toEqual(["Geography"]);
   expect(detail.tags?.bindsElement).toEqual([
     "PlatformObjectType:*",
     "ObjectType:*",

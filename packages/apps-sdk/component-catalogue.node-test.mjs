@@ -268,7 +268,7 @@ test("the built SDK's components.json is the catalogue its contract declares", (
         import { defineComponentMeta } from "@ontomato/sdk/panel";
         export const components = [defineComponentMeta({
           componentId: "Badge", module: ${JSON.stringify(pkg)}, exportName: "Badge",
-          role: "presentation", meaning: "Shows one caption.",
+          role: "presentation", group: "Badges", meaning: "Shows one caption.",
           data: { rows: { results: ["metricOutput"], required: true } },
         })];
       `);
@@ -278,6 +278,7 @@ test("the built SDK's components.json is the catalogue its contract declares", (
       exec([generator, ".", "--catalogue", "src/catalogue.ts", "--tsconfig", "tsconfig.json", "--source", pkg + "=src/entry.ts"]);
       const [badge] = JSON.parse(readFileSync(join(author, "components.json"), "utf8"));
       assert.equal(badge.componentId, pkg + ":Badge");
+      assert.equal(badge.group, "Badges");
       assert.ok(badge.ports.props.some(prop => prop.name === "caption" && prop.required && prop.type === "string"));
 
       json("panel/registration.json", {
