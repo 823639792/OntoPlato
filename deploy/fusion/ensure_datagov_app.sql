@@ -14,12 +14,19 @@ UPDATE sys_application
 SET kind = 'product', domain_id = NULL,
     entry_path = '/applications/app-datagov-workbench',
     entry = jsonb_set(entry::jsonb, '{path}', '"/applications/app-datagov-workbench"'::jsonb)::json,
-    panel_uses = jsonb_set(panel_uses::jsonb, '{0,path}', '"/applications/app-datagov-workbench"'::jsonb)::json
+    panel_uses = jsonb_set(
+        jsonb_set(
+            jsonb_set(panel_uses::jsonb, '{0,path}', '"/applications/app-datagov-workbench"'::jsonb),
+            '{0,id}', '"datagov-workbench-main"'::jsonb),
+        '{0,pageKey}', '"datagov-workbench-main"'::jsonb)::json
 WHERE id = 'app-datagov-workbench';
+
+-- 面板 use 的 id/pageKey 必须是 <panelId>-main，否则面板入口解析不到
+DELETE FROM object_policy_grant WHERE target_key = 'app-datagov-workbench/datagov-overview';
 
 -- 以每个域已授权的 home 条目为模板，取该域的成员策略
 INSERT INTO object_policy_grant(domain_id, policy_id, target_kind, target_key, verb, scope)
-SELECT domain_id, policy_id, 'ENTRY', 'app-datagov-workbench/datagov-overview', 'ENTER', 'null'::jsonb
+SELECT domain_id, policy_id, 'ENTRY', 'app-datagov-workbench/datagov-workbench-main', 'ENTER', 'null'::jsonb
 FROM object_policy_grant
 WHERE target_key = 'home/home'
 ON CONFLICT DO NOTHING;
