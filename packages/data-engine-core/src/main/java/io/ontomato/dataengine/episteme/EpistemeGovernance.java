@@ -50,11 +50,16 @@ public class EpistemeGovernance {
             Map<String, List<String>> addedColumnsByTable) {}
 
     /** Aggregate governance reconciliation outcome for one domain. */
-    public record ReconcileResult(int addedOperatorGrants, List<ReadPolicyChange> readPolicyChanges) {
+    public record ReconcileResult(
+            int addedOperatorGrants,
+            int removedOperatorGrants,
+            List<ReadPolicyChange> readPolicyChanges) {
         public boolean changed() {
-            return addedOperatorGrants > 0 || !readPolicyChanges.isEmpty();
+            return addedOperatorGrants > 0 || removedOperatorGrants > 0 || !readPolicyChanges.isEmpty();
         }
     }
+
+    private record OperatorGrantDiff(int added, int removed) {}
 
     private final PostSvc policies;
     private final SysPostDao posts;
@@ -63,10 +68,11 @@ public class EpistemeGovernance {
     private final JdbcAuthorizationStore grants;
     private final SysRoleDao roles;
     private final PostPermissionSvc dataPermissions;
+    private final EpistemeActions actions;
 
     public EpistemeGovernance(PostSvc policies, SysPostDao posts, SysRolePostRltDao bindings,
             ActionAuthorization authorization, JdbcAuthorizationStore grants, SysRoleDao roles,
-            PostPermissionSvc dataPermissions) {
+            PostPermissionSvc dataPermissions, EpistemeActions actions) {
         this.policies = policies;
         this.posts = posts;
         this.bindings = bindings;
@@ -74,6 +80,7 @@ public class EpistemeGovernance {
         this.grants = grants;
         this.roles = roles;
         this.dataPermissions = dataPermissions;
+        this.actions = actions;
     }
 
     public void install(User user) {
@@ -159,16 +166,19 @@ public class EpistemeGovernance {
      */
     public ReconcileResult reconcile(String domainId, Map<String, Set<String>> newlyAddedColumnsByTable) {
         int addedGrants = 0;
+        int removedGrants = 0;
         var existingOperators = posts.queryList(CSysPost.builder()
                 .domainIdEqual(domainId).postNameEqual(OPERATOR_POLICY_NAME).postType(PolicyTypes.OBJECT).build());
         for (SysPost operatorPolicy : existingOperators) {
-            addedGrants += reconcileOperatorGrants(domainId, operatorPolicy.getId());
+            OperatorGrantDiff diff = reconcileOperatorGrants(domainId, operatorPolicy.getId());
+            addedGrants += diff.added();
+            removedGrants += diff.removed();
         }
         List<ReadPolicyChange> readChanges = reconcileReadPolicies(domainId, newlyAddedColumnsByTable);
-        if (addedGrants > 0 || !readChanges.isEmpty()) {
+        if (addedGrants > 0 || removedGrants > 0 || !readChanges.isEmpty()) {
             SaTokenSession.invalidateAuthorizationCache();
         }
-        return new ReconcileResult(addedGrants, readChanges);
+        return new ReconcileResult(addedGrants, removedGrants, readChanges);
     }
 
     /**
@@ -208,17 +218,28 @@ public class EpistemeGovernance {
         return List.copyOf(changes);
     }
 
-    private int reconcileOperatorGrants(String domainId, String policyId) {
+    private OperatorGrantDiff reconcileOperatorGrants(String domainId, String policyId) {
         Set<ObjectGrant> existing = new LinkedHashSet<>(grants.policyObjectGrants(domainId, policyId));
+        List<String> enabledOperations = actions.enabledOperations();
+        Set<String> enabledActionIds = new LinkedHashSet<>();
         List<ObjectGrant> required = new ArrayList<>();
-        for (String operation : EpistemeActions.OPERATIONS) {
+        for (String operation : enabledOperations) {
+            String actionId = EpistemeActions.actionId(domainId, operation);
+            enabledActionIds.add(actionId);
             required.add(new ObjectGrant(policyId,
-                    new ObjectTarget(domainId, Kind.ACTION, EpistemeActions.actionId(domainId, operation)),
+                    new ObjectTarget(domainId, Kind.ACTION, actionId),
                     Verb.EXECUTE, GrantScope.ALL));
         }
         required.add(new ObjectGrant(policyId,
                 ApplicationCatalog.entryTarget(domainId, "episteme", "episteme"),
                 Verb.ENTER, null));
+        Set<String> disabledActionIds = new LinkedHashSet<>();
+        for (String operation : EpistemeActions.OPERATIONS) {
+            String actionId = EpistemeActions.actionId(domainId, operation);
+            if (!enabledActionIds.contains(actionId)) {
+                disabledActionIds.add(actionId);
+            }
+        }
         int added = 0;
         for (ObjectGrant grant : required) {
             if (!existing.contains(grant)) {
@@ -226,7 +247,17 @@ public class EpistemeGovernance {
                 added++;
             }
         }
-        return added;
+        int removed = 0;
+        Set<String> removedTargets = new LinkedHashSet<>();
+        for (ObjectGrant grant : existing) {
+            if (grant.target().kind() == Kind.ACTION && disabledActionIds.contains(grant.target().id())) {
+                if (removedTargets.add(grant.target().id())) {
+                    grants.removeActionPolicyGrants(policyId, grant.target());
+                }
+                removed++;
+            }
+        }
+        return new OperatorGrantDiff(added, removed);
     }
 
     private ReadPolicyChange reconcileManagedReadPolicy(String domainId, SysPost policy) {

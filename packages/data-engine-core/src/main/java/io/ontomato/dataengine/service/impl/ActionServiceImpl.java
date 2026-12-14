@@ -429,6 +429,9 @@ public class ActionServiceImpl implements ActionService, ActionRuntimeGrant.Owne
 
   @Override
   public Action insertDomainConfig(Action action, String brief, String vector, String lang) {
+    if (Action.ORIGIN_SYSTEM.equals(action.getOrigin()))
+      throw new OwnerFieldRefusal("ACTION_SYSTEM_OWNED", "/origin", "read_only",
+          "System-owned Actions are managed by their own installer");
     if (!ActionForm.isStoredStatus(action.getStatus()))
       throw new OwnerFieldRefusal("ACTION_STATUS_INVALID", "/status", "invalid_option", INVALID_STORED_STATUS);
     Function function = action.getFunction();
