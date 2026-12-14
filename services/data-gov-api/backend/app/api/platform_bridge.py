@@ -217,6 +217,9 @@ async def platform_session(payload: PlatformSessionRequest, db: AsyncSession = D
         if project is None:
             # 平台项目先于治理项目存在：首次访问即开通，避免"项目不存在"把整条链路挡在门外。
             # 平台 projectId 是唯一键，治理项目沿用同一个 id，页面里的 projectId 无需再做映射。
+            bound_count = (await db.execute(
+                select(Project.id).where(Project.config.op("->>")("platform_domain_id") == (domain_claim or claim_domain))
+            )).scalars().all()
             project = Project(
                 id=int(payload.project_id),
                 name=f"平台项目 {int(payload.project_id)}",
@@ -226,6 +229,7 @@ async def platform_session(payload: PlatformSessionRequest, db: AsyncSession = D
                 config={
                     "platform_domain_id": domain_claim or claim_domain,
                     "provisioned_by": "platform_session",
+                    "platform_primary": not bound_count,
                 },
             )
             db.add(project)
@@ -280,6 +284,7 @@ async def platform_session(payload: PlatformSessionRequest, db: AsyncSession = D
 
 class PlatformProjectAccessResponse(BaseModel):
     project_ids: list[int] = Field(default_factory=list)
+    default_project_id: int | None = None
 
 
 @router.get("/projects", response_model=PlatformProjectAccessResponse)
@@ -322,4 +327,12 @@ async def platform_projects_for_subject(
         ids = (await db.execute(
             select(ProjectMember.project_id).where(ProjectMember.user_id == user.id).order_by(ProjectMember.project_id)
         )).scalars().all()
-    return PlatformProjectAccessResponse(project_ids=[int(value) for value in ids])
+    primary = (await db.execute(
+        select(Project.id).where(
+            Project.config.op("->>")("platform_domain_id") == domain,
+            Project.config.op("->>")("platform_primary") == "true",
+        ).order_by(Project.id)
+    )).scalars().all()
+    ids_int = [int(value) for value in ids]
+    default_id = int(primary[0]) if primary else (ids_int[0] if ids_int else None)
+    return PlatformProjectAccessResponse(project_ids=ids_int, default_project_id=default_id)

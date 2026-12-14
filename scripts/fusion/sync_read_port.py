@@ -66,16 +66,17 @@ def authorized_project(tk, platform, governance, internal_token, projects, io, r
         if int(requested) not in allowed:
             raise Refused(403)
         return int(requested)
+    default = response.get('default_project_id')
+    if type(default) is int and default in allowed:
+        return default
     if projects:
         # 兼容旧部署的显式覆盖；仅在成员集合内生效。
         mapped = projects.get(domain)
         if type(mapped) is int and mapped in allowed:
             return mapped
-    if len(allowed) == 1:
-        return allowed[0]
-    if not allowed:
-        raise Refused(403)
-    raise Refused(400)
+    if allowed:
+        return min(allowed)
+    raise Refused(403)
 
 
 BATCH_FIELDS = ('id', 'batch_code', 'name', 'status', 'progress_percent', 'created_at', 'updated_at')
