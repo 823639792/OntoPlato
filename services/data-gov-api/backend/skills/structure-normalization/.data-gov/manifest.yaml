@@ -21,7 +21,7 @@ memory_profiles:
 rule_refs:
 - structure_normalization
 compatibility: data-gov-harness
-display_name: 结构归一化接入
+display_name: 表格整理与接入
 schema_version: '1'
 provider_id: builtin
 source_scope: builtin
