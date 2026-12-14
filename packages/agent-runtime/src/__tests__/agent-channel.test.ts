@@ -433,7 +433,14 @@ it.each([200, 404])("cancels only admitted executions when the child host return
   const rejected = child(inputId, "failed");
   const running = child("44444444-4444-4444-8444-444444444444", "running");
   const failedAfterAdmission = child("55555555-5555-4555-8555-555555555555", "failed");
+  // The failed execution still has unsettled work at its provider.
+  const directory = mockStartDirectory(port);
+  vi.spyOn(port.facts, "reserve").mockResolvedValueOnce(failedAfterAdmission);
+  vi.spyOn(port, "prepare").mockResolvedValue();
+  await port.execute(scope, run, { op: "start", agent: context.agent, message: "Inspect" });
+  directory.mockRestore();
   const children = [preparing, rejected, running, failedAfterAdmission];
+  const deliver = vi.spyOn(port, "deliver");
   const intents = new Map([parent, ...children].map(intent => [intent.id, intent]));
   const admitted = new Set([parent.id, running.id, failedAfterAdmission.id]);
   vi.mocked(port.facts.intent).mockImplementation(async (_scope, id) => intents.get(id)!);
@@ -467,6 +474,7 @@ it.each([200, 404])("cancels only admitted executions when the child host return
   expect(runtime.cancel).toHaveBeenCalledWith(scope, parent.id, true);
   expect(preparing).toMatchObject({ status: "cancelled", cancelled: true });
   expect(rejected.cancelled).toBe(true);
+  expect(deliver).not.toHaveBeenCalled();
 });
 
 it("cannot prepare a bound run again after its delivery has settled", async () => {
@@ -1022,6 +1030,34 @@ it("wait wakes for a delivered result notification after its engine handoff with
   expect(callback).not.toHaveBeenCalled();
 });
 
+it.each(["starting", "running"] as const)("wakes the waiting parent when a %s child is cancelled alone", async status => {
+  const { port, runtime, intents, activeRun } = currentRun(humanChannel, "running");
+  const child = delegatedChild(status);
+  intents.set(child.id, child);
+  vi.mocked(port.facts.hasRun).mockResolvedValue(status === "running");
+  vi.spyOn(port.facts, "delivered").mockResolvedValue(undefined);
+  vi.spyOn(port, "callback").mockImplementation(async (_intent, action) => action === "read"
+    ? { status: "cancelled", settled: true, process: { mode: "none" }, results: [], files: [] }
+    : { accepted: true });
+  runtime.cancel = vi.fn(async () => {
+    const stopped = { ...run, id: child.id, sessionId: child.session.sessionId, channel: child.channel,
+      status: "stopped" as const, stopReason: "aborted" as const, errorMessage: "Run cancelled", answerMessageId: null };
+    await port.stopped(scope, stopped, await port.nextLocked(scope, stopped));
+    return { run: stopped };
+  });
+  vi.mocked(runtime.inputReceived).mockImplementation(async (_scope, _id, row) => {
+    vi.mocked(runtime.inputInFlight).mockReturnValue([row]);
+    port.inputHandedOff(scope, sessionId);
+  });
+
+  const waiting = port.execute(scope, activeRun, { op: "wait", taskId: child.id });
+  await port.cancel(scope, child);
+  expect(runtime.inputReceived).toHaveBeenCalledTimes(1);
+  await expect(waiting).resolves.toMatchObject({
+    state: "input-available", input: { kind: "agent-result", taskId: child.id, outcome: "cancelled" },
+  });
+});
+
 it("wait returns when a question or user input reaches the waiting run", async () => {
   const { runtime, channel: port } = channel();
   const child = delegatedChild();
@@ -1524,7 +1560,7 @@ it("releases the credential when explicit cancellation removes a queued root bef
   expect(() => port.credential(queuedRoot)).toThrow(expect.objectContaining({ code: "CALLER_CREDENTIAL_INVALID" }));
 });
 
-it.each(["before", "after"] as const)("cancels a queued delegate %s the root stops", async order => {
+it.each(["sealing", "idle", "cancelled", "subtree", "model"] as const)("routes a cancelled delegate's result when the parent is %s", async phase => {
   const { runtime, port, intents, receipts, submit } = presentationAdmission();
   await submit();
   const root = intents.get(runId)!;
@@ -1537,24 +1573,60 @@ it.each(["before", "after"] as const)("cancels a queued delegate %s the root sto
     agent: context.agent, actor: context.actor, parent: id === sessionId ? null : source,
   }));
   vi.mocked(runtime.store.session).mockImplementation(async (_scope, id) =>
-    ({ activeRunId: id === oldChild.session.sessionId ? oldChild.id : root.id }) as Awaited<ReturnType<typeof runtime.store.session>>);
+    ({ activeRunId: id === oldChild.session.sessionId ? oldChild.id : root.status === "running" ? root.id : null }) as Awaited<ReturnType<typeof runtime.store.session>>);
   runtime.store.run = vi.fn().mockResolvedValue({ run });
   const sent = await port.execute(scope, run, { op: "send", session: oldChild.session, message: "Use the revised scope", steer: true }) as { taskId: string };
   const queued = intents.get(sent.taskId)!;
   expect(queued.status).toBe("starting");
-  vi.spyOn(port.facts, "latestInChain").mockResolvedValue(root.id);
+  vi.spyOn(port.facts, "delivered").mockResolvedValue(undefined);
   vi.spyOn(port, "callback").mockImplementation(async (_intent, op) => op === "read"
     ? { status: "completed", settled: true, files: [], process: { mode: "none" }, results: [] }
     : { accepted: true });
-
-  const finishedRoot = { ...run, stopReason: "stop" as const, errorMessage: null };
-  const stopRoot = async () => port.stopped(scope, finishedRoot, await port.nextLocked(scope, finishedRoot));
-  const cancelQueued = async () => port.cancel(scope, queued);
-  const [first, second] = order === "before" ? [cancelQueued, stopRoot] : [stopRoot, cancelQueued];
-  await first();
-  await expect(port.chainStatus(scope, sessionId, runId)).resolves.toEqual({ settled: false, latestRunId: runId });
-  await second();
-  await expect(port.chainStatus(scope, sessionId, runId)).resolves.toEqual({ settled: true, latestRunId: runId });
+  const prepare = vi.spyOn(port, "prepare").mockResolvedValue();
+  const stopped = { ...run, stopReason: "stop" as const, errorMessage: null };
+  const stopRoot = async () => port.stopped(scope, stopped, await port.nextLocked(scope, stopped));
+  if (phase !== "sealing") await stopRoot();
+  await expect(port.chainStatus(scope, sessionId, runId)).resolves.toMatchObject({ settled: false });
+  if (phase !== "idle" && phase !== "sealing") {
+    vi.mocked(port.facts.children).mockImplementation(async (_domain, ref) =>
+      ref.runId === root.id ? [{ scope, intent: queued }] : []);
+    vi.mocked(port.facts.hasRun).mockImplementation(async (_scope, id) => id === root.id);
+    runtime.cancel = vi.fn();
+    if (phase === "cancelled") await port.cancelChain(scope, sessionId, runId);
+    else if (phase === "subtree") await port.cancel(scope, root);
+    else await port.stopModel(scope, root.id);
+    expect(root.status).toBe("completed");
+    expect(queued.status).toBe("cancelled");
+    expect(port.callback).not.toHaveBeenCalledWith(root, "cancel");
+    expect(prepare).not.toHaveBeenCalled();
+    expect(await port.facts.pending(scope, sessionId)).toEqual([]);
+  } else {
+    await port.cancel(scope, queued);
+    if (phase === "sealing") await stopRoot();
+    expect(prepare).toHaveBeenCalledTimes(1);
+    const [next] = prepare.mock.calls[0];
+    expect(next.channel.root).toEqual(source);
+    expect(receipts.get(next.inputId)?.message).toMatchObject({
+      kind: "agent-result", source: { runId: queued.id }, outcome: "cancelled",
+    });
+    receipts.get(next.inputId)!.runId = next.id;
+    const finished = { ...stopped, id: next.id };
+    await port.stopped(scope, finished, await port.nextLocked(scope, finished));
+  }
+  await expect(port.chainStatus(scope, sessionId, runId)).resolves.toMatchObject({ settled: true });
+  if (phase === "cancelled") {
+    const id = randomUUID();
+    const channel = { ...humanChannel, root: { ...source, runId: id } };
+    await port.request(scope, sessionId, id, channel, userInput, "en", undefined, initiatingCredential);
+    const resumed = { ...run, id, channel };
+    runtime.store.run = vi.fn().mockResolvedValue({ run: resumed });
+    const sent = await port.execute(scope, resumed, {
+      op: "send", session: oldChild.session, message: "Continue", steer: true,
+    }) as { taskId: string };
+    expect(intents.get(sent.taskId)).toMatchObject({
+      cancelled: false, channel: { requestedBy: channel.root, root: channel.root },
+    });
+  }
 });
 
 it("turns an expired initiating credential into an explicit restart instruction",async()=>{
