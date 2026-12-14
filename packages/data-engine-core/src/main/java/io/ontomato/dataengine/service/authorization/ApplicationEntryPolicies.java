@@ -82,10 +82,21 @@ public class ApplicationEntryPolicies {
     public void initializeDomain(String domainId, String userRoleId, String adminRoleId) {
         String userPolicy = createRolePolicy(domainId, userRoleId, "User");
         String administratorPolicy = createRolePolicy(domainId, adminRoleId, "Administrator");
+        grantUserReadManagementOperations(domainId, userRoleId, DomainDefaultObjectGrants.userManagementOperations());
         presetAgents.initializeDomain(domainId);
         initializeDomainMemberDefaults(domainId);
         grantEntries(domainId, userPolicy, DomainDefaultObjectGrants.userEntries());
         grantEntries(domainId, administratorPolicy, DomainDefaultObjectGrants.administratorRoleEntries());
+    }
+
+    /** Creates the default read-only management policy for the regular user role and grants the given operations. */
+    public String grantUserReadManagementOperations(String domainId, String userRoleId, Set<String> operations) {
+        if (operations == null || operations.isEmpty()) return null;
+        String policyId = createRoleManagementPolicy(domainId, userRoleId, "User");
+        for (String operation : operations) {
+            store.grantManagementOperation(domainId, policyId, operation);
+        }
+        return policyId;
     }
 
     List<SavePermissionReconfiguration.MissingTarget> initializeDomainMemberDefaults(String domainId) {
@@ -250,6 +261,18 @@ public class ApplicationEntryPolicies {
         policy.setParentId(SystemUtils.ROOT_PARENT_ID);
         String policyId = policies.createPresetPolicy(policy);
         rolePolicies.insert(SysRolePostRlt.builder().roleId(roleId).postId(policyId).postType(PolicyTypes.OBJECT).build());
+        return policyId;
+    }
+
+    private String createRoleManagementPolicy(String domainId, String roleId, String roleName) {
+        var policy = new SysPost();
+        policy.setDomainId(domainId);
+        policy.setPostName("Application read operations (" + roleName + ")");
+        policy.setPostType(PolicyTypes.MANAGEMENT);
+        policy.setFullData(0);
+        policy.setParentId(SystemUtils.ROOT_PARENT_ID);
+        String policyId = policies.createPresetPolicy(policy);
+        rolePolicies.insert(SysRolePostRlt.builder().roleId(roleId).postId(policyId).postType(PolicyTypes.MANAGEMENT).build());
         return policyId;
     }
 
