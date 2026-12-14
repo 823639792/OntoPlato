@@ -804,6 +804,8 @@ describe("AgentChat registered member", () => {
     expect(chat.member().querySelector(".conversation")).toBe(view);
     await chat.projectionRef.value!.component!.requestArtifactAction("Generate PPT from outputs/summary.md");
     expect(chat.calls).toMatchObject([{ name: "send", call: { target: { primaryKey: registeredPeer }, input: { message: "Generate PPT from outputs/summary.md" } } }]);
+    await chat.projectionRef.value!.component!.reset();
+    expect(chat.artifactChanged).toHaveBeenLastCalledWith(null);
   });
 
   it("rejects an artifact action without a session or without admission of a new run", async () => {

@@ -19,9 +19,10 @@ await mountPanel({
     const artifact = computed(() => values.value.artifact);
     const selectedName = usePanelOutput("agents", "selectedLabel");
     const hasReportSkill = usePanelOutput("chat", "reportSkill");
+    const chatSessionId = usePanelOutput("chat", "sessionId");
     const chat = ref(null);
     const previewValues = computed(() => (
-      hasReportSkill.value === true
+      hasReportSkill.value === true && artifact.value?.sessionId === chatSessionId.value
         ? { createPpt: message => chat.value?.component?.requestArtifactAction(message) }
         : {}
     ));

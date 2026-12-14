@@ -454,6 +454,7 @@ async function reset() {
     draftScopeRevision++;
     draftRevision++;
     createdSessionForDraft = null;
+    if (currentArtifact.value !== null) handleArtifactUpdate(null);
     prefill("");
     return true;
   } catch (reason) {
