@@ -289,8 +289,6 @@ export async function startWorkbench(
   await registerBuiltinProducts();
   // Production images carry the apps SDK next to the web pages; development serves neither from a build.
   getWorkbenchLogStore();
-  const { registerApplications } = await import("../services/applications/register");
-  await registerApplications();
   await installRegisteredPanelDependencies();
   const { startWorkbenchPlatformEvents } = await import("../services/admin/platform-event-consumer");
   const stopPlatformEvents = startWorkbenchPlatformEvents();

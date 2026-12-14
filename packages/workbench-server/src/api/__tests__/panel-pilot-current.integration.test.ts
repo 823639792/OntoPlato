@@ -29,7 +29,7 @@ import { writeBundledAppSdkFixture } from "../../__tests__/fixtures/bundled-app-
 import { mountEntryDependencyOwner } from "../../__tests__/fixtures/entry-dependency-owner";
 import { createFakeJavaProductStorage } from "../../__tests__/fixtures/java-product-storage";
 import { overrideContentPaths } from "../../content/layout";
-import { workbenchApplications } from "../../services/applications/builtins";
+import { readBuiltinApplication } from "../../services/applications/__tests__/fixtures";
 import { ensureProductPanelsSchema } from "../../infrastructure/postgres-migrations/20261118-product-panels/schema";
 import { mountCurrentProductDecisions, productGrantCheck } from "../../__tests__/fixtures/product-grant-check";
 import { ensureAssistantSchema } from "../../infrastructure/postgres-migrations/20261028-assistant/schema";
@@ -313,7 +313,9 @@ const pilotOwnerRead: PanelFixtureRead = async (call, owner, viewer) => {
       changedField: parameters.changedField ?? null, values: parameters.values,
     }));
     // The fixture owner's delete rules stand in for the Java delete refusal reads.
-    if (name === "deleteRefusal") return ownerData(await owner.post(`/fixture/${root}/deleteRefusal`, { id: key }));
+    if (name === "deleteRefusal") return ownerData(await owner.post(`/fixture/${root}/deleteRefusal`, {
+      operation: parameters.operation, primaryKeys: parameters.primaryKeys,
+    }));
   }
   return await customerOwnerRead(call, owner, viewer) ?? await modelOwnerRead(call, owner, viewer);
 };
@@ -475,7 +477,7 @@ beforeAll(async () => {
   mockApplicationEntry(app, "/platform/applications", (req, res, next) => {
     if (req.query.applicationId !== "schedules") { next(); return; }
     expect(req.header("tk")).toBe("pilot-reader");
-    const uses = workbenchApplications.find(app => app.id === "schedules")!.declaration.panelUses!;
+    const uses = readBuiltinApplication("schedules").declaration.panelUses!;
     res.json({ success: true, data: {
       applicationId: "schedules", menu: { singleEntry: uses.filter(use => use.names != null).length <= 1, groups: [], panelUses: uses },
       use: uses.find(use => use.id === req.query.useId),
@@ -678,8 +680,9 @@ beforeAll(async () => {
   app.post("/fixture/action/deleteRefusal", (req, res) => {
     expect(req.header("tk")).toBe("pilot-reader");
     expect(req.header("Accept-Language")).toBe("zh-CN");
-    expect(["review", "system-review"]).toContain(req.body.id);
-    res.json({ success: true, data: { reason: req.body.id === "system-review" ? "系统自带动作不能删除" : null } });
+    const keys = req.body.primaryKeys as string[];
+    for (const id of keys) expect(["review", "system-review"]).toContain(id);
+    res.json({ success: true, data: keys.map(id => id === "system-review" ? "系统自带动作不能删除" : null) });
   });
   // The function owner's deletion rule in the reader's language: the pilot function is referenced, any other is free.
   app.post("/fixture/function/deleteRefusal", (req, res) => {
@@ -687,9 +690,8 @@ beforeAll(async () => {
     const referenced: Record<string, string> = {
       "zh-CN": "被指标引用的函数不能修改或删除", en: "Function referenced by MetricView cannot be modified or deleted",
     };
-    res.json({ success: true, data: {
-      reason: req.body.id === "function-pilot" ? referenced[req.header("Accept-Language") ?? ""] : null,
-    } });
+    const keys = req.body.primaryKeys as string[];
+    res.json({ success: true, data: keys.map(id => id === "function-pilot" ? referenced[req.header("Accept-Language") ?? ""] : null) });
   });
   app.post("/ontology/query/metrics/describe", (req, res) => {
     expect(req.header("tk")).toBe("pilot-reader");
