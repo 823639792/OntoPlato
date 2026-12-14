@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.ontomato.dataengine.applications.ApplicationAccess;
@@ -18,20 +19,31 @@ import io.ontomato.dataengine.dao.sys.SysRolePostRlt;
 import io.ontomato.dataengine.dao.sys.impl.SysPostDaoJdbcImpl;
 import io.ontomato.dataengine.dao.sys.impl.SysRoleDaoJdbcImpl;
 import io.ontomato.dataengine.dao.sys.impl.SysRolePostRltDaoJdbcImpl;
+import io.ontomato.dataengine.episteme.EpistemeActions;
+import io.ontomato.dataengine.episteme.EpistemeGovernance;
 import io.ontomato.dataengine.productstorage.ProductStorageTypes.Key;
 import io.ontomato.dataengine.service.authorization.ApplicationEntryPolicies;
+import io.ontomato.dataengine.service.authorization.AuthorizationService;
+import io.ontomato.dataengine.service.authorization.AuthorizationService.CredentialLimit;
+import io.ontomato.dataengine.service.authorization.AuthorizationService.SubjectContext;
+import io.ontomato.dataengine.service.authorization.AuthorizationService.VerifiedIdentity;
 import io.ontomato.dataengine.service.authorization.AuthorizationTypes.Kind;
+import io.ontomato.dataengine.service.authorization.AuthorizationTypes.ObjectGrant;
 import io.ontomato.dataengine.service.authorization.AuthorizationTypes.ObjectTarget;
+import io.ontomato.dataengine.service.authorization.AuthorizationTypes.RoleResolution;
 import io.ontomato.dataengine.service.authorization.AuthorizationTypes.Verb;
 import io.ontomato.dataengine.service.authorization.DomainMemberPolicy;
 import io.ontomato.dataengine.service.authorization.JdbcAuthorizationStore;
+import io.ontomato.dataengine.service.authorization.PolicyTypes;
 import io.ontomato.dataengine.service.identity.SaTokenIdentityService;
 import io.ontomato.dataengine.service.sys.ApplicationRegistry;
+import io.ontomato.dataengine.service.sys.PostPermissionSvc;
 import io.ontomato.dataengine.service.sys.impl.MemberPrincipalDirectory;
 import io.ontomato.dataengine.service.sys.impl.PostSvcImpl;
 import io.ontomato.dataengine.test.PostgresTestDatabase;
 import io.ontomato.dataengine.upgrade.AuthorizationSchemaUpgrade;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
@@ -149,6 +161,79 @@ class OfflineEntryDependencyPostgresTest {
                     "agents/agents-agent-detail", chatProjection.id());
             builtins.reconcile();
             assertFalse(grants.objectGrants(chatProjection, Verb.USE, Set.of(policyId)).isEmpty());
+        }
+    }
+
+    @Test
+    void epistemeOperatorReconciliationExpandsFrameDependencyAndAdmitsRestrictedSubject() throws Exception {
+        try (var database = new PostgresTestDatabase()) {
+            var jdbc = database.open();
+            for (var row : List.of(SysDomain.class, SysRole.class, SysPost.class, SysRolePostRlt.class)) {
+                jdbc.execute(AbsJdbcBaseDao.get(row).ddl());
+            }
+            String domain = "domain";
+            jdbc.update("INSERT INTO sys_domain(id) VALUES (?)", domain);
+            var json = new ObjectMapper();
+            var transactions = new TransactionTemplate(new DataSourceTransactionManager(database.dataSource()));
+            var members = new DomainMemberPolicy(jdbc);
+            var postDao = new SysPostDaoJdbcImpl(jdbc);
+            var roleDao = new SysRoleDaoJdbcImpl(jdbc);
+            var links = new SysRolePostRltDaoJdbcImpl(jdbc);
+            var posts = new PostSvcImpl(postDao, null, links, members);
+            new AuthorizationSchemaUpgrade(jdbc, roleDao, posts, links).run();
+            new ApplicationCatalogUpgrade(jdbc).afterPropertiesSet();
+            new GovernedProductStorageSchema(jdbc).createTables();
+            var objects = new GovernedProductStore(jdbc, json);
+            var grants = new JdbcAuthorizationStore(jdbc, members);
+            var authorization = new AuthorizationService(null, grants, null, null, null);
+            var access = new ApplicationAccess(null, new ApplicationRegistry(), grants, null);
+            var builtinProducts = new BuiltinProductCatalog(json);
+            var catalog = new ApplicationCatalog(jdbc, transactions, access, "{}", new ApplicationIconCatalog(json),
+                    mock(SaTokenIdentityService.class), mock(MemberPrincipalDirectory.class), authorization,
+                    new GovernedPanelLookup(objects, builtinProducts));
+            var dependencies = new GovernedEntryDependencies(catalog, objects, builtinProducts, json);
+            var entryPolicies = new ApplicationEntryPolicies(members, grants, posts, links, dependencies,
+                    mock(PresetAgentInitializer.class), jdbc, transactions);
+
+            // Populate built-in applications and baseline first, mirroring an already-upgraded domain.
+            new ApplicationCatalogUpgrade.Builtins(catalog, entryPolicies).reconcile();
+
+            // Create a legacy Episteme operators policy that has the entry grant but lacks its frame panel dependency.
+            var operatorPost = new SysPost();
+            operatorPost.setDomainId(domain);
+            operatorPost.setPostName(EpistemeGovernance.OPERATOR_POLICY_NAME);
+            operatorPost.setPostType(PolicyTypes.OBJECT);
+            operatorPost.setFullData(0);
+            String operatorPolicyId = posts.saveOrUpdate(operatorPost);
+            grants.grantObject(new ObjectGrant(operatorPolicyId,
+                    ApplicationCatalog.entryTarget(domain, "episteme", "episteme"), Verb.ENTER, null));
+
+            var restrictedSubject = new SubjectContext(
+                    new VerifiedIdentity(domain, "restricted-user", CredentialLimit.UNRESTRICTED),
+                    new RoleResolution(Set.of("restricted-role"), Set.of(), List.of(), Set.of(), Map.of(), false),
+                    Map.of(), Set.of(operatorPolicyId), Set.of());
+            var frameTarget = new ObjectTarget(domain, Kind.PANEL, ApplicationCatalog.DEFAULT_FRAME_PANEL_ID);
+            assertTrue(grants.objectGrants(frameTarget, Verb.USE, Set.of(operatorPolicyId)).isEmpty());
+            assertFalse(catalog.admitOpenableEntry("episteme", "episteme", restrictedSubject).allowed());
+
+            var actions = mock(EpistemeActions.class);
+            when(actions.enabledOperations()).thenReturn(List.of());
+            var governance = new EpistemeGovernance(posts, postDao, links, null, grants, roleDao,
+                    mock(PostPermissionSvc.class), actions, entryPolicies);
+
+            // Startup reconciliation backfills the expanded frame dependency on existing domains.
+            var first = governance.reconcile(domain, Map.of());
+            assertTrue(first.changed());
+            assertEquals(1, first.addedOperatorGrants());
+            assertEquals(0, first.removedOperatorGrants());
+            assertFalse(grants.objectGrants(frameTarget, Verb.USE, Set.of(operatorPolicyId)).isEmpty());
+            assertTrue(catalog.admitOpenableEntry("episteme", "episteme", restrictedSubject).allowed());
+
+            // Subsequent reconciliation is idempotent with zero writes.
+            var second = governance.reconcile(domain, Map.of());
+            assertFalse(second.changed());
+            assertEquals(0, second.addedOperatorGrants());
+            assertEquals(0, second.removedOperatorGrants());
         }
     }
 }
