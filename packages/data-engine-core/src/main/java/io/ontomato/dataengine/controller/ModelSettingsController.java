@@ -4,6 +4,7 @@ import io.ontomato.dataengine.service.authorization.ManagementEndpoint;
 import io.ontomato.dataengine.service.authorization.ObjectSave;
 import com.alibaba.fastjson2.JSONObject;
 import io.ontomato.dataengine.applications.ApplicationCatalog;
+import io.ontomato.dataengine.episteme.EpistemeReadService;
 import io.ontomato.dataengine.panelreads.WorkbenchPanelRead;
 import io.ontomato.dataengine.service.ModelSettingsPanelCopy;
 import io.ontomato.dataengine.service.OwnerRefusal;
@@ -323,7 +324,7 @@ public class ModelSettingsController {
 
   @Bean
   WorkbenchPanelRead agentDefinitionPanelForm(AuthorizationService authorization, AgentExecutionSettings execution,
-      ChatModelChoices choices, OntologyAgentDefinitions definitions) {
+      ChatModelChoices choices, OntologyAgentDefinitions definitions, EpistemeReadService knowledgeReads) {
     return new WorkbenchPanelRead("platform:AgentDefinition", "form", (subject, parameters) -> {
       var definition = agentDefinitionFacts(subject, parameters);
       if (OntologyAgentStore.RETRIEVER.equals(definition.target().id())) {
@@ -336,7 +337,8 @@ public class ModelSettingsController {
       }
       var facts = JSONObject.of("editable", agentDefinitionEditable(authorization, subject, definition),
           "canSetExecutionUser", subject.roles().administrator(),
-          "modelChoices", modelChoices(choices, subject, formSelection(parameters.get("modelSelection"), "modelSelection")));
+          "modelChoices", modelChoices(choices, subject, formSelection(parameters.get("modelSelection"), "modelSelection")),
+          "knowledgeSpaceOptions", knowledgeReads.readableSpaceOptions(subject.identity().domainId(), subject.javaUserId()));
       addAgentFormValidation(facts, subject, parameters, execution);
       return facts;
     });
@@ -344,13 +346,14 @@ public class ModelSettingsController {
 
   @Bean
   WorkbenchPanelRead agentDefinitionPanelCreateForm(AuthorizationService authorization, AuthorizationPolicies policies,
-      AgentExecutionSettings execution, ChatModelChoices choices) {
+      AgentExecutionSettings execution, ChatModelChoices choices, EpistemeReadService knowledgeReads) {
     return new WorkbenchPanelRead("platform:AgentDefinition", "createForm", (subject, parameters) -> {
       var create = authorization.decide(subject, ObjectSave.request(Kind.AGENT));
       if (!create.allowed()) throw new AgentHttpException(403, create.code(), create.reason());
       var copy = GovernancePanelCopy.of(LocaleContextHolder.getLocale().toLanguageTag());
       var facts = JSONObject.of("canSetExecutionUser", subject.roles().administrator(),
           "modelChoices", modelChoices(choices, subject, formSelection(parameters.get("modelSelection"), "modelSelection")),
+          "knowledgeSpaceOptions", knowledgeReads.readableSpaceOptions(subject.identity().domainId(), subject.javaUserId()),
           "firstPublicationOptions", policies.firstPublicationOptions(subject, copy));
       addAgentFormValidation(facts, subject, parameters, execution);
       return facts;
@@ -362,6 +365,13 @@ public class ModelSettingsController {
   WorkbenchPanelRead agentDefinitionModelChoices(ChatModelChoices choices) {
     return new WorkbenchPanelRead("platform:AgentDefinition", "modelChoices", (subject, parameters) ->
         modelChoices(choices, subject, formSelection(parameters.get("modelSelection"), "modelSelection")));
+  }
+
+  /** Readable knowledge space choices for the workbench's direct agent definition form endpoint. */
+  @Bean
+  WorkbenchPanelRead agentDefinitionKnowledgeSpaceOptions(EpistemeReadService knowledgeReads) {
+    return new WorkbenchPanelRead("platform:AgentDefinition", "knowledgeSpaceOptions", (subject, parameters) ->
+        knowledgeReads.readableSpaceOptions(subject.identity().domainId(), subject.javaUserId()));
   }
 
   /** The model and reasoning level choices an agent definition form offers for the selection it holds. */

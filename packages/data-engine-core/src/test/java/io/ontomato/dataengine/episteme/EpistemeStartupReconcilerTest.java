@@ -213,13 +213,15 @@ class EpistemeStartupReconcilerTest {
         assertFalse(second.changed());
         verify(actionDao, never()).saveDraft(any(), anyString());
 
-        // With default EpistemeKnowledgeOperations wired, enabledOperations() and reconcile() share the exact 22-op list.
+        // With default EpistemeKnowledgeOperations wired, enabledOperations() and reconcile() share the exact enabled list.
+        var defaultKnowledgeOps = new EpistemeKnowledgeOperations(null, null);
         var limitedActions = new EpistemeActions(jdbc, txManager, actionDao, functionDao, ontology, authority, reads, extraction);
-        limitedActions.setKnowledgeOperations(new EpistemeKnowledgeOperations(null, null));
+        limitedActions.setKnowledgeOperations(defaultKnowledgeOps);
         storedActions.clear();
         storedFunctions.clear();
         var limitedResult = limitedActions.reconcile("d-limited", "admin-1");
-        assertEquals(22, limitedActions.enabledOperations().size());
+        List<String> expectedEnabled = EpistemeActions.OPERATIONS.stream().filter(defaultKnowledgeOps::available).toList();
+        assertEquals(expectedEnabled, limitedActions.enabledOperations());
         assertEquals(limitedActions.enabledOperations(), limitedResult.created());
         assertEquals(Set.copyOf(limitedActions.enabledOperations()), limitedResult.ids().keySet());
 

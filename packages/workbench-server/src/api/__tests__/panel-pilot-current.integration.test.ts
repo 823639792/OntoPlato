@@ -237,6 +237,7 @@ const pilotOwnerRead: PanelFixtureRead = async (call, owner, viewer) => {
       return {
         canSetExecutionUser,
         modelChoices: await modelChoices(),
+        knowledgeSpaceOptions: [],
         firstPublicationOptions: {
           defaultKind: "self",
           fieldLabel: "首次发布可见范围",
@@ -263,7 +264,7 @@ const pilotOwnerRead: PanelFixtureRead = async (call, owner, viewer) => {
       if (name === "form") {
         expect(parameters.validation).toBeUndefined();
         const { canSetExecutionUser } = await owner.get("/platform/agent-execution/options");
-        return { editable: edit.allowed, canSetExecutionUser, modelChoices: await modelChoices() };
+        return { editable: edit.allowed, canSetExecutionUser, modelChoices: await modelChoices(), knowledgeSpaceOptions: [] };
       }
       expect(parameters.applicationId).toBe("agents");
       return { editable: edit.allowed, ...(edit.allowed && { shared: false }), applicationName: pilotAgentApplicationName };
