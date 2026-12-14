@@ -21,3 +21,6 @@ ENV PYTHONDONTWRITEBYTECODE=1
 COPY backend /app
 
 WORKDIR /app
+
+# 已下线的工具资产：源目录删除后基础镜像里仍在，构建时显式移除
+RUN rm -rf /app/tools/inspect_workbook /app/tools/import_normalized_workbook
