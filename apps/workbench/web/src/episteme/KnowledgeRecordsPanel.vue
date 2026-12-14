@@ -233,7 +233,7 @@ async function runRegression() {
           <ObjectPicker v-if="kind === 'article'" v-model:class-name="articleClass" v-model:object-id="articleObject" @error="error = $event" />
           <template v-if="kind === 'evaluation'">
             <el-checkbox v-model="noAnswer">{{ text('预期没有足够证据', 'Expect insufficient evidence') }}</el-checkbox>
-            <KnowledgeDisclosure class="evaluation-retrieval" :title="t('evaluationConfig')"><RetrievalSettings v-model="retrieval" /></KnowledgeDisclosure>
+            <KnowledgeDisclosure class="evaluation-retrieval" :title="text('检索配置', 'Retrieval settings')"><RetrievalSettings v-model="retrieval" /></KnowledgeDisclosure>
             <el-form-item v-if="!noAnswer" :label="t('sourceDocument')"><el-select v-model="documentId" filterable clearable><el-option v-for="doc in documents" :key="doc.id" :value="doc.id" :label="doc.title" /></el-select></el-form-item>
             <el-form-item v-if="!noAnswer" :label="t('expectedSources')" required>
               <el-select v-model="expected" multiple filterable collapse-tags collapse-tags-tooltip>
