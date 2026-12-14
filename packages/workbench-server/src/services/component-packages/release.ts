@@ -1,3 +1,4 @@
+import { isAbsolutePackageAsset, resolvePackageRelativePath, scanCssAssetReferences } from "@ontomato/contracts/asset-references";
 import AdmZip from "adm-zip";
 import { createHash } from "node:crypto";
 import { posix } from "node:path";
@@ -15,7 +16,6 @@ import { validateComponentResultReferences } from "../product-panels/component-c
 
 export const componentPackageAssetsPath = "/apps-sdk/component-packages";
 const moduleFile = /\.(?:m?js)$/iu;
-const absoluteAsset = /^(?:[a-z][a-z0-9+.-]*:|\/|#)/iu;
 type ModuleFacts = Awaited<ReturnType<typeof readModuleFacts>>;
 type Files = Map<string, Uint8Array>;
 
@@ -77,21 +77,12 @@ function jsonFile(files: Files, path: string) {
 }
 
 function relativeFile(files: Files, ref: string, from: string) {
-  let decoded: string;
-  try { decoded = decodeURIComponent(ref.split(/[?#]/u, 1)[0]!); }
-  catch { invalid(`${from}: invalid relative file reference '${ref}'`); }
-  const localPath = posix.normalize(posix.join(posix.dirname(from), decoded));
-  if (posix.isAbsolute(decoded) || !runtimeRelativePathSchema.safeParse(localPath).success)
-    invalid(`${from}: relative reference '${ref}' is outside the release`);
+  let localPath: string | null;
+  try { localPath = resolvePackageRelativePath(from, ref); }
+  catch (error) { invalid(`${from}: ${String(error)}`); }
+  if (!localPath) invalid(`${from}: expected a package-relative reference '${ref}'`);
   requireFile(files, localPath, from);
   return localPath;
-}
-
-function stylesheetReferences(source: string) {
-  const declarations = source.replace(/\/\*[\s\S]*?\*\//gu, "");
-  const references = /(?:\burl\(\s*(?:"([^"]*)"|'([^']*)'|([^)'"\s]+))|@import\s+(?:"([^"]*)"|'([^']*)'))/giu;
-  return Array.from(declarations.matchAll(references), match =>
-    match[1] ?? match[2] ?? match[3] ?? match[4] ?? match[5] ?? "").filter(ref => ref && !absoluteAsset.test(ref));
 }
 
 async function validateFiles(files: Files, release: ComponentPackageResponse) {
@@ -125,7 +116,7 @@ async function validateFiles(files: Files, release: ComponentPackageResponse) {
         let asset;
         try { asset = staticModuleAsset(source, start, end); }
         catch (error) { invalid(`${module}: ${String(error)}`); }
-        if (asset && !absoluteAsset.test(asset.path)) link(module, relativeFile(files, asset.path, module));
+        if (asset && !isAbsolutePackageAsset(asset.path)) link(module, relativeFile(files, asset.path, module));
         continue;
       }
       if (specifier === undefined) invalid(`${module}: cannot verify a computed import`);
@@ -167,7 +158,9 @@ async function validateFiles(files: Files, release: ComponentPackageResponse) {
   for (const path of release.styles ?? []) requireFile(files, path, "Stylesheet");
   for (const [path, bytes] of files) {
     if (!path.toLowerCase().endsWith(".css")) continue;
-    for (const ref of stylesheetReferences(Buffer.from(bytes).toString("utf8"))) link(path, relativeFile(files, ref, path));
+    for (const { value } of scanCssAssetReferences(Buffer.from(bytes).toString("utf8"))) {
+      if (value && !isAbsolutePackageAsset(value)) link(path, relativeFile(files, value, path));
+    }
   }
 
   // Shared entry chunks and package styles belong to every member that loads them.
