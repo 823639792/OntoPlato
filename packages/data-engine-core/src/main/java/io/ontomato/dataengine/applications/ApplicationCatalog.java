@@ -280,7 +280,7 @@ public class ApplicationCatalog {
             var appId = app.getString("id");
             var entries = actualEntries(app, pageKeys);
             boolean maintain = subject.canEdit(app);
-            return entries.stream().filter(entry -> maintain || subject.decision(appId, entry.id()).allowed())
+            return entries.stream().filter(entry -> maintain || subject.decision(app, entry.id()).allowed())
                     .map(entry -> visibleEntry(appId, entry));
         }).toList();
     }
@@ -789,7 +789,7 @@ public class ApplicationCatalog {
         for (var entry : all) {
             boolean open = domainOpenEntries.contains(ApplicationEntryEvents.entryId(appId, entry.id()));
             if (open) openCount++;
-            if (maintain || subject.decision(appId, entry.id()).allowed()) {
+            if (maintain || subject.decision(app, entry.id()).allowed()) {
                 String label = localizedText(entry.names(), locale);
                 visibleEntries.add(JSONObject.of("id", entry.id(), "label", label != null ? label : entry.id(), "open", open));
             }
@@ -1115,9 +1115,7 @@ public class ApplicationCatalog {
 
         private boolean canEdit(JSONObject app) {
             if (app.getString("domainId") == null || !inDomainId(app, actor.domainId())) return false;
-            var facts = new OwnerFacts(app.getString("ownerUserId"), DefinitionState.PUBLISHED,
-                app.getList("coauthorIds", String.class));
-            return authorization.decide(context(), new ObjectAccess(applicationTarget(app), Verb.EDIT, facts)).allowed();
+            return authorization.decide(context(), new ObjectAccess(applicationTarget(app), Verb.EDIT, ownerFacts(app))).allowed();
         }
 
         private void requireSave() {
@@ -1129,16 +1127,43 @@ public class ApplicationCatalog {
             if (!canEdit(app)) throw denied();
         }
 
-        private Decision decision(String applicationId, String entryKey) {
+        private Decision decision(JSONObject app, String entryKey) {
             var subject = context();
-            var target = entryTarget(actor.domainId(), applicationId, entryKey);
-            return decisions.computeIfAbsent(target.id(), key -> authorization.decide(subject, new Entry(target)));
+            var target = entryTarget(actor.domainId(), app.getString("id"), entryKey);
+            var facts = ownerFacts(app);
+            return decisions.computeIfAbsent(target.id(), key -> authorization.decide(subject, new Entry(target, facts)));
         }
 
-        private void require(String applicationId, String entryKey) {
-            var result = decision(applicationId, entryKey);
+        private void require(JSONObject app, String entryKey) {
+            var result = decision(app, entryKey);
             if (!result.allowed()) throw new ResponseStatusException(HttpStatus.FORBIDDEN, result.reason());
         }
+    }
+
+    public static OwnerFacts ownerFacts(JSONObject app) {
+        if (app == null || app.getString("domainId") == null) return null;
+        String ownerId = app.getString("ownerUserId");
+        return new OwnerFacts(ownerId == null || ownerId.isBlank() ? null : ownerId,
+                DefinitionState.PUBLISHED, app.getList("coauthorIds", String.class));
+    }
+
+    /** Returns application owner facts only when {@code entryId} is a currently registered domain entry. */
+    public OwnerFacts entryOwnerFacts(String domainId, String entryId) {
+        if (domainId == null || domainId.isBlank() || entryId == null) return null;
+        int slash = entryId.indexOf('/');
+        if (slash <= 0 || slash == entryId.length() - 1) return null;
+        String applicationId = entryId.substring(0, slash);
+        String useId = entryId.substring(slash + 1);
+        var apps = applicationsInDomain(domainId);
+        var app = apps.stream()
+                .filter(candidate -> applicationId.equals(candidate.getString("id"))
+                        && domainId.equals(candidate.getString("domainId")))
+                .findFirst()
+                .orElse(null);
+        if (app == null) return null;
+        var pageKeys = new BuiltinPageKeys(apps);
+        boolean registered = actualEntries(app, pageKeys).stream().anyMatch(entry -> useId.equals(entry.id()));
+        return registered ? ownerFacts(app) : null;
     }
 
     public static ObjectTarget entryTarget(String domainId, String applicationId, String useId) {
@@ -1203,7 +1228,7 @@ public class ApplicationCatalog {
         if (subject.actor.domainId() == null || !inDomainId(app, subject.actor.domainId())) {
             return EntryOpenDecision.forbidden("ENTRY_FORBIDDEN", "Application access denied");
         }
-        var enter = subject.decision(app.getString("id"), use.id());
+        var enter = subject.decision(app, use.id());
         if (!enter.allowed()) {
             return EntryOpenDecision.forbidden(enter.code(), enter.reason());
         }
@@ -1325,7 +1350,7 @@ public class ApplicationCatalog {
         if (!List.of("hosted", "connected").contains(app.getString("kind"))) throw denied();
         var entries = actualEntries(app, new BuiltinPageKeys(apps));
         if (entries.size() != 1 || user.getDomainId() == null) throw denied();
-        new ApplicationSubject(user).require(id, entries.getFirst().id());
+        new ApplicationSubject(user).require(app, entries.getFirst().id());
         return app;
     }
 
