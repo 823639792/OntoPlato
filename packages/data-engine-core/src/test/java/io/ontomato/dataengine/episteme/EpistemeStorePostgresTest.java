@@ -16,6 +16,7 @@ import io.ontomato.dataengine.service.BusinessConfigService;
 import io.ontomato.dataengine.service.ExecutionTarget;
 import io.ontomato.dataengine.service.QueryAccessService;
 import io.ontomato.dataengine.service.authorization.ActionAuthorization;
+import io.ontomato.dataengine.service.authorization.ApplicationEntryPolicies;
 import io.ontomato.dataengine.service.authorization.JdbcAuthorizationStore;
 import io.ontomato.dataengine.service.authorization.PolicyTypes;
 import io.ontomato.dataengine.service.sys.PostPermissionSvc;
@@ -243,7 +244,7 @@ class EpistemeStorePostgresTest extends PostgresTestDatabase {
 
             var governance = new EpistemeGovernance(mock(PostSvc.class), posts, mock(SysRolePostRltDao.class),
                     mock(ActionAuthorization.class), mock(JdbcAuthorizationStore.class), mock(SysRoleDao.class),
-                    dataPermissions, actions);
+                    dataPermissions, actions, mock(ApplicationEntryPolicies.class));
 
             var domains = mock(SysDomainDao.class);
             var d1 = new SysDomain(); d1.setId(installedDomain);
