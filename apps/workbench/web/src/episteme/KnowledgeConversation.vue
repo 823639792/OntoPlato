@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
-import { ArrowUp, ArrowUpRight, Copy, Flag, ThumbsUp, Plus, BookOpen, Check, ChevronDown, MessageSquare, Search, Share2, SlidersHorizontal, Square, Upload } from "lucide-vue-next";
+import { ArrowUp, ArrowUpRight, Copy, Plus, BookOpen, Check, ChevronDown, MessageSquare, Search, Share2, SlidersHorizontal, Square, Upload } from "lucide-vue-next";
 import { ElMessage } from "element-plus";
 import { copyText } from "@ontomato/foundation-ui/clipboard";
 import KnowledgeAnswerText from "./KnowledgeAnswerText.vue";
+import KnowledgeFeedbackActions from "./KnowledgeFeedbackActions.vue";
 import { knowledgeAnswerSchema, type KnowledgeAnswer, type KnowledgeCitation } from "@ontomato/contracts/episteme";
 import { randomId } from "@ontomato/contracts/random-id";
 import { useEpistemeText } from "./text";
@@ -170,10 +171,7 @@ defineExpose({ reset, showRecord, collapse, focus: () => input.value?.focus() })
                 <details v-if="sources(turn.answer).length" class="answer-sources"><summary><BookOpen :size="13" />{{ text(`查看全部依据 · ${sources(turn.answer).length}`, `View all sources · ${sources(turn.answer).length}`) }}<ChevronDown :size="13" /></summary><ol><li v-for="source in sources(turn.answer)" :key="source.kind + source.id"><button type="button" @click="emit('cite', source)"><span class="source-number">{{ sourceNumber(turn.answer, source) }}</span><span class="source-title">{{ source.title }}<small>{{ source.kind === 'fact' ? t('fact') : t('narrative') }}</small></span><ArrowUpRight :size="13" /></button></li></ol></details>
                 <div class="answer-actions">
                   <button type="button" class="answer-action" :title="text('复制回答', 'Copy answer')" :aria-label="text('复制回答', 'Copy answer')" @click="copyAnswer(turn)"><Check v-if="copiedTurn === turn.id" :size="14" /><Copy v-else :size="14" /><span>{{ copiedTurn === turn.id ? text('已复制', 'Copied') : text('复制', 'Copy') }}</span></button>
-                  <template v-if="turn.answer.recordId">
-                    <span v-if="turn.feedback" class="feedback-received" role="status"><Check :size="14" />{{ turn.feedbackKind === 'helpful' ? text('已评价有帮助', 'Marked helpful') : t('feedbackSubmitted') }}</span>
-                    <template v-else><button type="button" class="answer-action" :disabled="turn.feedbackPending" :aria-label="t('helpful')" @click="feedback(turn, true)"><ThumbsUp :size="14" />{{ t('helpful') }}</button><button type="button" class="answer-action" :disabled="turn.feedbackPending" :aria-label="t('sendFeedback')" @click="feedback(turn, false)"><Flag :size="14" />{{ text('纠错', 'Report') }}</button></template>
-                  </template>
+                  <KnowledgeFeedbackActions v-if="turn.answer.recordId" :disabled="turn.feedbackPending" :received="turn.feedback" :kind="turn.feedbackKind" @feedback="feedback(turn, $event)" />
                 </div>
               </footer>
             </template>
@@ -290,7 +288,6 @@ defineExpose({ reset, showRecord, collapse, focus: () => input.value?.focus() })
 .answer-action { display: inline-flex; align-items: center; gap: 5px; min-height: 28px; padding: 4px 7px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--el-text-color-secondary); font: inherit; font-size: var(--text-xs); cursor: pointer; }
 .answer-action:hover:not(:disabled) { color: var(--el-text-color-primary); background: var(--el-fill-color-light); }
 .answer-action:disabled { opacity: .5; cursor: wait; }
-.feedback-received { display: inline-flex; align-items: center; gap: 4px; padding: 4px 7px; color: var(--el-color-success); }
 .inquiry-correction { display: flex; flex-direction: column; gap: 14px; }
 .correction-question { margin: 0; padding: 10px 12px; border-radius: var(--radius-sm); background: var(--el-fill-color-lighter); color: var(--el-text-color-secondary); font-size: var(--text-sm); line-height: 1.6; max-height: 100px; overflow-y: auto; }
 .correction-label { margin: 0; color: var(--el-text-color-primary); font-size: var(--text-sm); }
