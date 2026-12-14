@@ -5,7 +5,10 @@ import { ElButton } from "element-plus";
 import {
   AgentPicker,
   ShellComposer,
+  composerCandidatesForbidden,
+  composerInitialAgent,
   entryAgent,
+  readPageComposerCandidates,
   servePageComposerKey,
   usePageCounter,
   type AgentHostAgent,
@@ -128,6 +131,9 @@ async function openComposer(event: MouseEvent) {
 // Inline composer state (active only when `presentation === "inline"`).
 const agents = ref<readonly AgentHostAgent[]>([]);
 const chosen = ref<string | null>(null);
+/** The page's registered default among its candidates, and which candidate is which preset: what an entry may name. */
+const pageDefault = ref<string | null>(null);
+const presets = shallowRef<Readonly<Record<string, string>> | undefined>(undefined);
 const readingAgents = ref(false);
 const inlineEntry = shallowRef<ComposerEntry | null>(null);
 let pendingExpand: PanelConversationEntry | null = null;
@@ -156,7 +162,7 @@ const expandInline: PageComposerExpand = async (request) => {
     pendingExpand = request;
     return;
   }
-  const resolved = entryAgent(request.target, agents.value, null, undefined);
+  const resolved = entryAgent(request.target, agents.value, pageDefault.value, presets.value);
   if (!resolved.ok) {
     const err = new Error(t("assistant.pageAgentUnavailable"));
     failure.value = err;
@@ -181,21 +187,23 @@ watch(
     const seq = ++loadSeq;
     agents.value = [];
     chosen.value = null;
+    pageDefault.value = null;
+    presets.value = undefined;
     pendingExpand = null;
     newSession = false;
     readingAgents.value = false;
     if (mode !== "inline" || !counter) return;
     readingAgents.value = true;
-    void counter
-      .agents()
-      .then((list) => {
+    // The page's own candidates, read the way the page's foot composer reads them: the placement this panel instance
+    // is the page of answers who may take a message here, with the page's default and presets an entry may name.
+    void readPageComposerCandidates(counter, panel.instance.pageSkill)
+      .then((candidates) => {
         if (seq !== loadSeq) return;
-        agents.value = list.filter((agent) => agent.enabled);
-        const offered = (id: string | null | undefined) => agents.value.some((agent) => agent.id === id);
-        const declaredTarget = slot.projection.conversationEntry?.target;
-        const declaredId = declaredTarget?.kind === "id" && offered(declaredTarget.id) ? declaredTarget.id : null;
-        const remembered = offered(counter.preferredAgentId.value) ? counter.preferredAgentId.value : null;
-        chosen.value = declaredId ?? remembered ?? agents.value[0]?.id ?? null;
+        agents.value = candidates.agents;
+        // The entry this composer is declared for wins when it resolves, then the page's default, else the first.
+        chosen.value = composerInitialAgent(candidates, counter.preferredAgentId.value, slot.projection.conversationEntry?.target);
+        pageDefault.value = candidates.defaultAgentId;
+        presets.value = candidates.presetAgentIds;
         readingAgents.value = false;
         const waiting = pendingExpand;
         pendingExpand = null;
@@ -205,6 +213,8 @@ watch(
         if (seq !== loadSeq) return;
         readingAgents.value = false;
         pendingExpand = null;
+        // Permission refusal hides the composer like empty candidates; anything else is said where the composer is.
+        if (composerCandidatesForbidden(reason)) return;
         const err = reason instanceof Error ? reason : new Error(String(reason));
         failure.value = err;
         emit("error", err);
@@ -228,7 +238,8 @@ async function sendInline(text: string, submit = false) {
   if (props.disabled || !counter || !activeAgentId.value) return;
   const pageAddress = props.attachPage ? panel.instance.pageContext.value.url : undefined;
   try {
-    if (submit || newSession) await counter.ask(activeAgentId.value, text, pageAddress, { submit: true, newSession });
+    // A sent entry carries the page's placement like the foot composer's send: the session opens with this page beside it.
+    if (submit || newSession) await counter.ask(activeAgentId.value, text, pageAddress, { submit: true, newSession, pageSkill: panel.instance.pageSkill ?? undefined });
     else await counter.ask(activeAgentId.value, text, pageAddress);
     newSession = false;
     emit("sent", text);
