@@ -351,8 +351,8 @@ it("keeps platform-mode URLs from page.mjs, dashboard-skill and app-builder insi
     await runNodeScript(dashboardScript, ["read", "--dashboard-id", "d1"], sessionEnv);
 
     const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../../../..");
-    const { currentSdkClient } = await import(path.resolve(repoRoot, "skills/en/ontoplato-app-builder/scripts/current-sdk.mjs"));
-    const { panelRegistrationClient } = await import(path.resolve(repoRoot, "skills/en/ontoplato-app-builder/scripts/panel-registration.mjs"));
+    const { currentSdkClient } = await import(path.resolve(repoRoot, "skills/en/ontoplato-panel-builder/scripts/current-sdk.mjs"));
+    const { panelRegistrationClient } = await import(path.resolve(repoRoot, "skills/en/ontoplato-panel-builder/scripts/panel-registration.mjs"));
     const sdk = currentSdkClient({ workbenchUrl: sessionEnv.ONTOMATO_WORKBENCH_URL, headers: { tk: sessionEnv.ONTOMATO_TK } });
     await sdk.current();
     await sdk.read({ publicBasePath: "", sdkBasePath: "/apps-sdk/current" }, "sdk.json");

@@ -6,6 +6,7 @@ import static io.ontomato.dataengine.service.authorization.AuthorizationTypes.*;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
+import io.ontomato.dataengine.applications.ApplicationCatalog;
 import io.ontomato.dataengine.bean.action.Action;
 import io.ontomato.dataengine.bean.workflow.GrantScope;
 import io.ontomato.dataengine.bean.workflow.Workflow;
@@ -31,13 +32,14 @@ class AuthorizationAccessInspectorTest {
     private final JdbcAuthorizationStore store = mock(JdbcAuthorizationStore.class);
     private final WorkflowDao workflows = mock(WorkflowDao.class);
     private final ActionDao actions = mock(ActionDao.class);
+    private final ApplicationCatalog applications = mock(ApplicationCatalog.class);
     private final MemberCapabilityGrantLookup workflowGrants = mock(MemberCapabilityGrantLookup.class);
     private final ManagementOperations operations = new ManagementOperations(List.of(new AuthorizationPolicies.Operations()));
     private final AuthorizationService authorization = new AuthorizationService(subjects, store, operations,
             workflowGrants, mock(UserPermissionSvc.class));
     private final AuthorizationPolicies policies = new AuthorizationPolicies(store, operations, authorization, actions, null, null, null, null);
     private final AuthorizationAccessInspector inspector =
-            new AuthorizationAccessInspector(authorization, store, policies, workflows, workflowGrants, actions);
+            new AuthorizationAccessInspector(authorization, store, policies, workflows, workflowGrants, actions, applications);
     private static final ObjectTarget ENTRY = new ObjectTarget("domain", Kind.ENTRY, "app/use");
     private static final ObjectTarget ACTION = new ObjectTarget("domain", Kind.ACTION, "approve");
 
@@ -67,20 +69,21 @@ class AuthorizationAccessInspectorTest {
     void explainsEntryOwnershipAndPoliciesUsingInspectedSubject() {
         var panel = new ObjectTarget("domain", Kind.PANEL, "dashboard");
         var draft = new ObjectTarget("domain", Kind.AGENT, "draft");
-        var create = new ObjectTarget("domain", Kind.METRIC, "");
+        var metric = new ObjectTarget("domain", Kind.METRIC, "metric");
         when(store.objectGrants(ENTRY, Verb.ENTER, Set.of("shared"))).thenReturn(List.of(grant(ENTRY, Verb.ENTER, null)));
         when(store.objectGrantsForVerbs(panel, Set.of(Verb.USE, Verb.EDIT), Set.of("shared")))
                 .thenReturn(List.of(grant(panel, Verb.USE, null)));
         when(store.objectGrantsForVerbs(draft, Set.of(Verb.VIEW, Verb.EDIT), Set.of("shared")))
                 .thenReturn(List.of(grant(draft, Verb.VIEW, null)));
-        when(store.objectGrants(create, Verb.CREATE, Set.of("shared"))).thenReturn(List.of(grant(create, Verb.CREATE, null)));
+        when(store.objectGrantsForVerbs(metric, Set.of(Verb.USE, Verb.EDIT), Set.of("shared")))
+                .thenReturn(List.of(grant(metric, Verb.USE, null)));
         when(store.policyRoleIds("domain", "selected")).thenReturn(Set.of("reviewer", "other"));
 
         var result = inspector.inspectAccess(caller(true), request(List.of(
-                new InspectItem(Kind.PANEL, "dashboard", Verb.USE, new OwnerFacts("subject", DefinitionState.PUBLISHED), false),
-                new InspectItem(Kind.AGENT, "draft", Verb.VIEW, new OwnerFacts("other", DefinitionState.DRAFT), false),
-                new InspectItem(Kind.METRIC, null, Verb.CREATE, null, false),
-                new InspectItem(Kind.PROJECTION, "missing-grant", Verb.USE, null, false)), null), GovernancePanelCopy.of("en"));
+                new InspectItem(Kind.PANEL, "dashboard", Verb.USE, new OwnerFacts("subject", DefinitionState.PUBLISHED)),
+                new InspectItem(Kind.AGENT, "draft", Verb.VIEW, new OwnerFacts("other", DefinitionState.DRAFT)),
+                new InspectItem(Kind.METRIC, "metric", Verb.USE, null),
+                new InspectItem(Kind.PROJECTION, "missing-grant", Verb.USE, null)), null), GovernancePanelCopy.of("en"));
 
         var policy = Source.policy("shared", List.of("approver", "reviewer"), null, "Approver, Reviewer → Shared Policy");
         assertTrue(result.entry().allowed());
@@ -100,19 +103,51 @@ class AuthorizationAccessInspectorTest {
     }
 
     @Test
-    void onlyOwnerConfirmedFixedProductsUseTheReleaseRule() {
-        var id = "builtin-product-dashboard";
-        var result = inspector.inspectAccess(caller(true), request(List.of(
-                new InspectItem(Kind.PANEL, id, Verb.USE, null, true),
-                new InspectItem(Kind.PANEL, id, Verb.USE, null, false),
-                new InspectItem(Kind.PANEL, id, Verb.EDIT, null, true)), null), GovernancePanelCopy.of("en"));
+    void entryInspectionAttributesAuthorAndCoauthorAccessWithoutPolicyGrants() {
+        when(applications.entryOwnerFacts("domain", "app/use"))
+                .thenReturn(new OwnerFacts("subject", DefinitionState.PUBLISHED, List.of("coauthor")));
+        when(store.objectGrants(ENTRY, Verb.ENTER, Set.of("shared"))).thenReturn(List.of());
 
-        assertTrue(result.items().get(0).allowed());
-        assertEquals(List.of(Source.distribution("object_entitlement", "Platform built-in")), result.items().get(0).sources());
-        assertFalse(result.items().get(1).allowed());
-        assertFalse(result.items().get(2).allowed());
-        verify(store).objectGrantsForVerbs(new ObjectTarget("domain", Kind.PANEL, id), Set.of(Verb.USE, Verb.EDIT), Set.of("shared"));
-        verify(store, never()).objectGrants(new ObjectTarget("domain", Kind.PANEL, id), Verb.EDIT, Set.of("shared"));
+        var authorResult = inspector.inspectAccess(caller(true), request(List.of(), null), GovernancePanelCopy.of("en"));
+        assertTrue(authorResult.entry().allowed());
+        assertEquals(List.of(Source.ownership("subject", "Author")), authorResult.entry().sources());
+
+        when(subjects.resolveRoles("domain", "coauthor")).thenReturn(roles(Set.of(), false));
+        when(store.policies("domain", Set.of())).thenReturn(List.of());
+        var coauthorResult = inspector.inspectAccess(caller(true),
+                new InspectRequest("coauthor", "app/use", null, List.of(), null), GovernancePanelCopy.of("en"));
+        assertTrue(coauthorResult.entry().allowed());
+        assertEquals(List.of(Source.ownership("subject", "Author")), coauthorResult.entry().sources());
+
+        when(subjects.resolveRoles("domain", "outsider")).thenReturn(roles(Set.of(), false));
+        var outsiderResult = inspector.inspectAccess(caller(true),
+                new InspectRequest("outsider", "app/use", null, List.of(), null), GovernancePanelCopy.of("en"));
+        assertFalse(outsiderResult.entry().allowed());
+        assertEquals("ENTRY_FORBIDDEN", outsiderResult.entry().code());
+        assertTrue(outsiderResult.entry().sources().isEmpty());
+
+        // An unregistered or deleted entry is denied even for the application's author.
+        var deletedEntry = new ObjectTarget("domain", Kind.ENTRY, "app/deleted");
+        when(applications.entryOwnerFacts("domain", "app/deleted")).thenReturn(null);
+        when(store.objectGrants(deletedEntry, Verb.ENTER, Set.of("shared"))).thenReturn(List.of());
+        var deletedResult = inspector.inspectAccess(caller(true),
+                new InspectRequest("subject", "app/deleted", null, List.of(), null), GovernancePanelCopy.of("en"));
+        assertFalse(deletedResult.entry().allowed());
+        assertEquals("ENTRY_FORBIDDEN", deletedResult.entry().code());
+        assertTrue(deletedResult.entry().sources().isEmpty());
+    }
+
+    @Test
+    void builtinPanelsNeedTheSameUseGrantAsOtherPanels() {
+        var id = "builtin-product-dashboard";
+        var target = new ObjectTarget("domain", Kind.PANEL, id);
+        var request = request(List.of(new InspectItem(Kind.PANEL, id, Verb.USE, null)), null);
+        assertFalse(inspector.inspectAccess(caller(true), request, GovernancePanelCopy.of("en")).items().getFirst().allowed());
+        when(store.objectGrantsForVerbs(target, Set.of(Verb.USE, Verb.EDIT), Set.of("shared")))
+                .thenReturn(List.of(grant(target, Verb.USE, null)));
+        var granted = inspector.inspectAccess(caller(true), request, GovernancePanelCopy.of("en")).items().getFirst();
+        assertTrue(granted.allowed());
+        assertEquals("policy", granted.sources().getFirst().type());
     }
 
     @Test
@@ -191,7 +226,7 @@ class AuthorizationAccessInspectorTest {
     private ItemResult inspectAction(List<ActionTargetInput> targets) {
         return inspector.inspectAccess(caller(true), request(
                 List.of(new InspectItem(Kind.ACTION, "approve", Verb.EXECUTE,
-                        new OwnerFacts("subject", DefinitionState.PUBLISHED), false)), targets), GovernancePanelCopy.of("en")).items().getFirst();
+                        new OwnerFacts("subject", DefinitionState.PUBLISHED))), targets), GovernancePanelCopy.of("en")).items().getFirst();
     }
 
     private static InspectRequest request(List<InspectItem> items, List<ActionTargetInput> targets) {

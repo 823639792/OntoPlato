@@ -8,7 +8,7 @@ This glossary is the canonical Chinese ↔ English terminology reference for `do
 2. **Authoritative UI locale sources**:
    - `packages/data-engine-core/conf-defaults/lang/en.json` (and `zh-CN.json`)
    - `packages/data-engine-core/src/main/resources/applications/*.json` (built-in application and menu entry names)
-   - `packages/workbench-server/src/services/applications/builtins.ts` & `packages/workbench-server/src/i18n/locales/en.ts`
+   - `packages/data-engine-core/src/main/resources/applications/` & `packages/workbench-server/src/i18n/locales/en.ts`
    - `packages/platform-core/src/locales/base/en.ts` & `overrides/en.ts`
    - `packages/platform-core/src/locales/base/platform-schedules-en.ts` & `packages/contracts/resources/schedule-run-lang/en.json`
    - `packages/platform-core/src/ontology-i18n/locales/en.ts`
@@ -22,6 +22,7 @@ This glossary is the canonical Chinese ↔ English terminology reference for `do
 | --- | --- | --- | --- |
 | 个人工作台 | Personal workspace | `workbench-server` (`builtins.ts`), `builtin-panels` (`workspace/personal-workspace/panel.json`) | Default landing page (`/home`). |
 | 应用广场 | Application gallery | `builtin-panels` (`workspace/application-gallery/panel.json`) | Sentence case in UI (`gallery`, not `Gallery`). |
+| 稷下 | Stoa | `apps/workbench/web/src/edition/ProductApplicationIdentity.vue` | Product identity of the Agent platform; distinct from the Data Agent named 探微. |
 | 智能体平台 | Agent Platform | `platform-core` (`base/en.ts`: `app.name`), `conf-defaults/lang/en.json` | Main conversation workspace. |
 | 仪表盘（看板） | Dashboards | `workbench-server` (`builtins.ts`) | Singular: `dashboard`. |
 | 任务触发 | Task triggers | `applications/ontology.json`, `platform-core` (`base/platform-schedules-en.ts`, `base/en.ts`) | Unified replacement for legacy schedules and write tasks. |
@@ -29,6 +30,9 @@ This glossary is the canonical Chinese ↔ English terminology reference for `do
 | 智能体构建 | Agent Builder | `platform-core` (`base/en.ts`: `agentBuilder`) | Sidebar entry for configuring agents. |
 | 应用构建 | App builder | `workbench-server` (`builtins.ts`), `platform-core` (`base/en.ts`: `appBuilder.title`) | Sentence case in UI. |
 | 本体管理器 | Ontology manager | `applications/ontology.json`, `platform-core` (`base/en.ts`) | Four-layer semantic & governance console. |
+| 模型分层 | Model layer | `builtin-panels` (`ontology/ontology-graph/panel.json`) | Model browsing scope; independent of permissions. |
+| 业务模型 | Business model | `builtin-panels` (`ontology/ontology-graph/panel.json`) | Model browsing scope; independent of permissions. |
+| 知识模型 | Knowledge model | `builtin-panels` (`ontology/ontology-graph/panel.json`) | Model browsing scope; independent of permissions. |
 | 质量诊断 | Quality diagnosis | `workbench-server` (`builtins.ts`), `platform-core` (`base/en.ts`) | Built-in diagnostics app (`/ops`). |
 | 权限管理 | Permissions | `applications/permissions.json` | Domain identity, roles, policies, and organization. |
 | 系统设置 | System settings | `applications/settings.json`, `platform-core` (`base/en.ts`) | Domain models, connections, general settings, logs. |
@@ -150,6 +154,22 @@ Source: `packages/data-engine-core/src/main/resources/applications/ontology.json
 | --- | --- | --- | --- |
 | 本体增强知识库 | Ontology-enhanced knowledge base | `packages/data-engine-core/src/main/resources/applications/episteme.json` | Knowledge application |
 | 相关知识 | Related knowledge | `packages/builtin-panels/ontology/object-detail/panel.json` | Object knowledge projection |
+| 新建知识库 | New knowledge base | `apps/workbench/web/src/episteme/KnowledgeWorkspaceNav.vue` | Creates and selects a knowledge space. |
+| 个人知识库 | Personal | `apps/workbench/web/src/episteme/KnowledgeSpaceFields.vue` | Private to the creator unless shared. |
+| 部门知识库 | Department | `apps/workbench/web/src/episteme/KnowledgeSpaceFields.vue` | Uses organization membership for access. |
+| 企业共享知识库 | Company shared | `apps/workbench/web/src/episteme/KnowledgeSpaceFields.vue` | Readable by members of the current domain. |
+| 场景知识范围 | Scenario scope | `apps/workbench/web/src/episteme/KnowledgeSpaceFields.vue` | A virtual selection of existing documents. |
+| 知识范围 | Knowledge scope | `packages/workbench-server/src/i18n/locales/en.ts` | Limits an Agent's knowledge retrieval. |
+| 智能体知识范围 | Agent knowledge scope | `apps/workbench/web/src/episteme/EpistemePage.vue` | Configures scopes for an editable Agent. |
+| 可查看 | Reader | `apps/workbench/web/src/episteme/KnowledgeSpaceFields.vue` | Reads a shared knowledge base. |
+| 可维护 | Contributor | `apps/workbench/web/src/episteme/KnowledgeSpaceFields.vue` | Reads and maintains a shared knowledge base. |
+| 可管理 | Manager | `apps/workbench/web/src/episteme/KnowledgeSpaceFields.vue` | Maintains content and configures sharing. |
+| 切片设置 | Chunk settings | `apps/workbench/web/src/episteme/EpistemePage.vue` | Per-upload text chunk length and overlap. |
+| 文档间关系 | Document relationships | `apps/workbench/web/src/episteme/DocumentRelations.vue` | Explicit links between documents. |
+| 复审与有效期 | Review and validity | `apps/workbench/web/src/episteme/text.ts` | Document date status, independent of extracted content review. |
+| 复审日期已到 | Review date reached | `apps/workbench/web/src/episteme/text.ts` | The active document reached its scheduled review date. |
+| 有效期已过 | Validity expired | `apps/workbench/web/src/episteme/text.ts` | The active document passed its validity end date. |
+| 处理提醒 | Manage reminder | `apps/workbench/web/src/episteme/text.ts` | Opens document metadata to check and update dates. |
 | 文档库 | Documents | `apps/workbench/web/src/episteme/text.ts` | Episteme workspace |
 | 知识检索 | Knowledge search | `apps/workbench/web/src/episteme/text.ts` | Episteme workspace |
 | 术语表 | Terms | `apps/workbench/web/src/episteme/text.ts` | Episteme workspace |

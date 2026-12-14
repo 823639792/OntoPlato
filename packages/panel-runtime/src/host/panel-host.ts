@@ -23,6 +23,7 @@ import {
   type ProductPanelReadRequest, type ProductPanelReadResponse,
 } from "@ontomato/contracts/panel-host";
 import { panelModuleSpecifiers } from "@ontomato/contracts/panel-module";
+import type { PageSkillContext } from "@ontomato/contracts/page-context";
 import {
   EXECUTION_CONTEXT_HEADER, previewExecutionContextHeader,
 } from "@ontomato/contracts/execution-context";
@@ -290,15 +291,21 @@ export function platformPanelHost(
   feed?: PanelSessionFeed,
   /** Bundled content panel definition returned with the opening response, consumed once on initial mount. */
   initialPanel?: ProductPanelResponse | null,
-  chat?: Pick<PanelChatHost, "feedback" | "panelOperations" | "pageLinks" | "artifactRenderers" | "artifactActions">,
+  chat?: Pick<PanelChatHost, "feedback" | "panelOperations" | "pageLinks" | "artifactRenderers" | "artifactActions" | "showStarterPrompts">,
   /** Registers the conversation composer serving this direct placement. */
   serveComposer?: ServePageComposer,
 ): PanelHostPort<Extract<PanelHostSource | DirectPanelHostSource, { kind: "registered" }>> {
   const panelChatHost = createPanelChatHost(applicationId, use.defaultAgent, {
     claimComposer, display, panelOperations: chat?.panelOperations,
     pageLinks: chat?.pageLinks, artifactRenderers: chat?.artifactRenderers, artifactActions: chat?.artifactActions,
+    showStarterPrompts: chat?.showStarterPrompts,
   }, undefined, chat?.feedback);
   const shown: PanelUseRef = { applicationId, useId: use.id };
+  // The page this use relation is, exactly as the entry resolution reports it: every field is the relation's own, so a
+  // composer inside the panel hands the counter the same placement the page's foot composer is given.
+  const pageSkill: PageSkillContext = {
+    applicationId, entryKey: use.id, pageKey: use.pageKey, useId: use.id, panelId: use.panelId, path: use.path, memberPath: [],
+  };
   const personalSource = { kind: "registered", ...shown } as const;
   const query = new URLSearchParams({ includeProjections: "1" });
   if (mode.kind === "view") query.set("view", "1");
@@ -438,6 +445,7 @@ export function platformPanelHost(
       const mount = (opened: DirectPanelRun) => mountCoded(
         withNested({
           ...directOptions(source, opened, shown, changed, beside, undefined, undefined, mountBundle),
+          pageSkill,
           ...(panelDomainComponents ? { panelDomainComponents } : {}),
         }, personalSource, pageCounter, panelChatHost, feed, nestedSnapshots),
         target, source.panel.content.module, pageCounter, panelChatHost, feed, serveComposer,
@@ -1268,7 +1276,7 @@ function warmTemplateCompiler() {
 export function createPanelChatHost(
   applicationId: string | undefined,
   defaultAgent?: ApplicationPanelUse["defaultAgent"],
-  options?: Pick<PanelChatHost, "claimComposer" | "display" | "panelOperations" | "pageLinks" | "artifactRenderers" | "artifactActions">,
+  options?: Pick<PanelChatHost, "claimComposer" | "display" | "panelOperations" | "pageLinks" | "artifactRenderers" | "artifactActions" | "showStarterPrompts">,
   newClient: (applicationId?: string) => ReturnType<typeof createAssistantClient> = (applicationId) => createAssistantClient(undefined, { applicationId }),
   feedback: PanelChatHost["feedback"] | null = createAssistantFeedback(),
   panelOperations: PanelChatHost["panelOperations"] | null = createPanelOperationSettings(),
@@ -1278,6 +1286,7 @@ export function createPanelChatHost(
     artifacts: { resolveArtifact, readArtifact, uploadInput },
     ...(feedback && { feedback }),
     ...(defaultAgent ? { defaultAgent } : {}),
+    showStarterPrompts: options?.showStarterPrompts,
     claimComposer: options?.claimComposer,
     display: options?.display,
     panelOperations: options?.panelOperations ?? panelOperations ?? undefined,

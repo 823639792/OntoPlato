@@ -75,7 +75,7 @@ async function deleteRefusal(id: string) {
   return refusal;
 }
 const local = [preset, custom, builder, diagnosis];
-const range = (...objectIds: string[]) => ({ fixed: false, all: false, authorId: null, objectIds });
+const range = (...objectIds: string[]) => ({ all: false, authorId: null, objectIds });
 const allLocal = range(...local.map(agent => agent.id));
 const applicationNames = { agents: "Agents", "app-builder": "Builder" };
 const definition = (id: string, ownerId: string | null = null) => ({
@@ -127,7 +127,7 @@ beforeEach(() => {
     if (path === "/authorization/objects/read-ranges") {
       const { verbs } = JSON.parse(String(init?.body)) as { verbs: ("VIEW" | "EDIT")[] };
       return Response.json({ ranges: Object.fromEntries(verbs.map(verb => [verb, {
-        fixed: false, all: false, authorId: null,
+        all: false, authorId: null,
         objectIds: local.filter(agent => decision({
           target: { domainId: owner.domainId, kind: "AGENT", id: agent.id },
           ownerFacts: { ownerId: agent.owner_id, state: "PUBLISHED" }, verb,
@@ -178,7 +178,7 @@ async function presentDirectoryCount(objectIds: string[], payload: 0 | 1) {
   return plan.present([{
     status: "ready",
     payload,
-    visibility: { AGENT: { VIEW: { fixed: false, all: false, authorId: null, objectIds } } },
+    visibility: { AGENT: { VIEW: { all: false, authorId: null, objectIds } } },
   }], context);
 }
 
@@ -187,7 +187,7 @@ function candidateFacts() {
   const deniedId = "55555555-5555-4555-8555-555555555555";
   const otherDomainId = "66666666-6666-4666-8666-666666666666";
   mocks.channelAgents.mockResolvedValue([
-    preset,
+    { ...preset, skills: [platformSkillRef("ontoplato-report")] },
     { ...custom, enabled: true, description: "Explore accounts" },
     { ...custom, id: disabledId },
     { ...preset, id: deniedId },
@@ -199,7 +199,7 @@ function candidateFacts() {
   return {
     status: "ready" as const,
     visibility: { AGENT: { USE: {
-      fixed: false, all: false, authorId: null,
+      all: false, authorId: null,
       objectIds: [presetId, customId, disabledId, otherDomainId, builderId, diagnosisId, retrievalId],
     } } },
   };
@@ -221,10 +221,26 @@ it("offers the same complete set as available at the agents platform entrance", 
   expect(new Set(offered.map(row => row.primaryKey))).toEqual(new Set([presetId, customId]));
   expect(offered.find(row => row.primaryKey === presetId)).toMatchObject({
     className: AGENT_DEFINITION, label: preset.name, fields: { icon: preset.icon },
-    outputs: { applicationId: "agents", kind: "regular" },
+    outputs: { applicationId: "agents", kind: "regular", reportSkill: true },
   });
   expect(offered.find(row => row.primaryKey === customId)?.outputs).not.toHaveProperty("kind");
+  expect(offered.find(row => row.primaryKey === presetId)?.fields).not.toHaveProperty("starterPrompts");
+  expect(offered.find(row => row.primaryKey === customId)?.outputs).not.toHaveProperty("reportSkill");
   expect(nonStorageOwnerCalls()).toEqual([]);
+});
+
+it("forwards non-empty starterPrompts on conversationCandidates rows", async () => {
+  const facts = candidateFacts();
+  const prevAgents = mocks.channelAgents.getMockImplementation();
+  mocks.channelAgents.mockResolvedValueOnce([
+    { ...preset, starter_prompts: ["Ask Q1 summary", "Show anomaly list"] },
+    { ...custom, enabled: true, starter_prompts: [] },
+  ]);
+  const candidates = await planDirectoryRead("conversationCandidates", { applicationId: "agents" });
+  const offered = panelRecordListSchema.parse(await candidates.plan.present([facts], candidates.context));
+  if (prevAgents) mocks.channelAgents.mockImplementation(prevAgents);
+  expect(offered.find(row => row.primaryKey === presetId)?.fields.starterPrompts).toEqual(["Ask Q1 summary", "Show anomaly list"]);
+  expect(offered.find(row => row.primaryKey === customId)?.fields).not.toHaveProperty("starterPrompts");
 });
 
 it("reads delegationCandidates with AGENT/USE visibility and includes retriever only when Java returns it", async () => {
@@ -236,7 +252,7 @@ it("reads delegationCandidates with AGENT/USE visibility and includes retriever 
   mocks.summaries.mockResolvedValue([
     { ...preset, editable: false },
   ]);
-  const useRange = { fixed: false, all: false, authorId: null, objectIds: [presetId] };
+  const useRange = { all: false, authorId: null, objectIds: [presetId] };
   const withoutRetriever = panelRecordListSchema.parse(await plan.present([{
     status: "ready",
     payload: { retriever: null, applicationNames: { agents: "Agents" } },

@@ -99,6 +99,7 @@ const BUNDLED_SCRIPTS = [
   { skill: "ontoplato-knowledge-submit", entry: "entries/knowledge-submit.mjs", out: "scripts/submit.mjs" },
   { skill: "ontoplato-knowledge-governance", entry: "entries/knowledge-governance.mjs", out: "scripts/governance.mjs" },
   { skill: "ontoplato-capability-builder", entry: "entries/capability-builder.mjs", out: "scripts/generation.mjs" },
+  { skill: "ontoplato-capability-builder", entry: "entries/capability-cli.mjs", out: "scripts/capability.mjs" },
   { skill: "ontoplato-chart", entry: "chart/entry.mjs", out: "scripts/index.mjs", minify: true },
   { skill: "ontoplato-dashboard", entry: "dashboard/cli.mjs", out: "scripts/dashboard-pages.mjs", minify: true },
   { skill: "ontoplato-model-builder", entry: "shared/client.mjs", out: "scripts/client.mjs" },
@@ -107,14 +108,16 @@ const BUNDLED_SCRIPTS = [
   { skill: "ontoplato-workflow-operator", entry: "entries/workflow-operator.mjs", out: "scripts/client.mjs" },
   { skill: "ontoplato-domain-config", entry: "entries/domain-config.mjs", out: "scripts/domain-config.mjs" },
   { skill: "ontoplato-app-builder", entry: "shared/client.mjs", out: "scripts/client.mjs" },
-  { skill: "ontoplato-app-builder", entry: "app-builder/identity.mjs", out: "scripts/identity.mjs" },
+  { skill: "ontoplato-app-builder", entry: "entries/app-builder-cli.mjs", out: "scripts/ontomato.mjs" },
+  { skill: "ontoplato-panel-builder", entry: "shared/client.mjs", out: "scripts/client.mjs" },
+  { skill: "ontoplato-panel-builder", entry: "app-builder/identity.mjs", out: "scripts/identity.mjs" },
   { skill: "ontoplato-page-operator", entry: "entries/page-operator.mjs", out: "scripts/client.mjs" },
   { skill: "ontoplato-agent-builder", entry: "entries/agent-builder.mjs", out: "scripts/page.mjs" },
   { skill: "ontoplato-ops-diagnosis", entry: "entries/ops-diagnosis.mjs", out: "scripts/ops.mjs" },
 ];
 
-// App-builder modules synced verbatim with a generated header to preserve named ESM exports for tests and builtin-panels.
-const APP_BUILDER_SYNC_MODULES = [
+// Panel-builder modules synced verbatim with a generated header to preserve named ESM exports for tests and builtin-panels.
+const PANEL_BUILDER_SYNC_MODULES = [
   "current-sdk.mjs",
   "panel-check.mjs",
   "panel-registration.mjs",
@@ -310,9 +313,9 @@ function mirrorLanguageAgnosticFiles(stale) {
     }
   }
 
-  // Mirror non-.md template assets under ontoplato-app-builder/references/templates/.
-  const zhTemplates = path.join(zhRoot, "ontoplato-app-builder/references/templates");
-  const enTemplates = path.join(enRoot, "ontoplato-app-builder/references/templates");
+  // Mirror non-.md template assets under ontoplato-panel-builder/references/templates/.
+  const zhTemplates = path.join(zhRoot, "ontoplato-panel-builder/references/templates");
+  const enTemplates = path.join(enRoot, "ontoplato-panel-builder/references/templates");
   if (fs.existsSync(zhTemplates)) {
     const zhNonMd = new Set(
       walkFiles(zhTemplates).filter((rel) => !rel.toLowerCase().endsWith(".md")),
@@ -376,13 +379,13 @@ async function main() {
     }
   }
 
-  // 2. Sync ontoplato-app-builder helper modules with generated banner (preserving named exports).
-  for (const fileName of APP_BUILDER_SYNC_MODULES) {
+  // 2. Sync ontoplato-panel-builder helper modules with generated banner (preserving named exports).
+  for (const fileName of PANEL_BUILDER_SYNC_MODULES) {
     const source = fs.readFileSync(path.join(PKG_DIR, "src/app-builder", fileName), "utf8");
     const output = withGeneratedHeader(source);
     for (const lang of LANGS) {
       writeOrCheck(
-        path.join(SKILLS_ROOT, lang, "ontoplato-app-builder/scripts", fileName),
+        path.join(SKILLS_ROOT, lang, "ontoplato-panel-builder/scripts", fileName),
         output,
         stale,
       );

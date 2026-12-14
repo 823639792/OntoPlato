@@ -46,7 +46,7 @@ public enum DomainDataTable {
     SYS_USER_PERMISSION_ATTR(SysUserPermissionAttr.class),
     SYS_PERMISSION_ATTR_SOURCE(SysPermissionAttrSource.class),
     SYS_DATA_PERMISSION(SysDataPermission.class),
-    MANAGEMENT_POLICY_GROUP("domain_id policy_id group_id access"),
+    MANAGEMENT_POLICY_OPERATION("domain_id policy_id operation_id"),
     OBJECT_POLICY_GRANT("domain_id policy_id target_kind target_key verb", "", "", "", "scope"),
     SYS_ROLE_POST_RLT(SysRolePostRlt.class),
     SYS_ROLE_USER_RLT(SysRoleUserRlt.class),
@@ -119,7 +119,7 @@ public enum DomainDataTable {
             // Authorization, policies, roles, organization, and membership
             PENDING_POLICY_GRANT,
             OBJECT_POLICY_GRANT,
-            MANAGEMENT_POLICY_GROUP,
+            MANAGEMENT_POLICY_OPERATION,
             SYS_DATA_PERMISSION,
             SYS_ROLE_POST_RLT,
             SYS_ROLE_USER_RLT,
@@ -201,6 +201,7 @@ public enum DomainDataTable {
             "sys_identity_plugin_sync_run",
             "platform_deployment_identity",
             "data_engine_migration",
+            "builtin_entry_dependency_baseline",
             "session_registry",
             "check_v2",
             "executed_query_lineage",
@@ -278,7 +279,7 @@ public enum DomainDataTable {
 
     List<String> keys() {
         return switch (this) {
-            case MANAGEMENT_POLICY_GROUP -> List.of("policy_id", "group_id");
+            case MANAGEMENT_POLICY_OPERATION -> List.of("policy_id", "operation_id");
             case OBJECT_POLICY_GRANT -> List.of("policy_id", "target_kind", "target_key", "verb", "scope");
             default -> List.of(id());
         };
@@ -288,7 +289,8 @@ public enum DomainDataTable {
     String packageWhere() {
         return switch (this) {
             case JSON_RULE -> "id = " + PACKAGE_DOMAIN;
-            case METRIC_VIEW -> "domain_id = " + PACKAGE_DOMAIN + " AND id NOT IN (SELECT id FROM workflow_metrics)";
+            case METRIC_VIEW -> "domain_id = " + PACKAGE_DOMAIN + " AND id NOT IN (SELECT id FROM excluded_metrics)";
+            case ACTION -> "domain_id = " + PACKAGE_DOMAIN + " AND id NOT IN (SELECT id FROM system_actions)";
             case FUNCTION -> "domain_id = " + PACKAGE_DOMAIN + " AND id NOT IN (SELECT id FROM excluded_functions)";
             case METRIC_VIEW_BINDING -> "metric_view_id IN (SELECT id FROM metric_view WHERE " + METRIC_VIEW.packageWhere() + ")";
             case SYS_DATA_PERMISSION -> "post_id IN (SELECT id FROM sys_post WHERE domain_id = " + PACKAGE_DOMAIN + ")";

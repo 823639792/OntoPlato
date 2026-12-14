@@ -91,7 +91,32 @@ const SELECTION_STATES = [
 
 await mountPanel({
   setup() {
-    const { instance, refreshing, refreshObjects, t, notify } = usePanelContext();
+    const { instance, refreshing, refreshObjects, t, notify, confirmLeaveUnsaved } = usePanelContext();
+
+    // UI scopes stay separate; record metadata restores the layer of an existing deep link.
+    watch(() => instance.state.values.value.modelLayer, value => {
+      if (value !== "business" && value !== "knowledge") instance.state.set("modelLayer", "business");
+    }, { immediate: true, flush: "sync" });
+    const modelLayer = computed(() => instance.state.values.value.modelLayer ?? "business");
+    const modelLayerOptions = computed(() => ["business", "knowledge"].map(value => ({
+      value, label: t(`modelLayer.${value}`),
+    })));
+    const modelLayerHint = computed(() => t(`modelLayer.${modelLayer.value}Hint`));
+    async function setModelLayer(value) {
+      if (!["business", "knowledge"].includes(value) || value === modelLayer.value) return;
+      if (instance.dirty() && confirmLeaveUnsaved) {
+        if (!await confirmLeaveUnsaved()) return;
+        instance.forms.discardAll();
+      }
+      knownObjectKeys.value = null;
+      knownRelationKeys.value = null;
+      listedObjects.value = [];
+      listedRelations.value = [];
+      listedEdges.value = [];
+      graphEverReady.value = false;
+      browseHighlightActive = false;
+      instance.state.setState({ modelLayer: value, objectType: null, relation: null, platformObjectType: null, pathFrom: null, pathTo: null, draftPathFrom: null, draftPathTo: null, highlightedNodes: [], highlightedEdges: [] });
+    }
     const rootRef = ref(null);
     const narrow = usePanelNarrow(rootRef, { token: "--og-narrow-breakpoint" });
 
@@ -164,6 +189,20 @@ await mountPanel({
       { value: "objects", label: t("ontologyGraph.objectTypes") },
       { value: "relations", label: t("ontologyGraph.relationTypes") },
     ]);
+
+    // Resolve deep-link layers before mounting a canvas that could clear an out-of-scope selection.
+    const canRenderGraph = computed(() => {
+      if (graphEverReady.value || dataSource.value === "platform") return true;
+      if (hasObjectSelection.value) {
+        if (!objectHeaderStatus.value || objectHeaderStatus.value === "loading") return false;
+        if (objectHeaderStatus.value === "ready") return listedObjects.value.some(item => item.primaryKey === requestedObjectKey.value);
+      }
+      if (hasRelationSelection.value) {
+        if (!relationHeaderStatus.value || relationHeaderStatus.value === "loading") return false;
+        if (relationHeaderStatus.value === "ready") return listedRelations.value.some(item => item.primaryKey === requestedRelationKey.value);
+      }
+      return true;
+    });
 
     const graphHint = computed(() => (narrow.value ? "" : t("ontologyGraph.graphHint")));
 
@@ -605,7 +644,19 @@ await mountPanel({
       void followAddress(panelAddress("/browser/data", { viewMode: "table", selectedClass: target }));
     }
 
+    watch([usePanelOutput("objectHeader", "status"), usePanelOutput("objectHeader", "modelLayer")], ([status, layer]) => {
+      if (hasObjectSelection.value && status === "ready" && (layer === "business" || layer === "knowledge")) {
+        if (modelLayer.value !== layer) instance.state.set("modelLayer", layer);
+      }
+    }, { immediate: true });
+    watch([usePanelOutput("relationHeader", "status"), usePanelOutput("relationHeader", "modelLayer")], ([status, layer]) => {
+      if (hasRelationSelection.value && status === "ready" && (layer === "business" || layer === "knowledge")) {
+        if (modelLayer.value !== layer) instance.state.set("modelLayer", layer);
+      }
+    }, { immediate: true });
+
     return {
+      canRenderGraph, dataSource, modelLayer, modelLayerOptions, modelLayerHint, setModelLayer,
       t,
       rootRef,
       loading,
@@ -662,7 +713,7 @@ await mountPanel({
       findPath,
       modelingPath,
       directoryPath,
-      openModeling: () => followAddress(modelingPath.value),
+      openModeling: () => followAddress(modelingPath.value ? `${modelingPath.value}&modelLayer=${modelLayer.value}` : null),
       openDirectory: () => followAddress(directoryPath.value),
       canExploreInstances,
       exploreInstances,

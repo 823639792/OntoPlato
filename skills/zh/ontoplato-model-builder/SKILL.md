@@ -40,7 +40,7 @@ OntoPlato 是本体平台：它描述一个业务领域，并用这套共同语�
 - **业务知识维护**：新增、编辑、审核、删除或提交业务知识，请使用 `ontoplato-knowledge-governance`（治理读写）或 `ontoplato-knowledge-submit`（平台会话内提交）。
 - **问数与查询核对**：用自然语言问数验证模型，请使用 `ontoplato-analyst`；直接执行本体 DSL 或探查类/字段取值，请使用 `ontoplato-query`。
 - **动作与指标开发**：开发 Action、MetricView 函数包，请使用 `ontoplato-capability-builder`。
-- **应用装配 / 权限 / 适配器开发**：分别见 `ontoplato-app-builder`、`ontoplato-permission`、`ontoplato-adapter-builder`。
+- **应用装配 / 面板编写 / 权限 / 适配器开发**：分别见 `ontoplato-app-builder`、`ontoplato-panel-builder`、`ontoplato-permission`、`ontoplato-adapter-builder`。
 
 ## 连接方式与前置条件
 

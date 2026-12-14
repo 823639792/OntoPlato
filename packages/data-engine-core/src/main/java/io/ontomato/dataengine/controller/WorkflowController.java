@@ -1,5 +1,6 @@
 package io.ontomato.dataengine.controller;
 
+import io.ontomato.dataengine.service.authorization.ObjectSave;
 import io.ontomato.dataengine.service.authorization.ManagementEndpoint;
 import io.ontomato.dataengine.service.authorization.ManagementRequestAccess.Owned;
 
@@ -20,6 +21,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Component;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -278,6 +280,7 @@ public class WorkflowController {
         return null;
     }
 
+    @ManagementEndpoint(value = ObjectSave.WORKFLOW, enforced = false)
     @PostMapping("/workflow/save")
     @ResponseBody
     public JSONObject save(@RequestBody JSONObject param) {
@@ -303,11 +306,26 @@ public class WorkflowController {
         return ret;
     }
 
+    @ManagementEndpoint(value = ObjectSave.WORKFLOW, enforced = false)
     @PostMapping(WorkflowPanelOperations.SAVE_PATH)
-    public JSONObject savePanel(@RequestBody JSONObject values) {
-        return save(WorkflowPanelForm.definitionForSave(values));
+    public ResponseEntity<JSONObject> savePanel(@RequestBody JSONObject values) {
+        var locale = LocaleContextHolder.getLocale();
+        JSONObject definition;
+        try {
+            definition = WorkflowPanelForm.definitionForSave(values);
+        } catch (ResponseStatusException error) {
+            if (error.getStatusCode().value() == 400) {
+                String message = error.getReason() != null && !error.getReason().isBlank()
+                        ? error.getReason() : WorkflowPanelOperations.text(locale, "writeFailed");
+                return ResponseEntity.badRequest().body(JSONObject.of(
+                        "kind", "refusal", "code", "INVALID_REQUEST", "message", message));
+            }
+            throw error;
+        }
+        return ResponseEntity.ok(WorkflowPanelOperations.saveReceipt(save(definition), locale));
     }
 
+    @ManagementEndpoint(value = CHANGE, enforced = false)
     @PostMapping("/workflow/activate")
     @ResponseBody
     public JSONObject activate(@RequestBody JSONObject param) {
@@ -318,6 +336,7 @@ public class WorkflowController {
                     param.getString("id"), user.getDomainId(), user.getId(), panelLocale());
             ret.put("success", true);
             ret.put("data", render(workflow));
+            addLifecycleMessage(ret, WorkflowPanelOperations.Lifecycle.ACTIVATE, workflow);
         } catch (Exception e) {
             log.error(e.getMessage(), e);
             ret.put("success", false);
@@ -326,6 +345,7 @@ public class WorkflowController {
         return ret;
     }
 
+    @ManagementEndpoint(value = CHANGE, enforced = false)
     @PostMapping("/workflow/deactivate")
     @ResponseBody
     public JSONObject deactivate(@RequestBody JSONObject param) {
@@ -336,12 +356,21 @@ public class WorkflowController {
                     param.getString("id"), user.getDomainId(), user.getId(), panelLocale());
             ret.put("success", true);
             ret.put("data", render(workflow));
+            addLifecycleMessage(ret, WorkflowPanelOperations.Lifecycle.DEACTIVATE, workflow);
         } catch (Exception e) {
             log.error(e.getMessage(), e);
             ret.put("success", false);
             ret.put("message", e.getMessage());
         }
         return ret;
+    }
+
+    private static void addLifecycleMessage(JSONObject ret, WorkflowPanelOperations.Lifecycle action, Workflow workflow) {
+        List<String> notes = workflow.getActivationNotes();
+        if (notes != null && !notes.isEmpty()) {
+            ret.put("message", WorkflowPanelOperations.text(LocaleContextHolder.getLocale(), action.done + "WithNotes")
+                    .replace("{notes}", String.join("\n", notes)));
+        }
     }
 
     @PostMapping("/workflow/delete")
@@ -474,7 +503,7 @@ public class WorkflowController {
                 JSONObject item = new JSONObject();
                 item.put("roleId", role.roleId());
                 item.put("roleCode", role.roleCode());
-                item.put("managementGroups", JSONArray.from(role.managementGroups()));
+                item.put("managementOperations", JSONArray.from(role.managementOperations()));
                 item.put("canCreateWorkflow", role.canCreateWorkflow());
                 item.put("managementRole", role.managementRole());
                 data.add(item);
@@ -496,6 +525,7 @@ public class WorkflowController {
      * write-only from the product's side. An operator asking what a published revision approved needs
      * this view; it is also what lets the cross-layer graph draw role-to-capability edges.</p>
      */
+    @ManagementEndpoint(value = READ, enforced = false)
     @PostMapping("/workflow/grants")
     @ResponseBody
     public JSONObject grants(@RequestBody(required = false) JSONObject param) {
@@ -771,11 +801,20 @@ public class WorkflowController {
     @Bean
     WorkbenchPanelRead workflowPanelLifecycleState() {
         return new WorkbenchPanelRead("platform:Workflow", "lifecycleState", (subject, parameters) -> {
-            var workflow = requirePanelWorkflow(subject, (String) parameters.get("primaryKey"));
-            String locale = panelLocale();
-            return JSONObject.of("id", workflow.getId(), "operations",
-                    WorkflowPanelRecords.lifecycle(workflow, WorkflowPanelRecords.LIFECYCLE_OPERATIONS,
-                            key -> panelText(locale, key)));
+            String operation = parameters.get("operation") instanceof String id ? id : null;
+            if (operation == null || !WorkflowPanelRecords.LIFECYCLE_OPERATIONS.contains(operation)) {
+                throw new OwnerRefusal("PANEL_OPERATION_READ_UNAVAILABLE", "Workflow does not own operation " + operation);
+            }
+            var keys = WorkbenchPanelRead.availabilityPrimaryKeys(parameters);
+            String domain = subject.identity().domainId();
+            var locale = LocaleContextHolder.getLocale();
+            String lang = panelLocale();
+            return keys.stream().map(id -> {
+                Workflow workflow = readWorkflow(id, null, domain);
+                if (workflow == null) return WorkflowPanelOperations.text(locale, "notFound");
+                String key = WorkflowPanelRecords.refusal(workflow, operation);
+                return key == null ? null : panelText(lang, key);
+            }).toList();
         });
     }
 

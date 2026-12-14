@@ -193,6 +193,20 @@
         "description": "承载属主声明的智能体定义字段，按面板左侧六个分区切换显示；保存与放弃由常驻保存条承担。",
         "id": "builtin-product-798632e2-0ae8-4b4b-9dfe-602940dd6ef5"
       },
+      "chat": {
+        "component": "OperationButton",
+        "target": "selected",
+        "operation": "agents.createSession",
+        "config": {
+          "type": "primary",
+          "triggerOnly": true,
+          "labelKey": "action.chatWithAgent",
+          "tooltipPlacement": "bottom"
+        },
+        "name": "用这个智能体对话",
+        "description": "使用当前智能体发起对话；由智能体属主按启用状态与使用权限判定可用性并给出不可用原因。",
+        "id": "builtin-product-9c8d4f2a-7e31-4b9c-a512-3f6e9b2d4c81"
+      },
       "remove": {
         "component": "OperationButton",
         "target": "selected",

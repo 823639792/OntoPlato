@@ -1,13 +1,23 @@
 import { readFileSync } from "node:fs";
 import { builtinPanelFile } from "@ontomato/builtin-panels";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { APPLICATION, APPLICATION_PUBLISH_BUILDER_SOURCE } from "@ontomato/contracts/platform-object-types";
+import { APPLICATION, APPLICATION_IMPORT_PACKAGE, APPLICATION_PUBLISH_BUILDER_SOURCE } from "@ontomato/contracts/platform-object-types";
 import { supportedLocales } from "../../../i18n";
+import { BackendResponseError } from "../../../utils/backend-client";
 import { HttpError } from "../../../utils/errors";
 import type { BuilderProjectDetail } from "../project-service";
 
 const mocks = vi.hoisted(() => ({
   publishApplicationBuilderSource: vi.fn(),
+  assertAppBuilderAccess: vi.fn(),
+}));
+
+vi.mock("../access", () => ({
+  assertAppBuilderAccess: mocks.assertAppBuilderAccess,
+}));
+
+vi.mock("../sdk", () => ({
+  readCurrentAppSdkRelease: async () => ({ manifest: { version: "1.1", executionContext: 1, hostTransport: 1, messageBridge: 1 } }),
 }));
 
 vi.mock("../project-service", async original => ({
@@ -229,6 +239,81 @@ describe("app-builder publish create form", () => {
     });
     await publishOperation().execute(host as never, { kind: "draft" }, { values: { appId: "app-demo", icon: "box" }, submittedFields: [] }, "test-intent");
     expect(mocks.publishApplicationBuilderSource).toHaveBeenCalledWith(owner, credentials, "app-demo", { icon: "box" });
+  });
+
+  it("preserves Tier-2 localized Java publish refusals and demotes unlocalized backend prose into Tier-3 collapsible detail", async () => {
+    const localizedBackendError = new BackendResponseError(
+      400,
+      JSON.stringify({
+        code: "APPLICATION_PAGE_KEY_CONFLICT",
+        message: "页面标识“main”在当前数据域中已被其他应用占用，请改用其他页面标识。",
+        params: { pageKey: "main" },
+        correlationId: "corr-pub-2",
+      }),
+    );
+    mocks.publishApplicationBuilderSource.mockRejectedValueOnce(localizedBackendError);
+    const tier2 = await publishOperation().execute(host as never, { kind: "draft" }, {
+      values: { appId: "app-demo", name: "Demo App", icon: "box", commit: commitB },
+      submittedFields: [],
+    }, "test-intent");
+    expect(tier2).toEqual({
+      kind: "refusal",
+      code: "APPLICATION_PAGE_KEY_CONFLICT",
+      message: "页面标识“main”在当前数据域中已被其他应用占用，请改用其他页面标识。",
+    });
+
+    const rawBackendError = new BackendResponseError(
+      400,
+      JSON.stringify({ success: false, code: 400, msg: "Panel use page keys must be unique in the domain" }),
+      new Headers({ "x-correlation-id": "corr-pub-3" }),
+    );
+    mocks.publishApplicationBuilderSource.mockRejectedValueOnce(rawBackendError);
+    const tier3 = await publishOperation().execute(host as never, { kind: "draft" }, {
+      values: { appId: "app-demo", name: "Demo App", icon: "box", commit: commitB },
+      submittedFields: [],
+    }, "test-intent");
+    expect(tier3).toMatchObject({
+      kind: "refusal",
+      code: "PUBLISH_REFUSED",
+      message: "请求失败，请稍后重试。",
+      error: {
+        code: "PUBLISH_REFUSED",
+        correlationId: "corr-pub-3",
+        detail: "Panel use page keys must be unique in the domain",
+      },
+    });
+    if (tier3.kind === "refusal") {
+      expect(tier3.message).not.toContain("Panel use page keys");
+      expect(tier3.error?.message).toBeUndefined();
+    }
+  });
+
+  it("localizes application package import validation refusals at inspectImpact and execute boundaries", async () => {
+    const importOp = panelServerOperation(APPLICATION_IMPORT_PACKAGE);
+    if (importOp.kind !== "action" || importOp.effect !== "write" || importOp.targetInput !== undefined || !importOp.inspectImpact) {
+      throw new Error("Missing importPackage operation");
+    }
+    const invalidFile = { uploadId: "11111111-1111-4111-8111-111111111111", name: "broken.zip", size: 8, mime: "application/zip", bytes: Buffer.from("not-a-zip") };
+    await expect(
+      importOp.inspectImpact.inspect(host as never, [{ target: null, input: { file: invalidFile } } as never]),
+    ).rejects.toMatchObject({
+      status: 400,
+      code: "APPLICATION_PACKAGE_INVALID",
+      problem: expect.objectContaining({
+        code: "APPLICATION_PACKAGE_INVALID",
+        message: expect.stringContaining("无法解析该应用包"),
+        detail: expect.any(String),
+      }),
+    });
+
+    const outcome = await importOp.execute(host as never, null, { file: invalidFile }, "test-import-intent");
+    expect(outcome.kind).toBe("refusal");
+    if (outcome.kind === "refusal") {
+      expect(outcome.code).toBe("APPLICATION_PACKAGE_INVALID");
+      expect(outcome.message).toContain("无法解析该应用包");
+      expect(outcome.error?.code).toBe("APPLICATION_PACKAGE_INVALID");
+      expect(outcome.error?.detail).toBeTruthy();
+    }
   });
 
   it("declares publishForm in app-builder panel.json as a create form with localized Publish labels across all locales", () => {

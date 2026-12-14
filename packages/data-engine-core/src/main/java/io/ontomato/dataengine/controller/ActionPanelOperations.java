@@ -5,13 +5,13 @@ import static com.alibaba.fastjson2.JSONObject.of;
 import com.alibaba.fastjson2.JSONObject;
 import io.ontomato.dataengine.bean.action.Action;
 import io.ontomato.dataengine.bean.function.Parameter;
+import io.ontomato.dataengine.paneloperations.PanelOperationBundles;
 import io.ontomato.dataengine.paneloperations.PanelOperationCatalog.Declaration;
 import io.ontomato.dataengine.paneloperations.PanelOperationCatalog.LabelSource;
+import io.ontomato.dataengine.paneloperations.PanelOperationCommonCopy;
 import io.ontomato.dataengine.paneloperations.PanelOperationSchemas;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
-import java.util.ResourceBundle;
 
 /** Workbench operations for the Action definition owner. */
 public final class ActionPanelOperations {
@@ -52,14 +52,14 @@ public final class ActionPanelOperations {
         var confirmation = new LabelSource(BUNDLE, CONFIRMATION);
         return List.of(new Declaration(save(), labels), new Declaration(delete(), labels, confirmation),
                 new Declaration(setStatus(), labels, confirmation), new Declaration(trial(), labels),
-                new Declaration(reExplain(), labels), new Declaration(sandbox(), labels, BusinessConfigController.sandboxPermissionPanelCopy()));
+                new Declaration(reExplain(), labels), new Declaration(sandbox(), labels));
     }
 
     private static JSONObject save() {
         return operation(TYPE + ".save", "save", "form.save", DRAFT, PanelOperationSchemas.formSaveInput(), SAVED_ID)
                 .fluentPut("create", true)
-                .fluentPut("formErrorKeys", of("draft", COPY + "draftIdPresent", "existing", COPY + "targetIdMismatch"))
-                .fluentPut("request", request("/action/save", "ACTION_SAVE_FAILED", "saveFailed"))
+                .fluentPut("requiredManagement", io.ontomato.dataengine.service.authorization.ObjectSave.ACTION)
+                .fluentPut("request", requestWithKey("/action/save", "ACTION_SAVE_FAILED", PanelOperationCommonCopy.SAVE_FAILED))
                 .fluentPut("result", of("objects", List.of(of("from", "data.id", "objectType", TYPE)),
                         "objectTypes", List.of(TYPE, FUNCTION)));
     }
@@ -67,10 +67,10 @@ public final class ActionPanelOperations {
     private static JSONObject delete() {
         return operation("actions.delete", "delete", "action", SELECTED, EMPTY, EMPTY)
                 .fluentPut("record", record())
-                .fluentPut("request", request("/action/delete", "ACTION_DELETE_FAILED", "deleteFailed")
+                .fluentPut("request", requestWithKey("/action/delete", "ACTION_DELETE_FAILED", PanelOperationCommonCopy.DELETE_FAILED)
                         .fluentPut("targetField", "id"))
-                .fluentPut("availability", of("kind", "refusal", "read", "deleteRefusal"))
-                .fluentPut("impact", request(DELETE_IMPACT_PATH, "ACTION_UNAVAILABLE", "targetReadFailed")
+                .fluentPut("availability", of("read", "deleteRefusal"))
+                .fluentPut("impact", requestWithKey(DELETE_IMPACT_PATH, "ACTION_UNAVAILABLE", PanelOperationCommonCopy.TARGET_READ_FAILED)
                         .fluentPut("fromOwner", true).fluentPut("httpErrors", "ownerRecord"))
                 .fluentPut("doneKey", COPY + "deleted")
                 .fluentPut("result", of("fields", List.of(), "objects", List.of(TARGET),
@@ -146,11 +146,8 @@ public final class ActionPanelOperations {
         var result = schema(of("sandboxCapability", of("type", "object", "properties", capability,
                 "required", List.copyOf(capability.keySet()), "additionalProperties", false)), List.of("sandboxCapability"), false);
         return operation("actions.checkSandboxPermission", "checkSandboxPermission", "action", of("source", "none"), EMPTY, result)
-                .fluentPut("permission", BusinessConfigController.CONNECTIONS_PROBE)
-                .fluentPut("request", of("path", "/businessConfig/checkSandboxPermission", "failureCode", "SANDBOX_CHECK_FAILED",
-                        "failureKey", BusinessConfigController.SANDBOX_CHECK_FAILURE,
-                        "httpRefusal", of("status", 403, "code", "SANDBOX_CHECK_FORBIDDEN",
-                                "messageKey", COPY + "sandbox.checkForbidden")))
+                .fluentPut("requiredManagement", BusinessConfigController.CONNECTIONS_PROBE)
+                .fluentPut("request", of("path", "/businessConfig/checkSandboxPermission", "body", "input", "response", "ownerReceipt"))
                 .fluentPut("result", of("objects", List.of(), "objectTypes", List.of(TYPE, "platform:DataAdapterConfig")));
     }
 
@@ -263,13 +260,7 @@ public final class ActionPanelOperations {
     }
 
     private static String text(String language, String key) {
-        var locale = Locale.forLanguageTag(language);
-        if ("zh".equals(locale.getLanguage())) {
-            locale = "Hant".equals(locale.getScript()) || List.of("TW", "HK", "MO").contains(locale.getCountry())
-                    ? Locale.TAIWAN : Locale.SIMPLIFIED_CHINESE;
-        }
-        return ResourceBundle.getBundle(BUNDLE, locale,
-                ResourceBundle.Control.getNoFallbackControl(ResourceBundle.Control.FORMAT_PROPERTIES)).getString(key);
+        return PanelOperationBundles.text(BUNDLE, language, key);
     }
 
     private static JSONObject type(String type) {
@@ -293,15 +284,20 @@ public final class ActionPanelOperations {
     private static JSONObject operation(String id, String verb, String kind, JSONObject target,
                                         JSONObject input, JSONObject result) {
         return of("id", id, "objectType", TYPE, "labelKey", COPY + "operations." + verb,
-                "kind", kind, "effect", "write", "batch", false, "target", target, "permission", List.of(),
+                "kind", kind, "effect", "write", "batch", false, "target", target, "requiredManagement", List.of(),
                 "inputSchema", input, "resultSchema", result);
     }
 
     private static JSONObject request(String path, String code, String failure) {
-        return of("path", path, "failureCode", code, "failureKey", COPY + failure);
+        return requestWithKey(path, code, COPY + failure);
+    }
+
+    private static JSONObject requestWithKey(String path, String code, String failureKey) {
+        return of("path", path, "failureCode", code, "failureKey", failureKey);
     }
 
     private static JSONObject record() {
-        return request("/action/queryById", "ACTION_UNAVAILABLE", "targetReadFailed").fluentPut("labelField", "name");
+        return requestWithKey("/action/queryById", "ACTION_UNAVAILABLE", PanelOperationCommonCopy.TARGET_READ_FAILED)
+                .fluentPut("labelField", "name");
     }
 }

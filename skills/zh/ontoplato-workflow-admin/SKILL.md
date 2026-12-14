@@ -1,17 +1,24 @@
 ---
 name: ontoplato-workflow-admin
-description: "以域管理员身份维护 OntoPlato 概念组件并固化业务流程：事实对象、Action、Workflow v2 节点/迁移、Agent performer 与 selector、多主体 WorkItem 完成策略、Case、Praxis multiSource 账本、HTTP/MQ Trigger 与静态/动态验收。"
+description: "以域管理员身份编排并激活 OntoPlato 流程与触发器：Workflow v2 节点/迁移、Agent performer 与 selector、多主体 WorkItem 完成策略、Case 临时流程、Praxis multiSource 账本、HTTP/MQ Trigger 与静态/动态验收。"
 compatibility: Node.js 24+
 ---
 
 # 流程编排
 
-本技能负责 OntoPlato 域内的**概念组件维护与流程编排交付**：维护事实层、能力层与流程相关授权衔接，将业务流程定义为可发布、可授权的固定流程或 Case 型临时流程，配置 Praxis 账本双源与任务触发，并完成静态与动态验收。
+本技能只负责 OntoPlato 域内的**流程与任务触发编排**：将业务流程定义为可发布、可授权的 Workflow v2 固定流程或 Case 型临时流程，配置业务库与 Praxis 账本 `multiSource`，配置定时/事件 Trigger，并完成流程的静态与动态验收。
 
-- **日常发起、待办审批与办理**：使用 `ontoplato-workflow-operator`，本技能不执行日常业务 Action。
-- **权限体系完整配置**（组织树、成员、岗位、角色、三类策略、行/字段数据权限、API Key、外部身份同步）：详见 `ontoplato-permission`，本技能仅说明流程步骤授权衔接要点。
-- **Action 与 MetricView 函数包开发规范及 Action 三步发布闭环**（`# ontomato-python:2`、`save -> trial -> publish`）：唯一权威规范见 `ontoplato-capability-builder`。
-- **典型配置先读附件**：[Workflow 与 Agent](references/examples/workflow-agent.md)、[Trigger 与 HTTP/MQ](references/examples/trigger-ingress.md)、[多主体完成策略](references/examples/multi-actor.md)。主提示只保留选型规则和入口。
+其他层与日常执行一律交由对应原子技能，不在本技能重复展开：
+
+| 需要做什么 | 使用哪个技能 |
+| --- | --- |
+| 维护事实对象、属性、关系（含 `n:n`）与数据源映射 | `ontoplato-model-builder` |
+| 编写、试跑并发布 Action、MetricView 与函数（`save -> trial -> publish`） | `ontoplato-capability-builder` |
+| 配置组织树、成员、岗位、角色、三类策略、行列数据权限、API Key 与目录同步 | `ontoplato-permission` |
+| 维护与查询业务知识 | `ontoplato-knowledge-governance` |
+| 日常发起、待办审批、办理 WorkItem 与执行业务 Action | `ontoplato-workflow-operator` |
+
+典型配置先读附件：[Workflow 与 Agent](references/examples/workflow-agent.md)、[Trigger 与 HTTP/MQ](references/examples/trigger-ingress.md)、[多主体完成策略](references/examples/multi-actor.md)。主提示只保留选型规则和入口。
 
 OntoPlato 负责定义、发布和授权能力；Ontopraxis（Praxis）把生效的 Workflow 编译成冻结的 RunTemplate，维护 `Run → NodeInstance → WorkItem → NodeTransition` 状态并驱动工作项流转。两边需同时成立：
 
@@ -48,7 +55,6 @@ OntoPlato 负责定义、发布和授权能力；Ontopraxis（Praxis）把生效
 - 端点配置（以平台前端基础地址 `ONTOMATO_URL` / `<envUrl>` 如 `http://host:3000` 为准，缺省时回退读取当前目录或技能目录 `application.yml`）：
   - `ONTOMATO_ONTOLOGY_URL`（或 `OA_BASE`）：数据引擎入口，默认 `<envUrl>/api/data-query`；
   - `ONTOMATO_PRAXIS_URL`（或 `PRAXIS_BASE`）：Praxis 入口，默认 `<envUrl>/api/praxis`；
-  - `ONTOMATO_WORKBENCH_URL`（可选覆盖）：工作台根地址 `<envUrl>`（脚本自动补齐 `/api`）；
   - 仅在用户名 + 密码模式下可配置 `OA_AUTH`（默认 `<envUrl>/api/data-query/sso` 或部署指定的认证入口）。
 - 认证方式（无默认账号；优先级：平台托管回调 `ONTOMATO_EXECUTION_CALLBACK` > 命令行参数 `--token` / `--api-key` / `--user`+`--password` > 环境变量 `ONTOMATO_API_KEY` > `ONTOMATO_TK` > `OA_CODE`+`OA_PASS`+`OA_DOMAIN` > `application.yml`）：
   1. **OntoPlato API Key**：`ONTOMATO_API_KEY`（兼容 `OA_API_KEY`）或 `--api-key <key>`；
@@ -66,22 +72,7 @@ node <this-skill>/scripts/client.mjs subjects
 
 ---
 
-## 1. 概念组件维护范围
-
-本技能维护**应用层以外的本体概念组件**（事实层、能力层与治理层衔接）；应用、面板、投影及产品层智能体定义由 `ontoplato-app-builder` / `ontoplato-agent-builder` 负责。
-
-| 层级 | 维护入口 |
-| --- | --- |
-| 事实层 | `/ontology/objects`、`/ontology/attributes`、`/ontology/relations`、`/ontology/knowledge`、`/ontology/visual-modeling` |
-| 能力层 | `/ontology/assets/metrics`、`/ontology/assets/functions`、`/ontology/assets/actions`、`/ontology/assets/workflows`、`/ontology/assets/triggers`、`/ontology/skills` |
-| 跨层只读核对 | `/ontology/assets/capability-map` |
-| 治理层 | `/permissions/members`、`/permissions/roles`、`/permissions/policies`、`/permissions/organization` |
-
-对象类型、属性、关系和能力命令的保存后回读顺序见[概念组件维护](references/concept-components.md)。其中 `relationship-create/update` 只维护直接连接列，不能声明 `n:n`；多对多关系须用 `ontoplato-model-builder` 的 `get-ontomap` / `set-ontomap` 修改并回读，完整保留 `type` 与三个 `linkTable*` 字段。业务知识写入请走 `ontoplato-knowledge-governance`，不要绕过治理流程。
-
----
-
-## 2. 业务库 + Praxis 账本 `multiSource`
+## 1. 业务库 + Praxis 账本 `multiSource`
 
 OntoPlato 的 `multi` 适配器将业务对象路由到业务库，将 Run / Case / NodeInstance / NodeTransition / WorkItem / Artifact / Agent 执行与人工决定路由到 Praxis 账本库 `ledger_<domainId>`。保存前先确认域已自动开通：
 
@@ -101,50 +92,32 @@ node <this-skill>/scripts/client.mjs praxis-multisource-check
 
 ---
 
-## 3. 与权限体系的衔接（详述见 `ontoplato-permission`）
+## 2. 与权限体系的衔接（完整配置见 `ontoplato-permission`）
 
-流程步骤通过角色和组织范围衔接平台权限体系，开始编排前需确认以下事实（完整组织树、成员、岗位、角色、行/字段数据权限、API Key 与外部身份同步配置均见 `ontoplato-permission`）：
+流程步骤通过角色和组织范围衔接平台权限体系，开始编排前核对以下三点（角色、组织树、组织授权与策略维护均走 `ontoplato-permission`）：
 
-- **三类权限策略（`PolicyTypes`）**：
-  - `postType=1`：**接口权限策略**，按属主声明的功能组授予查看（`READ`）或更改（`CHANGE`）；
-  - `postType=2`：**业务数据策略**，配置域内对象类的行/字段数据权限（`fullData=1` 表示全部业务数据权限）；
-  - `postType=3`：**入口与对象策略**，授予具体入口及入口带出的面板、投影、组件、智能体、动作和指标。
-- **角色与步骤绑定**：流程步骤的 `roleCode` 必须在域内已有角色（`roleName`）中存在，且该角色至少有有效成员（通过 `role-members` 直接加入，或通过组织授权 `grant-save` 在 `organization` / `subtree` / `position` 上授予角色）。普通业务角色使用 `roleType=0`，不要随意创建管理角色（`roleType=1`）。
+- **角色与步骤绑定**：流程步骤的 `roleCode` 必须在域内已有角色（`roleName`）中存在，且该角色至少有有效成员（用 `subjects` 核对域内主体与有效角色；维护角色与成员见 `ontoplato-permission`）。普通业务角色使用 `roleType=0`，不要随意创建管理角色（`roleType=1`）。
 - **步骤 `scope` 与组织授权协同**：当步骤使用 `self_organization` / `self_subtree` / `self_descendants` 范围时，要求运行对象声明 `runContract.orgField`，且办理人处于对应的组织树结构中。
-- 验收期若仅有管理员账号，可临时将其加入步骤角色（`role-members`），验收后立即恢复，不要永久留权。
+- 验收期若仅有管理员账号，可经 `ontoplato-permission` 临时将其加入步骤角色，验收后立即恢复，不要永久留权。
 
 ---
 
-## 4. 流程 Action 设计约束
+## 3. 流程 Action 设计约束
 
-一条 N 步流程通常需要 **N+1 个动作**：1 个发起动作 + 每步 1 个办理动作。
+一条 N 步流程通常需要 **N+1 个动作**：1 个发起动作 + 每步 1 个办理动作。动作的函数包格式、保存、沙箱试跑、发布与退休命令全部使用 `ontoplato-capability-builder`（`node <capability-builder>/scripts/capability.mjs action ...`）。此处仅列出流程编排特有的 Action 契约：
 
-函数包结构（`# ontomato-python:2`）、参数规范以及平台统一的 **Action 三步发布闭环（`save -> trial -> publish`）** 请严格遵循 `ontoplato-capability-builder`。此处仅列出流程编排特有的硬约束与本客户端快捷命令：
-
-- 每个动作内嵌 `function`（`operation` 为 `OPERATION_WRITE`，代码以 `function.files` 提交，入口 `main.py` 首行 `# ontomato-python:2`）；发布（`PUBLISHED`）后文件包冻结，要改须新建动作。
 - 审批动作必须接受 `run_id`（业务对象 ID）、`decision`（`approved` / `rejected`）、`comment`，并回写业务状态、当前节点与审批人；通过 `submissionCriteria` 判定“当前是否轮到本步骤办理”。
 - `approvalMode` 取 `auto | human | twoKeys`；`twoKeys` 当前无双人实现，仅编译为普通 `human` 步。
-- **创建型 Action 绑定契约**：创建新业务对象的发起动作不应声明 `target`（`target` 仅用于既有对象的更新/审批动作，声明后会在执行前校验目标对象已存在且可读），必须 `print(json.dumps({...}, ensure_ascii=False))` 并返回 `targetClass` 与 `run_id`（或 `id`），供 Praxis 自动绑定新业务对象；仅返回 `{"completed": true}` 会导致后续 `$business.*` 派单和审批全部断链。
+- **创建型 Action 绑定契约**：创建新业务对象的发起动作不应声明 `target`，必须 `print(json.dumps({...}, ensure_ascii=False))` 并返回 `targetClass` 与 `run_id`（或 `id`），供 Praxis 自动绑定新业务对象；仅返回 `{"completed": true}` 会导致后续 `$business.*` 派单和审批全部断链。
 - **声明参数全部必填**：`function.parameters` 中声明的每个参数都是必填，Python 中的 `or 默认值` 不能将其变为可选。人工 WorkItem 办理无法临时补声明参数，页面流程须通过节点输入预先绑定，或省略声明由脚本内部生成。
 - **申请单与任职/事实历史分离**：岗位、职称、职务晋升等审批不得在发起时预写历史事实表（如 `tech_gwdj` 仅保存真实生效的现任与历任记录），应单独建申请类（如 `tech_gwdj_apply`）作为 `runClassName`，在最终审批通过的 Action 中再关闭旧历史并新增真实现任记录；规则派单绑定申请类字段（如 `$business.target_hj_dj`）。
 - **Action 内调用 Praxis**：必须使用运行时注入的 `query_runtime` 中 `praxis_*` 脚手架，严禁手写端口或拼接 URL，严禁把 `ONTOMATO_CALLER_TK` 声明为参数或输出到业务对象与日志中。承办主体参数须传 `praxis_step_candidates()` 返回的 `principal`（通常为 `loginCode`）。沙箱试跑携带真实调用人 token，调用 Praxis 可能产生外部副作用，重试前先按业务 ID 查重。完整函数契约见[Action 中的 Praxis 脚手架](references/praxis-helpers.md)。
 
-本客户端执行的 Action 三步闭环命令（各闸门与拒码详述见 `ontoplato-capability-builder`）。试跑和发布会自动备好解释；生成失败时这一步报出原因。
-
-```bash
-node <this-skill>/scripts/client.mjs actions
-node <this-skill>/scripts/client.mjs action-save ./action.json                     # 1. 存草稿（新建省略 id）
-node <this-skill>/scripts/client.mjs action-trial <actionId> @trial-payload.json   # 2. 沙箱试跑（POST /action/trial）
-node <this-skill>/scripts/client.mjs action-get <actionId>                         #    核对 trialStatus=passed
-node <this-skill>/scripts/client.mjs action-publish <actionId>                     # 3. 发布（POST /action/setStatus）
-node <this-skill>/scripts/client.mjs action-retire <actionId>                      # 退休置为 UNUSED（不删）
-```
-
 ---
 
-## 5. 编排固定流程（Workflow）
+## 4. 编排固定流程（Workflow）
 
-### 5.1 先定七项业务决策
+### 4.1 先定七项业务决策
 
 1. **运行对象**：单次流转承载什么业务单据（如 `leave_request`）→ 事实层类 + 主键 + 业务字段。
 2. **`runContract`**：单号 / 当前节点 / 状态 / 负责人在运行类上的字段映射。
@@ -154,7 +127,7 @@ node <this-skill>/scripts/client.mjs action-retire <actionId>                   
 6. **参与者与完成策略**：单体、角色全员、任意一人、法定人数、按记录展开还是按上游产出展开；同时决定 `caseScoped` 是否收紧到当前承办人。
 7. **提交要件**：发起必填项与由平台/脚本自动计算的字段。
 
-### 5.2 `runContract`
+### 4.2 `runContract`
 
 ```json
 {
@@ -179,7 +152,7 @@ node <this-skill>/scripts/client.mjs action-retire <actionId>                   
 - 多个流程共用同一运行类时，必须声明 `workflowRefField`，并由发起 Action 写入流程 ID。
 - `scope` 使用 `self_organization` / `self_subtree` / `self_descendants` 须声明 `orgField`；`initiated_by_self` 须声明 `initiatorField`；`assigned_to_self` 须声明 `assigneeField`。
 
-### 5.3 运行图、授权投影与 `caseScoped`
+### 4.3 运行图、授权投影与 `caseScoped`
 
 `definition` 是 Praxis 实际运行的 canonical v2 图；`steps` 是当前激活、角色授权和管理页所需的兼容投影。新编排优先写 `definition`，并保留语义一致的 `steps`。
 
@@ -248,7 +221,7 @@ node <this-skill>/scripts/client.mjs action-retire <actionId>                   
 - **`inputBindings` 与 `locked`**：`inputBindings` 从 Case `payload` 映射值写入 Action 参数；`locked` 列出的字段始终以 Case 为准，调用方不可覆盖。Run 仅在临时流程或至少含一个 `caseScoped` 步骤时自动创建 Case。
 - **`invocationMode`**：当前唯一可执行模式为 `manual`；`automatic` 虽可保存编译，但人工步骤运行时会明确拒绝，固定步骤会忽略该字段。
 
-### 5.4 保存草稿、激活、失效与删除
+### 4.4 保存草稿、激活、失效与删除
 
 ```bash
 node <this-skill>/scripts/client.mjs wf-save @workflow.json
@@ -262,7 +235,7 @@ node <this-skill>/scripts/client.mjs wf-delete <workflowId>       # 仅草稿/�
 - **严禁忽略 `activationNotes`**：为空表示两个查询均已生成；非空说明生成失败或受限，必须排查处理。
 - 重复激活未改动的步骤会递增版本号并重发授权，不要将其当作重试手段。更新定义应修改草稿后重新激活；生效中的流程不可直接删除，必须先 `wf-deactivate`。
 
-### 5.5 Case 型临时流程
+### 4.5 Case 型临时流程
 
 无独立业务事实类的临时协作流程，由 Praxis 的 `workflow_case` 承载流转数据：
 
@@ -299,9 +272,9 @@ node <this-skill>/scripts/client.mjs wf-delete <workflowId>       # 仅草稿/�
 
 ---
 
-## 6. 配置任务触发（Trigger）
+## 5. 配置任务触发（Trigger）
 
-任务触发支持定时、手动和事件三种入口。定时 Trigger 可启动 Workflow、执行 Action，或投递 AgentMailbox；事件 Trigger 支持 HTTP、Kafka、RabbitMQ、ActiveMQ 和平台领域/Agent 信号。先通过 `trigger-targets` 获取当前域可用目标 ID，再读[Trigger 与 HTTP/MQ 示例](references/examples/trigger-ingress.md)：
+任务触发支持定时、手动和事件三种入口。定时 Trigger 可按指令运行智能体（唯一路径：`activation.kind="application"`、`id="agents"`、`formRevision="agents-v1"`，`values` 含 `agentId` 与 `instruction`，切勿用 `agentMailbox` 创建定时智能体任务）、运行其他应用能力、启动 Workflow 或执行 Action；事件 Trigger 支持 HTTP、Kafka、RabbitMQ、ActiveMQ 和平台领域/Agent 信号。先通过 `trigger-targets` 获取当前域可用目标 ID，再读[Trigger 与 HTTP/MQ 示例](references/examples/trigger-ingress.md)：
 
 ```bash
 node <this-skill>/scripts/client.mjs trigger-targets
@@ -335,9 +308,9 @@ node <this-skill>/scripts/client.mjs trigger-history <triggerId> [runId]
 
 ---
 
-## 7. 验收（必须完成）
+## 6. 验收（必须完成）
 
-### 7.1 静态验收
+### 6.1 静态验收
 
 ```bash
 node <this-skill>/scripts/client.mjs verify <workflowId>
@@ -345,7 +318,7 @@ node <this-skill>/scripts/client.mjs verify <workflowId>
 
 检查项包括：`status=ACTIVE`、`version>=1`、canonical `definition` 存在且 schema 为 `ontomato.workflow.v2`、节点 ID 唯一、`startNode` 与 transition 端点有效、每个节点有合法 `capability/performer/completionPolicy`、human 节点有 `actor`、Agent 节点有 `agent.id/instruction`、`actor` 的 expansion/multiplicity/dispatch/selector 组合合法（含 `actors` 必须 `assign`）、`steps` 授权投影非空；声明 `runContract` 时当前生效版本对应的“我的待办（`pending`）”与“单据详情（`detail`）”两个已发布 MetricView 均已真实生成。投影层另核对每步 `roleCode` 有成员、`actionId` 非空、兼容 `invocationMode=manual`、`actorPolicy` 完整（`rule` 含 `metricViewId/metricRevision`，`agent` 含 `agentId` 与必填 `executionPrincipalId`）。任一项失败必须先修正定义。
 
-### 7.2 动态验收与域开通核对
+### 6.2 动态验收与域开通核对
 
 新域先使用**该域的管理员/成员凭据**确认 Praxis 自动开通完成（返回 `ok=true` 后再配双源与动态验收；404 时等待重试并排查日志，不要改环境变量或重启 Praxis）：
 
@@ -363,20 +336,14 @@ node <this-skill>/scripts/client.mjs domain-praxis-check <domainId>
 
 ---
 
-## 8. 命令速查
+## 7. 命令速查
 
 | 命令 | 作用 |
 | --- | --- |
 | `login / me / me-full / ping` | 认证检查与环境探活 |
 | `domains / domain-create / domain-praxis-check [domainId]` | 域管理（建域须显式传 `adminPassword`）与 Praxis 开通核对 |
-| `schema-overview / capability-map` | 本体概览与概念能力图谱 |
-| `object-type-* / attribute-* / relationship-*` | 事实层对象类型、属性、关系维护 |
-| `knowledge-search` | 查业务知识（写入走 `ontoplato-knowledge-governance`） |
-| `metric-* / function-*` | 指标视图与函数维护；首次发布指标视图用 `metric-set-status <id> PUBLISHED [--access self\|domain\|policy:<policyId>]`，默认 `self`（仅自己），受众由用户决定（`policy:<policyId>` 需具备「权限与策略管理·更改」），之后再发布不带 `--access` |
-| `skills / skill-files / skill-import / skill-export / skill-delete` | 域技能包维护 |
+| `subjects` | 域内主体及有效角色（核对步骤角色成员） |
 | `business-config / datasource-multi / praxis-multisource-save / praxis-multisource-check` | 业务配置与双源账本配置核对 |
-| `subjects / users / org-* / member-* / position-* / grant-* / roles / role-* / posts / post-* / management-catalog / data-permission-*` | 治理层快捷入口（完整规范见 `ontoplato-permission`） |
-| `actions / action-get / action-save / action-trial / action-reexplain / action-publish / action-retire` | Action 管理与三步闭环（权威规则见 `ontoplato-capability-builder`） |
 | `wf-save / wf-query / wf-activate / wf-deactivate / wf-delete / wf-grants / wf-access` | Workflow 编排、激活与授权查看 |
 | `trigger-list / trigger-get / trigger-targets / trigger-create / trigger-update / trigger-status / trigger-run / trigger-history / trigger-delete` | 任务触发维护与运行记录 |
 | `verify <workflowId>` | 流程静态验收 |
@@ -385,7 +352,7 @@ node <this-skill>/scripts/client.mjs domain-praxis-check <domainId>
 
 ---
 
-## 9. 关键约束与安全红线
+## 8. 关键约束与安全红线
 
 - **不要把真实密码、token 或 API Key 写进技能文件、日志或对话**；一律通过环境变量注入。`datasource-multi` / `praxis-multisource-save` 的 dry-run 会遮蔽常见密码字段，生产回执仍按敏感信息处理。
 - 组织、角色、授权与流程均为**真实域数据**：删除、失效或临时赋权验收前须确认，验收后及时恢复。

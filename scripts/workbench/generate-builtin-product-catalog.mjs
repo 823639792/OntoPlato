@@ -63,6 +63,7 @@ export async function generateBuiltinProductCatalog(repoRoot = REPO_ROOT) {
       name: panel.name,
       template: panel.template === true,
       references: extractPanelReferenceEdges(panel),
+      definition: panel,
     });
   }
   for (const [id, projection] of projections) {
@@ -71,13 +72,23 @@ export async function generateBuiltinProductCatalog(repoRoot = REPO_ROOT) {
       id,
       name: projection.name,
       references: extractProjectionReferenceEdges(projection),
+      definition: projection,
+    });
+  }
+  for (const component of components) {
+    const packageName = component.module.split("/", component.module.startsWith("@") ? 2 : 1).join("/");
+    items.push({
+      kind: "COMPONENT",
+      id: `${packageName}:${component.componentId}`,
+      name: component.componentId,
+      references: [],
     });
   }
 
   items.sort((left, right) => compareAscii(left.kind, right.kind) || compareAscii(left.id, right.id));
 
   return builtinProductCatalogSchema.parse({
-    schemaVersion: 1,
+    schemaVersion: 2,
     items,
   });
 }

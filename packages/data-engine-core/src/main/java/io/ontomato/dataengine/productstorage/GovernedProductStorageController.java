@@ -1,5 +1,7 @@
 package io.ontomato.dataengine.productstorage;
 
+import io.ontomato.dataengine.service.authorization.ObjectSave;
+import io.ontomato.dataengine.service.authorization.ManagementEndpoint;
 import static io.ontomato.dataengine.productstorage.ProductStorageTypes.*;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -33,17 +35,14 @@ public class GovernedProductStorageController {
     private final AuthorizationService authorization;
     private final GovernedProductStorageService storage;
     private final GovernedProductGraph graph;
-    private final PresetAgentInitializer presets;
 
     GovernedProductStorageController(WorkbenchServiceAuthentication workbench, SaTokenIdentityService identity,
-            AuthorizationService authorization, GovernedProductStorageService storage, GovernedProductGraph graph,
-            PresetAgentInitializer presets) {
+            AuthorizationService authorization, GovernedProductStorageService storage, GovernedProductGraph graph) {
         this.workbench = workbench;
         this.identity = identity;
         this.authorization = authorization;
         this.storage = storage;
         this.graph = graph;
-        this.presets = presets;
     }
 
     @PostMapping("/get")
@@ -78,6 +77,7 @@ public class GovernedProductStorageController {
         return storage.list(input);
     }
 
+    @ManagementEndpoint(value = {ObjectSave.PANEL, ObjectSave.PROJECTION, ObjectSave.COMPONENT, ObjectSave.AGENT}, enforced = false)
     @PostMapping("/upsert")
     public UpsertResult upsert(HttpServletRequest request, @RequestBody UpsertInput input) {
         workbench.authenticate(request);
@@ -87,6 +87,7 @@ public class GovernedProductStorageController {
         return storage.upsert(input, subject);
     }
 
+    @ManagementEndpoint(value = {ObjectSave.PANEL, ObjectSave.PROJECTION, ObjectSave.COMPONENT, ObjectSave.AGENT}, enforced = false)
     @PostMapping("/batch-upsert")
     public BatchResult batchUpsert(HttpServletRequest request, @RequestBody BatchInput input) {
         workbench.authenticate(request);
@@ -126,29 +127,6 @@ public class GovernedProductStorageController {
         if (!input.allDomains()) requireDomain(input.domainId());
         if (input.targetKind() == null || blank(input.targetId())) throw badRequest("A reference target is required.");
         return storage.usedBy(input, input.filterByViewer() ? actor(request, input.domainId()) : null);
-    }
-
-    @PostMapping("/initialize-preset-agents")
-    public InitializePresetAgentsResult initializePresetAgents(HttpServletRequest request,
-            @RequestBody InitializePresetAgentsInput input) {
-        workbench.authenticate(request);
-        if (input.domainIds() != null) input.domainIds().forEach(GovernedProductStorageController::requireDomain);
-        return presets.initializeDomains(input.domainIds());
-    }
-
-    @PostMapping("/migrate")
-    public MigrationResult migrate(HttpServletRequest request, @RequestBody MigrationInput input) {
-        workbench.authenticate(request);
-        if (input.items() == null) throw badRequest("An items array is required.");
-        for (var item : input.items()) {
-            if (item == null) throw badRequest("A migration item is required.");
-            requireDomain(item.domainId());
-            requireBody(item.kind(), item.id(), item.ownerId(), item.status(), item.definition(), item.references());
-            if (item.revision() < 1 || item.name() == null
-                    || item.createdAt() == null || item.updatedAt() == null)
-                throw badRequest("Migration requires stored metadata and timestamps.");
-        }
-        return storage.migrate(input);
     }
 
     @PostMapping("/product-graph")
@@ -209,6 +187,9 @@ public class GovernedProductStorageController {
         for (var edge : refs) {
             if (edge == null || edge.targetKind() == null || blank(edge.targetId()) || blank(edge.usage()) || edge.usage().length() > 64)
                 throw badRequest("Invalid product reference.");
+        }
+        if (kind == Kind.SKILL) {
+            SkillPackageValidator.validate(definition);
         }
     }
 

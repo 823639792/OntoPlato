@@ -135,11 +135,14 @@ class QueryGrantScopeTest {
     var target = new ExecutionTarget("context", "sample", List.of("Order"), deadline);
     when(contexts.requireActionTrial("context", "initiator", "domain")).thenReturn(target);
     var user = new QueryAccessService.GrantUser("executor", "domain");
-    var access = new QueryAccessService.Access(user, null, null, null, deadline, List.of("Order"), target);
+    var permission = new io.ontomato.dataengine.service.sys.bean.permission.UserDataPermission();
+    permission.setKnowledgeSpaceIds(List.of("selected-space"));
+    var access = new QueryAccessService.Access(user, permission, null, null, deadline, List.of("Order"), target);
     var token = grants.issueForTarget("ontology-generation", "run", deadline + 60_000, access,
         JSONObject.of("initiatorUserId", "initiator", "executionUserId", "executor"));
     var scoped = QueryGrantService.target(grants.verifyRequest(token, "run", "POST", QUERY));
     assertEquals("sample", scoped.sandboxId());
+    assertEquals(List.of("selected-space"), grants.verify(token, "run").getList("knowledgeSpaceIds", String.class));
     assertEquals(deadline, scoped.expiresAt());
     rejected(HttpStatus.FORBIDDEN, () -> grants.verifyRequest(token, "run", "POST", "/ontology/query/metrics/execute"));
     rejected(HttpStatus.FORBIDDEN, () -> grants.verifyRequest(token, "run", "POST", "/ontology/ai/generation/run/query"));

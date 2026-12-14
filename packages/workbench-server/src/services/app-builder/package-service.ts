@@ -3,10 +3,12 @@ import { workspaceExportSchema, workspaceSchema } from "@ontomato/contracts/work
 import { localizedApplicationText } from "@ontomato/contracts/application-metadata";
 import type { AssistantOwner } from "../assistant/store";
 import type { AssistantCredentials } from "../../platform/agent-runtime/runtime";
+import { tForLocale } from "../../i18n";
 import { HttpError } from "../../utils/errors";
 import { findCurrentProducts } from "../../infrastructure/product-current";
 import { requireObject } from "../product-governance/authorization";
 import { currentDefinition, requireCurrentDefinitionUse } from "../product-panels/access";
+import { applicationCatalogueClient } from "../product-panels/application-catalogue";
 import { readPanelComponentCatalogue } from "../product-panels/component-catalogue";
 import { readPanelTypeTable } from "../product-panels/type-table";
 import { assertAppBuilderAccess } from "./access";
@@ -15,7 +17,7 @@ import { appRuntimeClient, authorizeBuilderProject } from "./project-service";
 import { serializeApplicationSource } from "./source-codec";
 import { applicationAssetsStore } from "../application-assets/store";
 import { readCurrentAppSdkRelease } from "./sdk";
-import { createApplicationPackage, inspectApplicationPackage, relocatePackageSource } from "./application-package";
+import { applyPackageRelocation, createApplicationPackage, inspectApplicationPackage } from "./application-package";
 
 async function packageSdk() {
   const { manifest } = await readCurrentAppSdkRelease();
@@ -25,7 +27,9 @@ async function packageSdk() {
 export async function exportBuilderPackage(owner: AssistantOwner, credentials: AssistantCredentials, appId: string) {
   await assertAppBuilderAccess(credentials);
   const ctx = await authorizeBuilderProject(owner, credentials, appId);
-  if (ctx.published && !ctx.live?.applicationMeta.canMaintain) throw new HttpError(403, "Application export requires maintenance access", "FORBIDDEN");
+  if (ctx.published && !ctx.live?.applicationMeta.canMaintain) {
+    throw new HttpError(403, tForLocale(credentials.locale, "panels.appBuilder.exportForbidden"), "FORBIDDEN", undefined, { localized: true });
+  }
   const name = localizedApplicationText(ctx.metadata.names, credentials.locale ?? "en") ?? appId;
   // Export one immutable committed snapshot; never mix in an agent's in-progress edits.
   let files;
@@ -37,19 +41,23 @@ export async function exportBuilderPackage(owner: AssistantOwner, credentials: A
       const rows = await findCurrentProducts(owner.domainId, kind, resources.map(resource => resource.id));
       for (const resource of resources) {
         const row = rows.get(resource.id);
-        if (!row) throw new HttpError(404, "An application resource is unavailable", "PRODUCT_UNAVAILABLE");
+        if (!row) {
+          throw new HttpError(404, tForLocale(credentials.locale, "panels.appBuilder.exportResourceUnavailable"), "PRODUCT_UNAVAILABLE", undefined, { localized: true });
+        }
         await requireObject({ ...currentDefinition(kind, row, owner.domainId), verb: "VIEW" }, credentials);
       }
     }
     files = serializeApplicationSource({ ...ctx.live!.snapshot, assets: await applicationAssetsStore.listAll(owner.domainId, appId) });
   }
-  return { kind: "file" as const, bytes: new Uint8Array(createApplicationPackage(name, files, await packageSdk())), suggestedName: `${appId}.zip`, mime: "application/zip" as const };
+  return { kind: "file" as const, bytes: new Uint8Array(createApplicationPackage(name, files, await packageSdk(), credentials.locale)), suggestedName: `${appId}.zip`, mime: "application/zip" as const };
 }
 
-export async function inspectBuilderPackage(owner: AssistantOwner, credentials: AssistantCredentials, bytes: Buffer) {
-  await assertAppBuilderAccess(credentials);
-  const inspected = inspectApplicationPackage(bytes, await packageSdk());
-  const [components, types] = await Promise.all([readPanelComponentCatalogue(), readPanelTypeTable(owner, credentials)]);
+export async function inspectBuilderPackage(owner: AssistantOwner, credentials: AssistantCredentials, bytes: Buffer, locale?: string) {
+  const effectiveLocale = locale ?? credentials.locale;
+  const localizedCredentials = effectiveLocale === credentials.locale ? credentials : { ...credentials, locale: effectiveLocale };
+  await assertAppBuilderAccess(localizedCredentials);
+  const inspected = inspectApplicationPackage(bytes, await packageSdk(), effectiveLocale);
+  const [components, types] = await Promise.all([readPanelComponentCatalogue(), readPanelTypeTable(owner, localizedCredentials)]);
   const dependencyChecks = await Promise.all(inspected.dependencies.map(async dependency => {
     let state = "review";
     if (dependency.kind === "COMPONENT" && dependency.id.startsWith("@ontomato/sdk:")) state = components.components.has(dependency.id) ? "available" : "missing";
@@ -68,11 +76,21 @@ export async function inspectBuilderPackage(owner: AssistantOwner, credentials: 
   return { ...inspected, dependencyChecks };
 }
 
-export async function importBuilderPackage(owner: AssistantOwner, credentials: AssistantCredentials, bytes: Buffer) {
-  const inspected = await inspectBuilderPackage(owner, credentials, bytes);
+export async function importBuilderPackage(owner: AssistantOwner, credentials: AssistantCredentials, bytes: Buffer, locale?: string) {
+  const effectiveLocale = locale ?? credentials.locale;
+  const localizedCredentials = effectiveLocale === credentials.locale ? credentials : { ...credentials, locale: effectiveLocale };
+  const inspected = await inspectBuilderPackage(owner, localizedCredentials, bytes, effectiveLocale);
   const appId = `app-${randomUUID()}`;
-  const files = relocatePackageSource(inspected.source, appId);
-  const zh = credentials.locale?.startsWith("zh");
+  const plan = await applicationCatalogueClient(localizedCredentials).relocateSource(appId, {
+    entry: inspected.source.application.entry,
+    panelUses: inspected.source.application.panelUses,
+    ...(inspected.source.application.framePanelId ? { framePanelId: inspected.source.application.framePanelId } : {}),
+    ...(inspected.source.application.delivery ? { delivery: inspected.source.application.delivery } : {}),
+    ownedPanelIds: inspected.source.panels.map(row => row.id),
+    ownedProjectionIds: inspected.source.projections.map(row => row.id),
+  });
+  const files = applyPackageRelocation(inspected.source, appId, plan);
+  const zh = effectiveLocale?.startsWith("zh");
   const dependencyState = (state: string) => zh ? ({ available: "可用", missing: "缺失", unavailable: "无权访问", review: "待核对" }[state] ?? state) : state;
   files.push({ path: "IMPORT.md", encoding: "utf8", content: zh ? [
     "# 应用导入核对", "", `应用：${inspected.manifest.name}`, "",
@@ -80,14 +98,14 @@ export async function importBuilderPackage(owner: AssistantOwner, credentials: A
     "不会复制业务记录、数据源连接、凭据、授权或对话。分发或发布前，请核对源码中的固定值和自定义 URL。",
     "", "## 外部依赖", "", ...inspected.dependencyChecks.map(item => `- ${item.kind}: ${item.id} — ${dependencyState(item.state)}`),
     "", "可用仅表示找到了声明的资源，兼容性和授权仍由发布流程校验；待核对表示需要在预览或发布时由对应能力进一步校验。",
-    "", "## 标识与路径", "", "已为包内面板、投影重新分配标识和入口路径。请核对代码中动态拼接的标识和 URL。",
+    "", "## 标识与路径", "", "已为包内面板、投影、页面标识和入口路径重新分配独立标识。请核对代码中动态拼接的标识和 URL。",
   ].join("\n") : [
     "# Application import review", "", `Application: ${inspected.manifest.name}`, "",
     "This is an independent unpublished copy. Review all external dependencies in the target domain, then preview and publish using App Builder.",
     "Business data, data connections, credentials, grants and conversation history are not included as platform records. Review any literal values or URLs in the source before sharing or publishing.",
     "", "## External dependencies", "", ...inspected.dependencyChecks.map(item => `- ${item.kind}: ${item.id} — ${item.state}`),
     "", "Available means the declared resource was found; publication still verifies compatibility and authorization. Review means the owner will validate this dependency during preview or publication.",
-    "", "## Relocation", "", "Owned panel and projection identifiers and declared entry paths were reassigned. Review dynamically constructed IDs and URLs in application code.",
+    "", "## Relocation", "", "Owned panel and projection identifiers, page keys, and declared entry paths were reassigned. Review dynamically constructed IDs and URLs in application code.",
   ].join("\n") });
   const runtime = appRuntimeClient(owner, appId);
   const workspace = workspaceSchema.parse(await runtime.request("/v1/workspaces", "POST", { name: inspected.manifest.name }));

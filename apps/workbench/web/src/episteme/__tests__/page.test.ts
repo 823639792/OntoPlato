@@ -7,13 +7,16 @@ import EpistemePage from "../EpistemePage.vue";
 import ObjectPicker from "../ObjectPicker.vue";
 import KnowledgeConversation from "../KnowledgeConversation.vue";
 import KnowledgeWorkspaceNav from "../KnowledgeWorkspaceNav.vue";
+import DocumentFields from "../DocumentFields.vue";
+import DocumentDeadlineStatus from "../DocumentDeadlineStatus.vue";
 
-vi.mock("@ontomato/platform-auth", () => ({ getToken: () => null, getApiKey: () => null, getUserInfo: () => ({ userId: "reader" }) }));
+vi.mock("@ontomato/platform-auth", () => ({ getToken: () => null, getApiKey: () => null, getUserInfo: () => ({ userId: "reader", userName: "Current reader" }) }));
 vi.mock("@ontomato/platform-web", () => ({ readRuntimeConfig: () => ({ apiBase: "/api" }) }));
 vi.mock("../knowledge", async importOriginal => ({ ...await importOriginal<Record<string, unknown>>(), ObjectBacklinks: { template: "<div />" }, KnowledgeEvidence: { template: "<div />" }, ObjectKnowledge: { props: ["objectId"], template: '<div data-lookup-result>{{ objectId }}</div>' } }));
 const doc = { id: "doc-1", title: "Inspection guide", space_id: "space-1", document_type: "manual", state: "active", owner_id: "reader", revision: 1, current_version_id: "v1" };
 const requests: { path: string; options?: RequestInit }[] = [];
 let mockDocumentPayload: Record<string, unknown> | undefined;
+let mockDocuments: Record<string, unknown>[];
 let mockIngestions: Record<string, unknown>[] = [];
 let mockErrorResponse: { path: string; status: number; body: Record<string, unknown> } | undefined;
 let wrapper: VueWrapper | undefined;
@@ -21,16 +24,21 @@ let wrapper: VueWrapper | undefined;
 beforeEach(() => {
   requests.length = 0;
   mockDocumentPayload = undefined;
+  mockDocuments = [doc];
   mockIngestions = [];
   mockErrorResponse = undefined;
   vi.stubGlobal("fetch", vi.fn(async (input: string, options?: RequestInit) => {
     const path = String(input); requests.push({ path, options });
+    if (path.endsWith("/platform/identity/principals")) {
+      const ids = JSON.parse(String(options?.body)).ids ?? [];
+      return Response.json({ options: ids.map((id: string) => ({ id, name: id === "reader" ? "Current reader" : "Policy owner", kind: "member" })) });
+    }
     if (mockErrorResponse && path.includes(mockErrorResponse.path)) {
       return { ok: false, status: mockErrorResponse.status, json: async () => mockErrorResponse!.body };
     }
     const value = path.endsWith("/spaces") ? [{ id: "space-1", title: "Knowledge space" }]
       : path.includes("/ingestions?") ? mockIngestions
-      : path.includes("/documents?") ? [doc]
+      : path.includes("/documents?") ? mockDocuments
       : path.endsWith("/documents/doc-1") ? (mockDocumentPayload ?? { document: doc, versions: [{ id: "v1", version_no: 1, filename: "guide.md", parse_revision: 1, processing_state: "indexed" }], passages: [{ id: "p1", document_id: "doc-1", version_id: "v1", parse_revision: 1, ordinal: 1, text: "Inspect the pump weekly.", location: '{"startLine":1,"endLine":2}', heading_path: '["Inspection"]' }], mentions: [{ id: "m1", passage_id: "p1", target_class: "Pump", target_id: "P-1", state: "proposed" }], assertions: [] })
       : path.endsWith("/object-options") ? { items: [] }
       : path.endsWith("/object-types") ? [{ name: "Pump", label: "Pump", properties: [], predicates: [{ name: "model", label: "Model" }] }]
@@ -51,6 +59,52 @@ async function render(path = "/episteme?view=documents", locale = "en") {
 function button(label: string) { return wrapper!.findAll("button").find(item => item.text().trim() === label)!; }
 
 describe("Episteme user workflows", () => {
+  it("resolves document owners as names without exposing their numeric identifiers", async () => {
+    mockDocuments = [{ ...doc, owner_id: "920000000001" }];
+    await render();
+    const table = wrapper!.get(".episteme-table-surface");
+    expect(table.text()).toContain("Policy owner");
+    expect(table.text()).not.toContain("920000000001");
+  });
+  it("edits a document's dates from its reminder and refreshes the due filter after saving", async () => {
+    const overdue = { ...doc, id: "doc-overdue", revision: 7, title: "Overdue policy", review_at: "2000-01-01T00:00:00Z", effective_to: "2099-12-31T00:00:00Z", review_due: true, review_assigned_to_me: true };
+    mockDocuments = [doc, overdue];
+    const router = await render();
+    await button("Show due documents").trigger("click");
+    expect(wrapper!.findAllComponents(DocumentDeadlineStatus)).toHaveLength(1);
+    await wrapper!.get(".deadline-edit").trigger("click"); await flushPromises();
+    expect(router.currentRoute.value.query.documentId).toBeUndefined();
+    const fields = wrapper!.getComponent(DocumentFields);
+    expect(fields.props("modelValue").title).toBe(overdue.title);
+    const nextReview = "2099-01-01T00:00:00Z";
+    fields.vm.$emit("update:modelValue", { ...fields.props("modelValue"), review_at: nextReview });
+    mockDocuments = [doc, { ...overdue, review_at: nextReview, review_due: false, review_assigned_to_me: false, revision: 8 }];
+    await flushPromises();
+    const submit = document.querySelector<HTMLButtonElement>(".episteme-dialog .el-dialog__footer .el-button--primary")!;
+    submit.click(); await flushPromises();
+    const update = requests.find(item => item.path.endsWith("/actions/update-document"));
+    expect(JSON.parse(String(update?.options?.body))).toMatchObject({ document_id: overdue.id, revision: 7, review_at: "2099-01-01T00:00:00.000Z", effective_to: "2099-12-31T00:00:00.000Z" });
+    expect(wrapper!.find(".deadline-reminder").exists()).toBe(false);
+    expect(wrapper!.findAllComponents(DocumentDeadlineStatus)).toHaveLength(0);
+  });
+
+  it("does not treat content review as an extension of document validity", async () => {
+    const expired = { ...doc, review_at: "2099-01-01T00:00:00Z", effective_to: "2000-01-01T00:00:00Z", review_due: true, review_assigned_to_me: true };
+    mockDocuments = [expired];
+    mockDocumentPayload = { document: expired, versions: [{ id: "v1", version_no: 1, filename: "guide.md", parse_revision: 1, processing_state: "indexed" }], passages: [{ id: "p1", version_id: "v1", parse_revision: 1, ordinal: 1, text: "Inspect weekly." }], mentions: [], assertions: [{ id: "a1", passage_id: "p1", state: "proposed", predicate: "interval", value_json: "7" }] };
+    await render("/episteme?view=documents&documentId=doc-1");
+    await wrapper!.get(".reader-tabs #tab-review").trigger("click"); await flushPromises();
+    mockDocumentPayload = { ...mockDocumentPayload, assertions: [] };
+    await wrapper!.get(".review-actions .el-button--primary").trigger("click");
+    await flushPromises();
+    expect(requests.some(item => item.path.endsWith("/actions/review"))).toBe(true);
+    expect(requests.some(item => item.path.endsWith("/actions/update-document"))).toBe(false);
+    expect(wrapper!.find(".review-item").exists()).toBe(false);
+    await button("Back to documents").trigger("click"); await flushPromises();
+    expect(wrapper!.find('[data-deadline="expiry"]').exists()).toBe(true);
+    expect(wrapper!.find('[data-deadline="review"]').exists()).toBe(false);
+  });
+
   it("opens processing history from the document workspace instead of the navigation", async () => {
     await render();
     expect(wrapper!.getComponent(KnowledgeWorkspaceNav).text()).not.toContain("Document processing");

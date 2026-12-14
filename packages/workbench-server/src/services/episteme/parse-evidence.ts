@@ -1,14 +1,17 @@
 import { parseKnowledgeDocument } from "./document-parser";
 import { knowledgeHash, parseKnowledgeText } from "./passages";
+import { knowledgeChunkingSchema, type KnowledgeChunking } from "@ontomato/contracts/episteme";
 import { epistemeError } from "./errors";
 
 export async function parseEvidence(bytes: Uint8Array, filename: string, version: {
-  id: string; documentId: string; spaceId: string; domainId: string; fileHash: string; parseRevision: number;
+  id: string; documentId: string; spaceId: string; domainId: string; fileHash: string; parseRevision: number; chunking?: KnowledgeChunking;
 }, locale?: string) {
+  const chunking = knowledgeChunkingSchema.parse(version.chunking ?? {});
   const parsed = await parseKnowledgeDocument(bytes, filename, locale);
   const blocks = /\.(txt|md|markdown)$/i.test(filename) ? parseKnowledgeText({ bytes,
     version: { id: version.id, documentId: version.documentId, spaceId: version.spaceId, domainId: version.domainId,
       fileHash: version.fileHash, mediaRef: version.id, versionNo: 1 },
+    preserveBlocks: true,
     format: /\.txt$/i.test(filename) ? "text" : "markdown", parseRevision: version.parseRevision,
   }).map(passage => {
     const lines = passage.text.split("\n");
@@ -28,7 +31,30 @@ export async function parseEvidence(bytes: Uint8Array, filename: string, version
       location: { ...block.location, ...(rowLocations[index + 1] ?? {}), tableRow: index + 1 },
     }] : [])];
   });
-  const passages = evidence.filter(block => block.text.trim()).map((block, ordinal) => ({
+  type EvidenceBlock = (typeof evidence)[number];
+  type ChunkedLocation = EvidenceBlock["location"] & { chunkStart?: number; chunkEnd?: number };
+  type ChunkedBlock<T = EvidenceBlock> = T extends EvidenceBlock ? Omit<T, "location"> & { location: ChunkedLocation } : never;
+  const chunked = evidence.flatMap<ChunkedBlock>(block => {
+    if (("kind" in block && block.kind && block.kind !== "text") || block.text.length <= chunking.maxLength) return [block];
+    const pieces: ChunkedBlock[] = [];
+    let start = 0;
+    while (start < block.text.length) {
+      let end = Math.min(start + chunking.maxLength, block.text.length);
+      if (end < block.text.length && /[\uD800-\uDBFF]/.test(block.text[end - 1]) && /[\uDC00-\uDFFF]/.test(block.text[end])) end--;
+      const location: ChunkedLocation = block.location.kind === "text" && "start" in block.location && "startLine" in block.location
+        ? { ...block.location, chunkStart: start, chunkEnd: end,
+          start: Number(block.location.start) + start, end: Number(block.location.start) + end,
+          startLine: Number(block.location.startLine) + (block.text.slice(0, start).match(/\n/g)?.length ?? 0),
+          endLine: Number(block.location.startLine) + (block.text.slice(0, end - 1).match(/\n/g)?.length ?? 0) }
+        : { ...block.location, chunkStart: start, chunkEnd: end };
+      pieces.push({ ...block, text: block.text.slice(start, end), location });
+      if (end === block.text.length) break;
+      start = end - chunking.overlap;
+      if (/[\uDC00-\uDFFF]/.test(block.text[start]) && /[\uD800-\uDBFF]/.test(block.text[start - 1])) start--;
+    }
+    return pieces;
+  });
+  const passages = chunked.filter(block => block.text.trim()).map((block, ordinal) => ({
     id: `passage_${knowledgeHash(JSON.stringify([version.id, version.parseRevision, ordinal]))}`,
     text: block.text, heading_path: block.headingPath,
     kind: "kind" in block ? block.kind : "text",

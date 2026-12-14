@@ -34,6 +34,7 @@ const props = withDefaults(
     display?: () => ConversationDisplay | null;
     pageLinks?: ShellContext["pageLink"];
     collapsed?: boolean;
+    showStarterPrompts?: boolean;
     greeting?: string;
     description?: string;
     entry?: ComposerEntry | null;
@@ -151,6 +152,7 @@ provide(shellContextKey, {
 
 <template>
   <div class="agent-chat" :class="{ collapsed }">
+    <div v-if="!collapsed" data-application-identity-host="conversation" />
     <div v-if="slots['conversation-empty'] && unstarted && !collapsed" class="conversation-empty">
       <slot name="conversation-empty" />
     </div>
@@ -172,6 +174,7 @@ provide(shellContextKey, {
       :sending="conversation.sending"
       :feedback="feedback"
       :collapsed="collapsed"
+      :show-starter-prompts="showStarterPrompts"
       :greeting="greeting"
       :description="description"
       :entry="entry"

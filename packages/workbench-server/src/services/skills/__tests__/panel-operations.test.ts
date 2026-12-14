@@ -8,7 +8,7 @@ import type {
   ProductStorageUpsertRequest,
   StoredProductRecord,
 } from "@ontomato/contracts/java-product-storage";
-import { AGENT_DEFINITION, DELETE_SKILL, EXPORT_SKILL, IMPORT_SKILL, SKILL } from "@ontomato/contracts/panel-client-requests";
+import { AGENT_DEFINITION, DELETE_SKILL, DOWNLOAD_SKILL_FILE, EXPORT_SKILL, IMPORT_SKILL, SKILL } from "@ontomato/contracts/panel-client-requests";
 import { workbenchManagement } from "@ontomato/contracts/workbench-management";
 import { HttpError } from "../../../utils/errors";
 import { BackendResponseError } from "../../../utils/backend-client";
@@ -64,6 +64,8 @@ const importOp = panelServerOperation(IMPORT_SKILL);
 if (importOp.effect !== "write" || importOp.kind !== "action" || importOp.targetInput !== undefined) throw new Error("Expected targetless skill import");
 const skillExportOperation = panelServerOperation(EXPORT_SKILL);
 if (skillExportOperation.effect !== "read") throw new Error("Expected skill export read");
+const skillDownloadFileOperation = panelServerOperation(DOWNLOAD_SKILL_FILE);
+if (skillDownloadFileOperation.effect !== "read") throw new Error("Expected skill file download read");
 
 const domain = "skill-ops-domain";
 const actor = { owner: { domainId: domain, userId: "operator" }, credentials: { token: "op-token", locale: "en" } };
@@ -96,10 +98,16 @@ const storedSkills = new Map<string, StoredProductRecord>();
 const { skillLibraryRead, skillLibraryChange } = workbenchManagement;
 let refused: string | undefined;
 
-function installDomainSkill(name: string, description = "Domain skill", extraFiles: Record<string, string> = {}) {
+function installDomainSkill(name: string, description = "Domain skill", extraFiles: Record<string, string | Buffer> = {}) {
   const files = [
-    { path: "SKILL.md", content: `---\nname: ${name}\ndescription: ${description}\n---\nBody\n` },
-    ...Object.entries(extraFiles).map(([filePath, content]) => ({ path: filePath, content })),
+    {
+      path: "SKILL.md",
+      content: Buffer.from(`---\nname: ${name}\ndescription: ${description}\n---\nBody\n`, "utf8").toString("base64"),
+    },
+    ...Object.entries(extraFiles).map(([filePath, content]) => ({
+      path: filePath,
+      content: (Buffer.isBuffer(content) ? content : Buffer.from(content, "utf8")).toString("base64"),
+    })),
   ].sort((a, b) => (a.path < b.path ? -1 : 1));
   const record: StoredProductRecord = {
     domainId: domain,
@@ -380,10 +388,12 @@ describe("skill panel server operations", () => {
   });
 
   describe("skills.import", () => {
-    const zip = (name: string, body = "Body", files: Record<string, string> = {}) => {
+    const zip = (name: string, body = "Body", files: Record<string, string | Buffer> = {}) => {
       const archive = new AdmZip();
       archive.addFile(`${name}/SKILL.md`, Buffer.from(`---\nname: ${name}\ndescription: Imported\n---\n${body}\n`));
-      for (const [file, content] of Object.entries(files)) archive.addFile(`${name}/${file}`, Buffer.from(content));
+      for (const [file, content] of Object.entries(files)) {
+        archive.addFile(`${name}/${file}`, Buffer.isBuffer(content) ? content : Buffer.from(content));
+      }
       const bytes = archive.toBuffer();
       return { name: `${name}.zip`, mime: "application/zip", size: bytes.length, bytes };
     };
@@ -428,7 +438,54 @@ describe("skill panel server operations", () => {
       expect(stored?.ownerId).toBe(executor.owner.userId);
       const storedFiles = (stored?.definition as { files: { path: string; content: string }[] }).files;
       expect(storedFiles.map(file => file.path)).toEqual(["SKILL.md"]);
-      expect(storedFiles[0]!.content).toContain("Revised");
+      expect(Buffer.from(storedFiles[0]!.content, "base64").toString("utf8")).toContain("Revised");
+    });
+
+    it("imports, exports, and downloads binary files verbatim without corruption", async () => {
+      const docxBytes = Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x14, 0x00, 0xff, 0xfe, 0x00, 0x42]);
+      const pngBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x01]);
+      const uploaded = zip("binary-assets-skill", "# Binary Assets", {
+        "templates/report.docx": docxBytes,
+        "assets/logo.png": pngBytes,
+      });
+
+      expect(await executeImport(call(uploaded))).toEqual({
+        kind: "success",
+        message: "Imported skill Binary Assets.",
+        data: { id: "binary-assets-skill", title: "Binary Assets" },
+        affected: { objects: [{ objectType: SKILL, primaryKey: "binary-assets-skill" }], objectTypes: [SKILL] },
+      });
+
+      const storedFiles = (storedSkills.get("binary-assets-skill")?.definition as { files: { path: string; content: string }[] }).files;
+      expect(storedFiles.map(file => file.path)).toEqual(["SKILL.md", "assets/logo.png", "templates/report.docx"]);
+      expect(storedFiles.every(file => !("encoding" in file))).toBe(true);
+      expect(Buffer.from(storedFiles[1]!.content, "base64").equals(pngBytes)).toBe(true);
+      expect(Buffer.from(storedFiles[2]!.content, "base64").equals(docxBytes)).toBe(true);
+
+      const target = { kind: "object" as const, objectType: SKILL, primaryKey: "binary-assets-skill" };
+      const downloaded = await skillDownloadFileOperation.execute(host, {
+        target,
+        input: { path: "templates/report.docx" },
+      });
+      if (downloaded.kind !== "file" || !(downloaded.bytes instanceof Uint8Array)) throw new Error("Expected file bytes");
+      expect(downloaded.suggestedName).toBe("report.docx");
+      expect(downloaded.mime).toBe("application/octet-stream");
+      expect(Buffer.from(downloaded.bytes).equals(docxBytes)).toBe(true);
+      expect(skillDownloadFileOperation.resultSchema.parse({
+        kind: "file",
+        name: downloaded.suggestedName,
+        mime: downloaded.mime,
+      })).toEqual(panelDownloadReceiptSchema.parse({
+        kind: "file",
+        name: "report.docx",
+        mime: "application/octet-stream",
+      }));
+
+      const exported = await skillExportOperation.execute(host, { target, input: {} });
+      if (exported.kind !== "file" || !(exported.bytes instanceof Uint8Array)) throw new Error("Expected ZIP bytes");
+      const exportedZip = new AdmZip(Buffer.from(exported.bytes));
+      expect(exportedZip.getEntry("templates/report.docx")?.getData().equals(docxBytes)).toBe(true);
+      expect(exportedZip.getEntry("assets/logo.png")?.getData().equals(pngBytes)).toBe(true);
     });
 
     it("refuses to overwrite built-in platform skills with a same-named upload", async () => {
@@ -475,7 +532,7 @@ describe("skill panel server operations", () => {
       const broken = { name: "broken.zip", mime: "application/zip", size: 3, bytes: Buffer.from("zip") };
       expect(await importOp.inspectImpact!.inspect(host, [{ target: null, input: { file: broken, overwrite: true } }])).toBeNull();
       expect(await executeImport({ file: broken })).toEqual({
-        kind: "refusal", code: "INVALID_SKILL_PACKAGE", message: "This file is not a valid skill package: Cannot read skill ZIP",
+        kind: "refusal", code: "INVALID_SKILL_PACKAGE", message: "This file is not a valid skill package: Cannot read the ZIP archive.",
       });
       refused = skillLibraryChange.id;
       const uploaded = zip("denied-skill");
@@ -485,6 +542,166 @@ describe("skill panel server operations", () => {
       }
       expect(await executeImport(call(uploaded))).toEqual({
         kind: "refusal", code: "PERMISSION_DENIED", message: "Skill operation denied",
+      });
+    });
+
+    it("ignores OS archive metadata at import while preserving Chinese filenames and legitimate dotfiles", async () => {
+      const archive = new AdmZip();
+      archive.addFile("macos-packaged-skill/", Buffer.alloc(0));
+      archive.addFile("__MACOSX/", Buffer.alloc(0));
+      archive.addFile("__MACOSX/._macos-packaged-skill", Buffer.from([0x00, 0x05, 0x16, 0x07]));
+      archive.addFile("__MACOSX/macos-packaged-skill/._SKILL.md", Buffer.from([0x00, 0x05, 0x16, 0x07]));
+      archive.addFile("__MACOSX/macos-packaged-skill/requirements/._.DS_Store", Buffer.from([0x00, 0x05, 0x16, 0x07]));
+      archive.addFile(".DS_Store", Buffer.from("root-ds-store"));
+      archive.addFile("macos-packaged-skill/.DS_Store", Buffer.from("skill-ds-store"));
+      archive.addFile("macos-packaged-skill/requirements/.DS_Store", Buffer.from("nested-ds-store"));
+      archive.addFile("macos-packaged-skill/._README.md", Buffer.from("appledouble"));
+      archive.addFile("macos-packaged-skill/Thumbs.db", Buffer.from("thumbs"));
+      archive.addFile("macos-packaged-skill/SKILL.md", Buffer.from("---\nname: macos-packaged-skill\ndescription: Packaged on macOS\n---\n# macOS Packaged Skill\n"));
+      archive.addFile("macos-packaged-skill/.gitignore", Buffer.from("*.tmp\n"));
+      const pdfBytes = Buffer.from([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x34, 0x00, 0xff]);
+      archive.addFile("macos-packaged-skill/requirements/示例文档-中文名称.pdf", pdfBytes);
+      const bytes = archive.toBuffer();
+
+      const outcome = await executeImport({
+        file: { name: "macos-packaged-skill.zip", mime: "application/zip", size: bytes.length, bytes },
+      });
+      expect(outcome).toEqual({
+        kind: "success",
+        message: "Imported skill macOS Packaged Skill.",
+        data: { id: "macos-packaged-skill", title: "macOS Packaged Skill" },
+        affected: { objects: [{ objectType: SKILL, primaryKey: "macos-packaged-skill" }], objectTypes: [SKILL] },
+      });
+
+      const storedFiles = (storedSkills.get("macos-packaged-skill")?.definition as { files: { path: string; content: string }[] }).files;
+      expect(storedFiles.map(file => file.path)).toEqual([
+        ".gitignore",
+        "SKILL.md",
+        "requirements/示例文档-中文名称.pdf",
+      ]);
+      const pdfStored = storedFiles.find(file => file.path.endsWith(".pdf"))!;
+      expect(Buffer.from(pdfStored.content, "base64").equals(pdfBytes)).toBe(true);
+    });
+
+    it("still rejects real files outside the skill directory, symlinks, and bad paths with localized file-specific reasons", async () => {
+      const hostFor = (locale: string): PanelOperationHost => ({
+        ...host,
+        locale,
+        executor: { owner: actor.owner, credentials: { token: "op-token", locale } },
+      });
+      const rawFile = (archive: AdmZip, name = "bad.zip") => {
+        const bytes = archive.toBuffer();
+        return { name, mime: "application/zip", size: bytes.length, bytes };
+      };
+
+      // Genuine file outside the skill directory
+      const outside = new AdmZip();
+      outside.addFile("valid-skill/SKILL.md", Buffer.from("---\nname: valid-skill\ndescription: Valid\n---\nBody\n"));
+      outside.addFile("__MACOSX/valid-skill/._SKILL.md", Buffer.from("ignored"));
+      outside.addFile("other-dir/stray.txt", Buffer.from("not allowed"));
+      expect(await importOp.execute(hostFor("zh-CN"), null, { file: rawFile(outside) }, "intent")).toEqual({
+        kind: "refusal",
+        code: "INVALID_SKILL_PACKAGE",
+        message: "这个文件不是有效的技能包：文件「other-dir/stray.txt」位于技能目录「valid-skill」之外。",
+      });
+      expect(await importOp.execute(hostFor("en"), null, { file: rawFile(outside) }, "intent")).toEqual({
+        kind: "refusal",
+        code: "INVALID_SKILL_PACKAGE",
+        message: "This file is not a valid skill package: File “other-dir/stray.txt” is outside the skill directory “valid-skill”.",
+      });
+      expect(await importOp.execute(hostFor("ja"), null, { file: rawFile(outside) }, "intent")).toEqual({
+        kind: "refusal",
+        code: "INVALID_SKILL_PACKAGE",
+        message: "このファイルは有効なスキルパッケージではありません：ファイル「other-dir/stray.txt」はスキルディレクトリ「valid-skill」の外にあります。",
+      });
+
+      // Non-metadata hidden file outside the skill directory is still rejected
+      const hiddenOutside = new AdmZip();
+      hiddenOutside.addFile("valid-skill/SKILL.md", Buffer.from("---\nname: valid-skill\ndescription: Valid\n---\nBody\n"));
+      hiddenOutside.addFile(".env", Buffer.from("SECRET=1"));
+      expect(await importOp.execute(hostFor("zh-CN"), null, { file: rawFile(hiddenOutside) }, "intent")).toEqual({
+        kind: "refusal",
+        code: "INVALID_SKILL_PACKAGE",
+        message: "这个文件不是有效的技能包：文件「.env」位于技能目录「valid-skill」之外。",
+      });
+
+      // Symbolic link entry (even under __MACOSX/) is rejected before filtering
+      const symlinkZip = new AdmZip();
+      symlinkZip.addFile("valid-skill/SKILL.md", Buffer.from("---\nname: valid-skill\ndescription: Valid\n---\nBody\n"));
+      symlinkZip.addFile("__MACOSX/evil-link", Buffer.from("/etc/passwd"));
+      symlinkZip.getEntry("__MACOSX/evil-link")!.header.attr = (0o120777 << 16) >>> 0;
+      expect(await importOp.execute(hostFor("zh-CN"), null, { file: rawFile(symlinkZip) }, "intent")).toEqual({
+        kind: "refusal",
+        code: "INVALID_SKILL_PACKAGE",
+        message: "这个文件不是有效的技能包：文件「__MACOSX/evil-link」是符号链接，技能包不允许包含符号链接。",
+      });
+
+      // Path traversal is rejected with the offending entry name (rewrite placeholder in raw ZIP bytes because AdmZip.addFile strips ..)
+      const traversal = new AdmZip();
+      traversal.addFile("valid-skill/SKILL.md", Buffer.from("---\nname: valid-skill\ndescription: Valid\n---\nBody\n"));
+      traversal.addFile("xx/escape.txt", Buffer.from("nope"));
+      const traversalBytes = Buffer.from(traversal.toBuffer().toString("latin1").replaceAll("xx/escape.txt", "../escape.txt"), "latin1");
+      expect(await importOp.execute(hostFor("zh-CN"), null, {
+        file: { name: "bad.zip", mime: "application/zip", size: traversalBytes.length, bytes: traversalBytes },
+      }, "intent")).toEqual({
+        kind: "refusal",
+        code: "INVALID_SKILL_PACKAGE",
+        message: "这个文件不是有效的技能包：文件「../escape.txt」的路径无效（必须为不含 ..、\\ 或 : 的相对路径）。",
+      });
+
+      // Archive containing only OS metadata fails as missing SKILL.md
+      const onlyMeta = new AdmZip();
+      onlyMeta.addFile("__MACOSX/foo/._SKILL.md", Buffer.from("meta"));
+      onlyMeta.addFile(".DS_Store", Buffer.from("meta"));
+      expect(await importOp.execute(hostFor("zh-CN"), null, { file: rawFile(onlyMeta) }, "intent")).toEqual({
+        kind: "refusal",
+        code: "INVALID_SKILL_PACKAGE",
+        message: "这个文件不是有效的技能包：未在压缩包根目录或唯一顶层目录下找到 SKILL.md。",
+      });
+
+      // Multiple SKILL.md packages are rejected naming all conflicting paths
+      const multi = new AdmZip();
+      multi.addFile("alpha/SKILL.md", Buffer.from("---\nname: alpha\ndescription: A\n---\n"));
+      multi.addFile("beta/SKILL.md", Buffer.from("---\nname: beta\ndescription: B\n---\n"));
+      expect(await importOp.execute(hostFor("zh-CN"), null, { file: rawFile(multi) }, "intent")).toEqual({
+        kind: "refusal",
+        code: "INVALID_SKILL_PACKAGE",
+        message: "这个文件不是有效的技能包：压缩包包含多个 SKILL.md（alpha/SKILL.md, beta/SKILL.md），每次只能导入一个技能包。",
+      });
+
+      // Invalid SKILL.md frontmatter name / unknown key / invalid UTF-8
+      const badName = new AdmZip();
+      badName.addFile("BadName/SKILL.md", Buffer.from("---\nname: BadName\ndescription: Invalid ID\n---\n"));
+      expect(await importOp.execute(hostFor("zh-CN"), null, { file: rawFile(badName) }, "intent")).toEqual({
+        kind: "refusal",
+        code: "INVALID_SKILL_PACKAGE",
+        message: "这个文件不是有效的技能包：SKILL.md 的 frontmatter 中 name 无效（须为 1–64 个小写字母、数字和单个连字符）。",
+      });
+
+      const unknownField = new AdmZip();
+      unknownField.addFile("ok-skill/SKILL.md", Buffer.from("---\nname: ok-skill\ndescription: Ok\nauthor: tester\n---\n"));
+      expect(await importOp.execute(hostFor("zh-CN"), null, { file: rawFile(unknownField) }, "intent")).toEqual({
+        kind: "refusal",
+        code: "INVALID_SKILL_PACKAGE",
+        message: "这个文件不是有效的技能包：SKILL.md 的 frontmatter 包含不支持的字段：author。",
+      });
+
+      const badUtf8 = new AdmZip();
+      badUtf8.addFile("utf8-skill/SKILL.md", Buffer.from([0xff, 0xfe, 0x00]));
+      expect(await importOp.execute(hostFor("zh-CN"), null, { file: rawFile(badUtf8) }, "intent")).toEqual({
+        kind: "refusal",
+        code: "INVALID_SKILL_PACKAGE",
+        message: "这个文件不是有效的技能包：文件「SKILL.md」必须是有效的 UTF-8 文本。",
+      });
+
+      // Domain skill declaring selectionScope: system-only reports localized ontoplato.json reason
+      const sysOnly = zip("sys-only-zh", "# Sys Only", {
+        "ontoplato.json": JSON.stringify({ callbacks: ["governance"], selectionScope: "system-only" }),
+      });
+      expect(await importOp.execute(hostFor("zh-CN"), null, { file: sysOnly }, "intent")).toEqual({
+        kind: "refusal",
+        code: "INVALID_SKILL_PACKAGE",
+        message: "这个文件不是有效的技能包：文件「ontoplato.json」不能为域技能声明 selectionScope: system-only。",
       });
     });
 

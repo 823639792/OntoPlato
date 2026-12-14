@@ -16,6 +16,7 @@ import static io.ontomato.dataengine.service.authorization.AuthorizationService.
 import static io.ontomato.dataengine.service.authorization.AuthorizationTypes.*;
 
 import io.ontomato.dataengine.applications.ApplicationCatalog;
+import io.ontomato.dataengine.episteme.EpistemeReadService;
 import io.ontomato.dataengine.service.OwnerRefusal;
 import io.ontomato.dataengine.service.authorization.AuthorizationService;
 import io.ontomato.dataengine.service.authorization.AuthorizationPolicies;
@@ -199,20 +200,26 @@ class ModelSettingsControllerTest {
     modelOptions();
     var roles = new RoleResolution(Set.of(), Set.of(), List.of(), Set.of(), Map.of(), true);
     var admin = new SubjectContext(viewer, roles, Map.of(), Set.of(), Set.of());
-    var createGate = new Create(Kind.AGENT);
+    var createGate = io.ontomato.dataengine.service.authorization.ObjectSave.request(Kind.AGENT);
     var policies = mock(io.ontomato.dataengine.service.authorization.AuthorizationPolicies.class);
-    var create = controller.agentDefinitionPanelCreateForm(authorization, policies, mock(AgentExecutionSettings.class), choices);
+    var knowledgeReads = mock(EpistemeReadService.class);
+    var spaceOption = JSONObject.of("value", "space-1", "label", "Product docs", "disabled", false);
+    spaceOption.put("description", null);
+    spaceOption.put("disabledReason", null);
+    when(knowledgeReads.readableSpaceOptions("verified-domain", "user")).thenReturn(List.of(spaceOption));
+    var create = controller.agentDefinitionPanelCreateForm(authorization, policies, mock(AgentExecutionSettings.class), choices, knowledgeReads);
     when(authorization.decide(admin, createGate)).thenReturn(new Decision(true, null, null))
         .thenReturn(new Decision(false, "OBJECT_FORBIDDEN", "Creation revoked"));
     var initial = Map.<String, Object>of("modelSelection", JSONObject.of("modelId", null));
     var created = (JSONObject) create.handler().read(admin, initial);
     assertTrue(created.getBooleanValue("canSetExecutionUser"));
+    assertEquals(List.of(spaceOption), created.get("knowledgeSpaceOptions"));
     assertEquals(List.of(JSONObject.of("modelId", null), JSONObject.of("modelId", "owner-model"),
         JSONObject.of("modelId", "owner-model", "reasoningLevel", "low")), choiceValues(created));
     assertEquals("Creation revoked",
         assertThrows(AgentHttpException.class, () -> create.handler().read(admin, initial)).getMessage());
 
-    var form = controller.agentDefinitionPanelForm(authorization, mock(AgentExecutionSettings.class), choices, definitions);
+    var form = controller.agentDefinitionPanelForm(authorization, mock(AgentExecutionSettings.class), choices, definitions, knowledgeReads);
     var target = new ObjectTarget("verified-domain", Kind.AGENT, "local");
     var owner = new OwnerFacts("author", DefinitionState.PUBLISHED);
     var params = Map.<String, Object>of("primaryKey", "local", "ownerId", "author",
@@ -222,6 +229,7 @@ class ModelSettingsControllerTest {
     when(authorization.decide(admin, new ObjectAccess(target, Verb.EDIT, owner))).thenReturn(new Decision(false, null, null));
     var facts = (JSONObject) form.handler().read(admin, params);
     assertFalse(facts.getBooleanValue("editable"));
+    assertEquals(List.of(spaceOption), facts.get("knowledgeSpaceOptions"));
     assertEquals("panels.modelSettings.usage.missingWarning", facts.getJSONObject("modelChoices").getString("warning"));
     assertEquals(JSONObject.of("modelId", "gone"), choiceValues(facts).getLast());
     assertEquals("View revoked",
@@ -235,7 +243,7 @@ class ModelSettingsControllerTest {
     permit(Verb.EDIT, false);
     when(agents.read("verified-domain", OntologyAgentStore.RETRIEVER))
         .thenReturn(JSONObject.of("id", OntologyAgentStore.RETRIEVER, "modelSelection", JSONObject.of("modelId", "owner-model")));
-    var form = controller.agentDefinitionPanelForm(authorization, mock(AgentExecutionSettings.class), choices, definitions);
+    var form = controller.agentDefinitionPanelForm(authorization, mock(AgentExecutionSettings.class), choices, definitions, mock(EpistemeReadService.class));
     when(definitions.retrieverDefinition(anyString())).thenReturn(JSONObject.of("systemPrompt", "Retrieve", "skills",
         OntologyAgentDefinitions.RETRIEVER_SKILLS, "delegationTargets", List.of()));
     var facts = (JSONObject) form.handler().read(subject, Map.of("primaryKey", OntologyAgentStore.RETRIEVER));
@@ -259,11 +267,11 @@ class ModelSettingsControllerTest {
     var admin = new SubjectContext(viewer, roles, Map.of(), Set.of(), Set.of());
     var executions = mock(AgentExecutionIdentity.class);
     var settings = new AgentExecutionSettings(executions, null, null);
-    when(authorization.decide(admin, new Create(Kind.AGENT))).thenReturn(new Decision(true, null, null));
+    when(authorization.decide(admin, io.ontomato.dataengine.service.authorization.ObjectSave.request(Kind.AGENT))).thenReturn(new Decision(true, null, null));
     when(executions.requireTarget("verified-domain", "invalid"))
         .thenThrow(new AgentHttpException(403, "EXECUTION_USER_INVALID", "Member no longer active"));
     var read = controller.agentDefinitionPanelCreateForm(authorization,
-        mock(io.ontomato.dataengine.service.authorization.AuthorizationPolicies.class), settings, choices);
+        mock(io.ontomato.dataengine.service.authorization.AuthorizationPolicies.class), settings, choices, mock(EpistemeReadService.class));
     var selection = JSONObject.of("modelId", "owner-model", "reasoningLevel", "low");
     Map<String, Object> invalid = Map.of("modelSelection", selection, "validation",
         JSONObject.of("oldExecutionUserId", null, "executionUserId", "invalid", "modelSelection", selection));
@@ -836,13 +844,15 @@ class ModelSettingsControllerTest {
         .thenReturn(JSONObject.parseObject("{\"models\":[{\"id\":\"candidate\"}]}"));
     mvc.perform(panelRequest("discover", """
         {"draft":{"name":"provider","provider":"openai","apiKey":""}}
-        """)).andExpect(status().isOk()).andExpect(jsonPath("$.data.kind").value("json"))
+        """)).andExpect(status().isOk()).andExpect(jsonPath("$.kind").value("success"))
+        .andExpect(jsonPath("$.data.kind").value("json"))
         .andExpect(jsonPath("$.data.value.models[0].id").value("candidate"));
     when(runtime.testModel(eq(DOMAIN), any())).thenReturn(java.util.concurrent.CompletableFuture.completedFuture(
         JSONObject.of("type", "embedding", "dimensions", 1536)));
     var async = mvc.perform(panelRequest("test", "{\"modelName\":\"embed\"}"))
         .andExpect(request().asyncStarted()).andReturn();
-    mvc.perform(asyncDispatch(async)).andExpect(status().isOk()).andExpect(jsonPath("$.data.kind").value("json"))
+    mvc.perform(asyncDispatch(async)).andExpect(status().isOk()).andExpect(jsonPath("$.kind").value("success"))
+        .andExpect(jsonPath("$.data.kind").value("json"))
         .andExpect(jsonPath("$.data.value.dimensions").value(1536));
     var body = ArgumentCaptor.forClass(JSONObject.class);
     verify(runtime).testModel(eq(DOMAIN), body.capture());
@@ -981,9 +991,10 @@ class ModelSettingsControllerTest {
     mvc.perform(panelRequest("discover", """
         {"draft":{"name":"provider","provider":"openai"}}
         """)).andExpect(status().isUnprocessableEntity())
-        .andExpect(jsonPath("$.error.code").value("MODEL_DISCOVERY_FAILED"))
-        .andExpect(jsonPath("$.error.message").value("Provider refused discovery"))
-        .andExpect(jsonPath("$.code").doesNotExist());
+        .andExpect(jsonPath("$.kind").value("refusal"))
+        .andExpect(jsonPath("$.code").value("MODEL_DISCOVERY_FAILED"))
+        .andExpect(jsonPath("$.message").value("Provider refused discovery"))
+        .andExpect(jsonPath("$.error").doesNotExist());
     mvc.perform(post("/model-settings/discover").contentType(MediaType.APPLICATION_JSON).content("{}"))
         .andExpect(status().isUnprocessableEntity())
         .andExpect(jsonPath("$.success").value(false))
@@ -994,7 +1005,8 @@ class ModelSettingsControllerTest {
     mvc.perform(panelRequest("discover", """
         {"draft":{"name":"provider","provider":"openai"}}
         """)).andExpect(status().isUnprocessableEntity())
-        .andExpect(jsonPath("$.error.code").value("MODEL_DISCOVERY_FAILED"));
+        .andExpect(jsonPath("$.kind").value("refusal"))
+        .andExpect(jsonPath("$.code").value("MODEL_DISCOVERY_FAILED"));
     mvc.perform(post("/model-settings/discover").contentType(MediaType.APPLICATION_JSON).content("{}"))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.success").value(false))
@@ -1005,8 +1017,9 @@ class ModelSettingsControllerTest {
     var test = mvc.perform(panelRequest("test", "{\"modelName\":\"chat\"}"))
         .andExpect(request().asyncStarted()).andReturn();
     mvc.perform(asyncDispatch(test)).andExpect(status().isTooManyRequests())
-        .andExpect(jsonPath("$.error.code").value("MODEL_TEST_FAILED"))
-        .andExpect(jsonPath("$.error.message").value("Provider refused the test"));
+        .andExpect(jsonPath("$.kind").value("refusal"))
+        .andExpect(jsonPath("$.code").value("MODEL_TEST_FAILED"))
+        .andExpect(jsonPath("$.message").value("Provider refused the test"));
   }
 
   @Test void panelReadAndWriteKeepTheTopLevelAuthenticationErrorForTheSharedExecutor() throws Exception {

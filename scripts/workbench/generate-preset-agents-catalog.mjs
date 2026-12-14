@@ -35,6 +35,7 @@ export async function generatePresetAgentsCatalog(repoRoot = REPO_ROOT) {
       classNames: [],
       enabledMcpServiceIds: [],
       delegationTargets: [...preset.delegationTargets],
+      starterPrompts: [],
       sortOrder: index,
       systemPrompt: "preset-validated",
       executionUserId: null,
@@ -53,10 +54,10 @@ export async function generatePresetAgentsCatalog(repoRoot = REPO_ROOT) {
       classNames: [],
       enabledMcpServiceIds: [],
       delegationTargets: [...preset.delegationTargets],
+      starterPrompts: [],
       sortOrder: index,
       applicationId: preset.applicationId,
       executionUserId: null,
-      modelReferenceMigrated: true,
     };
 
     return {

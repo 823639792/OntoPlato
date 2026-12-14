@@ -11,6 +11,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.alibaba.fastjson2.JSON;
 import com.alibaba.fastjson2.JSONObject;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.ontomato.dataengine.migration.BuiltinApplicationOwnerMigration;
 import io.ontomato.dataengine.service.identity.SaTokenIdentityService;
 import io.ontomato.dataengine.service.sys.impl.MemberPrincipalDirectory;
 import io.ontomato.dataengine.service.QueryAccessService;
@@ -49,6 +50,7 @@ class ApplicationCatalogReconciliationTest extends PostgresTestDatabase {
         new ApplicationCatalogUpgrade(jdbc).afterPropertiesSet();
         new io.ontomato.dataengine.service.PlatformEvents(jdbc).initialize();
         access = mock(ApplicationAccess.class);
+        when(access.extendBuiltinDeclaration(anyString(), any())).thenAnswer(call -> call.getArgument(1));
         identity = mock(SaTokenIdentityService.class);
         when(identity.workbenchSubjectId(any())).thenAnswer(call ->
             call.getArgument(0, io.ontomato.dataengine.core.bean.User.class).getId());
@@ -93,7 +95,7 @@ class ApplicationCatalogReconciliationTest extends PostgresTestDatabase {
     }
 
     @Test void keepsExistingDomainAndClasspathEntryRegistrationsAfterUpgrade() throws Exception {
-        new ApplicationCatalogUpgrade.Builtins(catalog).afterPropertiesSet();
+        new ApplicationCatalogUpgrade.Builtins(catalog).run(null);
         var author = new QueryAccessService.GrantUser("author", "domain");
         when(identity.getCurrentUser()).thenReturn(author);
         EntryAuthorizationFixture.allowEdit(authorization, author, null);
@@ -107,9 +109,10 @@ class ApplicationCatalogReconciliationTest extends PostgresTestDatabase {
         upgrade.afterPropertiesSet();
         upgrade.afterPropertiesSet();
 
-        var roots = catalog.affectedEntryRoots(null, Set.of("panel-upgrade", "builtin-product-skills-library"));
-        assertTrue(roots.stream().anyMatch(row -> row.entryId().equals("app-upgrade/browse") && "domain".equals(row.domainId())));
-        assertTrue(roots.stream().anyMatch(row -> row.entryId().equals("ontology/ontology-skills") && row.domainId() == null));
+        var roots = ApplicationEntryEvents.rootsInDomain(catalog, "domain", null);
+        assertTrue(roots.get("app-upgrade/browse").panelIds().contains("panel-upgrade"));
+        assertTrue(roots.get("ontology/ontology-skills").panelIds().contains("builtin-product-skills-library"));
+        assertFalse(ApplicationEntryEvents.rootsInDomain(catalog, "another-domain", null).containsKey("app-upgrade/browse"));
         assertEquals("panel-upgrade", catalog.panelReadRegistrations("domain").apply("app-upgrade", "browse").use().panelId());
     }
 
@@ -125,7 +128,7 @@ class ApplicationCatalogReconciliationTest extends PostgresTestDatabase {
             JSON.toJSONString(d.groups()), "/apps/" + id + "/",
             JSON.toJSONString(d.panelUses()), "{}", true);
     }
-    @Test void completeWorkbenchDeclarationRemovesOnlyItsUndeclaredBuiltins() throws Exception {
+    @Test void completeDeclarationRemovesOnlyItsServiceOwnedRetiredBuiltins() {
         var current = builtin("agents", "native");
         catalog.builtins("workbench", List.of(current, builtin("agent-builder", "native"), builtin("old-link", "link")));
         catalog.builtins("data-engine", List.of(builtin("ontology", "native")));
@@ -135,20 +138,17 @@ class ApplicationCatalogReconciliationTest extends PostgresTestDatabase {
         // A persisted non-builtin remains outside this service-owned builtin collection even without a domain.
         jdbc.update("UPDATE sys_application SET domain_id=NULL WHERE id='app-persisted'");
         var protectedRows = jdbc.queryForList("SELECT * FROM sys_application WHERE id IN ('ontology','app-domain','app-persisted') ORDER BY id");
-        http.perform(post(ApplicationController.DECLARATIONS).header(WorkbenchServiceAuthentication.HEADER, "test-service")
-            .contentType(MediaType.APPLICATION_JSON).content(new ObjectMapper().writeValueAsString(new ApplicationController.Batch(List.of(current)))))
-            .andExpect(status().isOk());
+        catalog.reconcileBuiltins("workbench", List.of(current));
         assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM sys_application WHERE id IN ('agent-builder','old-link')", Integer.class));
         assertEquals("agents", catalog.require("agents").getString("id"));
         assertEquals(protectedRows, jdbc.queryForList("SELECT * FROM sys_application WHERE id IN ('ontology','app-domain','app-persisted') ORDER BY id"));
     }
-    @Test void invalidCompleteDeclarationRollsBackRetirement() throws Exception {
+    @Test void invalidCompleteDeclarationRollsBackRetirement() {
         catalog.builtins("workbench", List.of(builtin("agents", "native"), builtin("agent-builder", "native")));
         var before = records();
-        http.perform(post(ApplicationController.DECLARATIONS).header(WorkbenchServiceAuthentication.HEADER, "test-service")
-            .contentType(MediaType.APPLICATION_JSON).content(new ObjectMapper().writeValueAsString(
-                new ApplicationController.Batch(List.of(builtin("bad-app", "hosted"))))))
-            .andExpect(status().isBadRequest());
+        var error = assertThrows(org.springframework.web.server.ResponseStatusException.class,
+            () -> catalog.reconcileBuiltins("workbench", List.of(builtin("bad-app", "hosted"))));
+        assertEquals(400, error.getStatusCode().value());
         assertEquals(before, records());
     }
     @Test void partialDataEngineDeclarationsKeepPreviouslyLoadedFiles() {
@@ -158,15 +158,24 @@ class ApplicationCatalogReconciliationTest extends PostgresTestDatabase {
         assertEquals("browser", catalog.require("browser").getString("id"));
     }
 
-    @Test void startupBuiltinsReconciliationRemovesRetiredDataEngineApplications() throws Exception {
+    @Test void startupReconcilesTransferredBuiltinsAndRemovesRetiredDataEngineApplications() throws Exception {
         catalog.builtins("data-engine", List.of(builtin("governance", "native")));
-        catalog.builtins("workbench", List.of(builtin("agents", "native")));
+        catalog.builtins("workbench", List.of(builtin("agents", "native"), builtin("unrelated", "native")));
+        var previous = new java.util.HashMap<>(jdbc.queryForMap("SELECT * FROM sys_application WHERE id='agents'"));
+        previous.put("owner_service", "data-engine");
 
-        new ApplicationCatalogUpgrade.Builtins(catalog).afterPropertiesSet();
+        var migration = new BuiltinApplicationOwnerMigration(jdbc);
+        migration.run();
+        migration.run();
+        assertEquals(previous, jdbc.queryForMap("SELECT * FROM sys_application WHERE id='agents'"));
+        assertEquals("workbench", catalog.require("unrelated").getString("ownerService"));
+
+        new ApplicationCatalogUpgrade.Builtins(catalog).run(null);
 
         assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM sys_application WHERE id='governance'", Integer.class));
         assertEquals("ontology", catalog.require("ontology").getString("id"));
-        assertEquals("agents", catalog.require("agents").getString("id"));
+        assertEquals("data-engine", catalog.require("agents").getString("ownerService"));
+        assertTrue(catalog.ownsEntry(null, "agents/agents"));
     }
 
     @Test void aDuplicateKeyNamesTheFileAndTheKey() {
@@ -296,7 +305,7 @@ class ApplicationCatalogReconciliationTest extends PostgresTestDatabase {
     }
 
     @Test void theShippedOntologyCatalogueEntriesUseTheirStableKeys() throws Exception {
-        new ApplicationCatalogUpgrade.Builtins(catalog).afterPropertiesSet();
+        new ApplicationCatalogUpgrade.Builtins(catalog).run(null);
         var viewer = new QueryAccessService.GrantUser("modeler", "domain");
         when(identity.getCurrentUser()).thenReturn(viewer);
 
@@ -331,7 +340,7 @@ class ApplicationCatalogReconciliationTest extends PostgresTestDatabase {
         var path = "/applications/" + id;
         PanelSourceRequests.publish(http, id, false, panelsTrialRegistration(id)).andExpect(status().isOk());
 
-        new ApplicationCatalogUpgrade.Builtins(catalog).afterPropertiesSet();
+        new ApplicationCatalogUpgrade.Builtins(catalog).run(null);
 
         http.perform(get("/platform/applications/resolve-entry").param("path", "/ontology/panels"))
             .andExpect(status().isOk()).andExpect(jsonPath("$.data.applicationId").value("ontology"))
@@ -344,10 +353,10 @@ class ApplicationCatalogReconciliationTest extends PostgresTestDatabase {
             .andExpect(status().isOk()).andExpect(jsonPath("$.data.use.id").value("other"));
         http.perform(get("/platform/applications/" + id + "/panel-uses"))
             .andExpect(status().isOk()).andExpect(jsonPath("$.data.panelUses[*].id").value(org.hamcrest.Matchers.contains("other")));
-        var roots = catalog.affectedEntryRoots("trial-domain", java.util.Set.of("trial-panel"));
-        assertTrue(roots.stream().anyMatch(entry -> entry.entryId().equals(id + "/other")));
+        var roots = ApplicationEntryEvents.rootsInDomain(catalog, "trial-domain", null);
+        assertTrue(roots.containsKey(id + "/other"));
         assertFalse(catalog.ownsEntry("trial-domain", id + "/trial"));
-        assertFalse(roots.stream().anyMatch(entry -> entry.entryId().equals(id + "/trial")));
+        assertFalse(roots.containsKey(id + "/trial"));
         assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM sys_application WHERE id='app-new-trial'", Integer.class));
     }
 
@@ -866,7 +875,13 @@ class ApplicationCatalogReconciliationTest extends PostgresTestDatabase {
         var editionAuth = new ApplicationPanelUse("authorization", "authorization", null,
             "/settings/system-config/authorization",
             null, Map.of("en", "License"), null, null, "system-settings", "key-round", ApplicationPanelUse.NATIVE_KIND);
-        when(access.builtinEntries("settings")).thenReturn(List.of(editionAuth));
+        when(access.extendBuiltinDeclaration(eq("settings"), any())).thenAnswer(call -> {
+            var declaration = call.getArgument(1, ApplicationCatalog.Declaration.class);
+            var uses = new java.util.ArrayList<>(declaration.panelUses());
+            uses.add(editionAuth);
+            return new ApplicationCatalog.Declaration(declaration.names(), declaration.descriptions(),
+                    declaration.icon(), declaration.groups(), declaration.includePlatformAgentsInChat(), uses);
+        });
 
         var settings = ApplicationCatalogUpgrade.Builtins.readDeclaration(new ClassPathResource("applications/settings.json"));
         catalog.builtins("data-engine", List.of(settings));

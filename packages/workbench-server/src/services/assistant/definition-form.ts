@@ -22,7 +22,10 @@ import {
 import { readExecutionOptions } from "./execution-setting";
 import { readFirstPublicationOptions } from "../product-governance/authorization";
 import { assistantDescription, assistantName } from "./labels";
-import { modelChoicesSchema, readModelChoices, type ModelChoices } from "./model-panel-form";
+import {
+  knowledgeSpaceOptionsSchema, modelChoicesSchema, readKnowledgeSpaceOptions, readModelChoices,
+  type KnowledgeSpaceOptions, type ModelChoices,
+} from "./model-panel-form";
 import { isPresetAgentKind, presetAgentDefinitions } from "./preset-definitions";
 import { defaultSystemPrompt } from "./prompts";
 import { readAssistantSkillView, visibleAssistantSkillRefs, type AssistantSkillView } from "./skills";
@@ -31,7 +34,7 @@ import type { AssistantOwner } from "./store";
 type CurrentValues = Omit<AssistantAgentDefinition, "id" | "sortOrder" | "applicationId">;
 const initialValues: CurrentValues = {
   name: "", description: "", icon: null, enabled: true, systemPrompt: "",
-  ...assistantAgentInputSchema.pick({ engine: true, modelSelection: true, classNames: true, enabledMcpServiceIds: true }).parse({}),
+  ...assistantAgentInputSchema.pick({ engine: true, modelSelection: true, classNames: true, knowledgeSpaceIds: true, enabledMcpServiceIds: true, starterPrompts: true }).parse({}),
   skills: [], executionUserId: null, delegationTargets: null,
 };
 type Control = PanelFormField["control"];
@@ -44,6 +47,7 @@ const fields = [
   { key: "name", path: "/name", schema: inputSchema.shape.name, control: { kind: "text" }, section: "basics", placeholder: true },
   { key: "description", path: "/description", schema: inputSchema.shape.description, control: { kind: "text", multiline: true }, section: "basics", placeholder: true },
   { key: "icon", path: "/icon", schema: inputSchema.shape.icon, control: { kind: "avatar" }, section: "basics" },
+  { key: "starterPrompts", path: "/starterPrompts", schema: inputSchema.shape.starterPrompts, control: { kind: "string-array" }, section: "basics", help: true },
   { key: "enabled", path: "/enabled", schema: inputSchema.shape.enabled, control: { kind: "switch" }, section: "basics", help: true },
   { key: "engine", path: "/engine", schema: inputSchema.shape.engine,
     control: { kind: "select", options: assistantEngineSchema.options.map(value => ({ value, label: value === "pi" ? "PI" : "Codex", description: null, disabled: false, disabledReason: null })) }, section: "model" },
@@ -57,6 +61,8 @@ const fields = [
   { key: "delegationTargets", path: "/delegationTargets", schema: inputSchema.shape.delegationTargets,
     control: reference(AGENT_DEFINITION, true), section: "capabilities", help: true },
   { key: "executionUserId", path: "/executionUserId", schema: inputSchema.shape.executionUserId, control: reference(USER), section: "execution" },
+  { key: "knowledgeSpaceIds", path: "/knowledgeSpaceIds", schema: inputSchema.shape.knowledgeSpaceIds,
+    control: { kind: "select", multiple: true, options: [] }, section: "data", help: true },
   { key: "classNames", path: "/classNames", schema: inputSchema.shape.classNames,
     control: { kind: "reference", objectType: OBJECT_TYPE, multiple: true, relatedObjectTypes: [RELATIONSHIP] }, section: "data", help: true },
 ] satisfies {
@@ -163,16 +169,18 @@ export async function describeAgentDefinitionForm(
       errors = error.errors;
     }
   }
-  const [{ canSetExecutionUser }, modelChoices] = await Promise.all([
+  const [{ canSetExecutionUser }, modelChoices, knowledgeSpaceOptions] = await Promise.all([
     openOptions ?? readExecutionOptions(credentials, null),
     readModelChoices(owner, credentials, values.modelSelection),
+    readKnowledgeSpaceOptions(owner, credentials),
   ]);
-  return presentAgentDefinitionForm(target, values, errors, canEdit, canSetExecutionUser, modelChoices, credentials.locale, agentKind, skillView, publicationOptions);
+  return presentAgentDefinitionForm(target, values, errors, canEdit, canSetExecutionUser, modelChoices, knowledgeSpaceOptions, credentials.locale, agentKind, skillView, publicationOptions);
 }
 
 export const agentFormExecutionFactsSchema = z.object({
   canSetExecutionUser: z.boolean(),
   modelChoices: modelChoicesSchema,
+  knowledgeSpaceOptions: knowledgeSpaceOptionsSchema,
   firstPublicationOptions: firstPublicationOptionsSchema.optional(),
   executionError: z.string().optional(),
   modelAllowed: z.unknown(),
@@ -200,8 +208,9 @@ export function prepareAgentDefinitionFormFromFacts(
     values: PanelFormValues,
     errors: FormFieldError[] = [],
     skillView?: AssistantSkillView,
-  ) =>
-    presentAgentDefinitionForm(target, values, errors, facts.editable, facts.canSetExecutionUser, facts.modelChoices, credentials.locale, agentKind, skillView, facts.firstPublicationOptions);
+  ) => presentAgentDefinitionForm(
+    target, values, errors, facts.editable, facts.canSetExecutionUser, facts.modelChoices, facts.knowledgeSpaceOptions,
+    credentials.locale, agentKind, skillView, facts.firstPublicationOptions);
   const shown = { modelSelection: submitted?.modelSelection ?? current.modelSelection };
 
   if (submitted === undefined) {
@@ -271,7 +280,8 @@ function storedFormValues({ id: _id, sortOrder: _sortOrder, applicationId: _appl
 
 function presentAgentDefinitionForm(
   target: PanelFormRequest["target"], values: PanelFormValues, errors: FormFieldError[],
-  canEdit: boolean, canSetExecutionUser: boolean, modelChoices: ModelChoices, locale?: string,
+  canEdit: boolean, canSetExecutionUser: boolean, modelChoices: ModelChoices,
+  knowledgeSpaceOptions: KnowledgeSpaceOptions, locale?: string,
   agentKind?: string, skillView?: AssistantSkillView, publicationOptions?: FirstPublicationOptions,
 ): PanelFormDescription {
   const text = (key: string) => tForLocale(locale, `panels.agentForm.${key}`);
@@ -343,6 +353,9 @@ function presentAgentDefinitionForm(
         ...(key === "modelSelection" && field.control.kind === "select" ? {
           control: { ...field.control, options: modelChoices.options },
           ...(modelChoices.warning && { warning: modelChoices.warning }),
+        } : {}),
+        ...(key === "knowledgeSpaceIds" && field.control.kind === "select" ? {
+          control: { ...field.control, options: knowledgeSpaceOptions },
         } : {}),
         label: text(key), readOnly,
         ...(readOnly && { readOnlyReason: canEdit ? text("executionReadOnly")

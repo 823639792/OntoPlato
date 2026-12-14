@@ -2,23 +2,27 @@ import type { RuntimeJsonObject } from "@ontomato/contracts/agent-runtime-values
 import type { FormFieldError } from "@ontomato/contracts/form-fields";
 import { expect, it, vi } from "vitest";
 import { panelFormDescriptionSchema } from "@ontomato/contracts/panel-projection";
-import { platformSchedulePauseReasonSchema, platformTaskSchema, type PlatformTask, type PlatformTriggerTargets } from "@ontomato/contracts/platform-schedules";
+import { platformSchedulePauseReasonSchema, platformTaskRunStatusSchema, platformTaskSchema, type PlatformTask, type PlatformTriggerTargets } from "@ontomato/contracts/platform-schedules";
 import examples from "../../../../../contracts/examples/platform-schedules.json";
 import { createTriggerReadPresenter, presentTriggerForm } from "../trigger-panel-reads";
-import { scheduledTaskPanelMessages, scheduledTaskPanelTextEn, scheduledTaskPanelTextZhCn } from "@ontomato/contracts/platform-schedule-text";
+import { scheduledTaskPanelMessages, scheduledTaskPanelText, scheduledTaskPanelTextEn, scheduledTaskPanelTextZhCn } from "@ontomato/contracts/platform-schedule-text";
 import { ownerTranslate } from "./owner-translate";
 
 const action = platformTaskSchema.parse(examples.creates[0].response);
 const app = platformTaskSchema.parse(examples.creates.find(item => item.name === "agents-instruction")!.response);
 const namedApp = { id: "agents", name: "Agents", icon: "bot", description: null, available: true, unavailableReason: null, taskCount: 1 };
+const operationsApp = { id: "operations", name: "Quality diagnosis", icon: "diagnosis", description: null, available: true, unavailableReason: null, taskCount: 0 };
 
 const targetKindLabels = [
-  { key: "application", label: "Application" }, { key: "action", label: "Action" }, { key: "workflow", label: "Workflow" },
+  { key: "agent", label: "Agent" },
+  { key: "application", label: "Application" },
+  { key: "action", label: "Action" },
+  { key: "workflow", label: "Workflow" },
 ];
 const targets: PlatformTriggerTargets & { applications: typeof namedApp[] } = {
   actions: [{ id: "correct-status", name: "Update status", description: null }],
   workflows: [{ id: "daily-report", name: "Daily report", description: null }],
-  applications: [namedApp],
+  applications: [namedApp, operationsApp],
 };
 const translate = (key: string) => key;
 
@@ -38,6 +42,45 @@ it("presents resolved application fields and passes through the owner's attentio
   });
   expect(row.fieldLabels?.executorName).toBe("platformSchedules.panelFields.executorId");
   expect(row.outputs).toMatchObject({ definitionStatus: "PUBLISHED", targetKind: "application", needsIntervention: true });
+});
+
+it("projects owner-resolved usernames for creator, executor, coauthors and reviewer instead of raw IDs", () => {
+  const [resolved, empty] = createTriggerReadPresenter("zh-CN", translate).rows([
+    {
+      task: platformTaskSchema.parse({
+        ...action,
+        creatorId: "10001",
+        creatorName: "Alice",
+        executorId: "10002",
+        executorName: "Bob",
+        coauthorIds: ["10003", "10004"],
+        coauthorNames: ["Carol", "Dave"],
+        reviewedBy: "10005",
+        reviewedByName: "Eve",
+      }),
+      attention: { isRunning: false, needsIntervention: false, attentionGroup: "idle" },
+    },
+    {
+      task: platformTaskSchema.parse({
+        ...action,
+        coauthorIds: [],
+        coauthorNames: [],
+        reviewedBy: null,
+        reviewedByName: null,
+      }),
+      attention: { isRunning: false, needsIntervention: false, attentionGroup: "idle" },
+    },
+  ]);
+  expect(resolved.fields).toMatchObject({
+    creatorName: "Alice",
+    executorName: "Bob",
+    coauthorIds: "Carol, Dave",
+    reviewedBy: "Eve",
+  });
+  expect(empty.fields).toMatchObject({
+    coauthorIds: "",
+    reviewedBy: "",
+  });
 });
 
 it("presents canonical trigger source, activation and event settings as readable logic", () => {
@@ -133,6 +176,61 @@ it("projects typed native inputs, clears them when changing the target, and lets
   expect(readApplicationForm).not.toHaveBeenCalled();
 });
 
+it("defaults create and stored agent tasks to the single agent path, hides agents under application, and never falls back to workflows for agentMailbox", async () => {
+  const readApplicationForm = vi.fn(async (appId: string, request) => ({
+    appId,
+    formRevision: `${appId}-v1`,
+    fields: [
+      { key: "agentId", label: "Agent", type: "select" as const, required: true, defaultValue: null, help: null, refreshOnChange: false,
+        options: [{ value: "11111111-1111-4111-8111-111111111111", label: "Analyst", disabled: false, disabledReason: null, description: null }] },
+      { key: "instruction", label: "Instruction", type: "text" as const, required: true, defaultValue: null, help: null, multiline: true, placeholder: null, maxLength: 4000 },
+    ],
+    values: { agentId: request.values.agentId ?? "", instruction: request.values.instruction ?? "" },
+    summary: [],
+    errors: [],
+    submittable: false,
+  }));
+
+  const createDefault = panelFormDescriptionSchema.parse(await presentTriggerForm(
+    undefined, action.timeZone, {}, targets, { targetKindLabels, frequencyValueSchema, draftErrors: [] }, readApplicationForm, translate,
+  ));
+  expect(createDefault.values.task).toMatchObject({ targetKind: "agent", appId: "agents" });
+  expect(createDefault.fields.some(field => field.path === "/task/appId")).toBe(false);
+  expect(createDefault.fields.some(field => field.path === "/task/targetId")).toBe(false);
+  expect(createDefault.fields.some(field => field.path === "/agentId")).toBe(true);
+  expect(createDefault.fields.some(field => field.path === "/instruction")).toBe(true);
+
+  const editAgent = panelFormDescriptionSchema.parse(await presentTriggerForm(
+    app, action.timeZone, {}, targets, { targetKindLabels, frequencyValueSchema, draftErrors: [] }, readApplicationForm, translate,
+  ));
+  if (app.targetKind !== "application") throw new Error("Expected application trigger fixture");
+  expect(editAgent.values.task).toMatchObject({ targetKind: "agent", appId: "agents" });
+  expect(editAgent.fields.some(field => field.path === "/task/appId")).toBe(false);
+  expect(editAgent.values).toMatchObject({ agentId: app.content.agentId, instruction: app.content.instruction });
+
+  const switchToApp = panelFormDescriptionSchema.parse(await presentTriggerForm(
+    undefined, action.timeZone, { changedField: "/task/targetKind", values: { task: { targetKind: "application" } } },
+    targets, { targetKindLabels, frequencyValueSchema, draftErrors: [] }, readApplicationForm, translate,
+  ));
+  const appField = switchToApp.fields.find(field => field.path === "/task/appId");
+  expect(appField?.control).toMatchObject({
+    kind: "select",
+    options: [expect.objectContaining({ value: "operations", label: "Quality diagnosis" })],
+  });
+  expect(appField?.control.kind === "select" && appField.control.options.some(opt => opt.value === "agents")).toBe(false);
+
+  const mailboxDraft = panelFormDescriptionSchema.parse(await presentTriggerForm(
+    undefined, action.timeZone,
+    { values: { task: { targetKind: "agentMailbox", targetId: "agent-1" } } },
+    targets,
+    { targetKindLabels, frequencyValueSchema, draftErrors: [{ field: "/task/targetKind", code: "invalid_option", message: "Invalid option" }] },
+    readApplicationForm, translate,
+  ));
+  expect(mailboxDraft.fields.some(field => field.path === "/task/targetId")).toBe(false);
+  expect(mailboxDraft.fields.some(field => field.path === "/task/appId")).toBe(false);
+  expect(mailboxDraft.errors).toEqual([{ field: "/task/targetKind", code: "invalid_option", message: "Invalid option" }]);
+});
+
 it("forwards Java owner draft validation errors directly without duplicating Zod validation", async () => {
   const readApplicationForm = vi.fn(async () => { throw new Error("Unexpected application form"); });
   const form = (title: string, draftErrors: FormFieldError[]) => presentTriggerForm(undefined, action.timeZone, {
@@ -172,4 +270,66 @@ it("formats localized pause reason and recovery guidance for every pause code an
     `${enMessages["platformSchedules.runError.permission_denied"]} — ${enMessages["platformSchedules.pauseGuidance.permission_denied"]}`,
   );
   expect(String(redacted.fields.pauseReason)).not.toContain("The trigger is paused");
+});
+
+it("localizes lastRun across all 8 locales while preserving raw lastRunStatus and workflowStarted semantics", () => {
+  const packs = { en: scheduledTaskPanelTextEn, ...scheduledTaskPanelText };
+  const baseRun = {
+    id: "30000000-0000-4000-8000-000000000001",
+    taskId: app.id,
+    trigger: "schedule" as const,
+    scheduledAt: "2026-12-14T02:25:00Z",
+    startedAt: "2026-12-14T02:25:00Z",
+    finishedAt: "2026-12-14T02:25:10Z",
+    error: null,
+    resultSummary: null,
+    resultLink: null,
+    spendTime: 10_000,
+  };
+  const workflow = platformTaskSchema.parse(examples.creates.find(item => item.name === "weekly-workflow")!.response);
+
+  for (const locale of ["en", "zh-CN", "zh-TW", "ja", "ar", "fr", "de", "it"] as const) {
+    const messages = scheduledTaskPanelMessages(packs[locale]);
+    const locTranslate = (key: string) => messages[key] ?? key;
+    const presenter = createTriggerReadPresenter(locale, locTranslate);
+
+    for (const status of platformTaskRunStatusSchema.options) {
+      const error = status === "failed"
+        ? { code: "run_failed" as const, message: "Boom" }
+        : status === "skipped"
+          ? { code: "prior_run_active" as const, message: "Still running" }
+          : null;
+      const task = platformTaskSchema.parse({
+        ...app,
+        activeRunId: status === "running" ? baseRun.id : null,
+        lastRun: { ...baseRun, status, error, finishedAt: status === "running" ? null : baseRun.finishedAt },
+      });
+      const [row] = presenter.rows([{
+        task,
+        attention: { isRunning: status === "running", needsIntervention: status === "failed", attentionGroup: "idle" },
+      }]);
+      expect(row.fields.lastRun, `${locale} ${status}`).toBe(messages[`platformSchedules.runStatus.${status}`]);
+      expect(row.fields.lastRun, `${locale} ${status}`).not.toBe(status);
+      expect(row.fields.lastRunStatus).toBe(status);
+      expect(row.outputs?.lastRunStatus).toBe(status);
+    }
+
+    const wfTask = platformTaskSchema.parse({
+      ...workflow,
+      lastRun: { ...baseRun, taskId: workflow.id, status: "completed" },
+    });
+    const [wfRow] = presenter.rows([{
+      task: wfTask,
+      attention: { isRunning: false, needsIntervention: false, attentionGroup: "idle" },
+    }]);
+    expect(wfRow.fields.lastRun, `${locale} workflow completed`).toBe(messages["platformSchedules.runStatus.workflowStarted"]);
+    expect(wfRow.fields.lastRunStatus).toBe("completed");
+  }
+
+  const [neverRun] = createTriggerReadPresenter("zh-CN", (key) => scheduledTaskPanelMessages(scheduledTaskPanelTextZhCn)[key] ?? key).rows([{
+    task: { ...app, lastRun: null },
+    attention: { isRunning: false, needsIntervention: false, attentionGroup: "idle" },
+  }]);
+  expect(neverRun.fields.lastRun).toBe("");
+  expect(neverRun.fields.lastRunStatus).toBeUndefined();
 });

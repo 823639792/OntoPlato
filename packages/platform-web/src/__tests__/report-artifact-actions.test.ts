@@ -69,22 +69,36 @@ describe("ReportArtifactActions", () => {
     expect(navigate).toHaveBeenCalledWith("/dashboards?dashboardId=dash-99");
   });
 
-  it("supports host-shell callback mode without duplicating component rules", async () => {
+  it("supports host-shell callback mode including Create PPT only for reports when createPpt is supplied", async () => {
     const downloadPdf = vi.fn(async () => undefined);
     const createDashboard = vi.fn(async () => ({ id: "dash-42" }));
+    const createPpt = vi.fn(async () => undefined);
 
     const nonReport = mount(ReportArtifactActions, {
-      props: { artifact: artifact("outputs/notes.md"), title: "Notes", downloadPdf, createDashboard },
+      props: { artifact: artifact("outputs/notes.md"), title: "Notes", downloadPdf, createDashboard, createPpt },
       global: { plugins: [i18n] },
     });
     expect(nonReport.findAll("button")).toHaveLength(0);
 
-    const report = mount(ReportArtifactActions, {
+    const withoutPpt = mount(ReportArtifactActions, {
       props: { artifact: artifact("outputs/reports/q4/report.md"), title: "Q4 Sales", downloadPdf, createDashboard },
       global: { plugins: [i18n] },
     });
+    expect(withoutPpt.findAll("button").map((b) => b.text())).toEqual([
+      en.conversationResults.pdf,
+      en.conversationResults.dashboard,
+    ]);
+
+    const report = mount(ReportArtifactActions, {
+      props: { artifact: artifact("outputs/reports/q4/report.md"), title: "Q4 Sales", downloadPdf, createDashboard, createPpt },
+      global: { plugins: [i18n] },
+    });
     const buttons = report.findAll("button");
-    expect(buttons.map((b) => b.text())).toEqual([en.conversationResults.pdf, en.conversationResults.dashboard]);
+    expect(buttons.map((b) => b.text())).toEqual([
+      en.conversationResults.pdf,
+      en.conversationResults.dashboard,
+      en.conversationResults.ppt,
+    ]);
 
     await buttons[0]!.trigger("click");
     expect(downloadPdf).toHaveBeenCalledWith("art-1");
@@ -92,5 +106,10 @@ describe("ReportArtifactActions", () => {
     await buttons[1]!.trigger("click");
     await vi.waitFor(() => expect(report.emitted("openDashboard")).toEqual([["dash-42"]]));
     expect(createDashboard).toHaveBeenCalledWith("art-1", "Q4 Sales");
+
+    await buttons[2]!.trigger("click");
+    expect(createPpt).toHaveBeenCalledWith(
+      en.conversationResults.pptRequest.replace("{source}", "outputs/reports/q4/report.md"),
+    );
   });
 });

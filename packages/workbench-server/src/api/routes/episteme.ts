@@ -1,3 +1,6 @@
+import { assistantStore } from "../../services/assistant/store";
+import { allowedAgents } from "../../services/assistant/authorization";
+import { listAgentDefinitions, saveAgentDefinitionSnapshot } from "../../services/assistant/definitions";
 import { listKnowledgeNotifications } from "../../services/episteme/subscriptions";
 import { connectorOptions, syncConnector } from "../../services/episteme/connectors";
 import { knowledgeAnswerRequestSchema } from "@ontomato/contracts/episteme";
@@ -45,6 +48,26 @@ function readableFilename(value: string): string {
 
 epistemeRouter.post("/refresh-model", wrap(async (req, res) => { res.json(await epistemePost(caller(req), "refresh-model", {})); }));
 epistemeRouter.post("/install", wrap(async (req, res) => { res.json(await epistemePost(caller(req), "install", {})); }));
+epistemeRouter.post("/spaces/personal", wrap(async (req, res) => {
+  const current = caller(req);
+  res.json(await knowledgeAction(current, "save-space", { title: "我的知识库", scope_type: "personal", ensure_personal: true, labels: [] }, `personal:${current.userId}`));
+}));
+epistemeRouter.get("/scope-documents", wrap(async (req, res) => {
+  res.json((await queryKnowledge(caller(req), "document")).map(row => ({ id: row.id, title: row.title, space_id: row.space_id })));
+}));
+epistemeRouter.get("/agent-options", wrap(async (req, res) => {
+  const current = caller(req);
+  const listing = await listAgentDefinitions(current, current.credentials, { limit: 100 });
+  const byId = await assistantStore.findAgentsByIds(current.domainId, listing.agents.map(agent => agent.id));
+  const editable = await allowedAgents([...byId.values()], "EDIT", current.credentials);
+  res.json(editable.map(agent => ({ id: agent.id, name: listing.agents.find(item => item.id === agent.id)?.name ?? agent.name, spaceIds: agent.knowledge_space_ids ?? [] })));
+}));
+epistemeRouter.post("/agent-scope", wrap(async (req, res) => {
+  const input = z.object({ id: z.string().uuid(), spaceIds: z.array(z.string().min(1)).max(50) }).strict().parse(req.body);
+  const current = caller(req);
+  const saved = await saveAgentDefinitionSnapshot(input.id, { values: { knowledgeSpaceIds: input.spaceIds }, submittedFields: ["/knowledgeSpaceIds"] }, current, current.credentials);
+  res.json({ id: saved.definition.id, spaceIds: saved.definition.knowledgeSpaceIds });
+}));
 epistemeRouter.get("/spaces", wrap(async (req, res) => { res.json(await queryKnowledge(caller(req), "space")); }));
 epistemeRouter.get("/ingestions", wrap(async (req, res) => {
   const tasks = await listIngestions(caller(req), z.string().min(1).parse(req.query.space_id));

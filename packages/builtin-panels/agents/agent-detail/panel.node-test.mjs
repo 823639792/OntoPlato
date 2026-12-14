@@ -149,10 +149,16 @@ test("agent detail does not use Element Plus tags, classes, or theme tokens dire
 test("all owner operations remain declared including unified object permissions", () => {
   const members = panel.manifest.members;
   assert.equal(members.form.operation, "platform:AgentDefinition.save");
+  assert.equal(members.chat.component, "OperationButton");
+  assert.equal(members.chat.target, "selected");
+  assert.equal(members.chat.operation, "agents.createSession");
+  assert.equal(members.chat.config.triggerOnly, true);
   assert.equal(members.remove.operation, "agents.delete");
   assert.equal(members.permissions.component, "ObjectPermissions");
   assert.equal(members.permissions.data.detail, "objectPermissions");
   assert.equal(members.permissions.operations.change.operation, "permissionPolicies.changeObjectPermission");
+  assert.match(html, /<operation-button[\s\S]*?operation="chat\.createSession"[\s\S]*?trigger-only[\s\S]*?@trigger="openChat"/u);
+  assert.equal(html.includes('slot="chat"'), false, "chat trigger-only button uses qualified operation binding");
   assert.equal(html.includes('slot="remove"'), false, "remove has no hidden projection");
   assert.match(html, /slot="permissions"/u, "permissions projection stays mounted");
   assert.equal(html.includes("agent-detail-operation-sources"), false);

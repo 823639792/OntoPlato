@@ -4,7 +4,7 @@
 
 ## 仓库源码结构
 
-OntoPlato 按职能组织在单一仓库根目录：最终应用入口（`apps/`）、共享 TypeScript/Vue/Java 代码包（`packages/`）、内置应用源文件（`applications/`）、全部 20 个中英文内置技能（`skills/`）与公开编排目录（`deploy/`）。只需克隆这一个仓库，即可在仓根直接运行统一的 pnpm 工作区与 Maven 构建，无需另行检出核心仓或维护跨仓 pin。
+OntoPlato 按职能组织在单一仓库根目录：最终应用入口（`apps/`）、共享 TypeScript/Vue/Java 代码包（`packages/`）、内置应用源文件（`applications/`）、全部 22 个中英文内置技能（`skills/`）与公开编排目录（`deploy/`）。只需克隆这一个仓库，即可在仓根直接运行统一的 pnpm 工作区与 Maven 构建，无需另行检出核心仓或维护跨仓 pin。
 
 本地开发工具与全栈启动说明见[本地开发与构建](development.md)。
 
@@ -32,8 +32,8 @@ OntoPlato 预构建的多架构（`amd64`、`arm64`）容器镜像统一发布�
 
 | 触发条件 | 面向安装的镜像标签 / 通道 | CI 守卫与发布说明 |
 | --- | --- | --- |
-| 推送到 `develop` | `dev`（流动） | 常规 PR 合入 `develop`；双架构镜像构建、许可校验与冒烟测试通过后即发布（合入后整套检查由 `.github/workflows/pr-checks.yml` 独立运行），且可通过仓库变量 `IMAGES_AUTO_BUILD=false` 暂停自动构建。 |
-| 推送 `v<主>.<次>.<补>-rc.<N>` 标签 | `<版本>`（固定）、`rc`（流动） | CI 守卫校验目标提交必须是任一 `origin/release/*` 分支的祖先（否则流水线失败），不动 `latest` 与 `main`。发版规范要求合入 `release/*` 的修复以合并提交（不压单提交）回合 `develop`。 |
-| 推送 `v<主>.<次>.<补>` 标签 | `<版本>`（固定）、`latest`（流动） | `main` 仅承载正式版（从 `release/<主>.<次>` 快进）；CI 守卫校验目标提交必须位于 `origin/main` 上，否则流水线失败。 |
+| 推送到 `develop` | `dev`（流动） | 常规 PR 合入 `develop`；仅构建 `linux/amd64` 镜像，构建、许可校验与冒烟测试通过后即发布（合入后整套检查由 `.github/workflows/pr-checks.yml` 独立运行），且可通过仓库变量 `IMAGES_AUTO_BUILD=false` 暂停自动构建。 |
+| 推送 `v<主>.<次>.<补>-rc.<N>` 标签 | `<版本>`（固定）、`rc`（流动） | CI 守卫校验目标提交必须是任一 `origin/release/*` 分支的祖先（否则流水线失败），构建并发布双架构（`linux/amd64`、`linux/arm64`）镜像，不动 `latest` 与 `main`。发版规范要求合入 `release/*` 的修复以合并提交（不压单提交）回合 `develop`。 |
+| 推送 `v<主>.<次>.<补>` 标签 | `<版本>`（固定）、`latest`（流动） | `main` 仅承载正式版（从 `release/<主>.<次>` 快进）；CI 守卫校验目标提交必须位于 `origin/main` 上（否则流水线失败），构建并发布双架构（`linux/amd64`、`linux/arm64`）镜像。 |
 
 其他形状的 `v*` 标签不会构建或发布镜像，也不推送 `<主>.<次>` 次版本流动标签。指向 `develop`、`release/*` 或 `main` 的 PR 以及推送到 `develop` 的提交均触发 `.github/workflows/pr-checks.yml` 运行检查且不发布镜像。

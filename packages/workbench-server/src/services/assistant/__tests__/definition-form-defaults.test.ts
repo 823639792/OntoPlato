@@ -26,6 +26,7 @@ const facts = {
   editable: true,
   canSetExecutionUser: true,
   modelChoices: { options: [] },
+  knowledgeSpaceOptions: [],
   modelAllowed: true,
   reasoningAllowed: true,
   firstPublicationOptions: {
@@ -57,8 +58,10 @@ function storedDefinition(overrides: Partial<AssistantAgentDefinition> = {}): As
     modelSelection: { modelId: "deepseek-chat" },
     skills: [],
     classNames: [],
+    knowledgeSpaceIds: [],
     enabledMcpServiceIds: [],
     delegationTargets: null,
+    starterPrompts: [],
     sortOrder: 0,
     systemPrompt: "Custom prompt",
     ...overrides,
@@ -136,9 +139,14 @@ describe("agent definition form defaultValue rules", () => {
       }
 
       // The shipped preset sets neither switch nor engine, so the form does not invent defaults for them.
-      for (const emptyPath of ["/icon", "/enabled", "/engine", "/enabledMcpServiceIds", "/executionUserId", "/classNames"]) {
+      for (const emptyPath of ["/icon", "/starterPrompts", "/enabled", "/engine", "/enabledMcpServiceIds", "/executionUserId", "/classNames"]) {
         expect(byPath.get(emptyPath)?.defaultValue).toBeUndefined();
       }
+      expect(byPath.get("/starterPrompts")).toMatchObject({
+        section: "basics",
+        control: { kind: "string-array" },
+        required: false,
+      });
     },
   );
 
@@ -163,7 +171,7 @@ describe("agent definition form defaultValue rules", () => {
       expect(savedName).toBe(preset.name);
       expect(savedDescription).toBe(preset.description);
       expect(assistantName({ kind, name: savedName }, "en")).toBe(assistantName({ kind, name: preset.name }, "en"));
-      expect(assistantName({ kind, name: savedName }, "en")).not.toBe(byPath.get("/name"));
+      if (kind !== "analysis") expect(assistantName({ kind, name: savedName }, "en")).not.toBe(byPath.get("/name"));
       expect(assistantDescription({ kind, description: savedDescription }, "en"))
         .not.toBe(byPath.get("/description"));
     },

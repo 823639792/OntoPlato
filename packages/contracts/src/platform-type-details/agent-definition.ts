@@ -16,6 +16,7 @@ export const agentDefinitionTypeDetail = {
     { name: "skills", type: "RuntimeSkillSelection[]", description: "The skill references selected for the agent." },
     { name: "classNames", type: "string[]", description: "The ontology class names in the agent's configured data scope." },
     { name: "enabledMcpServiceIds", type: "UUID[]", description: "The IDs of MCP services enabled for the agent." },
+    { name: "starterPrompts", type: "string[]", description: "Suggested opening prompts shown on a full-page empty conversation for this agent." },
     { name: "executionUserId", type: "string | null", description: "Default execution user ID for automated/unattended runs, or null. Interactive runs with a logged-in user inherit that user's permissions." },
     { name: "sortOrder", type: "integer", description: "The position used to order the definition in agent lists." },
   ],

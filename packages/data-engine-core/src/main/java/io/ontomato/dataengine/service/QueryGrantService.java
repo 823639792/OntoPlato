@@ -211,6 +211,8 @@ public class QueryGrantService {
   public String issueForTarget(String purpose, String runId, long expiresAt,
       QueryAccessService.Access access, JSONObject binding) {
     if (ACTION_EXECUTION.equals(purpose)) throw forbidden();
+    if (access.permission() != null && access.permission().getKnowledgeSpaceIds() != null)
+      binding.put("knowledgeSpaceIds", access.permission().getKnowledgeSpaceIds());
     var target = access.target();
     if (target.expiresAt() != null) expiresAt = Math.min(expiresAt, target.expiresAt());
     if (target.contextId() != null) {

@@ -36,8 +36,9 @@ import io.ontomato.dataengine.service.sys.impl.MemberSubjectDirectory;
 import io.ontomato.dataengine.service.sys.impl.MemberWorkflowGrantSink;
 import io.ontomato.dataengine.service.WorkflowService;
 import io.ontomato.dataengine.service.agent.AgentHttpException;
-import io.ontomato.dataengine.service.authorization.AuthorizationService.Create;
+import io.ontomato.dataengine.service.authorization.AuthorizationPolicies;
 import io.ontomato.dataengine.service.authorization.AuthorizationTypes.Kind;
+import io.ontomato.dataengine.service.authorization.AuthorizationTypes.ObjectTarget;
 import io.ontomato.dataengine.service.authorization.AuthorizationTypes.Verb;
 import io.ontomato.dataengine.service.authorization.CapabilityDefinitions;
 import io.ontomato.dataengine.service.identity.AgentExecutionIdentity;
@@ -68,6 +69,8 @@ public class WorkflowServiceImpl implements WorkflowService {
     private FunctionDao functionDao;
     @Autowired(required = false)
     private PraxisWorkflowRunClient praxisRuns;
+    @Autowired(required = false)
+    private AuthorizationPolicies authorizationPolicies;
 
     public WorkflowServiceImpl(
             WorkflowDao workflows,
@@ -102,8 +105,8 @@ public class WorkflowServiceImpl implements WorkflowService {
         Workflow previous = workflow.getId() == null ? null
                 : workflows.queryByIdForUpdate(workflow.getId(), workflow.getDomainId());
         var subject = definitions.current();
-        definitions.require(subject, previous == null ? new Create(Kind.WORKFLOW)
-                : CapabilityDefinitions.access(previous, Verb.EDIT));
+        definitions.requireSave(subject, Kind.WORKFLOW,
+                previous == null ? null : CapabilityDefinitions.access(previous, Verb.EDIT));
         validate(workflow, workflow.getDomainId(), false);
         return previous == null ? workflows.insertDraft(workflow) : workflows.updateDraft(workflow);
     }
@@ -276,6 +279,9 @@ public class WorkflowServiceImpl implements WorkflowService {
         grants.revokeWorkflow(domainId, id);
         workflows.delete(id);
         workflows.deleteVersionRows(id);
+        if (authorizationPolicies != null && domainId != null && !domainId.isBlank() && id != null && !id.isBlank()) {
+            authorizationPolicies.retireObject(new ObjectTarget(domainId, Kind.WORKFLOW, id));
+        }
     }
 
     private Workflow requireForUpdate(String id, String domainId) {

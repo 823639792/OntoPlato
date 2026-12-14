@@ -62,6 +62,9 @@ import io.ontomato.dataengine.util.SaTokenSession;
 @RequiredArgsConstructor
 public class UserPermissionSvcImpl implements UserPermissionSvc {
 
+    @org.springframework.beans.factory.annotation.Autowired
+    private io.ontomato.dataengine.episteme.EpistemeSpaceAccess knowledgeSpaces;
+
     final SysRoleUserRltDao userRoleDao;
 
     final SysRolePostRltDao rolePostDao;
@@ -103,7 +106,9 @@ public class UserPermissionSvcImpl implements UserPermissionSvc {
 
     @Override
     public UserDataPermission getDataPermission(String userId, String domainId) {
-        return resolveDataPermissions(authorizationContext(userId, domainId)).effectiveDataPermission();
+        var permission = resolveDataPermissions(authorizationContext(userId, domainId)).effectiveDataPermission();
+        if (knowledgeSpaces != null) knowledgeSpaces.constrain(permission, userId, domainId);
+        return permission;
     }
 
     @Override

@@ -24,6 +24,7 @@ import io.ontomato.dataengine.dao.KnowledgeDao;
 import io.ontomato.dataengine.dao.MetricViewDao;
 import io.ontomato.dataengine.dao.sys.*;
 import io.ontomato.dataengine.dao.sys.impl.*;
+import io.ontomato.dataengine.episteme.EpistemeStartupReconciler;
 import io.ontomato.dataengine.service.BuiltinProductIds;
 import io.ontomato.dataengine.productstorage.GovernedProductStorageService;
 import io.ontomato.dataengine.productstorage.ProductStorageTypes;
@@ -37,6 +38,8 @@ import io.ontomato.dataengine.service.authorization.AuthorizationTypes.Kind;
 import io.ontomato.dataengine.service.authorization.DomainMemberPolicy;
 import io.ontomato.dataengine.service.authorization.JdbcAuthorizationStore;
 import io.ontomato.dataengine.service.authorization.ManagementOperations;
+import io.ontomato.dataengine.service.authorization.ObjectSave;
+import io.ontomato.dataengine.controller.BusinessConfigController;
 import io.ontomato.dataengine.service.authorization.PolicyTypes;
 import io.ontomato.dataengine.service.impl.ActionServiceImpl;
 import io.ontomato.dataengine.service.impl.AdminServiceImpl;
@@ -80,7 +83,7 @@ class DomainConfigImportServicePostgresTest {
     private static final String DOMAIN = "target";
     private static final String ADMIN = "administrator";
     private static final String POLICY = "saved-policy";
-    private static final String MGMT_OP = "domain.settings.read";
+    private static final String MGMT_OP = "settings.general.read";
     private static final String PYTHON_CODE = "# ontomato-python:2\nprint('ok')";
     private final PostgresTestDatabase database = new PostgresTestDatabase();
     private final ObjectMapper json = new ObjectMapper();
@@ -92,6 +95,7 @@ class DomainConfigImportServicePostgresTest {
     private OrganizationSvcImpl organizations;
     private UserSvcImpl users;
     private PostPermissionSvcImpl dataPermissions;
+    private EpistemeStartupReconciler episteme;
 
     @BeforeEach
     void open() throws Exception {
@@ -178,8 +182,7 @@ class DomainConfigImportServicePostgresTest {
         var postSvc = new PostSvcImpl(postDao, null, rolePosts, domainPolicy);
         new AuthorizationSchemaUpgrade(jdbc, roleDao, postSvc, rolePosts).run();
         jdbc.update("INSERT INTO sys_post(id, domain_id, post_name, post_type) VALUES (?, ?, 'Saved policy', ?)", POLICY, DOMAIN, PolicyTypes.OBJECT);
-        var managementOps = new ManagementOperations(List.of(() -> List.of(
-                new ManagementOperations.Operation(MGMT_OP, "Read settings", ManagementOperations.Access.READ))));
+        var managementOps = new ManagementOperations(List.of(new ObjectSave(), new BusinessConfigController.Operations()));
         var authorization = new AuthorizationPolicies(new JdbcAuthorizationStore(jdbc, domainPolicy),
                 managementOps, null, actionDao, admin, functionDao, metricViewDao, null);
         var vectors = mock(VectorRebuildService.class);
@@ -213,10 +216,11 @@ class DomainConfigImportServicePostgresTest {
             return (kind == ProductStorageTypes.Kind.PANEL || kind == ProductStorageTypes.Kind.PROJECTION)
                     && BuiltinProductIds.isValid(call.getArgument(2));
         });
+        episteme = mock(EpistemeStartupReconciler.class);
         imports = new DomainConfigImportService(jdbc, transactions, json, users, functions, metrics, vectors,
                 mock(OntologyScheduleReferences.class), registrations, authorization, admin, actions, knowledge, organizations,
                 new PostSvcImpl(postDao, dataPermissions, rolePosts, domainPolicy), roles, dataPermissions,
-                products);
+                products, episteme);
     }
 
     @AfterEach
@@ -457,16 +461,14 @@ class DomainConfigImportServicePostgresTest {
         assertParityRefusal("sys_data_permission", "sys_data_permission row 1", "Invalid field permission level 9", bundle ->
                 ((ObjectNode) tables(bundle).path("sys_data_permission").get(0)).put("permission", "{\"name\":9}"));
 
-        assertParityRefusal("management_policy_group", "management_policy_group row 1", "Unknown management group", bundle ->
-                ((ObjectNode) tables(bundle).path("management_policy_group").get(0)).put("group_id", "unknown-group"));
-        assertParityRefusal("management_policy_group unsupported level", "management_policy_group row 1", "does not support", bundle ->
-                ((ObjectNode) tables(bundle).path("management_policy_group").get(0)).put("access", "CHANGE"));
+        assertParityRefusal("management_policy_operation", "management_policy_operation row 1", "Unknown management operation", bundle ->
+                ((ObjectNode) tables(bundle).path("management_policy_operation").get(0)).put("operation_id", "unknown.operation"));
 
         // The reserved domain member policy rejects EDIT, and unpublished actions reject EXECUTE.
         String reservedPolicyId = jdbc.queryForObject("""
                 SELECT rp.post_id FROM sys_role_post_rlt rp JOIN sys_role r ON r.id = rp.role_id
-                WHERE r.domain_id = ? AND r.role_type = ?
-                """, String.class, DOMAIN, DomainMemberPolicy.ROLE_TYPE);
+                WHERE r.domain_id = ? AND r.role_type = ? AND rp.post_type = ?
+                """, String.class, DOMAIN, DomainMemberPolicy.ROLE_TYPE, PolicyTypes.OBJECT);
         int badObjectGrantRow = tables(validBundle).withArray("object_policy_grant").size() + 1;
         assertParityRefusal("object_policy_grant (domain_member EDIT)", "object_policy_grant row " + badObjectGrantRow,
                 "The default domain policy cannot grant VIEW or EDIT.", bundle ->
@@ -564,6 +566,11 @@ class DomainConfigImportServicePostgresTest {
                 sourceMemberPolicy, source, PolicyTypes.OBJECT);
         jdbc.update("INSERT INTO sys_role_post_rlt(id, role_id, post_id, post_type) VALUES ('src-member-link', 'src-member-role', ?, ?)",
                 sourceMemberPolicy, PolicyTypes.OBJECT);
+        insertMemberManagementPolicy(source, "src-member-role", "src-member-management");
+        for (String operation : List.of(ObjectSave.TRIGGER, ObjectSave.AGENT)) {
+            jdbc.update("INSERT INTO management_policy_operation(domain_id, policy_id, operation_id) VALUES (?, ?, ?)",
+                    source, "src-member-management", operation);
+        }
         jdbc.update("INSERT INTO sys_post(id, domain_id, parent_id, post_name, post_type, full_data) VALUES (?, ?, '0', 'Source policy', ?, 0)",
                 sourcePolicy, source, PolicyTypes.OBJECT);
 
@@ -598,12 +605,10 @@ class DomainConfigImportServicePostgresTest {
                 """, MetricView.STATUS_PENDING_REVIEW, source, sourceAdmin);
         jdbc.update("INSERT INTO metric_view(id, domain_id, name, status, workflow_source) VALUES ('src-workflow-metric', ?, 'WF Metric', 'PUBLISHED', '{}'::jsonb)", source);
 
-        // 10 grants that MUST be retained in release packages (in-package assets, type-level CREATE, global built-ins).
+        // Eight object grants survive release export, alongside the two separate save operations.
         insertGrant(source, sourcePolicy, "ACTION", "src-act-1", "EXECUTE", "{\"kind\":\"all\"}");
         insertGrant(source, sourcePolicy, "METRIC", "src-metric-pub", "USE", "null");
         insertGrant(source, sourcePolicy, "READ_FUNCTION", "src-fn-read", "USE", "null");
-        insertGrant(source, sourceMemberPolicy, "TRIGGER", "", "CREATE", "null");
-        insertGrant(source, sourcePolicy, "AGENT", "", "CREATE", "null");
         insertGrant(source, sourceMemberPolicy, "AGENT", OntologyAgentStore.RETRIEVER, "USE", "null");
         insertGrant(source, sourceMemberPolicy, "ENTRY", "ontology/ontology-objects", "ENTER", "null");
         insertGrant(source, sourcePolicy, "APPLICATION", "ontology", "EDIT", "null");
@@ -630,7 +635,12 @@ class DomainConfigImportServicePostgresTest {
         var releaseEn = (ObjectNode) imports.snapshot(source, "release", Locale.ENGLISH);
         var releaseZh = (ObjectNode) imports.snapshot(source, "release", Locale.SIMPLIFIED_CHINESE);
 
-        assertEquals(10, tables(releaseEn).withArray("object_policy_grant").size());
+        assertEquals(8, tables(releaseEn).withArray("object_policy_grant").size());
+        var savedOperations = new LinkedHashSet<String>();
+        for (JsonNode row : tables(releaseEn).withArray("management_policy_operation")) {
+            savedOperations.add(row.path("operation_id").asText());
+        }
+        assertEquals(Set.of(ObjectSave.TRIGGER, ObjectSave.AGENT), savedOperations);
         Set<String> exportedKeys = new LinkedHashSet<>();
         for (JsonNode row : tables(releaseEn).withArray("object_policy_grant")) {
             assertFalse(row.has("excluded_reason"));
@@ -640,8 +650,6 @@ class DomainConfigImportServicePostgresTest {
                 "ACTION:src-act-1:EXECUTE",
                 "METRIC:src-metric-pub:USE",
                 "READ_FUNCTION:src-fn-read:USE",
-                "TRIGGER::CREATE",
-                "AGENT::CREATE",
                 "AGENT:" + OntologyAgentStore.RETRIEVER + ":USE",
                 "ENTRY:ontology/ontology-objects:ENTER",
                 "APPLICATION:ontology:EDIT",
@@ -674,9 +682,9 @@ class DomainConfigImportServicePostgresTest {
         assertTrue(detailsZh.get(0).path("reason").asText().contains("跳过 10 条指向不随域配置迁移的对象实例的授权"));
         assertTrue(releaseZh.path("excluded").path("reason").asText().contains("跳过 10 条"));
 
-        // Backup snapshot keeps all 23 grants untouched for same-domain restore.
+        // Backup snapshot keeps all 21 object grants untouched for same-domain restore.
         var sourceBackup = (ObjectNode) imports.snapshot(source, "backup", Locale.ENGLISH);
-        assertEquals(23, tables(sourceBackup).withArray("object_policy_grant").size());
+        assertEquals(21, tables(sourceBackup).withArray("object_policy_grant").size());
         assertEquals(0, sourceBackup.path("excluded").path("object_policy_grant").intValue());
         assertTrue(sourceBackup.path("excluded").path("object_policy_grant_details").isEmpty());
 
@@ -699,8 +707,11 @@ class DomainConfigImportServicePostgresTest {
         imports.preflight(new ImportRequest(DOMAIN, releaseEn, beforeTarget), actor, Locale.ENGLISH);
         assertEquals(beforeTarget, backup().path("tables"));
         ImportResult imported = imports.replace(new ImportRequest(DOMAIN, releaseEn, beforeTarget), actor, Locale.ENGLISH);
-        assertEquals(10, imported.counts().get("object_policy_grant"));
-        assertEquals(10L, jdbc.queryForObject("SELECT count(*) FROM object_policy_grant WHERE domain_id = ?", Long.class, DOMAIN));
+        assertEquals(8, imported.counts().get("object_policy_grant"));
+        assertEquals(8L, jdbc.queryForObject("SELECT count(*) FROM object_policy_grant WHERE domain_id = ?", Long.class, DOMAIN));
+        assertEquals(2, imported.counts().get("management_policy_operation"));
+        assertEquals(Set.of(ObjectSave.TRIGGER, ObjectSave.AGENT), Set.copyOf(jdbc.queryForList(
+                "SELECT operation_id FROM management_policy_operation WHERE domain_id = ?", String.class, DOMAIN)));
 
         // Preflight/import MUST NOT be relaxed: manually injecting source-domain AGENT or TRIGGER grants is still rejected.
         var withForeignAgent = releaseEn.deepCopy();
@@ -803,7 +814,7 @@ class DomainConfigImportServicePostgresTest {
         jdbc.update("INSERT INTO sys_role(id, domain_id, role_name, role_type) VALUES ('analyst-role', ?, 'Analyst', 0)", DOMAIN);
         jdbc.update("INSERT INTO sys_role_post_rlt(id, role_id, post_id, post_type) VALUES ('rp-1', 'analyst-role', ?, ?)", POLICY, PolicyTypes.OBJECT);
         jdbc.update("INSERT INTO sys_role_user_rlt(id, role_id, user_id) VALUES ('ru-1', 'analyst-role', 'alice-id')");
-        jdbc.update("INSERT INTO management_policy_group(domain_id, policy_id, group_id, access) VALUES (?, 'mgmt-policy', 'domain', 'READ')", DOMAIN);
+        jdbc.update("INSERT INTO management_policy_operation(domain_id, policy_id, operation_id) VALUES (?, 'mgmt-policy', ?)", DOMAIN, MGMT_OP);
         jdbc.update("INSERT INTO object_policy_grant(domain_id, policy_id, target_kind, target_key, verb, scope) VALUES (?, ?, 'ACTION', 'act-1', 'EXECUTE', '{\"kind\":\"all\"}'::jsonb)", DOMAIN, POLICY);
 
         jdbc.update("INSERT INTO sys_org_unit(id, domain_id, parent_id, name, code) VALUES ('org-root', ?, '0', 'HQ', 'hq')", DOMAIN);
@@ -819,16 +830,15 @@ class DomainConfigImportServicePostgresTest {
     }
 
     @Test
-    void aFiveZeroBackupWithoutDerivedAttributeDefinitionsRestoresWithNone() throws Exception {
+    void aFormatThreeBackupIsRejectedWithoutChangingAttributes() throws Exception {
         seedFullDomainFixture();
         ObjectNode fiveZero = backup();
         fiveZero.put("formatVersion", 3);
         tables(fiveZero).remove("sys_permission_attr_source");
 
-        ImportResult imported = replace(fiveZero);
-
-        assertEquals(0, imported.counts().get("sys_permission_attr_source"));
-        assertEquals(0L, count("sys_permission_attr_source"));
+        assertThrows(Refusal.class, () -> preflight(fiveZero));
+        assertThrows(Refusal.class, () -> replace(fiveZero));
+        assertEquals(1L, count("sys_permission_attr_source"));
         assertEquals(1L, count("sys_user_permission_attr"));
     }
 
@@ -932,6 +942,7 @@ class DomainConfigImportServicePostgresTest {
                 sourceDomain, PolicyTypes.OBJECT);
         jdbc.update("INSERT INTO sys_role_post_rlt(id, role_id, post_id, post_type) VALUES ('src-episteme-member-link', 'src-episteme-member-role', 'src-episteme-member-policy', ?)",
                 PolicyTypes.OBJECT);
+        insertMemberManagementPolicy(sourceDomain, "src-episteme-member-role", "src-episteme-member-management");
         jdbc.update("""
                 INSERT INTO business_config(id, content) VALUES (?, ?)
                 """, sourceDomain, """
@@ -979,6 +990,121 @@ class DomainConfigImportServicePostgresTest {
         assertFalse(plainTargetAfter.contains("episteme"), plainTargetAfter);
     }
 
+    @Test
+    void systemOwnedActionsAndFunctionsStayOutOfPackagesAndRoundTripWithRetainedActionGrants() throws Exception {
+        seedFullDomainFixture();
+        // Legacy FunctionDao.save() stored JSONB literal 'null' for user functions without sourceArtifact;
+        // verify it is still treated as a user-owned function, not a system-owned one.
+        jdbc.update("UPDATE \"function\" SET source_artifact = 'null'::jsonb WHERE id = 'fn-read'");
+        String filesJson = "[{\"path\":\"main.py\",\"content\":" + com.alibaba.fastjson2.JSON.toJSONString(PYTHON_CODE) + "}]";
+        String sysFnId = "episteme-fn-register";
+        String sysActId = "episteme-act-register";
+        jdbc.update("""
+                INSERT INTO "function"(id, name, origin, description, operation, parameters, return_def, files,
+                    source_artifact, domain_id, created_by, published, create_timestamp, modify_timestamp)
+                VALUES (?, 'Episteme Register', 'SYSTEM', 'System fn', ?, '[{"name":"document_id","type":"TYPE_STRING"}]',
+                    '{"isVoid":true}', ?, '{"kind":"episteme-native","version":1,"operation":"register"}'::jsonb, ?, ?, true, 1000, 1000)
+                """, sysFnId, Function.OPERATION_WRITE, filesJson, DOMAIN, ADMIN);
+        jdbc.update("""
+                INSERT INTO action(id, name, description, origin, function_id, status, domain_id, created_by,
+                    approval_mode, adopted, create_timestamp, modify_timestamp)
+                VALUES (?, 'Episteme Register', 'System action', 'SYSTEM', ?, ?, ?, ?, 'auto', true, 1000, 1000)
+                """, sysActId, sysFnId, Action.STATUS_PUBLISHED, DOMAIN, ADMIN);
+        jdbc.update("INSERT INTO sys_post(id, domain_id, parent_id, post_name, post_type, full_data) VALUES ('episteme-ops', ?, '0', 'Episteme operators', ?, 0)",
+                DOMAIN, PolicyTypes.OBJECT);
+        insertGrant(DOMAIN, "episteme-ops", "ACTION", sysActId, "EXECUTE", "{\"kind\":\"all\"}");
+        insertGrant(DOMAIN, POLICY, "ACTION", sysActId, "EXECUTE", "{\"kind\":\"all\"}");
+
+        // 1. Backup snapshot excludes system-owned Action & Function and marks grants pointing to them as retained_asset_target.
+        var backupBundle = backup();
+        assertEquals(1, backupBundle.path("excluded").path("system_action").intValue());
+        assertEquals(1, backupBundle.path("excluded").path("system_function").intValue());
+        for (JsonNode fn : tables(backupBundle).withArray("function")) {
+            assertNotEquals(sysFnId, fn.path("id").asText());
+        }
+        for (JsonNode act : tables(backupBundle).withArray("action")) {
+            assertNotEquals(sysActId, act.path("id").asText());
+        }
+        int retainedSysActionGrants = 0;
+        for (JsonNode grant : tables(backupBundle).withArray("object_policy_grant")) {
+            if ("ACTION".equals(grant.path("target_kind").asText()) && sysActId.equals(grant.path("target_key").asText())) {
+                assertTrue(grant.path("retained_asset_target").booleanValue());
+                retainedSysActionGrants++;
+            }
+        }
+        assertEquals(2, retainedSysActionGrants);
+
+        // 2. Same-domain backup preflight and replace both succeed, keeping system Action/Function intact and restoring grants.
+        var step = new EpistemeStartupReconciler.ReconcileStep(null, ADMIN, null);
+        when(episteme.reconcileSchemaAndActionsIfInstalled(DOMAIN)).thenReturn(step);
+        var beforeTables = backup().path("tables");
+        preflight(backupBundle);
+        assertEquals(beforeTables, backup().path("tables"));
+        verify(episteme, never()).reconcileSchemaAndActionsIfInstalled(anyString());
+
+        ImportResult restored = replace(backupBundle);
+        assertTrue(restored.authorizationChanges().skippedGrants().isEmpty());
+        verify(episteme).acquireReconciliationLock();
+        verify(episteme).reconcileSchemaAndActionsIfInstalled(DOMAIN);
+        verify(episteme).reconcileGovernanceAndWorkflowInTransaction(DOMAIN, step);
+        assertEquals(1L, jdbc.queryForObject(
+                "SELECT count(*) FROM \"function\" WHERE id = ? AND origin = 'SYSTEM' AND source_artifact IS NOT NULL",
+                Long.class, sysFnId));
+        assertEquals(1L, jdbc.queryForObject(
+                "SELECT count(*) FROM action WHERE id = ? AND origin = 'SYSTEM'",
+                Long.class, sysActId));
+        assertEquals(2L, jdbc.queryForObject(
+                "SELECT count(*) FROM object_policy_grant WHERE domain_id = ? AND target_kind = 'ACTION' AND target_key = ?",
+                Long.class, DOMAIN, sysActId));
+
+        // 3. Release snapshot also excludes system-owned Action/Function and filters grants pointing to them as retained_asset.
+        var releaseBundle = (ObjectNode) imports.snapshot(DOMAIN, "release", Locale.ENGLISH);
+        assertEquals(1, releaseBundle.path("excluded").path("system_action").intValue());
+        assertEquals(1, releaseBundle.path("excluded").path("system_function").intValue());
+        assertEquals(2, releaseBundle.path("excluded").path("object_policy_grant").intValue());
+        assertEquals("retained_asset", releaseBundle.path("excluded").path("object_policy_grant_details").get(0).path("reasonCode").asText());
+        assertEquals(2, releaseBundle.path("excluded").path("object_policy_grant_details").get(0).path("kinds").path("ACTION").intValue());
+        for (JsonNode grant : tables(releaseBundle).withArray("object_policy_grant")) {
+            assertNotEquals(sysActId, grant.path("target_key").asText());
+        }
+
+        // 4. Legacy or tampered packages containing system-owned Function (with source_artifact or origin=SYSTEM) or Action are rejected.
+        assertParityRefusal("system function with source_artifact", "function row ", "system-owned functions", bundle -> {
+            tables(bundle).withArray("function").addObject()
+                    .put("id", "legacy-sys-fn")
+                    .put("name", "Legacy System Function")
+                    .put("origin", "SYSTEM")
+                    .put("operation", Function.OPERATION_WRITE)
+                    .put("files", filesJson)
+                    .put("parameters", "[]")
+                    .put("domain_id", DOMAIN)
+                    .put("published", true)
+                    .set("source_artifact", json.createObjectNode().put("kind", "episteme-native").put("version", 1).put("operation", "register"));
+        });
+        assertParityRefusal("system function without source_artifact", "function row ", "system-owned functions", bundle -> {
+            tables(bundle).withArray("function").addObject()
+                    .put("id", "legacy-sys-fn-no-artifact")
+                    .put("name", "Legacy System Function")
+                    .put("origin", "SYSTEM")
+                    .put("operation", Function.OPERATION_WRITE)
+                    .put("files", filesJson)
+                    .put("parameters", "[]")
+                    .put("domain_id", DOMAIN)
+                    .put("published", true);
+        });
+        assertParityRefusal("system action", "action row ", "ACTION_SYSTEM_OWNED", bundle -> {
+            tables(bundle).withArray("action").addObject()
+                    .put("id", "legacy-sys-act")
+                    .put("name", "Legacy System Action")
+                    .put("origin", "SYSTEM")
+                    .put("function_id", "fn-write")
+                    .put("status", Action.STATUS_PUBLISHED)
+                    .put("domain_id", DOMAIN)
+                    .put("approval_mode", "auto")
+                    .put("adopted", true);
+        });
+    }
+
     private ObjectNode makeReleaseBundleFrom(ObjectNode backupBundle, String sourceDomain) {
         var release = backupBundle.deepCopy();
         release.put("kind", "release");
@@ -1003,6 +1129,13 @@ class DomainConfigImportServicePostgresTest {
     private void preflight(ObjectNode bundle) throws Exception {
         var request = new ImportRequest(DOMAIN, bundle, backup().get("tables"));
         imports.preflight(request, actor, Locale.ENGLISH);
+    }
+
+    private void insertMemberManagementPolicy(String domainId, String roleId, String policyId) {
+        jdbc.update("INSERT INTO sys_post(id, domain_id, parent_id, post_name, post_type, full_data) VALUES (?, ?, '0', ?, ?, 0)",
+                policyId, domainId, DomainMemberPolicy.MANAGEMENT_POLICY_NAME, PolicyTypes.MANAGEMENT);
+        jdbc.update("INSERT INTO sys_role_post_rlt(id, role_id, post_id, post_type) VALUES (?, ?, ?, ?)",
+                policyId + "-link", roleId, policyId, PolicyTypes.MANAGEMENT);
     }
 
     private ImportResult replace(ObjectNode bundle) throws Exception {

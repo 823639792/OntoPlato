@@ -1,5 +1,7 @@
 package io.ontomato.dataengine.applications;
 
+import io.ontomato.dataengine.service.authorization.ObjectSave;
+import io.ontomato.dataengine.service.authorization.ManagementEndpoint;
 import com.alibaba.fastjson2.JSONObject;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -38,7 +40,6 @@ public class ApplicationController {
         }
     }
 
-    public static final String DECLARATIONS = "/platform/applications/self/declarations";
     public static final String PANEL_USES_BY_PANEL = "/platform/applications/panel-uses/by-panel";
     private final ApplicationCatalog catalog;
     private final SaTokenIdentityService identity;
@@ -51,7 +52,6 @@ public class ApplicationController {
         if (user == null) throw new ResponseStatusException(HttpStatus.UNAUTHORIZED);
         return user;
     }
-    public record Batch(List<ApplicationCatalog.Builtin> applications) {}
     public record Connected(String id, ApplicationCatalog.Declaration declaration, String upstream, String upstreamPrefix) {}
     /** Domain applications submit their entry and uses inside their assigned application path. */
     public record PanelEntry(String path, String renderer) {}
@@ -254,6 +254,7 @@ public class ApplicationController {
         return R.of(catalog.catalogueForm(body, current(), locale));
     }
 
+    @ManagementEndpoint(value = ObjectSave.APPLICATION, enforced = false)
     @PostMapping(ApplicationPanelOperations.INTERNAL_WRITE + "/prepare")
     public JSONObject preparePanelOperation(@PathVariable String operation, @RequestBody ApplicationPanelOperations.Call call,
             HttpServletRequest request, Locale locale) {
@@ -279,6 +280,7 @@ public class ApplicationController {
         return R.of(Map.of("legacyWritable", catalog.legacyMaintenance(id, current())));
     }
 
+    @ManagementEndpoint(value = ObjectSave.APPLICATION, enforced = false)
     @PutMapping("/platform/applications/{id}/identity")
     public R<IdentityUpdate> updateIdentity(@PathVariable String id, @RequestBody IdentityUpdate body) {
         return R.of(catalog.updateIdentity(id, body, current()));
@@ -309,7 +311,18 @@ public class ApplicationController {
     }
 
     public record SourcePublication(PanelRegistration registration, ApplicationPanelReferences.ValidatedReferences validation) {}
+    public record RelocateSourceRequest(PanelEntry entry, List<ApplicationPanelUse> panelUses,
+                                        String framePanelId, ApplicationCatalog.Delivery delivery,
+                                        List<String> ownedPanelIds, List<String> ownedProjectionIds) {}
 
+    @PostMapping("/internal/platform/applications/{id}/relocate")
+    public R<ApplicationRelocation.Plan> relocateSource(@PathVariable String id, @RequestBody RelocateSourceRequest body,
+            HttpServletRequest request) {
+        authentication.authenticate(request);
+        return R.of(catalog.relocatePanelSource(id, body, current()));
+    }
+
+    @ManagementEndpoint(value = ObjectSave.APPLICATION, enforced = false)
     @PostMapping("/internal/platform/applications/{id}/source-publication")
     public R<JSONObject> prepareSourcePublication(@PathVariable String id, @RequestBody PanelRegistration body,
             @RequestParam(defaultValue = "false") boolean create, HttpServletRequest request) {
@@ -324,6 +337,7 @@ public class ApplicationController {
         return R.of(catalog.candidateEntryResolution(id, body, entryId, current()));
     }
 
+    @ManagementEndpoint(value = ObjectSave.APPLICATION, enforced = false)
     @PutMapping("/internal/platform/applications/{id}/source-publication")
     public R<JSONObject> publishValidatedSource(@PathVariable String id, @RequestBody SourcePublication body,
             @RequestParam(defaultValue = "false") boolean create, HttpServletRequest request) {
@@ -368,12 +382,6 @@ public class ApplicationController {
     public R<JSONObject> connected(@RequestBody Connected body) {
         return R.of(catalog.connected(body.id(), body.declaration(), body.upstream(), body.upstreamPrefix(), current()));
     }
-    @PostMapping(DECLARATIONS)
-    public R<?> declare(HttpServletRequest request, @RequestBody Batch batch) {
-        String service = authentication.authenticate(request);
-        catalog.reconcileBuiltins(service, batch.applications());
-        return R.of(Map.of("serviceId", service, "applicationIds", batch.applications().stream().map(ApplicationCatalog.Builtin::id).toList()));
-    }
     @GetMapping(value = "/platform/applications", params = "purpose=navigation")
     public R<?> navigation(@RequestParam(defaultValue = "false") boolean countOnly) {
         var user = current();
@@ -390,5 +398,6 @@ public class ApplicationController {
         return R.of(catalog.view(id, current()));
     }
     public record IconUpdate(String icon) {}
+    @ManagementEndpoint(value = ObjectSave.APPLICATION, enforced = false)
     @PutMapping("/platform/applications/{id}/icon") public R<?> updateIcon(@PathVariable String id,@RequestBody IconUpdate body){catalog.updateIcon(id,body.icon(),current());return R.of(Map.of("icon",body.icon()));}
 }

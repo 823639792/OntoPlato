@@ -40,7 +40,7 @@ Boundaries with other skills (do not duplicate their procedures here):
 - **Business knowledge**: use `ontoplato-knowledge-governance` (governance read/write/review) or `ontoplato-knowledge-submit` (in-session submission).
 - **Querying and Q&A verification**: use `ontoplato-analyst` for natural-language data questions and `ontoplato-query` for direct DSL queries or class/attribute probing.
 - **Capability authoring**: use `ontoplato-capability-builder` for Action and MetricView function packages.
-- **App assembly / permissions / adapter development**: see `ontoplato-app-builder`, `ontoplato-permission`, and `ontoplato-adapter-builder`.
+- **App assembly / panel authoring / permissions / adapter development**: see `ontoplato-app-builder`, `ontoplato-panel-builder`, `ontoplato-permission`, and `ontoplato-adapter-builder`.
 
 ## Connection and prerequisites
 
