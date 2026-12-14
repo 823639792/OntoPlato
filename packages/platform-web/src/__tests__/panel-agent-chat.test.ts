@@ -387,7 +387,7 @@ async function mountRegisteredChat(options: {
       switch (request.dataName) {
         case "candidates": return { status: "ready", value: (options.agents ?? [DEPT_AGENT]).map(agent => ({
           className: AGENT_DEFINITION, primaryKey: agent.id, label: agent.name, subtitle: agent.description,
-          fields: agent.starterPrompts?.length ? { starterPrompts: agent.starterPrompts } : {},
+          fields: (agent.starterPrompts?.length ? { starterPrompts: agent.starterPrompts } : {}) as Record<string, string[]>,
           outputs: {
             applicationId: "agents",
             attachmentFiles: agent.attachments.files,
