@@ -86,8 +86,9 @@ def main():
     if len(tokens) != 1 or not tokens[0].strip():
         p.error('missing unambiguous internal token')
     projects = json.loads(args.projects.read_text())
-    if not isinstance(projects, dict) or not projects or any(not d.isdecimal() or type(v) is not int or v < 1 for d, v in projects.items()) or len(set(projects.values())) != len(projects):
-        p.error('expected unique explicit domain-to-project mapping')
+    # 多个平台域可以指向同一个治理项目（单项目部署、共享演示域）；只要求映射显式且格式正确。
+    if not isinstance(projects, dict) or not projects or any(not d.isdecimal() or type(v) is not int or v < 1 for d, v in projects.items()):
+        p.error('expected explicit domain-to-project mapping')
     serve(args.port, dict(platform=args.platform, engine=args.engine, engine_token=tokens[0], projects=projects), args.socket)
 
 

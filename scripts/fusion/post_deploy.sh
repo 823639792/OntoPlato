@@ -15,6 +15,11 @@ set -uo pipefail
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 BACKEND_CONTAINER=""
 SYNC_CONTAINER=${SYNC_CONTAINER:-datagov-fusion-sync-api}
+SYNC_DOMAINS=()
+SYNC_PROJECT_ID=""
+SYNC_SOCKET_DIR=""
+SYNC_NETWORK=${SYNC_NETWORK:-datagov-4410_datagov-net}
+PLATFORM_URL=${PLATFORM_URL:-http://127.0.0.1:3000}
 MODEL_DOCKER_HOST=${DOCKER_HOST:-unix:///var/run/docker.sock}
 NETWORK_DOCKER_HOST=unix:///var/run/docker.sock
 PLATFORM_PG=""
@@ -37,6 +42,11 @@ while [ $# -gt 0 ]; do
     --network-check) NETWORK_TARGETS+=("$2"); shift 2 ;;
     --backend-container) BACKEND_CONTAINER=$2; shift 2 ;;
     --sync-container) SYNC_CONTAINER=$2; shift 2 ;;
+    --sync-domain) SYNC_DOMAINS+=("$2"); shift 2 ;;
+    --sync-project-id) SYNC_PROJECT_ID=$2; shift 2 ;;
+    --sync-socket-dir) SYNC_SOCKET_DIR=$2; shift 2 ;;
+    --sync-network) SYNC_NETWORK=$2; shift 2 ;;
+    --platform-url) PLATFORM_URL=$2; shift 2 ;;
     --model-docker-host) MODEL_DOCKER_HOST=$2; shift 2 ;;
     --network-docker-host) NETWORK_DOCKER_HOST=$2; shift 2 ;;
     --verify) shift; VERIFY_CMD=("$@"); break ;;

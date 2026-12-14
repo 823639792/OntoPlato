@@ -16,6 +16,8 @@
 | `release_manifest.py` | 发布清单：版本、提交、镜像 id/digest、界面产物校验和、迁移脚本 |
 | `build_release_bundle.sh` | 打离线发布包：清单 + 镜像 tar + 安装说明 + SHA256SUMS（`--skip-images` 可预演） |
 | `serve_sync_read.py` / `sync_read_port.py` | 平台到发布引擎的只读桥（回环 HTTP / Unix socket），校验平台身份、域映射与应用准入 |
+| `ensure_sync_worker.sh` | 幂等拉起同步引擎发布 worker（没有它 ReleaseBatch 永远停在 running） |
+| `ensure_sync_read_bridge.sh` | 幂等拉起「平台 → 同步引擎」只读桥接，并校验域→项目映射；没有它数据同步页显示 0 条记录 |
 | `check_sync_source.py` | 独立来源库的只读预检（原行视图、列类型、权限、关系函数） |
 | `check_gallery_preview.cjs` | 画廊/面板冒烟检查（对着预览源） |
 | `workbench-session-layer/` | 会话路由层的镜像构建上下文（平台侧 `/api/datagov-session`） |
@@ -27,3 +29,31 @@
 ## Requirements
 
 Python 3.11（桥与预检不依赖第三方包），Node 20+ 与 Playwright/Chromium（浏览器检查）。环境相关的值（主机、凭据、会话夹具）通过环境变量或挂载文件传入，不入库。
+
+
+## 同步页可见性（所有环境通用）
+
+数据同步页读的是**桥接服务**，不是直接读同步引擎。部署后必须保证两件事，否则页面看起来“没有记录”：
+
+1. **发布 worker 在跑**：只有 API 容器时，批次建出来但没人消费，状态永远 `running`。
+2. **域→项目映射正确**：平台域（`sys_domain.id`）要显式映射到治理项目 id；
+   映射错了不会报错，只会返回 0 条。单项目环境允许多个域共用同一项目 id。
+
+两个脚本都是幂等的，环境差异全部走参数：
+
+```bash
+# 发布 worker（镜像/环境从 API 容器继承，源库连接从后端 DATABASE_URL 派生）
+./ensure_sync_worker.sh --docker-host unix:///var/run/docker.sock \
+  --api-container data-sync-backend --backend-container backend \
+  --network datagov-net
+
+# 只读桥接（--domains 可重复/逗号分隔；多项目环境改用 --projects-file）
+./ensure_sync_read_bridge.sh --docker-host unix:///var/run/docker.sock \
+  --engine-container data-sync-backend --platform-url http://platform:3000 \
+  --socket-dir /var/lib/fusion/live-sync-ipc \
+  --domains 641489841650000,641489841650016 --project-id 1 \
+  --network datagov-net
+```
+
+`post_deploy.sh` 已接入这两步：传 `--sync-domain`（可多次）、`--sync-project-id`、`--sync-socket-dir` 即自动执行，未传则跳过。
+域名清单从平台库 `sys_domain` 取，项目 id 取该域实际打开的治理项目；**不要把某个测试机的域 id 写进脚本默认值**。
