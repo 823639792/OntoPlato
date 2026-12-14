@@ -426,10 +426,11 @@ class EpistemeGovernanceTest {
         List<String> disabledOps = EpistemeActions.OPERATIONS.stream()
                 .filter(op -> !enabledOps.contains(op))
                 .toList();
-        assertEquals(22, enabledOps.size());
+        assertEquals(EpistemeActions.OPERATIONS.stream().filter(knowledgeOps::available).toList(), enabledOps);
+        assertEquals(EpistemeActions.OPERATIONS.size() - disabledOps.size(), enabledOps.size());
         assertEquals(5, disabledOps.size());
 
-        // 1. Fresh bootstrap writes grants ONLY for the 22 enabled operations + 1 entry grant.
+        // 1. Fresh bootstrap writes grants ONLY for the enabled operations + 1 entry grant.
         var admin = new SysRole(); admin.setId("admin-role"); admin.setRoleType(1);
         when(roles.queryList(any())).thenReturn(List.of(admin));
         when(posts.queryList(any())).thenReturn(List.of());
@@ -456,8 +457,8 @@ class EpistemeGovernanceTest {
                     "Disabled operation must not be granted: " + op);
         }
 
-        // 2. Existing domain with 27 legacy Episteme ACTION grants + 1 custom user ACTION grant:
-        //    reconcile prunes the 5 disabled Episteme grants while preserving all 22 enabled grants and the custom grant.
+        // 2. Existing domain with all legacy Episteme ACTION grants + 1 custom user ACTION grant:
+        //    reconcile prunes the disabled Episteme grants while preserving all enabled grants and the custom grant.
         clearInvocations(grants);
         var opPolicy = new SysPost();
         opPolicy.setId("op-policy");
@@ -485,11 +486,11 @@ class EpistemeGovernanceTest {
         var pruned = governance.reconcile(DOMAIN, Map.of());
         assertTrue(pruned.changed());
         assertEquals(0, pruned.addedOperatorGrants());
-        assertEquals(5, pruned.removedOperatorGrants());
+        assertEquals(disabledOps.size(), pruned.removedOperatorGrants());
         verify(grants, never()).grantObject(any());
 
         var removedTargetCaptor = ArgumentCaptor.forClass(ObjectTarget.class);
-        verify(grants, times(5)).removeActionPolicyGrants(eq("op-policy"), removedTargetCaptor.capture());
+        verify(grants, times(disabledOps.size())).removeActionPolicyGrants(eq("op-policy"), removedTargetCaptor.capture());
         Set<String> removedIds = removedTargetCaptor.getAllValues().stream()
                 .map(ObjectTarget::id)
                 .collect(java.util.stream.Collectors.toSet());
@@ -498,7 +499,7 @@ class EpistemeGovernanceTest {
                 removedIds);
         assertFalse(removedIds.contains("custom-user-action"));
 
-        // 3. Subsequent reconcile with only the 22 enabled grants + entry + custom grant performs zero writes.
+        // 3. Subsequent reconcile with only the enabled grants + entry + custom grant performs zero writes.
         clearInvocations(grants);
         var alignedGrants = legacyGrants.stream()
                 .filter(g -> g.target().kind() != Kind.ACTION || !removedIds.contains(g.target().id()))

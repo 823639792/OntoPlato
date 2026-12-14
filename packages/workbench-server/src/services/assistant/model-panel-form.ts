@@ -29,6 +29,9 @@ export const modelChoicesSchema = z.object({
 }).strict();
 export type ModelChoices = z.infer<typeof modelChoicesSchema>;
 
+export const knowledgeSpaceOptionsSchema = z.array(panelFormOptionSchema);
+export type KnowledgeSpaceOptions = z.infer<typeof knowledgeSpaceOptionsSchema>;
+
 export const formJsonSchema = (schema: z.ZodTypeAny) => cachedZodToRuntimeJsonSchema(schema, { effectStrategy: "input" });
 
 /** The agent's chat model and reasoning level, chosen as one value: a model first, then one of its levels. */
@@ -52,4 +55,17 @@ export async function readModelChoices(
   if (result?.status !== "ready")
     throw new HttpError(502, "The model settings owner did not return the model choices", "DEPENDENCY_UNAVAILABLE");
   return modelChoicesSchema.parse(result.payload);
+}
+
+/** Readable knowledge space choices returned by the Java form owner for the caller. */
+export async function readKnowledgeSpaceOptions(
+  { userId, domainId }: AssistantOwner, credentials: AssistantCredentials,
+): Promise<KnowledgeSpaceOptions> {
+  const { results: [result] } = await readViaJava({ userId, domainId }, [{
+    source: { kind: "direct" },
+    call: { type: AGENT_DEFINITION, name: "knowledgeSpaceOptions", parameters: {} },
+  }], credentials);
+  if (result?.status !== "ready")
+    throw new HttpError(502, "The form owner did not return knowledge space options", "DEPENDENCY_UNAVAILABLE");
+  return knowledgeSpaceOptionsSchema.parse(result.payload);
 }

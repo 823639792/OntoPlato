@@ -347,6 +347,8 @@ export const de = {
   "panels.agentForm.engine": "Ausführungsengine",
   "panels.agentForm.modelSelection": "Modell",
   "panels.agentForm.skills": "Fähigkeiten",
+  "panels.agentForm.knowledgeSpaceIds": "Wissensumfang",
+  "panels.agentForm.help.knowledgeSpaceIds": "Leer lassen, um lesbare Wissensdatenbanken zu verwenden. Eine Auswahl beschränkt den Abruf auf diese Wissensdatenbanken oder Szenarien und erweitert niemals den Quellzugriff.",
   "panels.agentForm.classNames": "Datenumfang",
   "panels.agentForm.enabledMcpServiceIds": "MCP-Dienste",
   "panels.agentForm.delegationTargets": "Delegierungsziele",

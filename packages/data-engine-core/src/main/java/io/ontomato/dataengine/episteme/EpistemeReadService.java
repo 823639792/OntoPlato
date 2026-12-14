@@ -24,6 +24,8 @@ import org.springframework.web.server.ResponseStatusException;
 @Service
 public class EpistemeReadService {
     @org.springframework.beans.factory.annotation.Autowired private EpistemeSpaceAccess spaceAccess;
+    @org.springframework.beans.factory.annotation.Autowired private EpistemeAuthority authority;
+    @org.springframework.beans.factory.annotation.Autowired private EpistemeSchema schema;
     private final OntologyQueryService ontology;
     private final EmbeddingService embedding;
     private final JdbcTemplate jdbc;
@@ -181,6 +183,29 @@ public class EpistemeReadService {
             "term", names.contains("episteme_term"), "search", names.containsAll(List.of("episteme_document", "episteme_passage")),
             "qa", names.contains("episteme_qa"), "article", names.contains("episteme_article"), "evaluation", names.contains("episteme_evaluation"),
             "objectKnowledge", names.containsAll(List.of("episteme_document", "episteme_passage", "episteme_mention", "episteme_assertion")));
+    }
+
+    /** Readable knowledge space choices for the caller, formatted as panel form select options. */
+    public List<JSONObject> readableSpaceOptions(String domainId, String userId) {
+        if (!schema.isInstalled(domainId)) return List.of();
+        var access = authority.access(new QueryAccessService.GrantUser(userId, domainId));
+        var classes = (List<?>) ontology.rule(access).get("classDef");
+        boolean readable = classes != null && classes.stream()
+            .map(JSONObject::from)
+            .anyMatch(item -> "episteme_space".equals(item.getString("className")));
+        if (!readable) return List.of();
+        var options = new ArrayList<JSONObject>();
+        for (Object value : query(access, "space", null, 10000)) {
+            var row = JSONObject.from(value);
+            var option = new JSONObject();
+            option.put("value", row.getString("id"));
+            option.put("label", row.getString("title"));
+            option.put("description", null);
+            option.put("disabled", false);
+            option.put("disabledReason", null);
+            options.add(option);
+        }
+        return options;
     }
 
     /** Only readable terms in model-eligible spaces can inform natural-language queries. */

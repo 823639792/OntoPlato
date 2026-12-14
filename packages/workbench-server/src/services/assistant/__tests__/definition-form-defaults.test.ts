@@ -8,8 +8,6 @@ import { defaultSystemPrompt } from "../prompts";
 import { panelFormDescriptionSchema } from "@ontomato/contracts/panel-projection";
 import { assistantDescription, assistantName, storedAssistantDescription, storedAssistantName } from "../labels";
 
-vi.mock("../../episteme/service", () => ({ queryKnowledge: vi.fn(async () => []) }));
-
 vi.mock("../skills", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../skills")>();
   return {
@@ -28,6 +26,7 @@ const facts = {
   editable: true,
   canSetExecutionUser: true,
   modelChoices: { options: [] },
+  knowledgeSpaceOptions: [],
   modelAllowed: true,
   reasoningAllowed: true,
   firstPublicationOptions: {

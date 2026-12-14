@@ -347,6 +347,8 @@ export const ar = {
   "panels.agentForm.engine": "محرك التنفيذ",
   "panels.agentForm.modelSelection": "النموذج",
   "panels.agentForm.skills": "المهارات",
+  "panels.agentForm.knowledgeSpaceIds": "نطاق المعرفة",
+  "panels.agentForm.help.knowledgeSpaceIds": "اتركه فارغاً لاستخدام قواعد المعرفة القابلة للقراءة. يقصر التحديد الاسترجاع على هذه القواعد أو السيناريوهات ولا يوسّع صلاحية الوصول إلى المصادر أبداً.",
   "panels.agentForm.classNames": "نطاق البيانات",
   "panels.agentForm.enabledMcpServiceIds": "خدمات MCP",
   "panels.agentForm.delegationTargets": "أهداف التفويض",

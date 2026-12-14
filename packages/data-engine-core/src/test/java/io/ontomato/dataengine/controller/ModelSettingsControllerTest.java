@@ -16,6 +16,7 @@ import static io.ontomato.dataengine.service.authorization.AuthorizationService.
 import static io.ontomato.dataengine.service.authorization.AuthorizationTypes.*;
 
 import io.ontomato.dataengine.applications.ApplicationCatalog;
+import io.ontomato.dataengine.episteme.EpistemeReadService;
 import io.ontomato.dataengine.service.OwnerRefusal;
 import io.ontomato.dataengine.service.authorization.AuthorizationService;
 import io.ontomato.dataengine.service.authorization.AuthorizationPolicies;
@@ -201,18 +202,24 @@ class ModelSettingsControllerTest {
     var admin = new SubjectContext(viewer, roles, Map.of(), Set.of(), Set.of());
     var createGate = io.ontomato.dataengine.service.authorization.ObjectSave.request(Kind.AGENT);
     var policies = mock(io.ontomato.dataengine.service.authorization.AuthorizationPolicies.class);
-    var create = controller.agentDefinitionPanelCreateForm(authorization, policies, mock(AgentExecutionSettings.class), choices);
+    var knowledgeReads = mock(EpistemeReadService.class);
+    var spaceOption = JSONObject.of("value", "space-1", "label", "Product docs", "disabled", false);
+    spaceOption.put("description", null);
+    spaceOption.put("disabledReason", null);
+    when(knowledgeReads.readableSpaceOptions("verified-domain", "user")).thenReturn(List.of(spaceOption));
+    var create = controller.agentDefinitionPanelCreateForm(authorization, policies, mock(AgentExecutionSettings.class), choices, knowledgeReads);
     when(authorization.decide(admin, createGate)).thenReturn(new Decision(true, null, null))
         .thenReturn(new Decision(false, "OBJECT_FORBIDDEN", "Creation revoked"));
     var initial = Map.<String, Object>of("modelSelection", JSONObject.of("modelId", null));
     var created = (JSONObject) create.handler().read(admin, initial);
     assertTrue(created.getBooleanValue("canSetExecutionUser"));
+    assertEquals(List.of(spaceOption), created.get("knowledgeSpaceOptions"));
     assertEquals(List.of(JSONObject.of("modelId", null), JSONObject.of("modelId", "owner-model"),
         JSONObject.of("modelId", "owner-model", "reasoningLevel", "low")), choiceValues(created));
     assertEquals("Creation revoked",
         assertThrows(AgentHttpException.class, () -> create.handler().read(admin, initial)).getMessage());
 
-    var form = controller.agentDefinitionPanelForm(authorization, mock(AgentExecutionSettings.class), choices, definitions);
+    var form = controller.agentDefinitionPanelForm(authorization, mock(AgentExecutionSettings.class), choices, definitions, knowledgeReads);
     var target = new ObjectTarget("verified-domain", Kind.AGENT, "local");
     var owner = new OwnerFacts("author", DefinitionState.PUBLISHED);
     var params = Map.<String, Object>of("primaryKey", "local", "ownerId", "author",
@@ -222,6 +229,7 @@ class ModelSettingsControllerTest {
     when(authorization.decide(admin, new ObjectAccess(target, Verb.EDIT, owner))).thenReturn(new Decision(false, null, null));
     var facts = (JSONObject) form.handler().read(admin, params);
     assertFalse(facts.getBooleanValue("editable"));
+    assertEquals(List.of(spaceOption), facts.get("knowledgeSpaceOptions"));
     assertEquals("panels.modelSettings.usage.missingWarning", facts.getJSONObject("modelChoices").getString("warning"));
     assertEquals(JSONObject.of("modelId", "gone"), choiceValues(facts).getLast());
     assertEquals("View revoked",
@@ -235,7 +243,7 @@ class ModelSettingsControllerTest {
     permit(Verb.EDIT, false);
     when(agents.read("verified-domain", OntologyAgentStore.RETRIEVER))
         .thenReturn(JSONObject.of("id", OntologyAgentStore.RETRIEVER, "modelSelection", JSONObject.of("modelId", "owner-model")));
-    var form = controller.agentDefinitionPanelForm(authorization, mock(AgentExecutionSettings.class), choices, definitions);
+    var form = controller.agentDefinitionPanelForm(authorization, mock(AgentExecutionSettings.class), choices, definitions, mock(EpistemeReadService.class));
     when(definitions.retrieverDefinition(anyString())).thenReturn(JSONObject.of("systemPrompt", "Retrieve", "skills",
         OntologyAgentDefinitions.RETRIEVER_SKILLS, "delegationTargets", List.of()));
     var facts = (JSONObject) form.handler().read(subject, Map.of("primaryKey", OntologyAgentStore.RETRIEVER));
@@ -263,7 +271,7 @@ class ModelSettingsControllerTest {
     when(executions.requireTarget("verified-domain", "invalid"))
         .thenThrow(new AgentHttpException(403, "EXECUTION_USER_INVALID", "Member no longer active"));
     var read = controller.agentDefinitionPanelCreateForm(authorization,
-        mock(io.ontomato.dataengine.service.authorization.AuthorizationPolicies.class), settings, choices);
+        mock(io.ontomato.dataengine.service.authorization.AuthorizationPolicies.class), settings, choices, mock(EpistemeReadService.class));
     var selection = JSONObject.of("modelId", "owner-model", "reasoningLevel", "low");
     Map<String, Object> invalid = Map.of("modelSelection", selection, "validation",
         JSONObject.of("oldExecutionUserId", null, "executionUserId", "invalid", "modelSelection", selection));

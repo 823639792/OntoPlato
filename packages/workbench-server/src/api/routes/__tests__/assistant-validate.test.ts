@@ -8,7 +8,7 @@ import { errorHandler } from "../../middleware/error-handler";
 import { HttpError } from "../../../utils/errors";
 
 const mocks = vi.hoisted(() => ({ model: vi.fn(), skills: vi.fn(), references: vi.fn(),
-  grant: vi.fn(), save: vi.fn(), canEdit: vi.fn(), setting: vi.fn(), options: vi.fn(), skillView: vi.fn(), hiddenSkills: vi.fn(), visibleSkills: vi.fn(), prepare: vi.fn(), agent: vi.fn(), pool: vi.fn(), choices: vi.fn(), firstPublicationOptions: vi.fn() }));
+  grant: vi.fn(), save: vi.fn(), canEdit: vi.fn(), setting: vi.fn(), options: vi.fn(), skillView: vi.fn(), hiddenSkills: vi.fn(), visibleSkills: vi.fn(), prepare: vi.fn(), agent: vi.fn(), pool: vi.fn(), choices: vi.fn(), knowledgeSpaces: vi.fn(), firstPublicationOptions: vi.fn() }));
 vi.mock("../../../platform/agent-runtime/model-selection", () => ({ validateModelSelection: mocks.model }));
 vi.mock("../../../services/assistant/skills", () => ({
   readAssistantSkillView: mocks.skillView,
@@ -20,7 +20,9 @@ vi.mock("../../../services/assistant/skill-references", () => ({ resolveAssistan
 vi.mock("../../../services/assistant/execution-setting", () => ({ validateExecutionSetting: mocks.setting, prepareExecutionSetting: mocks.prepare, readExecutionOptions: mocks.options }));
 vi.mock("../../../services/assistant/store", () => ({ assistantStore: { agent: mocks.agent } }));
 vi.mock("../../../services/assistant/model-panel-form", async original => ({
-  ...await original<typeof import("../../../services/assistant/model-panel-form")>(), readModelChoices: mocks.choices,
+  ...await original<typeof import("../../../services/assistant/model-panel-form")>(),
+  readModelChoices: mocks.choices,
+  readKnowledgeSpaceOptions: mocks.knowledgeSpaces,
 }));
 vi.mock("../../../infrastructure/postgres", () => ({ getPostgresPool: mocks.pool }));
 vi.mock("../../../services/skills/operations", () => ({ withDomainSkills: async (_domain: string, work: () => Promise<unknown>) => work() }));
@@ -51,6 +53,7 @@ const defaultFirstPublicationOptions = {
 };
 beforeEach(() => {
   mocks.choices.mockResolvedValue({ options: [followChoice] });
+  mocks.knowledgeSpaces.mockResolvedValue([]);
   mocks.firstPublicationOptions.mockResolvedValue(defaultFirstPublicationOptions);
   mocks.skillView.mockResolvedValue({});
   mocks.canEdit.mockResolvedValue(true);
