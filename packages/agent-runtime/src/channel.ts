@@ -679,7 +679,10 @@ export class AgentChannel {
         : latest;
       const sendingRun=input.role === "notification" && "session" in input.source ? await this.facts.intent(this.scope(input.source.session,scope.domainId),input.source.runId) : null;
       if(sendingRun?.cancelled || (previous?.cancelled && !requestedBy && !external)) {
-        const received = await receive();
+        // An idle conversation keeps the cancellation on the original run, never as input for a later turn.
+        const received = resultRecipientRunId
+          ? await this.facts.receive(scope, target.sessionId, input, { outputRunId: resultRecipientRunId })
+          : await receive();
         if (userAnswer && isHumanPageActionInput(input)) {
           this.refreshPresentationView(scope.domainId, target, userAnswer.channel, userAnswer.presentationBinding);
         }
@@ -863,7 +866,8 @@ export class AgentChannel {
       ? { status: intent.status, settled: true, files: [] }
       : agentDeliverySchema.parse(await this.callback(intent, "read"));
     if (delivery.status === "running" || delivery.status === "starting" || !delivery.settled) return;
-    if (parent && !(intent.cancelled && intent.cancelMode!=="model")) {
+    // A cancelled child still owes its result to the delegating run unless that run was stopped too.
+    if (parent && !(await this.facts.intent(this.scope(parent.session, scope.domainId), parent.runId)).cancelled) {
       await this.mapDeliveredFiles(scope, intent, delivery.files);
       const reason = delivery.status !== "completed" && intent.error ? ` (${intent.error})` : "";
       await this.deliver(parent.session, intent.channel.actor, {

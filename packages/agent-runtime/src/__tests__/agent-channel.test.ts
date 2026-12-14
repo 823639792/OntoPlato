@@ -72,7 +72,7 @@ function presentationAdmission(activeRunId: string | null = null) {
   let seq = 0;
   vi.spyOn(port.facts, "receive").mockImplementation(async (_scope, sessionId, message, options) => {
     const id = options?.id ?? inputId;
-    const receipt = { id, sessionId, intentId: options?.intentId ?? null, runId: null, messageSeq: ++seq, contextSeq: null, message };
+    const receipt = { id, sessionId, intentId: options?.intentId ?? null, runId: options?.outputRunId ?? null, messageSeq: ++seq, contextSeq: null, message };
     receipts.set(id, receipt);
     return receipt;
   });
@@ -434,6 +434,7 @@ it.each([200, 404])("cancels only admitted executions when the child host return
   const running = child("44444444-4444-4444-8444-444444444444", "running");
   const failedAfterAdmission = child("55555555-5555-4555-8555-555555555555", "failed");
   const children = [preparing, rejected, running, failedAfterAdmission];
+  const deliver = vi.spyOn(port, "deliver");
   const intents = new Map([parent, ...children].map(intent => [intent.id, intent]));
   const admitted = new Set([parent.id, running.id, failedAfterAdmission.id]);
   vi.mocked(port.facts.intent).mockImplementation(async (_scope, id) => intents.get(id)!);
@@ -467,6 +468,7 @@ it.each([200, 404])("cancels only admitted executions when the child host return
   expect(runtime.cancel).toHaveBeenCalledWith(scope, parent.id, true);
   expect(preparing).toMatchObject({ status: "cancelled", cancelled: true });
   expect(rejected.cancelled).toBe(true);
+  expect(deliver).not.toHaveBeenCalled();
 });
 
 it("cannot prepare a bound run again after its delivery has settled", async () => {
@@ -1022,6 +1024,34 @@ it("wait wakes for a delivered result notification after its engine handoff with
   expect(callback).not.toHaveBeenCalled();
 });
 
+it.each(["starting", "running"] as const)("wakes the waiting parent when a %s child is cancelled alone", async status => {
+  const { port, runtime, intents, activeRun } = currentRun(humanChannel, "running");
+  const child = delegatedChild(status);
+  intents.set(child.id, child);
+  vi.mocked(port.facts.hasRun).mockResolvedValue(status === "running");
+  vi.spyOn(port.facts, "delivered").mockResolvedValue(undefined);
+  vi.spyOn(port, "callback").mockImplementation(async (_intent, action) => action === "read"
+    ? { status: "cancelled", settled: true, process: { mode: "none" }, results: [], files: [] }
+    : { accepted: true });
+  runtime.cancel = vi.fn(async () => {
+    const stopped = { ...run, id: child.id, sessionId: child.session.sessionId, channel: child.channel,
+      status: "stopped" as const, stopReason: "aborted" as const, errorMessage: "Run cancelled", answerMessageId: null };
+    await port.stopped(scope, stopped, await port.nextLocked(scope, stopped));
+    return { run: stopped };
+  });
+  vi.mocked(runtime.inputReceived).mockImplementation(async (_scope, _id, row) => {
+    vi.mocked(runtime.inputInFlight).mockReturnValue([row]);
+    port.inputHandedOff(scope, sessionId);
+  });
+
+  const waiting = port.execute(scope, activeRun, { op: "wait", taskId: child.id });
+  await port.cancel(scope, child);
+  expect(runtime.inputReceived).toHaveBeenCalledTimes(1);
+  await expect(waiting).resolves.toMatchObject({
+    state: "input-available", input: { kind: "agent-result", taskId: child.id, outcome: "cancelled" },
+  });
+});
+
 it("wait returns when a question or user input reaches the waiting run", async () => {
   const { runtime, channel: port } = channel();
   const child = delegatedChild();
@@ -1542,6 +1572,7 @@ it.each(["before", "after"] as const)("cancels a queued delegate %s the root sto
   const sent = await port.execute(scope, run, { op: "send", session: oldChild.session, message: "Use the revised scope", steer: true }) as { taskId: string };
   const queued = intents.get(sent.taskId)!;
   expect(queued.status).toBe("starting");
+  vi.spyOn(port.facts, "delivered").mockResolvedValue(undefined);
   vi.spyOn(port.facts, "latestInChain").mockResolvedValue(root.id);
   vi.spyOn(port, "callback").mockImplementation(async (_intent, op) => op === "read"
     ? { status: "completed", settled: true, files: [], process: { mode: "none" }, results: [] }
@@ -1554,6 +1585,9 @@ it.each(["before", "after"] as const)("cancels a queued delegate %s the root sto
   await first();
   await expect(port.chainStatus(scope, sessionId, runId)).resolves.toEqual({ settled: false, latestRunId: runId });
   await second();
+  expect(receipts.get(inputId)).toMatchObject({
+    runId: root.id, message: { kind: "agent-result", source: { runId: queued.id }, outcome: "cancelled" },
+  });
   await expect(port.chainStatus(scope, sessionId, runId)).resolves.toEqual({ settled: true, latestRunId: runId });
 });
 
