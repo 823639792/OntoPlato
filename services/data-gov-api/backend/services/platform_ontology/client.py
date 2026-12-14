@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 from typing import Any
 from urllib.parse import urlparse
 
@@ -30,7 +31,9 @@ class PlatformOntologyError(RuntimeError):
 def platform_base_url() -> str:
     """The platform origin, derived from the membership URL the session bridge already needs."""
 
-    members = str(getattr(settings, "PLATFORM_MEMBERS_URL", "") or "").strip()
+    # The platform bridge reads this from the process environment; the settings model does
+    # not declare it, so read the environment first and keep settings as a fallback.
+    members = str(os.environ.get("PLATFORM_MEMBERS_URL") or getattr(settings, "PLATFORM_MEMBERS_URL", "") or "").strip()
     for suffix in ("/api/domain-members", "/api"):
         if members.endswith(suffix):
             members = members[: -len(suffix)]

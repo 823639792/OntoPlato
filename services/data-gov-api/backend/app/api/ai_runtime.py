@@ -4340,7 +4340,7 @@ async def stream_chat(
     """
     conversation = await _get_conversation_or_404(db, conversation_id, current_user)
     # 平台令牌只为本轮工具读取平台本体而保存，内存存储、随令牌过期失效。
-    platform_token_cache.put(conversation.conversation_id, x_platform_token)
+    await platform_token_cache.put(conversation.conversation_id, x_platform_token)
     try:
         EntryEventBuilder.assert_project_scope(
             conversation=conversation,
