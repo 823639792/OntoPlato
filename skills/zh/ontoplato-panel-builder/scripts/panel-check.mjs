@@ -46,14 +46,14 @@ function checkObjectFormOperations(file, members) {
 }
 
 async function checkPanelAuthoringSources({
-  directory, files, descriptorFile, theme, html, module, members, checks,
+  directory, files, descriptorFile, theme, html, module, members, components, checks,
 }) {
   const violations = [];
   if (theme && checks.checkAuthoringTheme) {
     violations.push(...checks.checkAuthoringTheme(theme, descriptorFile));
   }
   if (html !== undefined && checks.checkAuthoringTemplate) {
-    violations.push(...checks.checkAuthoringTemplate(html, resolve(directory, "panel.html")));
+    violations.push(...checks.checkAuthoringTemplate(html, resolve(directory, "panel.html"), { components, module }));
   }
   if (checks.checkProjectionConfigSources) {
     violations.push(...checks.checkProjectionConfigSources(members ?? {}, html, descriptorFile));
@@ -144,6 +144,7 @@ export async function checkBuiltinPanelSource(
     html: sourceTexts["panel.html"],
     module: sourceTexts["panel.mjs"],
     members: parsed.data.members,
+    components: parsed.data.components,
     checks,
   });
 
@@ -294,6 +295,7 @@ async function workspaceDefinition(
       html: result.data.content.html,
       module: result.data.content.module,
       members: manifest?.members,
+      components: result.data.manifest.components,
       checks,
     });
 

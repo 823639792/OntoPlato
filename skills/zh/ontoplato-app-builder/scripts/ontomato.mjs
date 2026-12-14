@@ -938,6 +938,7 @@ async function checkPanelAuthoringSources({
   html,
   module,
   members,
+  components,
   checks
 }) {
   const violations = [];
@@ -945,7 +946,7 @@ async function checkPanelAuthoringSources({
     violations.push(...checks.checkAuthoringTheme(theme, descriptorFile));
   }
   if (html !== void 0 && checks.checkAuthoringTemplate) {
-    violations.push(...checks.checkAuthoringTemplate(html, resolve2(directory, "panel.html")));
+    violations.push(...checks.checkAuthoringTemplate(html, resolve2(directory, "panel.html"), { components, module }));
   }
   if (checks.checkProjectionConfigSources) {
     violations.push(...checks.checkProjectionConfigSources(members ?? {}, html, descriptorFile));
@@ -1084,6 +1085,7 @@ async function workspaceDefinition(directory, files, checks, panel, loadAuthorin
       html: result.data.content.html,
       module: result.data.content.module,
       members: manifest?.members,
+      components: result.data.manifest.components,
       checks
     });
     return { definition: result.data, directory, inline: expanded.inline, charts: expanded.charts, descriptorFile, document, source };

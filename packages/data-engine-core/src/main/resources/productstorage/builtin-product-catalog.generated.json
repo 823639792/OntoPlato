@@ -165,12 +165,6 @@
     },
     {
       "kind": "COMPONENT",
-      "id": "@ontomato/sdk:MetricViewData",
-      "name": "MetricViewData",
-      "references": []
-    },
-    {
-      "kind": "COMPONENT",
       "id": "@ontomato/sdk:ModelingGraphEditor",
       "name": "ModelingGraphEditor",
       "references": []
