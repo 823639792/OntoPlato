@@ -29,36 +29,35 @@ await mountPanel({
       if (!frame.value) return;
       clearTimeout(timer);
       phase.value = "loading";
-      // 地址是平台同源路径，{projectId} 由当前页面决定：同一面板服务所有项目、所有部署。
+      // 平台应用不绑定平台项目：项目由当前域决定，页面带 projectId 时优先，否则由后端解析。
       const projectMatch = /\/project\/(\d+)(?:\/|\?|$)/.exec(location.href)
         || /[?&]projectId=(\d+)/.exec(location.href);
-      const template = String(frame.value.dataset.workbenchUrl || "");
-      const url = new URL(template.replace("{projectId}", projectMatch ? projectMatch[1] : "1"), location.origin);
-      origin = url.origin;
-      token = Array.from(crypto.getRandomValues(new Uint32Array(4)), n => n.toString(16)).join("-");
-      url.searchParams.set("datagovPreviewReady", token);
-      // The module opens as the reader, not as a shared service account: exchange
-      // the platform session for a backend session before the frame loads.
+      let resolvedProject = projectMatch ? projectMatch[1] : null;
+      let platformToken = null;
       try {
         const platformSession = window.localStorage.getItem("data_agent_token");
         if (platformSession) {
-          // The platform serves the exchange itself: same origin, no bridge.
-          const match = /\/project\/(\d+)\//.exec(url.pathname);
-          const query = match ? `?projectId=${Number(match[1])}` : "";
+          const query = projectMatch ? `?projectId=${projectMatch[1]}` : "";
           const response = await fetch(`/api/datagov-session${query}`, {
             method: "POST",
             headers: { tk: platformSession },
           });
           if (response.ok) {
             const body = await response.json();
-            if (body && typeof body.accessToken === "string" && body.accessToken) {
-              url.searchParams.set("datagovSession", body.accessToken);
-            }
+            platformToken = body && typeof body.accessToken === "string" ? body.accessToken : null;
+            if (!resolvedProject && body && body.projectId) resolvedProject = String(body.projectId);
           }
         }
       } catch {
-        // Fall back to the preview's own sign-in; the frame still opens.
+        // 换票失败时仍打开页面，由页面自身的登录提示暴露问题。
       }
+      const template = String(frame.value.dataset.workbenchUrl || "");
+      const url = new URL(template.replace("{projectId}", resolvedProject || "1"), location.origin);
+      if (resolvedProject) url.searchParams.set("projectId", resolvedProject);
+      origin = url.origin;
+      token = Array.from(crypto.getRandomValues(new Uint32Array(4)), n => n.toString(16)).join("-");
+      url.searchParams.set("datagovPreviewReady", token);
+      if (platformToken) url.searchParams.set("datagovSession", platformToken);
       frame.value.src = url.href;
       timer = setTimeout(() => { phase.value = "timeout"; }, 20000);
     }

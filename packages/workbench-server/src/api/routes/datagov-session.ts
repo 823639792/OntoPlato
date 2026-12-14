@@ -20,6 +20,7 @@ const sessionResponse = z.object({
   access_token: z.string().min(1),
   role_code: z.string().min(1),
   username: z.string().min(1),
+  project_id: z.number().int().positive().nullable().optional(),
 });
 
 function assertionSecret(): string {
@@ -76,6 +77,7 @@ export function createDatagovSessionRouter(exchange: typeof fetch = fetch) {
       accessToken: parsed.data.access_token,
       roleCode: parsed.data.role_code,
       username: parsed.data.username,
+      projectId: parsed.data.project_id ?? null,
       expiresAt,
     });
   }));

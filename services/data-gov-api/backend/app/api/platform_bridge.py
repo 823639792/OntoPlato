@@ -27,7 +27,7 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, Header
 from pydantic import BaseModel, Field
-from sqlalchemy import select, text
+from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
@@ -63,6 +63,7 @@ class PlatformSessionResponse(BaseModel):
     username: str
     role_code: str
     created: bool
+    project_id: Optional[int] = None
 
 
 def _secret() -> bytes:
@@ -157,6 +158,37 @@ async def _assert_platform_member(domain_id: str, user_id: str, login: str = "")
         raise AppException(403, "platform_membership_revoked: 你已不在该域的成员列表中")
 
 
+async def _ensure_domain_project(db: AsyncSession, domain: str) -> Project | None:
+    """Return the domain's governance project, creating one when the domain has none.
+
+    The platform application is not scoped to a platform project: two domains opening the
+    same application must not share project 1. The domain binding is the routing key.
+    """
+    domain = str(domain or "").strip()
+    if not domain:
+        return None
+    existing = (await db.execute(
+        select(Project).where(Project.config.op("->>")("platform_domain_id") == domain).order_by(Project.id)
+    )).scalars().first()
+    if existing is not None:
+        return existing
+    next_id = int((await db.scalar(select(func.max(Project.id)))) or 0) + 1
+    project = Project(
+        id=next_id,
+        name="数据治理项目",
+        description="由平台首次访问自动创建",
+        work_dir=f"projects/{next_id}",
+        status="active",
+        config={"platform_domain_id": domain, "provisioned_by": "platform_session", "platform_primary": True},
+    )
+    db.add(project)
+    await db.flush()
+    await db.execute(text(
+        "select setval(pg_get_serial_sequence('projects','id'), greatest((select coalesce(max(id), 0) from projects), :project_id))"
+    ), {"project_id": next_id})
+    return project
+
+
 @router.post("/session", response_model=PlatformSessionResponse)
 async def platform_session(payload: PlatformSessionRequest, db: AsyncSession = Depends(get_db)) -> PlatformSessionResponse:
     claims = read_assertion(payload.assertion)
@@ -212,6 +244,9 @@ async def platform_session(payload: PlatformSessionRequest, db: AsyncSession = D
     else:
         identity.last_login_at = utc_now()
 
+    resolved_project: Project | None = None
+    if not payload.project_id:
+        resolved_project = await _ensure_domain_project(db, domain_claim or claim_domain)
     if payload.project_id:
         project = await db.get(Project, int(payload.project_id))
         if project is None:
@@ -249,6 +284,8 @@ async def platform_session(payload: PlatformSessionRequest, db: AsyncSession = D
             # membership only records that, it grants nothing beyond the role.
             db.add(ProjectMember(project_id=project.id, user_id=user.id, default_identity=None))
 
+    if payload.project_id:
+        resolved_project = project
     role = await _role_for(db, claims)
     # The platform administrator is the backend administrator: role permissions
     # alone are incomplete for accounts created here, so the flag that the
@@ -280,6 +317,7 @@ async def platform_session(payload: PlatformSessionRequest, db: AsyncSession = D
         username=user.username,
         role_code=role.code,
         created=created,
+        project_id=int(resolved_project.id) if resolved_project is not None else None,
     )
 
 class PlatformProjectAccessResponse(BaseModel):
