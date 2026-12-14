@@ -1,3 +1,6 @@
+import { isDomainOwnedComponent, parseComponentReference } from "@ontomato/contracts/component-reference";
+import { componentCatalogueResponseSchema, type ComponentCatalogueResponse } from "@ontomato/contracts/component-catalogue";
+import { domainPackageMembers } from "../component-packages/domain-read";
 import type { AssistantCredentials } from "../../platform/agent-runtime/runtime";
 import type { ProductOwner } from "../product-governance/service-authentication";
 import type { ComponentDeclaration } from "@ontomato/contracts/component-declaration";
@@ -35,6 +38,7 @@ export type ComponentScope = {
   domainId: string | null;
   credentials: AssistantCredentials;
   client?: Pick<PoolClient, "query">;
+  packageMembers?: Awaited<ReturnType<typeof domainPackageMembers>>;
   componentUsable?: (row: CurrentProductRow) => boolean | undefined;
 };
 
@@ -96,17 +100,28 @@ export async function readReleasedAuthorComponents() {
 
 export async function readAuthorComponentCatalogue(owner: ProductOwner, viewer: AssistantCredentials, range?: DefinitionVisibilityRange) {
   const effective = range ?? (await readObjectRanges("COMPONENT", ["USE"], viewer)).USE;
-  return readAuthorComponentCatalogueInRange(owner.domainId, effective);
+  return readAuthorComponentCatalogueInRange(owner.domainId, effective, viewer);
 }
 
-export async function readAuthorComponentCatalogueInRange(domainId: string, range: DefinitionVisibilityRange) {
+export async function readAuthorComponentCatalogueInRange(domainId: string, range: DefinitionVisibilityRange, viewer: AssistantCredentials) {
   const [released, registered] = await Promise.all([
     readReleasedAuthorComponents(), listDomainComponentsInRange(domainId, range),
   ]);
   const definitions = new Map([...released].filter(([id]) =>
     definitionVisibleInRange({ id, domainId: null, ownerId: null }, range, domainId),
   ));
-  for (const { declaration, name } of registered) definitions.set(declaration.componentId, { declaration, label: name });
+  const ids = registered.filter(row => !isDomainComponentId(row.id)).map(row => row.id);
+  const packaged = await domainPackageMembers(domainId, viewer, ids);
+  for (const row of registered) {
+    const ref = parseComponentReference(row.id);
+    if (ref.source === "domain-package") {
+      const { declaration } = packaged.get(row.id)!;
+      definitions.set(row.id, { declaration, label: row.id, packageName: ref.packageRef });
+    } else {
+      const { declaration, name } = domainComponentRecord(row, false);
+      definitions.set(row.id, { declaration, label: name });
+    }
+  }
   return definitions;
 }
 
@@ -116,13 +131,18 @@ async function requireSdkComponentEntry(
   viewer: AssistantCredentials,
   range?: DefinitionVisibilityRange,
 ): Promise<AuthorComponentEntry> {
-  if (isDomainComponentId(componentId)) {
+  if (isDomainOwnedComponent(componentId)) {
     const row = await requireScopedDomainComponent(componentId, {
       domainId: owner.domainId,
       credentials: viewer,
       ...(range && { componentUsable: (row: CurrentProductRow) => definitionVisibleInRange(row, range, owner.domainId) }),
     });
     if (row) {
+      const ref = parseComponentReference(row.id);
+      if (ref.source === "domain-package") {
+        const packages = await domainPackageMembers(owner.domainId, viewer, [row.id]);
+        return { declaration: packages.get(row.id)!.declaration, label: row.id, packageName: ref.packageRef };
+      }
       const { declaration, name } = domainComponentRecord(row, false);
       return { declaration, label: name };
     }
@@ -218,8 +238,29 @@ export async function listSdkComponents(
   search?: string,
   range?: DefinitionVisibilityRange,
 ): Promise<PanelRecord[]> {
-  const { locale } = viewer;
   const components = await readAuthorComponentCatalogue(owner, viewer, range);
+  return catalogueRecords(components, viewer.locale, search);
+}
+
+export async function componentCataloguePage(
+  owner: ProductOwner, viewer: AssistantCredentials, query: { search?: string; offset: number; limit: number },
+): Promise<ComponentCatalogueResponse> {
+  const catalogue = await readAuthorComponentCatalogue(owner, viewer);
+  const rows = catalogueRecords(catalogue, viewer.locale, query.search);
+  const items = rows.slice(query.offset, query.offset + query.limit).map(({ primaryKey }) => {
+    const { declaration, label } = catalogue.get(primaryKey)!;
+    const ref = parseComponentReference(primaryKey);
+    return {
+      source: ref.source, componentId: primaryKey, label, declaration,
+      ...("packageRef" in ref && { packageRef: ref.packageRef }),
+    };
+  });
+  return componentCatalogueResponseSchema.parse({ items, total: rows.length });
+}
+
+function catalogueRecords(
+  components: Map<string, AuthorComponentEntry>, locale?: string, search?: string,
+): PanelRecord[] {
   const term = search?.trim().toLowerCase();
   const word = (key: string) => tForLocale(locale, `panels.sdkComponent.${key}`);
   const fieldLabels = {
@@ -277,7 +318,7 @@ export async function listSdkComponents(
       },
     });
   }
-  matched.sort((left, right) => left.rank - right.rank);
+  matched.sort((left, right) => left.rank - right.rank || left.record.primaryKey.localeCompare(right.record.primaryKey));
   return matched.map(({ record }) => record);
 }
 
@@ -550,18 +591,21 @@ export async function readProjectionComponent(
   componentId: string, readCatalogue = readPanelComponentCatalogue,
   scope?: ComponentScope,
 ) {
-  if (isDomainComponentId(componentId)) {
+  if (isDomainOwnedComponent(componentId)) {
     const row = await requireScopedDomainComponent(componentId, scope);
-    return row && domainComponentRecord(row, false).declaration;
+    if (!row) return;
+    if (isDomainComponentId(componentId)) return domainComponentRecord(row, false).declaration;
+    const members = await domainPackageMembers(row.domainId!, scope!.credentials, [componentId]);
+    return members.get(componentId)!.declaration;
   }
   const { components } = await readCatalogue();
   return components.get(componentId) ?? (await readPackagedProjectionComponent(componentId))?.declaration;
 }
 
 async function readPackagedProjectionComponent(componentId: string) {
-  const separator = componentId.lastIndexOf(":");
-  if (separator < 1) return undefined;
-  const release = await readComponentPackage(componentId.slice(0, separator));
+  const ref = parseComponentReference(componentId);
+  if (ref.source !== "platform-package") return undefined;
+  const release = await readComponentPackage(ref.packageName);
   const declaration = release?.components.find(component => component.componentId === componentId);
   if (release && declaration) return { digest: release.digest, declaration };
 }
@@ -585,7 +629,26 @@ export async function readPanelDomainComponents(
   components: Readonly<Record<string, string>> | undefined,
   options?: { strict?: boolean },
 ): Promise<Record<string, DomainComponentRuntime> | undefined> {
-  const ids = [...new Set(Object.values(components ?? {}))];
+  const allIds = [...new Set(Object.values(components ?? {}))];
+  const ids = allIds.filter(isDomainComponentId);
+  const packageIds = allIds.filter(id => !isDomainComponentId(id));
+  if (packageIds.length) {
+    if (!domainId) throw new HttpError(400, "A package component requires a domain", "PANEL_COMPONENT_UNAVAILABLE");
+    const domainIds = packageIds.filter(isDomainOwnedComponent);
+    const installed = await domainPackageMembers(domainId, credentials, domainIds);
+    const sharedIds = packageIds.filter(id => !isDomainOwnedComponent(id));
+    if (sharedIds.length) {
+      const targets = sharedIds.map(id => ({ id, domainId: null, ownerId: null }));
+      const { decisions } = await currentDefinitionAccess("component", targets, domainId, credentials, false);
+      for (const decision of decisions) requireAllowed(decision);
+    }
+    for (const id of packageIds) {
+      const item = isDomainOwnedComponent(id) ? installed.get(id) : await readPackagedProjectionComponent(id);
+      if (!item) throw new HttpError(400, `Package component '${id}' is unavailable`, "PANEL_COMPONENT_UNAVAILABLE");
+      if (Object.keys(item.declaration.data ?? {}).length)
+        throw new HttpError(400, `Use a projection for '${id}' to bind its data`, "INVALID_REQUEST");
+    }
+  }
   if (!ids.length) return undefined;
   const rows = domainId === null ? [] : (await Promise.all(
     ids.map(id => domainComponentForProjection(domainId, id)),
@@ -663,6 +726,14 @@ export async function validateProjectionComponent(
       const record = domainComponentRecord(row, false);
       component = record.declaration;
       runtime = { componentId, domainId: record.domainId, revision: record.revision, source: record.source };
+    }
+  } else if (isDomainOwnedComponent(componentId)) {
+    if (scope?.domainId) {
+      const members = scope.packageMembers ?? await domainPackageMembers(scope.domainId, scope.credentials, [componentId]);
+      const member = members.get(componentId);
+      if (!member) throw new HttpError(403, "The component cannot be used", "OBJECT_FORBIDDEN");
+      dependency = member.digest;
+      component = member.declaration;
     }
   } else {
     const catalogue = await readCatalogue();

@@ -1,3 +1,4 @@
+import { isDomainOwnedComponent } from "./component-reference";
 import {
   id, path, applicationPanelUsePathSchema, productNameSchema, editableDefinitionFields,
   applicationPanelUseSchema, type ApplicationPanelUse, type BuiltinNativeEntry,
@@ -28,7 +29,7 @@ import { type RuntimeJsonValue } from "./agent-runtime-values";
 import { dashboardCardRequestSchema, dashboardChartFileSchema } from "./dashboard";
 import { productCatalogCursorSchema } from "./product-catalog-query";
 import {
-  builtinProductIdSchema, domainProductIdParamsSchema, domainProductIdSchema, isDomainComponentId,
+  builtinProductIdSchema, domainProductIdParamsSchema, domainProductIdSchema,
 } from "./product-record-id";
 export {
   applicationPanelUsePathSchema, productVisibilitySchema, type ProductVisibility,
@@ -164,7 +165,7 @@ function validateBuiltinProjection(projection: DirectProjectionPorts, ctx: z.Ref
 const builtinProjectionDefinition = projectionDefinition.extend({
   visibility: builtinVisibility,
   componentId: projectionDefinition.shape.componentId.refine(
-    componentId => !isDomainComponentId(componentId), domainProjectionBinding("componentId"),
+    componentId => !isDomainOwnedComponent(componentId), domainProjectionBinding("componentId"),
   ),
 });
 export const builtinProductProjectionInputSchema = builtinProjectionDefinition.superRefine(validateBuiltinProjection);

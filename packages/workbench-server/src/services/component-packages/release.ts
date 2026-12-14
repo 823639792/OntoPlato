@@ -107,6 +107,11 @@ async function validateFiles(files: Files, release: ComponentPackageResponse) {
     invalid(`${from}: module '${specifier}' is outside the release and official SDK entries`);
   }
 
+  const dependencies = new Map<string, Set<string>>();
+  function link(from: string, dependency: string) {
+    const paths = dependencies.get(from) ?? new Set<string>();
+    dependencies.set(from, paths.add(dependency));
+  }
   const parsedModules = new Map<string, ModuleFacts>();
   async function visit(module: string) {
     if (parsedModules.has(module)) return;
@@ -121,13 +126,16 @@ async function validateFiles(files: Files, release: ComponentPackageResponse) {
         if (/^\s*\.url\s*\)/u.test(source.slice(end))) {
           const match = /\bnew\s+URL\s*\(\s*(?:"([^"\\]*)"|'([^'\\]*)')\s*,\s*$/u.exec(source.slice(0, start));
           const ref = match?.[1] ?? match?.[2];
-          if (ref && !absoluteAsset.test(ref)) relativeFile(files, ref, module);
+          if (ref && !absoluteAsset.test(ref)) link(module, relativeFile(files, ref, module));
         }
         continue;
       }
       if (specifier === undefined) invalid(`${module}: cannot verify a computed import`);
       const dependency = resolve(specifier, module);
-      if (dependency && moduleFile.test(dependency)) await visit(dependency);
+      if (dependency) {
+        link(module, dependency);
+        if (moduleFile.test(dependency)) await visit(dependency);
+      }
     }
   }
   for (const [specifier, entry] of Object.entries(release.entries)) {
@@ -161,8 +169,17 @@ async function validateFiles(files: Files, release: ComponentPackageResponse) {
   for (const path of release.styles ?? []) requireFile(files, path, "Stylesheet");
   for (const [path, bytes] of files) {
     if (!path.toLowerCase().endsWith(".css")) continue;
-    for (const ref of stylesheetReferences(Buffer.from(bytes).toString("utf8"))) relativeFile(files, ref, path);
+    for (const ref of stylesheetReferences(Buffer.from(bytes).toString("utf8"))) link(path, relativeFile(files, ref, path));
   }
+
+  // Shared entry chunks and package styles belong to every member that loads them.
+  return Object.fromEntries(release.components.map(component => {
+    const paths = new Set([release.entries[component.module]!, ...(release.styles ?? [])]);
+    for (const path of paths) {
+      for (const child of dependencies.get(path) ?? []) paths.add(child);
+    }
+    return [component.componentId, [...paths]];
+  }));
 }
 
 export async function inspectComponentPackage(request: ComponentPackageInstallRequest) {
@@ -177,6 +194,6 @@ export async function inspectComponentPackage(request: ComponentPackageInstallRe
   for (const component of release.components) {
     if (component.data) validateComponentResultReferences(component.componentId, component.data);
   }
-  await validateFiles(files, release);
-  return { release, files };
+  const memberFiles = await validateFiles(files, release);
+  return { release, files, memberFiles };
 }

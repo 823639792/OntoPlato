@@ -4,6 +4,7 @@ import { productProjectionSchema } from "@ontomato/contracts/product-panels";
 import { SDK_COMPONENT } from "@ontomato/contracts/platform-object-types";
 import { en } from "../../../i18n/locales/en";
 import {
+  componentCataloguePage,
   listSdkComponents,
   readSdkComponentConfigRows,
   readSdkComponentDataRows,
@@ -94,7 +95,7 @@ vi.mock("../../component-packages/store", () => ({
       name: "@acme/widgets",
       components: [
         {
-          componentId: "@acme/widgets:ActionCard",
+          componentId: "@acme/widgets:ActionCard", module: "@acme/widgets", exportName: "ActionCard",
           role: "control",
           meaning: "Runs a declared package operation.",
           group: "Geography",
@@ -279,6 +280,11 @@ it("lists components in canonical purpose group order with summary attributes an
   expect(detail.fields.group).toBe("Geography");
   const custom = await listSdkComponents(owner, { locale: "zh-CN" }, "geography");
   expect(custom.map(row => row.fields.group)).toEqual(["Geography"]);
+  const page = await componentCataloguePage(owner, { locale: "zh-CN" }, { search: "geography", limit: 1, offset: 0 });
+  expect(page).toMatchObject({ total: 1, items: [{
+    source: "platform-package", componentId: "@acme/widgets:ActionCard", packageRef: "@acme/widgets",
+    declaration: { group: "Geography" },
+  }] });
   expect(detail.tags?.bindsElement).toEqual([
     "PlatformObjectType:*",
     "ObjectType:*",

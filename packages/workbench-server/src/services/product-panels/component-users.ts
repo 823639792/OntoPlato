@@ -90,7 +90,7 @@ export async function findComponentUsers(componentIds: readonly string[], client
     return {
       rows: [] as Array<{ domainId: string | null; id: string; component: string; definition: unknown }>,
       users: new Map() as Awaited<ReturnType<typeof findProjectionPanelUsers>>,
-      directPanels: [] as Array<{ domainId: string | null; id: string }>,
+      directPanels: [] as Array<{ domainId: string | null; id: string; component: string }>,
     };
   }
   const targetSet = new Set(uniqueComponentIds);
@@ -109,7 +109,7 @@ export async function findComponentUsers(componentIds: readonly string[], client
       allDomains,
       kind: "PANEL",
       targetFilter: { targetKind: "COMPONENT", targetIds: uniqueComponentIds, usage: "member.component" },
-      includeDefinition: false,
+      includeDefinition: false, includeReferences: true,
     }),
   ]);
 
@@ -129,18 +129,18 @@ export async function findComponentUsers(componentIds: readonly string[], client
   }
   rows.sort(compareScopedId);
 
-  const directPanels: Array<{ domainId: string | null; id: string }> = storedDirectPanels.items.map(item => ({
-    domainId: item.domainId,
-    id: item.id,
-  }));
+  const directPanels: Array<{ domainId: string | null; id: string; component: string }> = [];
+  for (const item of storedDirectPanels.items) {
+    for (const ref of item.references!) {
+      if (ref.usage === "member.component" && targetSet.has(ref.targetId))
+        directPanels.push({ domainId: item.domainId, id: item.id, component: ref.targetId });
+    }
+  }
   if (allDomains) {
     for (const builtin of listBuiltinProducts("panel")) {
-      const manifest = builtin.definition.manifest;
-      if (!manifest || typeof manifest !== "object" || Array.isArray(manifest)) continue;
-      const components = (manifest as { components?: unknown }).components;
-      if (!components || typeof components !== "object" || Array.isArray(components)) continue;
-      if (Object.values(components).some(value => typeof value === "string" && targetSet.has(value))) {
-        directPanels.push({ domainId: null, id: builtin.id });
+      const manifest = builtin.definition.manifest as { components?: Record<string, string> };
+      for (const component of Object.values(manifest.components ?? {})) {
+        if (targetSet.has(component)) directPanels.push({ domainId: null, id: builtin.id, component });
       }
     }
   }

@@ -9,7 +9,7 @@ import {
   isApplicationPanelUse, isFrameConversationEntry, isNativeApplicationEntry,
   type ApplicationEntryResolution, type ApplicationPanelUse, type PanelUseRef, type ProductPanel,
 } from "@ontomato/contracts/product-panels";
-import { isDomainComponentId } from "@ontomato/contracts/product-record-id";
+import { isDomainOwnedComponent } from "@ontomato/contracts/component-reference";
 import type { ScheduledApplicationsStatus } from "../scheduling/trigger-panel-reads";
 import type { PoolClient } from "pg";
 import { getPostgresPool, qualifiedTable } from "../../infrastructure/postgres";
@@ -289,14 +289,14 @@ async function resolveMemberPath<Root extends PanelPathRoot>(
     if (target.kind === "projection") {
       if (!isFinal) unavailable();
       const projection = parseStoredDefinition(productProjectionSchema, candidate ?? currentProductRecord(row!, false), "Projection");
-      const component = isDomainComponentId(projection.componentId)
+      const component = isDomainOwnedComponent(projection.componentId)
         ? await readProjectionComponent(projection.componentId, undefined, {
           domainId: projection.domainId, credentials: viewer, client,
           componentUsable: collectUse && (row => collectUse("component", row) ?? undefined),
         }) : undefined;
-      if (isDomainComponentId(projection.componentId) && !component)
+      if (isDomainOwnedComponent(projection.componentId) && !component)
         throw new HttpError(404, "The registered component is unavailable", "COMPONENT_UNAVAILABLE");
-      if (!isDomainComponentId(projection.componentId)) {
+      if (!isDomainOwnedComponent(projection.componentId)) {
         const builtin = { id: projection.componentId, domainId: null, ownerId: null };
         if (!collectUse?.("component", builtin)) {
           await requireCurrentDefinitionUse("component", builtin, owner.domainId, viewer);
