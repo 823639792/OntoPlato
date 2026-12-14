@@ -11,7 +11,7 @@
 BEGIN;
 
 UPDATE sys_application
-SET kind = 'native', domain_id = NULL,
+SET kind = 'product', domain_id = NULL,
     entry_path = '/applications/app-datagov-workbench',
     entry = jsonb_set(entry::jsonb, '{path}', '"/applications/app-datagov-workbench"'::jsonb)::json,
     panel_uses = jsonb_set(panel_uses::jsonb, '{0,path}', '"/applications/app-datagov-workbench"'::jsonb)::json
