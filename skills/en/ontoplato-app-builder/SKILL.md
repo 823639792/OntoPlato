@@ -23,7 +23,7 @@ Three boundaries: **Fact vs. Capability** separates data from logic; **Capabilit
 
 **Three questions of permissions — decide who may enter before publishing:**
 
-1. **May this person enter this entry?** (decided by the platform application catalogue from entry grants): being in the menu or being a domain administrator does not grant entry. Only entries listed in `initialOpenEntryIds` on first publication open to domain members (list non-menu detail pages too); entries added later are granted in permission policies.
+1. **May this person enter this entry?** (decided by the platform application catalogue from entry grants): authors and co-authors can always enter every entry of their own application, and the open list decides only everyone else; for others, being in the menu or being a domain administrator does not grant entry — only entries listed in `initialOpenEntryIds` on first publication open to domain members (list non-menu detail pages too), and entries added later are granted in permission policies.
 2. **May this person use this content?** (decided by the platform from use grants): MetricViews default to self-only on first publication; panels and projections have their own use grants.
 3. **Which data may be read and which operation executed?** (decided per request by the owner for the caller's identity): Action execute rights must be granted to the roles using the page (`panel type` omits ungranted Actions); hiding a button never revokes permission.
 
