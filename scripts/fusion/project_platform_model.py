@@ -71,6 +71,21 @@ def discover_domains(args) -> list[str]:
     return [line.strip() for line in out.splitlines() if line.strip()]
 
 
+def discover_context_window_tokens(args) -> int:
+    """平台上所有域声明的最大上下文窗口；平台目录是全局配置，取最大值避免低估。"""
+    out = run([
+        args.docker, "exec", args.platform_pg, "psql", "-w", "-U", args.pg_user, "-d", args.pg_db,
+        "-At", "-c",
+        "select coalesce(max((m.value->>'contextWindow')::bigint), 0) "
+        "from agent_runtime.model_settings s, jsonb_each(coalesce(s.settings->'models','{}'::jsonb)) m "
+        "where (m.value->>'contextWindow') ~ '^[0-9]+$'",
+    ])
+    try:
+        return int(out.strip() or 0)
+    except ValueError:
+        return 0
+
+
 def read_platform_settings(args) -> dict:
     out = run([
         args.docker, "exec", args.platform_pg, "psql", "-w", "-U", args.pg_user, "-d", args.pg_db,
@@ -152,10 +167,8 @@ def upsert(args, token: str, scene: str, name: str, base_url: str, model_name: s
     target = next((row for row in rows if row.get("name") == name), None)
     # context_window_k 是运行时判断“上下文超限”的权威字段，必须与 tokens 一致；
     # 之前固定写 32，导致 128k 的模型在 32k 就被判定超限。
-    declared = next((int(entry["model"].get(key) or 0) for entry in settings["models"]
-                     for key in ("contextWindow", "contextWindowTokens", "maxInputTokens")
-                     if int(entry["model"].get(key) or 0) > 0), 0)
-    context_window_tokens = declared or int(os.environ.get("PLATFORM_MODEL_CONTEXT_TOKENS", "128000"))
+    context_window_tokens = getattr(args, "context_window_tokens", 0) or int(
+        os.environ.get("PLATFORM_MODEL_CONTEXT_TOKENS", "128000"))
     config = {
         "context_window_tokens": context_window_tokens,
         "context_window_k": max(8, context_window_tokens // 1000),
@@ -197,6 +210,8 @@ def main() -> int:
         raise SystemExit("缺少治理管理员密码：传 --admin-password 或设置 GOVERNANCE_ADMIN_PASSWORD")
     token = read_env_token(args.env_file)
     access = login(args)
+    args.context_window_tokens = discover_context_window_tokens(args) or int(
+        os.environ.get("PLATFORM_MODEL_CONTEXT_TOKENS", "128000"))
     if len(domains) > 1:
         print(f"注意：治理侧模型配置是全局的，将按顺序投影 {len(domains)} 个域，最后一个生效")
 
