@@ -5,7 +5,9 @@ import { wrap } from "../utils/agent-host";
 import { type AuthenticatedRequest, refuseAgentExecution, requireDomainId } from "../../utils/request-identity";
 import { HttpError } from "../../utils/errors";
 
-const listQuery = z.object({ page: z.string().regex(/^[1-9]\d{0,2}$/).transform(Number).pipe(z.number().max(100)).optional() }).strict();
+const projectId = z.string().regex(/^[1-9]\d{0,18}$/).optional();
+const listQuery = z.object({ page: z.string().regex(/^[1-9]\d{0,2}$/).transform(Number).pipe(z.number().max(100)).optional(),
+  projectId }).strict();
 const detailQuery = z.object({}).strict();
 const batchId = z.string().regex(/^[1-9]\d{0,18}$/).refine(value => BigInt(value) < 2n ** 63n);
 
@@ -66,15 +68,24 @@ export function createDatagovSyncRouter(origin = process.env.DATAGOV_SYNC_READ_O
   const router = Router();
   const reader = createDatagovSyncReader(origin, request);
   if (!reader) return router;
-  function read(req: AuthenticatedRequest, path: string) {
+  /** 同步页所在页面决定项目：优先显式 query，其次从 Referer 的平台项目路径取。 */
+  function projectOf(req: AuthenticatedRequest, queryValue?: string) {
+    if (queryValue && /^[1-9]\d{0,18}$/.test(queryValue)) return Number(queryValue);
+    const referer = String(req.headers.referer || "");
+    const match = /\/project\/([1-9]\d{0,18})(?:\/|\?|$)/.exec(referer);
+    return match ? Number(match[1]) : undefined;
+  }
+  function read(req: AuthenticatedRequest, path: string, project?: number) {
     refuseAgentExecution(req);
     requireDomainId(req);
-    return reader!(req.token, path);
+    const withProject = project ? `${path}${path.includes("?") ? "&" : "?"}project=${project}` : path;
+    return reader!(req.token, withProject);
   }
 
   router.get("/releases", wrap(async (req, res) => {
-    const { page } = listQuery.parse(req.query);
-    const result = await read(req as AuthenticatedRequest, `/releases?page=${page ?? 1}`);
+    const { page, projectId: requestedProject } = listQuery.parse(req.query);
+    const result = await read(req as AuthenticatedRequest, `/releases?page=${page ?? 1}`,
+      projectOf(req as AuthenticatedRequest, requestedProject));
     res.set("Cache-Control", "no-store").json(result);
   }));
   router.get("/releases/:batchId", wrap(async (req, res) => {
