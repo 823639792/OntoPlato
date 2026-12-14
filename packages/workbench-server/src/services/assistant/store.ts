@@ -83,6 +83,7 @@ export interface StoredAgentDefinition {
   knowledgeSpaceIds?: string[];
   enabledMcpServiceIds: string[];
   delegationTargets: AssistantAgentDefinition["delegationTargets"] | null;
+  starterPrompts?: string[];
   sortOrder: number;
   applicationId: string;
   executionUserId: string | null;
@@ -107,6 +108,7 @@ export interface AgentRow {
   knowledge_space_ids?: string[];
   enabled_mcp_service_ids: string[];
   delegation_targets?: AssistantAgentDefinition["delegationTargets"] | null;
+  starter_prompts?: string[];
   sort_order: number;
   application_id: string;
 }
@@ -131,6 +133,7 @@ export function agentRowFromStoredRecord(record: StoredProductRecord): AgentRow 
     knowledge_space_ids: def.knowledgeSpaceIds ?? [],
     enabled_mcp_service_ids: def.enabledMcpServiceIds ?? [],
     delegation_targets: def.delegationTargets ?? null,
+    starter_prompts: def.starterPrompts ?? [],
     sort_order: def.sortOrder ?? 0,
     application_id: def.applicationId ?? "agents",
     execution_user_id: def.executionUserId ?? null,
@@ -152,6 +155,7 @@ export function storedAgentDefinitionFromRow(row: AgentRow): StoredAgentDefiniti
     knowledgeSpaceIds: row.knowledge_space_ids ?? [],
     enabledMcpServiceIds: row.enabled_mcp_service_ids,
     delegationTargets: row.delegation_targets ?? null,
+    starterPrompts: row.starter_prompts ?? [],
     sortOrder: row.sort_order,
     applicationId: row.application_id,
     executionUserId: row.execution_user_id,

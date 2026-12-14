@@ -606,6 +606,7 @@ export default {
           "skills": "Die für den Agenten ausgewählten Skill-Referenzen.",
           "classNames": "Die Ontologie-Klassennamen im konfigurierten Datenbereich des Agenten.",
           "enabledMcpServiceIds": "Die IDs der für den Agenten aktivierten MCP-Dienste.",
+          "starterPrompts": "Liste der Startvorschläge, die in einem leeren Vollseiten-Gespräch für diesen Agenten angezeigt werden.",
           "executionUserId": "Standard-Ausführungsbenutzer-ID für automatisierte unbeaufsichtigte Läufe oder null. Interaktive Sitzungen übernehmen stets die Berechtigungen des angemeldeten Benutzers.",
           "sortOrder": "Die Position zur Sortierung der Definition in Agentenlisten."
         }

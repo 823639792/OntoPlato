@@ -231,9 +231,12 @@ export const agentDefinitionDataReadRegistrations: RegisteredDataReadRegistratio
           const row = conversationAgentRow(agent);
           // Panel outputs hold scalars only, so the composer reads the attachment support as two flags.
           const outputs = { ...row.outputs, attachmentFiles: agent.attachments.files, attachmentImages: agent.attachments.images };
-          const fields = agent.shortcuts?.length
+          const baseFields = agent.shortcuts?.length
             ? { ...row.fields, shortcuts: { kind: "json" as const, value: agent.shortcuts } }
             : row.fields;
+          const fields = agent.starterPrompts?.length
+            ? { ...baseFields, starterPrompts: agent.starterPrompts }
+            : baseFields;
           return { ...row, fields, outputs: agent.kind ? { ...outputs, kind: agent.kind } : outputs };
         });
       });

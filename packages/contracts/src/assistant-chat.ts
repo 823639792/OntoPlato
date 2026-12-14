@@ -27,6 +27,7 @@ export const assistantAgentDefinitionSchema = agentHostAgentSchema.omit({ worksp
   knowledgeSpaceIds: z.array(z.string().trim().min(1)).max(50).default([]),
   enabledMcpServiceIds: z.array(runtimeIdSchema).default([]),
   delegationTargets: z.array(agentRefSchema).nullable(),
+  starterPrompts: z.array(z.string().trim().min(1)).default([]),
   sortOrder: z.number().int().default(0),
   systemPrompt: z.string(),
 });
@@ -82,14 +83,14 @@ export const assistantAgentInputSchema = assistantAgentDefinitionSchema
     publicationAccess: firstPublicationAccessSchema.optional(),
   });
 /** An omitted skills field preserves the definition's existing selection. */
-export const assistantAgentUpdateInputSchema = assistantAgentInputSchema.omit({ publicationAccess: true }).extend({ engine: assistantEngineSchema.optional() }).partial({ skills: true, knowledgeSpaceIds: true });
+export const assistantAgentUpdateInputSchema = assistantAgentInputSchema.omit({ publicationAccess: true }).extend({ engine: assistantEngineSchema.optional() }).partial({ skills: true, knowledgeSpaceIds: true, starterPrompts: true });
 export type AssistantAgentUpdateInput = z.infer<typeof assistantAgentUpdateInputSchema>;
 
 /** The settings panel carries unedited MCP and avatar values, and leaves sorting to the native owner. */
 export const assistantAgentPanelValuesSchema = assistantAgentInputSchema.omit({ sortOrder: true }).extend({
   enabledMcpServiceIds: assistantAgentInputSchema.shape.enabledMcpServiceIds.removeDefault(),
 });
-export const assistantAgentPanelUpdateValuesSchema = assistantAgentPanelValuesSchema.omit({ publicationAccess: true }).extend({ engine: assistantEngineSchema.optional() }).partial({ skills: true, knowledgeSpaceIds: true });
+export const assistantAgentPanelUpdateValuesSchema = assistantAgentPanelValuesSchema.omit({ publicationAccess: true }).extend({ engine: assistantEngineSchema.optional() }).partial({ skills: true, knowledgeSpaceIds: true, starterPrompts: true });
 const agentValidationTargetSchema = z.object({ objectType: z.literal(AGENT_DEFINITION) }).strict();
 export const assistantAgentValidationSchema = z.union([
   z.object({ target: agentValidationTargetSchema.extend({ id: z.string().uuid() }), form: assistantAgentUpdateInputSchema }).strict(),

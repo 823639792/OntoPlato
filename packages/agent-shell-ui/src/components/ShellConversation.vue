@@ -36,6 +36,8 @@ const props = defineProps<{
   sending: boolean;
   feedback?: ShellFeedbackPort;
   collapsed?: boolean;
+  /** Only full-page empty conversations display the agent's configured starter prompts. */
+  showStarterPrompts?: boolean;
   greeting?: string;
   description?: string;
   questionDock?: HTMLElement | null;
@@ -88,6 +90,17 @@ const PENDING = "pending";
 const empty = computed(
   () => !props.loading && !props.loadError && props.items.length === 0 && !props.pendingInput,
 );
+const emptyComposer = ref<InstanceType<typeof ShellComposer> | null>(null);
+const starterPrompts = computed(() =>
+  props.showStarterPrompts && !props.collapsed && !props.sending
+    ? (props.agent?.starterPrompts ?? [])
+    : [],
+);
+function pickStarterPrompt(prompt: string) {
+  if (!props.agent?.enabled || props.sending) return;
+  draft.value = prompt;
+  void nextTick(() => emptyComposer.value?.focus());
+}
 const lastItem = computed(() => props.items.at(-1));
 /** A run is admitted but has produced no assistant message yet. */
 const waiting = computed(
@@ -253,7 +266,19 @@ async function send(text: string) {
         </slot>
         <div ref="questionHome" style="display: contents" />
         <div v-if="$slots['composer-context']" class="composer-context"><slot name="composer-context" /></div>
-        <ShellComposer :key="composerKey" v-model:draft="draft" :busy="busy" :sending="sending" :disabled="!agent?.enabled" autofocus :labels="labels" :tray="tray" :shortcuts="agent?.shortcuts" :entry="entry" @send="send" @stop="emit('stop')" />
+        <ShellComposer ref="emptyComposer" :key="composerKey" v-model:draft="draft" :busy="busy" :sending="sending" :disabled="!agent?.enabled" autofocus :labels="labels" :tray="tray" :shortcuts="agent?.shortcuts" :entry="entry" @send="send" @stop="emit('stop')" />
+        <div v-if="starterPrompts.length" class="starter-prompts">
+          <button
+            v-for="(prompt, index) in starterPrompts"
+            :key="`${index}:${prompt}`"
+            type="button"
+            class="starter-prompt"
+            :disabled="!agent?.enabled || sending"
+            @click="pickStarterPrompt(prompt)"
+          >
+            {{ prompt }}
+          </button>
+        </div>
         <p v-if="sendError" class="send-error" role="alert"><CircleAlert :size="14" />{{ sendError }}</p>
       </div>
     </div>
@@ -343,8 +368,10 @@ async function send(text: string) {
 }
 .empty {
   flex: 1;
+  min-height: 0;
+  overflow-y: auto;
   display: flex;
-  align-items: center;
+  align-items: safe center;
   justify-content: center;
   padding: 24px;
 }
@@ -569,6 +596,41 @@ async function send(text: string) {
 }
 .empty .send-error {
   margin-top: 10px;
+}
+.starter-prompts {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--spacing-sm);
+  margin-top: var(--spacing-md);
+}
+.starter-prompt {
+  max-width: 100%;
+  padding: 8px 14px;
+  border: 1px solid var(--el-border-color-light, var(--el-border-color));
+  border-radius: var(--radius-md);
+  background: var(--el-bg-color);
+  color: var(--el-text-color-regular);
+  font: inherit;
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm, 1.45);
+  text-align: start;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+  transition: border-color var(--transition-fast), background-color var(--transition-fast), color var(--transition-fast);
+}
+.starter-prompt:hover:not(:disabled) {
+  border-color: var(--el-color-primary-light-5, var(--el-color-primary));
+  background: var(--el-fill-color-lighter);
+  color: var(--el-text-color-primary);
+}
+.starter-prompt:focus-visible {
+  outline: 2px solid var(--el-color-primary);
+  outline-offset: 2px;
+}
+.starter-prompt:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 @keyframes pulse {
   0%,

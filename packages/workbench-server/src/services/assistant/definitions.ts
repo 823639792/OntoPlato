@@ -70,6 +70,7 @@ export const agentDefinitionFromRow = (a: AgentRow, locale?: string) =>
     knowledgeSpaceIds: a.knowledge_space_ids ?? [],
     enabledMcpServiceIds: a.enabled_mcp_service_ids,
     delegationTargets: a.delegation_targets ?? null,
+    starterPrompts: a.starter_prompts ?? [],
     sortOrder: a.sort_order,
     systemPrompt: effectiveSystemPrompt(a, locale),
   });
@@ -366,6 +367,7 @@ export async function saveAgentDefinitionSnapshot(
     assign("knowledgeSpaceIds", "knowledgeSpaceIds", input.knowledgeSpaceIds);
     assign("enabledMcpServiceIds", "enabledMcpServiceIds", input.enabledMcpServiceIds);
     assign("delegationTargets", "delegationTargets", input.delegationTargets);
+    assign("starterPrompts", "starterPrompts", input.starterPrompts);
     assign("sortOrder", "sortOrder", input.sortOrder);
     assign("executionUserId", "executionUserId", executionUserId);
     assign("skills", "skills", skills);
@@ -439,6 +441,7 @@ export async function createAgentDefinitionSnapshot(
       knowledgeSpaceIds: input.knowledgeSpaceIds ?? [],
       enabledMcpServiceIds: input.enabledMcpServiceIds,
       delegationTargets: input.delegationTargets ?? null,
+      starterPrompts: input.starterPrompts ?? [],
       sortOrder: assistantAgentDefinitionSchema.shape.sortOrder.parse(input.sortOrder),
       applicationId: "agents",
       executionUserId,

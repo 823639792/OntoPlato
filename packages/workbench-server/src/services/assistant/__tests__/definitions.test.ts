@@ -186,6 +186,7 @@ describe("agent definitions via thin product-storage-client stubs", () => {
       knowledgeSpaceIds: [],
       enabledMcpServiceIds: [],
       delegationTargets: [{ providerId: "workbench", agentId: delegateId }],
+      starterPrompts: [],
       sortOrder: 5,
       executionUserId: null,
       publicationAccess: { kind: "domain" as const },
@@ -240,6 +241,45 @@ describe("agent definitions via thin product-storage-client stubs", () => {
 
     const saved = await saveAgentDefinitionSnapshot(id, { values: { name: "Renamed helper" }, submittedFields: ["/name"] }, owner, credentials);
     expect(saved.definition.knowledgeSpaceIds).toEqual(["selected"]);
+  });
+
+  it("persists, preserves on omitted update, clears, and rejects blank starterPrompts items", async () => {
+    const id = "11111111-1111-4111-8111-111111111112";
+    stored.set(id, agentRecord(id, "Starter helper"));
+
+    const saved = await saveAgentDefinitionSnapshot(
+      id,
+      { values: { starterPrompts: ["  Summarize revenue by quarter  ", "Compare top 5 regions"] }, submittedFields: ["/starterPrompts"] },
+      owner,
+      credentials,
+    );
+    expect(saved.definition.starterPrompts).toEqual(["Summarize revenue by quarter", "Compare top 5 regions"]);
+
+    // Updating another field preserves existing starterPrompts.
+    const renamed = await saveAgentDefinitionSnapshot(
+      id,
+      { values: { name: "Starter helper v2" }, submittedFields: ["/name"] },
+      owner,
+      credentials,
+    );
+    expect(renamed.definition.starterPrompts).toEqual(["Summarize revenue by quarter", "Compare top 5 regions"]);
+
+    // Blank starter prompt entry fails form validation.
+    await expect(saveAgentDefinitionSnapshot(
+      id,
+      { values: { starterPrompts: ["Valid prompt", "   "] }, submittedFields: ["/starterPrompts"] },
+      owner,
+      credentials,
+    )).rejects.toMatchObject({ status: 400, code: "INVALID_REQUEST" });
+
+    // Explicit empty array clears starterPrompts.
+    const cleared = await saveAgentDefinitionSnapshot(
+      id,
+      { values: { starterPrompts: [] }, submittedFields: ["/starterPrompts"] },
+      owner,
+      credentials,
+    );
+    expect(cleared.definition.starterPrompts).toEqual([]);
   });
 
   it("blocks deleting an agent referenced by visible and hidden projections without leaking unauthorized projection names", async () => {

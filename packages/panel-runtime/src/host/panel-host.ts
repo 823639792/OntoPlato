@@ -291,13 +291,14 @@ export function platformPanelHost(
   feed?: PanelSessionFeed,
   /** Bundled content panel definition returned with the opening response, consumed once on initial mount. */
   initialPanel?: ProductPanelResponse | null,
-  chat?: Pick<PanelChatHost, "feedback" | "panelOperations" | "pageLinks" | "artifactRenderers" | "artifactActions">,
+  chat?: Pick<PanelChatHost, "feedback" | "panelOperations" | "pageLinks" | "artifactRenderers" | "artifactActions" | "showStarterPrompts">,
   /** Registers the conversation composer serving this direct placement. */
   serveComposer?: ServePageComposer,
 ): PanelHostPort<Extract<PanelHostSource | DirectPanelHostSource, { kind: "registered" }>> {
   const panelChatHost = createPanelChatHost(applicationId, use.defaultAgent, {
     claimComposer, display, panelOperations: chat?.panelOperations,
     pageLinks: chat?.pageLinks, artifactRenderers: chat?.artifactRenderers, artifactActions: chat?.artifactActions,
+    showStarterPrompts: chat?.showStarterPrompts,
   }, undefined, chat?.feedback);
   const shown: PanelUseRef = { applicationId, useId: use.id };
   // The page this use relation is, exactly as the entry resolution reports it: every field is the relation's own, so a
@@ -1275,7 +1276,7 @@ function warmTemplateCompiler() {
 export function createPanelChatHost(
   applicationId: string | undefined,
   defaultAgent?: ApplicationPanelUse["defaultAgent"],
-  options?: Pick<PanelChatHost, "claimComposer" | "display" | "panelOperations" | "pageLinks" | "artifactRenderers" | "artifactActions">,
+  options?: Pick<PanelChatHost, "claimComposer" | "display" | "panelOperations" | "pageLinks" | "artifactRenderers" | "artifactActions" | "showStarterPrompts">,
   newClient: (applicationId?: string) => ReturnType<typeof createAssistantClient> = (applicationId) => createAssistantClient(undefined, { applicationId }),
   feedback: PanelChatHost["feedback"] | null = createAssistantFeedback(),
   panelOperations: PanelChatHost["panelOperations"] | null = createPanelOperationSettings(),
@@ -1285,6 +1286,7 @@ export function createPanelChatHost(
     artifacts: { resolveArtifact, readArtifact, uploadInput },
     ...(feedback && { feedback }),
     ...(defaultAgent ? { defaultAgent } : {}),
+    showStarterPrompts: options?.showStarterPrompts,
     claimComposer: options?.claimComposer,
     display: options?.display,
     panelOperations: options?.panelOperations ?? panelOperations ?? undefined,

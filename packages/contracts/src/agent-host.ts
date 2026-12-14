@@ -52,6 +52,7 @@ export const agentHostAgentSchema = z
     workspaceBound: z.boolean().optional(),
     attachments: agentAttachmentSupportSchema,
     shortcuts: z.array(agentSkillShortcutSchema).optional(),
+    starterPrompts: z.array(z.string().trim().min(1)).optional(),
   })
   .strict();
 export const agentHostAgentListSchema = z

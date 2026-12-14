@@ -224,7 +224,22 @@ it("offers the same complete set as available at the agents platform entrance", 
     outputs: { applicationId: "agents", kind: "regular" },
   });
   expect(offered.find(row => row.primaryKey === customId)?.outputs).not.toHaveProperty("kind");
+  expect(offered.find(row => row.primaryKey === presetId)?.fields).not.toHaveProperty("starterPrompts");
   expect(nonStorageOwnerCalls()).toEqual([]);
+});
+
+it("forwards non-empty starterPrompts on conversationCandidates rows", async () => {
+  const facts = candidateFacts();
+  const prevAgents = mocks.channelAgents.getMockImplementation();
+  mocks.channelAgents.mockResolvedValueOnce([
+    { ...preset, starter_prompts: ["Ask Q1 summary", "Show anomaly list"] },
+    { ...custom, enabled: true, starter_prompts: [] },
+  ]);
+  const candidates = await planDirectoryRead("conversationCandidates", { applicationId: "agents" });
+  const offered = panelRecordListSchema.parse(await candidates.plan.present([facts], candidates.context));
+  if (prevAgents) mocks.channelAgents.mockImplementation(prevAgents);
+  expect(offered.find(row => row.primaryKey === presetId)?.fields.starterPrompts).toEqual(["Ask Q1 summary", "Show anomaly list"]);
+  expect(offered.find(row => row.primaryKey === customId)?.fields).not.toHaveProperty("starterPrompts");
 });
 
 it("reads delegationCandidates with AGENT/USE visibility and includes retriever only when Java returns it", async () => {

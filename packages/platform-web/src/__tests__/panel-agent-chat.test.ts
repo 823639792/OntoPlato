@@ -229,6 +229,7 @@ async function mountRegisteredChat(options: {
   explicitFeedback?: ShellFeedbackPort;
   feedback?: ShellFeedbackPort;
   artifactActions?: PanelChatHost["artifactActions"];
+  showStarterPrompts?: () => boolean;
   onContext?: (context: PageContext) => void;
 } = {}) {
   const projection = registeredProjection(options.target ?? { kind: "id", id: DEPT_AGENT.id });
@@ -274,6 +275,7 @@ async function mountRegisteredChat(options: {
       app.use(i18n);
       const host = { claimComposer, artifacts: artifactPort, feedback: options.feedback, defaultAgent: options.defaultAgent, display: options.display,
         artifactActions: options.artifactActions,
+        ...(options.showStarterPrompts ? { showStarterPrompts: options.showStarterPrompts } : {}),
         client: () => { throw new Error("A registered AgentChat must use member data and operations"); },
       };
       app.provide(panelChatHostKey, host);
@@ -313,7 +315,10 @@ async function mountRegisteredChat(options: {
       switch (request.dataName) {
         case "candidates": return { status: "ready", value: (options.agents ?? [DEPT_AGENT]).map(agent => ({
           className: AGENT_DEFINITION, primaryKey: agent.id, label: agent.name, subtitle: agent.description,
-          fields: agent.shortcuts?.length ? { shortcuts: { kind: "json" as const, value: agent.shortcuts } } : {} as Record<string, never>,
+          fields: {
+            ...(agent.shortcuts?.length ? { shortcuts: { kind: "json" as const, value: agent.shortcuts } } : {}),
+            ...(agent.starterPrompts?.length ? { starterPrompts: agent.starterPrompts } : {}),
+          },
           outputs: { applicationId: "agents", attachmentFiles: agent.attachments.files, attachmentImages: agent.attachments.images, ...(agent.kind && { kind: agent.kind }) },
         })) };
         case "history": {
@@ -1690,4 +1695,32 @@ describe("registered conversation consumers", () => {
       }
     },
   );
+
+  it("shows starter prompts from conversationCandidates only when the chat host opts in for full-page conversations", async () => {
+    const starterAgent: AgentHostAgent = {
+      ...DEPT_AGENT,
+      starterPrompts: ["Summarize weekly KPIs", "Check open incidents"],
+    };
+
+    const embedded = await mountRegisteredChat({ agents: [starterAgent] });
+    await vi.waitFor(() => expect(embedded.member().querySelector("textarea")).not.toBeNull());
+    expect(embedded.member().querySelectorAll(".starter-prompt")).toHaveLength(0);
+    embedded.cleanup();
+
+    const fullPageFlag = ref(true);
+    const fullPage = await mountRegisteredChat({ agents: [starterAgent], showStarterPrompts: () => fullPageFlag.value });
+    await vi.waitFor(() => expect(fullPage.member().querySelectorAll(".starter-prompt")).toHaveLength(2));
+    const buttons = [...fullPage.member().querySelectorAll<HTMLButtonElement>(".starter-prompt")];
+    expect(buttons.map((button) => button.textContent?.trim())).toEqual(starterAgent.starterPrompts);
+
+    buttons[1]!.click();
+    await vi.waitFor(() => expect(fullPage.composer().value).toBe("Check open incidents"));
+    expect(fullPage.calls).toEqual([]);
+
+    // Opening a paired page beside the conversation hides starter prompts; closing it restores them.
+    fullPageFlag.value = false;
+    await vi.waitFor(() => expect(fullPage.member().querySelectorAll(".starter-prompt")).toHaveLength(0));
+    fullPageFlag.value = true;
+    await vi.waitFor(() => expect(fullPage.member().querySelectorAll(".starter-prompt")).toHaveLength(2));
+  });
 });

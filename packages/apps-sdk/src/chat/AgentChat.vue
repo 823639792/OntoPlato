@@ -21,7 +21,7 @@ import {
   type ShellFeedbackPort,
   type ShellLabels,
 } from "@ontomato/agent-shell-ui";
-import { agentSkillShortcutSchema, type AgentHostSession } from "@ontomato/contracts/agent-host";
+import { agentHostAgentSchema, agentSkillShortcutSchema, type AgentHostSession } from "@ontomato/contracts/agent-host";
 import { agentAttachmentSupportSchema } from "@ontomato/contracts/user-attachments";
 import { panelOperationConfirmationResultSchema } from "@ontomato/contracts/panel-agent";
 import type { RuntimeJsonValue } from "@ontomato/contracts/agent-runtime-values";
@@ -197,6 +197,9 @@ const agents = computed<AgentHostAgent[]>(() => (candidates.value?.data ?? []).m
     && "kind" in rawShortcuts && rawShortcuts.kind === "json"
     ? agentSkillShortcutSchema.array().parse(rawShortcuts.value)
     : undefined;
+  const starterPrompts = row.fields.starterPrompts !== undefined
+    ? agentHostAgentSchema.shape.starterPrompts.parse(row.fields.starterPrompts)
+    : undefined;
   return {
     id: row.primaryKey,
     name: row.label,
@@ -207,6 +210,7 @@ const agents = computed<AgentHostAgent[]>(() => (candidates.value?.data ?? []).m
     // What the agent can use a message's files and images for: the composer offers only that. A row's outputs are scalars.
     attachments: agentAttachmentSupportSchema.parse({ files: row.outputs?.attachmentFiles, images: row.outputs?.attachmentImages }),
     ...(shortcuts?.length ? { shortcuts } : {}),
+    ...(starterPrompts?.length ? { starterPrompts } : {}),
     ...(typeof row.outputs?.kind === "string" ? { kind: row.outputs.kind } : {}),
   };
 }));
@@ -692,6 +696,7 @@ defineExpose({
           :display="chatHost?.display"
           :page-links="chatHost?.pageLinks"
           :collapsed="collapsed"
+          :show-starter-prompts="Boolean(chatHost?.showStarterPrompts?.())"
           :greeting="greeting"
           :description="description"
           :entry="entry"
