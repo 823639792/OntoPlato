@@ -131,6 +131,40 @@ it("shows consistent owner-resolved coauthor and reviewer usernames across catal
   expect(panelReadResultSchemas.panelRecord.parse(detailRecord).fields).toMatchObject(expected);
 });
 
+it("localizes lastRun status in reader locale across catalogue and detail records while keeping raw lastRunStatus", async () => {
+  const cancelledTask = {
+    ...triggerFixture,
+    nextRunAt: "2026-12-15T02:25:00Z",
+    lastRun: {
+      id: "30000000-0000-4000-8000-000000000009",
+      taskId: triggerFixture.id,
+      trigger: "schedule",
+      status: "cancelled",
+      scheduledAt: "2026-12-14T02:25:00Z",
+      startedAt: "2026-12-14T02:25:00Z",
+      finishedAt: "2026-12-14T02:25:05Z",
+      error: null,
+      resultSummary: null,
+      resultLink: null,
+      spendTime: 5000,
+    },
+  };
+  const zhViewer = { token: "test-viewer", locale: "zh-CN" };
+  const recordRead = await prepareRegisteredTriggerRead(
+    { kind: "platform", typeId: TRIGGER, method: "record", primaryKey: cancelledTask.id }, {}, zhViewer,
+  )!;
+  const { value: detailRecord } = unwrapReadDirective(await recordRead.present(owner, [
+    { status: "ready", payload: rowFacts(cancelledTask) },
+    { status: "forbidden", error: "Application directory refused" },
+    { status: "forbidden", error: "Application labels refused" },
+  ]));
+  expect(panelReadResultSchemas.panelRecord.parse(detailRecord).fields).toMatchObject({
+    lastRun: "已取消",
+    lastRunStatus: "cancelled",
+    nextRun: "2026-12-15T02:25:00Z",
+  });
+});
+
 function triggerFormFacts(agentIds: readonly string[] = []): [JavaPanelReadResult, JavaPanelReadResult, JavaPanelReadResult] {
   return [
     { status: "ready", payload: { actions: [{ id: "post", name: "Post orders", description: null }], workflows: [] } },

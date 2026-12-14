@@ -19,6 +19,7 @@ import {
 } from "@ontomato/contracts/platform-object-types";
 import { platformTypeTableEntrySchema } from "@ontomato/contracts/platform-type-table";
 import { platformTaskStatusSchema } from "@ontomato/contracts/platform-schedules";
+import { formatReaderDateTime } from "@ontomato/foundation-ui/time";
 import { components } from "../../../../../packages/apps-sdk/src/catalogue";
 import { useApplicationCatalog } from "../../../../../packages/platform-web/src/catalog";
 import PanelApplicationRoute from "../../../../../packages/platform-web/src/pages/PanelApplicationRoute.vue";
@@ -138,6 +139,9 @@ function triggerRow(
     reviewedBy?: string;
     coauthorIds?: string;
     lastRun?: string;
+    lastRunStatus?: string;
+    lastRunAt?: string;
+    nextRun?: string;
     triggerLogic?: string;
   },
 ) {
@@ -146,6 +150,7 @@ function triggerRow(
     PUBLISHED: "Published",
     UNUSED: "Unused",
   };
+  const nextRun = opts.nextRun ?? (opts.enabled ? "2026-11-27T09:00:00Z" : "");
   return {
     primaryKey: id,
     label: title,
@@ -155,6 +160,9 @@ function triggerRow(
       reviewedBy: "Reviewed by",
       coauthorIds: "Coauthors",
       triggerLogic: "Trigger logic",
+      nextRun: "Next run",
+      lastRun: "Last run",
+      lastRunAt: "Last run time",
     },
     fields: {
       application: opts.targetKind === "application" ? "agents" : "",
@@ -177,10 +185,11 @@ function triggerRow(
       stateLabel: opts.enabled ? "On" : "Off",
       enabled: opts.enabled,
       pauseCode: "",
-      nextRun: opts.enabled ? "2026-11-27T09:00:00Z" : "",
-      nextRunAt: opts.enabled ? "2026-11-27T09:00:00Z" : "",
+      nextRun,
+      nextRunAt: nextRun,
       lastRun: opts.lastRun ?? "",
-      lastRunStatus: opts.lastRun ?? "",
+      lastRunStatus: opts.lastRunStatus ?? opts.lastRun ?? "",
+      lastRunAt: opts.lastRunAt ?? "",
       lastRunSummary: "",
       latestResultPath: "",
     },
@@ -483,6 +492,53 @@ describe("ontology triggers entry (shared builtin-product-scheduled-tasks panel)
     });
     expect(document.body.textContent).toContain("Source: queue · queueName=review-inbox · orderingKey=employeeId · maxConcurrency=1");
     expect(document.body.textContent).toContain("Activation: workflow · employee-review");
+  });
+
+  it("formats nextRun with the same local date-time formatter as lastRunAt and displays localized lastRun in the detail drawer", async () => {
+    const nextRunIso = "2026-12-15T02:25:00Z";
+    const lastRunIso = "2026-12-14T02:25:00Z";
+    const row = triggerRow("tr-r61", "Nightly sync", {
+      targetKind: "action",
+      targetName: "Sync ledger",
+      status: "PUBLISHED",
+      enabled: true,
+      version: 1,
+      revision: 2,
+      executorId: "alice",
+      nextRun: nextRunIso,
+      lastRun: "Completed",
+      lastRunStatus: "completed",
+      lastRunAt: lastRunIso,
+    });
+    const route = mountTriggersRoute({
+      onRead(body) {
+        const member = body.memberPath[0]?.member;
+        if (member === "appFilter") return Response.json({ status: "ready", value: [{ key: "", label: "All", count: 1 }] });
+        if (member === "tasks") return Response.json({ status: "ready", value: [row] });
+        if (member === "history") return Response.json({ status: "ready", value: { rows: [] } });
+        return Response.json({ status: "ready", value: row });
+      },
+    });
+
+    const host = await route.open();
+    const card = await vi.waitFor(() => {
+      const item = host.querySelector<HTMLElement>(".sdk-sts-card");
+      expect(item).not.toBeNull();
+      return item!;
+    });
+    card.click();
+
+    const summaryText = await vi.waitFor(() => {
+      const summary = document.body.querySelector<HTMLElement>(".el-drawer .sdk-object-summary");
+      expect(summary?.textContent).toContain("Next run");
+      return summary!.textContent!;
+    });
+    expect(summaryText).toContain("Completed");
+    expect(summaryText).not.toContain("completed");
+    expect(summaryText).toContain(formatReaderDateTime(nextRunIso, "en"));
+    expect(summaryText).toContain(formatReaderDateTime(lastRunIso, "en"));
+    expect(summaryText).not.toContain(nextRunIso);
+    expect(summaryText).not.toContain(lastRunIso);
   });
 
   it("loads all triggers by default and restores them when the status filter is cleared", async () => {
