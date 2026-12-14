@@ -51,6 +51,21 @@ tail -n 5 "$OPS_DIR/logs/model-sync.log"
 
 ## 数据治理作为平台应用
 
-`ensure_datagov_app.sql` 把「数据治理」标记为 native 平台应用，并把条目/面板授权补到每个域。
-平台按域授权应用可见性，所以**新域创建后要重跑一次**该脚本；数据隔离仍由治理侧
+`ensure_datagov_app.sql` 把「数据治理」登记为 **product** 平台应用，并把条目、面板定义和授权补到每个域。
+平台按域授权应用可见性、按域存面板定义，所以**新域创建后要重跑一次**该脚本；数据隔离仍由治理侧
 `config.platform_domain_id` 与项目绑定保证。
+
+## 同步引擎（只有宿主模式）
+
+同步引擎不再支持 offline 独立模式，部署即融合模式：
+
+```bash
+cp deploy/fusion/sync-engine.env.example /opt/fusion/sync-engine.env
+# 填写镜像、网络、内部令牌、DataSync 数据库连接
+deploy/fusion/install_sync_engine.sh --env-file /opt/fusion/sync-engine.env
+```
+
+- `MAIN_BACKEND_API_BASE` 指向数据治理后端（默认 `http://backend:8080/api/v1`），发布时实时取血缘/语义上下文；
+- 不再需要、也不接受 `DATA_SYNC_CONTEXT_MODE=offline`；
+- 重复执行脚本会原地重建 api/worker，保留数据库与卷，不会丢配置。
+

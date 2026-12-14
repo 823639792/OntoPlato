@@ -16,8 +16,9 @@ class Settings(BaseSettings):
     # 旧主服务尚未支持血缘契约时可临时关闭，继续使用发布候选兼容链路。
     DATA_SYNC_LINEAGE_EXECUTION: bool = True
     # 独立部署显式使用已导入事实；上游不可达时不能偷偷回退旧缓存。
-    DATA_SYNC_CONTEXT_MODE: Literal['host','offline'] = "host"
     # 独立管理员访问密钥与服务间密钥分开；不会把内部签名密钥发给浏览器。
+    # 融合部署只有宿主模式；保留字段是为了拒绝旧部署里的 offline 配置。
+    DATA_SYNC_CONTEXT_MODE: Literal["host"] = "host"
     DATA_SYNC_STANDALONE_ACCESS_TOKEN: str = ""
     PUBLIC_BASE_URL: str = "http://localhost:19081"
     PUBLIC_UI_URL: str = "http://localhost:13081"
@@ -51,7 +52,7 @@ class Settings(BaseSettings):
     PLUGIN_DRIVER_ROOTS: str = "backend/plugins,data-sync-service/backend/plugins"
     SECRET_KEY: str = "your-secret-key-change-in-production"
     HOST_PLATFORM_API_BASE: str = "http://localhost:18181/api"
-    MAIN_BACKEND_API_BASE: str = "http://localhost:18181/api/v1"
+    MAIN_BACKEND_API_BASE: str = "http://backend:8080/api/v1"
     DATA_SYNC_INTERNAL_TOKEN: str = ""
     # Outbound API source guardrails.  The main service should issue a grant
     # whose host is already approved; these limits remain enforced at the data

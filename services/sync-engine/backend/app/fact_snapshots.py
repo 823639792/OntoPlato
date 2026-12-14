@@ -98,7 +98,7 @@ async def refresh_worker():
     from . import main
     while True:
         await asyncio.sleep(120)
-        if (main.settings.DATA_SYNC_CONTEXT_MODE == 'offline' or not main.settings.DATA_SYNC_LINEAGE_EXECUTION
+        if (not main.settings.DATA_SYNC_LINEAGE_EXECUTION
                 or not main.settings.DATA_SYNC_INTERNAL_TOKEN):
             continue
         with main.db_conn() as conn:
