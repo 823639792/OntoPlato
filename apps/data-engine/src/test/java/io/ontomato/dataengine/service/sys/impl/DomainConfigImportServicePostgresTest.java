@@ -1081,7 +1081,7 @@ class DomainConfigImportServicePostgresTest {
                     .put("published", true)
                     .set("source_artifact", json.createObjectNode().put("kind", "episteme-native").put("version", 1).put("operation", "register"));
         });
-        assertParityRefusal("system function without source_artifact", "function row ", "FUNCTION_SYSTEM_OWNED", bundle -> {
+        assertParityRefusal("system function without source_artifact", "function row ", "system-owned functions", bundle -> {
             tables(bundle).withArray("function").addObject()
                     .put("id", "legacy-sys-fn-no-artifact")
                     .put("name", "Legacy System Function")
