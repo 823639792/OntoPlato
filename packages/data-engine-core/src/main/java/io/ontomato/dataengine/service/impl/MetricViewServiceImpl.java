@@ -11,6 +11,7 @@ import io.ontomato.dataengine.service.authorization.AuthorizationService.ObjectA
 import io.ontomato.dataengine.service.authorization.AuthorizationService.SubjectContext;
 import io.ontomato.dataengine.service.authorization.AuthorizationTypes.Kind;
 import io.ontomato.dataengine.service.authorization.AuthorizationTypes.DefinitionState;
+import io.ontomato.dataengine.service.authorization.AuthorizationTypes.ObjectTarget;
 import io.ontomato.dataengine.service.authorization.AuthorizationTypes.OwnerFacts;
 import io.ontomato.dataengine.service.authorization.AuthorizationTypes.Verb;
 import static io.ontomato.dataengine.service.authorization.CapabilityDefinitions.access;
@@ -738,6 +739,7 @@ public class MetricViewServiceImpl implements MetricViewService {
       functionDao.lock(functionId);
     }
     metricViewDao.delete(id, domainId);
+    retireObject(domainId, Kind.METRIC, id);
     if (functionId == null || functionId.isBlank()) return;
     Function storedFunction = functionDao.queryById(functionId);
     if (storedFunction == null
@@ -748,6 +750,13 @@ public class MetricViewServiceImpl implements MetricViewService {
     }
     if (isFunctionReferenced(domainId, functionId)) return;
     functionDao.delete(functionId);
+    retireObject(domainId, Kind.READ_FUNCTION, functionId);
+  }
+
+  private void retireObject(String domainId, Kind kind, String id) {
+    if (firstPublication != null && domainId != null && !domainId.isBlank() && id != null && !id.isBlank()) {
+      firstPublication.retireObject(new ObjectTarget(domainId, kind, id));
+    }
   }
 
   private boolean isFunctionReferenced(String domainId, String functionId) {
