@@ -6,6 +6,7 @@ import static io.ontomato.dataengine.service.authorization.AuthorizationTypes.*;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
+import io.ontomato.dataengine.applications.ApplicationCatalog;
 import io.ontomato.dataengine.bean.action.Action;
 import io.ontomato.dataengine.bean.workflow.GrantScope;
 import io.ontomato.dataengine.bean.workflow.Workflow;
@@ -31,13 +32,14 @@ class AuthorizationAccessInspectorTest {
     private final JdbcAuthorizationStore store = mock(JdbcAuthorizationStore.class);
     private final WorkflowDao workflows = mock(WorkflowDao.class);
     private final ActionDao actions = mock(ActionDao.class);
+    private final ApplicationCatalog applications = mock(ApplicationCatalog.class);
     private final MemberCapabilityGrantLookup workflowGrants = mock(MemberCapabilityGrantLookup.class);
     private final ManagementOperations operations = new ManagementOperations(List.of(new AuthorizationPolicies.Operations()));
     private final AuthorizationService authorization = new AuthorizationService(subjects, store, operations,
             workflowGrants, mock(UserPermissionSvc.class));
     private final AuthorizationPolicies policies = new AuthorizationPolicies(store, operations, authorization, actions, null, null, null, null);
     private final AuthorizationAccessInspector inspector =
-            new AuthorizationAccessInspector(authorization, store, policies, workflows, workflowGrants, actions);
+            new AuthorizationAccessInspector(authorization, store, policies, workflows, workflowGrants, actions, applications);
     private static final ObjectTarget ENTRY = new ObjectTarget("domain", Kind.ENTRY, "app/use");
     private static final ObjectTarget ACTION = new ObjectTarget("domain", Kind.ACTION, "approve");
 
@@ -98,6 +100,41 @@ class AuthorizationAccessInspectorTest {
         assertFalse(result.items().get(3).allowed());
         assertEquals(Set.of("reviewer", "other"), result.targetPolicyRoleIds());
         assertEquals(Set.of("approver", "reviewer", "viewer"), result.subjectRoleIds());
+    }
+
+    @Test
+    void entryInspectionAttributesAuthorAndCoauthorAccessWithoutPolicyGrants() {
+        when(applications.entryOwnerFacts("domain", "app/use"))
+                .thenReturn(new OwnerFacts("subject", DefinitionState.PUBLISHED, List.of("coauthor")));
+        when(store.objectGrants(ENTRY, Verb.ENTER, Set.of("shared"))).thenReturn(List.of());
+
+        var authorResult = inspector.inspectAccess(caller(true), request(List.of(), null), GovernancePanelCopy.of("en"));
+        assertTrue(authorResult.entry().allowed());
+        assertEquals(List.of(Source.ownership("subject", "Author")), authorResult.entry().sources());
+
+        when(subjects.resolveRoles("domain", "coauthor")).thenReturn(roles(Set.of(), false));
+        when(store.policies("domain", Set.of())).thenReturn(List.of());
+        var coauthorResult = inspector.inspectAccess(caller(true),
+                new InspectRequest("coauthor", "app/use", null, List.of(), null), GovernancePanelCopy.of("en"));
+        assertTrue(coauthorResult.entry().allowed());
+        assertEquals(List.of(Source.ownership("subject", "Author")), coauthorResult.entry().sources());
+
+        when(subjects.resolveRoles("domain", "outsider")).thenReturn(roles(Set.of(), false));
+        var outsiderResult = inspector.inspectAccess(caller(true),
+                new InspectRequest("outsider", "app/use", null, List.of(), null), GovernancePanelCopy.of("en"));
+        assertFalse(outsiderResult.entry().allowed());
+        assertEquals("ENTRY_FORBIDDEN", outsiderResult.entry().code());
+        assertTrue(outsiderResult.entry().sources().isEmpty());
+
+        // An unregistered or deleted entry is denied even for the application's author.
+        var deletedEntry = new ObjectTarget("domain", Kind.ENTRY, "app/deleted");
+        when(applications.entryOwnerFacts("domain", "app/deleted")).thenReturn(null);
+        when(store.objectGrants(deletedEntry, Verb.ENTER, Set.of("shared"))).thenReturn(List.of());
+        var deletedResult = inspector.inspectAccess(caller(true),
+                new InspectRequest("subject", "app/deleted", null, List.of(), null), GovernancePanelCopy.of("en"));
+        assertFalse(deletedResult.entry().allowed());
+        assertEquals("ENTRY_FORBIDDEN", deletedResult.entry().code());
+        assertTrue(deletedResult.entry().sources().isEmpty());
     }
 
     @Test

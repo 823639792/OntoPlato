@@ -23,7 +23,7 @@ import org.springframework.stereotype.Service;
 @Service
 public final class AuthorizationService {
     public sealed interface Request permits Entry, ObjectAccess, PublishedObjectRead, Management, Action, Data {}
-    public record Entry(ObjectTarget target) implements Request {}
+    public record Entry(ObjectTarget target, OwnerFacts ownerFacts) implements Request {}
     public record ObjectAccess(ObjectTarget target, Verb verb, OwnerFacts ownerFacts) implements Request {}
     /** A credential must allow the whole kind/verb; a point-limited credential does not authorize enumeration. */
     public record PublishedObjectRead(Kind kind, Verb verb) implements Request {}
@@ -128,7 +128,7 @@ public final class AuthorizationService {
         if (request instanceof Action action) return decideAction(ctx, action).decision();
         if (!ctx.identity().limit().permits(request)) return limited();
         return switch (request) {
-            case Entry(var target) -> decideEntry(ctx, target);
+            case Entry entry -> decideEntry(ctx, entry);
             case ObjectAccess access -> decideObject(ctx, access);
             case PublishedObjectRead ignored -> Decision.ALLOWED;
             case Management(var operationId) -> decideManagement(ctx, operationId);
@@ -170,8 +170,14 @@ public final class AuthorizationService {
         return ranges;
     }
 
-    private Decision decideEntry(SubjectContext ctx, ObjectTarget target) {
+    private Decision decideEntry(SubjectContext ctx, Entry entry) {
+        var target = entry.target();
         if (!sameDomain(ctx, target)) return differentDomain();
+        if (entry.ownerFacts() != null
+                && OwnershipAdmission.decide(ctx.identity().userId(), Kind.ENTRY, Verb.ENTER, entry.ownerFacts(), false)
+                        == OwnershipAdmission.Result.ALLOWED) {
+            return Decision.ALLOWED;
+        }
         return has(ctx, target, Verb.ENTER) ? Decision.ALLOWED
                 : Decision.denied("ENTRY_FORBIDDEN", "You are not allowed to enter this application entry.");
     }

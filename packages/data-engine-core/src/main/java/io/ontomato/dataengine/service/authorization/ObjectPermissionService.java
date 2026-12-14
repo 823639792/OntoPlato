@@ -5,6 +5,7 @@ import static io.ontomato.dataengine.service.authorization.AuthorizationTypes.*;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
 import io.ontomato.dataengine.applications.ApplicationCatalog;
+import io.ontomato.dataengine.applications.ApplicationEntryEvents;
 import io.ontomato.dataengine.bean.action.Action;
 import io.ontomato.dataengine.bean.function.Function;
 import io.ontomato.dataengine.bean.metricView.MetricView;
@@ -488,16 +489,32 @@ public class ObjectPermissionService {
             for (var app : applications.all()) {
                 String id = app.getString("id");
                 if (id == null || id.isBlank() || !Objects.equals(domainId, app.getString("domainId"))) continue;
-                String ownerId = app.getString("ownerUserId");
-                var coauthors = app.getList("coauthorIds", String.class);
-                var facts = new OwnerFacts(ownerId == null || ownerId.isBlank() ? null : ownerId,
-                        DefinitionState.PUBLISHED, coauthors == null ? List.of() : coauthors);
-                if (isAuthor(userId, facts)) {
+                var facts = ApplicationCatalog.ownerFacts(app);
+                if (facts != null && isAuthor(userId, facts)) {
                     items.add(new AuthoredObject(Kind.APPLICATION, id, localizedAppName(app.getJSONObject("names"), id, copy)));
                 }
             }
         }
         return items;
+    }
+
+    /** Lists application entries in the domain that the given Java user can enter as author or coauthor. */
+    public List<String> authoredJavaEntries(String domainId, String userId) {
+        if (applications == null || userId == null || userId.isBlank()) return List.of();
+        var entries = new LinkedHashSet<String>();
+        for (var appEntries : applications.entriesInDomain(domainId)) {
+            var app = appEntries.application();
+            var facts = ApplicationCatalog.ownerFacts(app);
+            if (facts == null || OwnershipAdmission.decide(userId, Kind.ENTRY, Verb.ENTER, facts, false)
+                    != OwnershipAdmission.Result.ALLOWED) {
+                continue;
+            }
+            String appId = app.getString("id");
+            for (var entry : appEntries.entries()) {
+                entries.add(ApplicationEntryEvents.entryId(appId, entry.id()));
+            }
+        }
+        return List.copyOf(entries);
     }
 
     private static boolean isAuthor(String userId, OwnerFacts facts) {
@@ -739,11 +756,9 @@ public class ObjectPermissionService {
                             new OwnerFacts(null, DefinitionState.PUBLISHED), null);
                 }
                 String name = localizedAppName(app.getJSONObject("names"), id, copy);
-                String ownerId = app.getString("ownerUserId");
-                var coauthors = app.getList("coauthorIds", String.class);
+                var facts = ApplicationCatalog.ownerFacts(app);
                 yield new ResolvedObject(new ObjectTarget(domainId, kind, id), name,
-                        new OwnerFacts(ownerId == null || ownerId.isBlank() ? null : ownerId,
-                                DefinitionState.PUBLISHED, coauthors == null ? List.of() : coauthors),
+                        facts == null ? new OwnerFacts(null, DefinitionState.PUBLISHED) : facts,
                         null);
             }
             default -> throw new IllegalStateException("Not a Java-owned object kind: " + kind);

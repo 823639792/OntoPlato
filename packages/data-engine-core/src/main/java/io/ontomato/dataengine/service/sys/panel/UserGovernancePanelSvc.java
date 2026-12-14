@@ -473,8 +473,7 @@ public class UserGovernancePanelSvc {
         UserInfo member = requireMemberInfo(domainId, userId, copy);
         EffectivePermissionView view = userPermissionSvc.getEffectivePermissionView(userId, domainId);
         var grants = authorizationPolicies.subjectPolicyGrants(domainId, userId);
-        var entries = grants.objectGrants().stream().filter(grant -> grant.target().kind() == Kind.ENTRY)
-                .map(grant -> grant.target().id()).distinct().sorted().toList();
+        var entries = rolePanelSvc.effectiveEntryIds(domainId, userId, grants.objectGrants());
         var objects = grants.objectGrants().stream().filter(grant -> grant.target().kind() != Kind.ENTRY)
                 .map(grant -> {
                     String label = ObjectPermissionVocabulary.kindLabel(grant.target().kind(), copy)

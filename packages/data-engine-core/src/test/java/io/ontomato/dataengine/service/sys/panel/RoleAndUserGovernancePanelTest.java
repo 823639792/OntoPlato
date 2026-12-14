@@ -863,6 +863,25 @@ class RoleAndUserGovernancePanelTest {
         assertEquals(1L, memberCountsAfter.getJSONObject("outputs").getLongValue("objectCount"));
         JSONArray memberObjectsAfter = userPanelSvc.effectiveAccess(VIEWER, "u-alice", "object", null, COPY);
         assertEquals(1, memberObjectsAfter.size());
+
+        // 6. Authored/coauthored application entries appear in member effective entry access and effectivePermissions
+        //    with Author source, while never leaking into role-level summaries.
+        when(objectPermissionService.authoredJavaEntries(DOMAIN, "u-alice")).thenReturn(List.of("app-mine/main"));
+        when(authorizationPolicies.subjectPolicyGrants(DOMAIN, "u-alice")).thenReturn(
+                new AuthorizationPolicies.SubjectPolicyGrants(List.of(), List.of(entryGrant, memberEntryGrant)));
+        JSONObject authoredCounts = userPanelSvc.effectiveAccessCounts(DOMAIN, "u-alice", COPY);
+        assertEquals(3L, authoredCounts.getJSONObject("outputs").getLongValue("entryCount"));
+        JSONArray authoredEntries = userPanelSvc.effectiveAccess(VIEWER, "u-alice", "entry", null, COPY);
+        assertEquals(3, authoredEntries.size());
+        assertTrue(authoredEntries.stream().anyMatch(row -> {
+            var fields = ((JSONObject) row).getJSONObject("fields");
+            return fields.getString("object").contains("app-mine/main")
+                    && fields.getJSONArray("sources").contains(COPY.get("objectPerm.author"));
+        }));
+        JSONObject authoredSummary = userPanelSvc.effectivePermissions(DOMAIN, "u-alice", COPY);
+        assertEquals(3, authoredSummary.getJSONObject("fields").getIntValue("entryPermissionCount"));
+        assertTrue(authoredSummary.getJSONObject("fields").getList("entryPermissions", String.class)
+                .contains("app-mine/main"));
     }
 
     private static JSONObject fieldByPath(JSONArray fields, String path) {

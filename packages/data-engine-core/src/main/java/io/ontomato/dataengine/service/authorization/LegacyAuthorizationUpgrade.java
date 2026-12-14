@@ -58,7 +58,7 @@ public final class LegacyAuthorizationUpgrade {
             if (management()) return new Management(key);
             var target = in(domain);
             return switch (verb) {
-                case ENTER -> new Entry(target);
+                case ENTER -> new Entry(target, facts);
                 case EXECUTE -> new AuthorizationService.Action(target, new Standalone(),
                         ExecutionTarget.LIVE, facts);
                 default -> new ObjectAccess(target, verb, facts);
