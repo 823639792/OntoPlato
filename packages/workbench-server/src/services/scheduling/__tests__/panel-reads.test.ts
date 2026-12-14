@@ -95,6 +95,42 @@ it("keeps native trigger names when application label reads are refused", async 
   expect(fetch).not.toHaveBeenCalled();
 });
 
+it("shows consistent owner-resolved coauthor and reviewer usernames across catalogue cards and detail records", async () => {
+  const reviewedTask = {
+    ...triggerFixture,
+    creatorId: "10001",
+    creatorName: "Alice",
+    executorId: "10002",
+    executorName: "Bob",
+    coauthorIds: ["10003", "10004"],
+    coauthorNames: ["Carol", "Dave"],
+    reviewedBy: "10005",
+    reviewedByName: "Eve",
+  };
+  const catalogueRead = await prepareRegisteredTriggerRead({ kind: "platform", typeId: TRIGGER, method: "catalogue" }, {}, viewer)!;
+  const { value: catalogueRows } = unwrapReadDirective(await catalogueRead.present(owner, [
+    { status: "ready", payload: [rowFacts(reviewedTask)] },
+    { status: "forbidden", error: "Application directory refused" },
+    { status: "forbidden", error: "Application labels refused" },
+  ]));
+  const recordRead = await prepareRegisteredTriggerRead(
+    { kind: "platform", typeId: TRIGGER, method: "record", primaryKey: reviewedTask.id }, {}, viewer,
+  )!;
+  const { value: detailRecord } = unwrapReadDirective(await recordRead.present(owner, [
+    { status: "ready", payload: rowFacts(reviewedTask) },
+    { status: "forbidden", error: "Application directory refused" },
+    { status: "forbidden", error: "Application labels refused" },
+  ]));
+  const expected = {
+    creatorName: "Alice",
+    executorName: "Bob",
+    coauthorIds: "Carol, Dave",
+    reviewedBy: "Eve",
+  };
+  expect(panelReadResultSchemas.panelRecordList.parse(catalogueRows)[0]!.fields).toMatchObject(expected);
+  expect(panelReadResultSchemas.panelRecord.parse(detailRecord).fields).toMatchObject(expected);
+});
+
 function triggerFormFacts(agentIds: readonly string[] = []): [JavaPanelReadResult, JavaPanelReadResult, JavaPanelReadResult] {
   return [
     { status: "ready", payload: { actions: [{ id: "post", name: "Post orders", description: null }], workflows: [] } },

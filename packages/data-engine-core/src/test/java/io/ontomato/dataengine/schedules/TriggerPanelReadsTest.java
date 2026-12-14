@@ -74,6 +74,8 @@ class TriggerPanelReadsTest {
       when(task.executor()).thenReturn("admin");
       when(task.updatedAt()).thenReturn(Instant.EPOCH);
     }
+    when(paused.coauthors()).thenReturn(List.of("10002", "10003"));
+    when(paused.reviewer()).thenReturn("10004");
     when(recent.executor()).thenReturn("member-no-name");
     var frequency = object("kind", "daily", "time", "09:00");
     when(paused.definition()).thenReturn(new TaskDefinition("paused", null,
@@ -98,18 +100,26 @@ class TriggerPanelReadsTest {
         new TaskStore.RunViews("paused", activeId, null, null, null),
         new TaskStore.RunViews("recent", null, null, null, completed)));
     when(capabilities.names("tenant", List.of(paused, recent))).thenReturn(new TriggerCapabilities.Names(Map.of(), Map.of()));
-    when(principalNames.principalNames("tenant", Set.of("admin", "member-no-name"))).thenReturn(Map.of("admin", "Administrator"));
+    when(principalNames.principalNames(eq("tenant"), argThat(ids ->
+        Set.copyOf(ids).equals(Set.of("admin", "10002", "10003", "10004", "member-no-name")))))
+        .thenReturn(Map.of("admin", "Administrator", "10002", "Alice", "10004", "Reviewer Bob"));
 
     var catalogue = reads.triggerPanelCatalogue(principalNames).handler();
     var rows = JSON.valueToTree(catalogue.read(subject, Map.of("status", Trigger.PUBLISHED)));
     assertEquals("paused", rows.at("/0/task/id").asText());
     assertEquals(object("isRunning", true, "needsIntervention", true, "attentionGroup", "issues"), rows.at("/0/attention"));
+    assertEquals("Administrator", rows.at("/0/task/creatorName").asText());
     assertEquals("Administrator", rows.at("/0/task/executorName").asText());
+    assertEquals(array().add("Alice").add("10003"), rows.at("/0/task/coauthorNames"));
+    assertEquals("Reviewer Bob", rows.at("/0/task/reviewedByName").asText());
     assertEquals("schedule", rows.at("/0/task/triggerSource/kind").asText());
     assertEquals("workflow", rows.at("/0/task/triggerActivation/kind").asText());
     assertEquals("wf", rows.at("/0/task/triggerActivation/id").asText());
     assertEquals(object(), rows.at("/0/task/content/inputs"));
+    assertEquals("Administrator", rows.at("/1/task/creatorName").asText());
     assertEquals("member-no-name", rows.at("/1/task/executorName").asText());
+    assertEquals(array(), rows.at("/1/task/coauthorNames"));
+    assertTrue(rows.at("/1/task/reviewedByName").isNull());
     assertEquals("results", rows.at("/1/attention/attentionGroup").asText());
     when(store.runViews(List.of("recent"), "admin"))
         .thenReturn(List.of(new TaskStore.RunViews("recent", null, null, null, completed)));
@@ -250,10 +260,44 @@ class TriggerPanelReadsTest {
     when(snapshot.domainId()).thenReturn("tenant");
     when(snapshot.executorId()).thenReturn("someone-else");
 
-    var failure = assertThrows(ScheduleException.class, () -> reads.triggerPanelRunRecord((language, key) -> key)
+    var failure = assertThrows(ScheduleException.class, () -> reads.triggerPanelRunRecord((language, key) -> key, principalNames)
         .handler().read(subject, Map.of("primaryKey", "readable", "runId", id.toString())));
     assertEquals("TASK_NOT_FOUND", failure.code);
     verifyNoInteractions(identity);
+  }
+
+  @Test
+  void resolvesAllPersonnelFieldsConsistentlyAcrossListRecordAndPanelRecord() {
+    var task = trigger("reviewed-task");
+    when(task.creator()).thenReturn("10001");
+    when(task.executor()).thenReturn("10002");
+    when(task.coauthors()).thenReturn(List.of("10003", "10004"));
+    when(task.reviewer()).thenReturn("10005");
+    when(task.summary()).thenReturn(array());
+    when(task.updatedAt()).thenReturn(Instant.EPOCH);
+    when(task.definition()).thenReturn(runDefinition());
+    when(store.candidates("tenant", null, null, null)).thenReturn(List.of(task));
+    when(store.get("reviewed-task", false)).thenReturn(task);
+    when(definitions.canRead(any(), any())).thenReturn(true);
+    when(store.runViews(List.of("reviewed-task"), "admin"))
+        .thenReturn(List.of(new TaskStore.RunViews("reviewed-task", null, null, null, null)));
+    when(capabilities.names("tenant", List.of(task))).thenReturn(new TriggerCapabilities.Names(Map.of(), Map.of()));
+    when(principalNames.principalNames(eq("tenant"), argThat(ids ->
+        Set.copyOf(ids).equals(Set.of("10001", "10002", "10003", "10004", "10005")))))
+        .thenReturn(Map.of("10001", "Alice", "10002", "Bob", "10003", "Carol", "10004", "Dave", "10005", "Eve"));
+
+    var listTask = JSON.valueToTree(reads.triggerPanelList(principalNames).handler().read(subject, Map.of())).at("/0/task");
+    var recordTask = (JsonNode) reads.triggerPanelRecord(principalNames).handler()
+        .read(subject, Map.of("primaryKey", "reviewed-task"));
+    var panelRecordTask = JSON.valueToTree(reads.triggerPanelRecordFacts(principalNames).handler()
+        .read(subject, Map.of("primaryKey", "reviewed-task"))).path("task");
+
+    for (var actual : List.of(listTask, recordTask, panelRecordTask)) {
+      assertEquals("Alice", actual.path("creatorName").asText());
+      assertEquals("Bob", actual.path("executorName").asText());
+      assertEquals(array().add("Carol").add("Dave"), actual.path("coauthorNames"));
+      assertEquals("Eve", actual.path("reviewedByName").asText());
+    }
   }
 
   @Test
@@ -270,7 +314,9 @@ class TriggerPanelReadsTest {
     when(store.history(task, "admin", null, null, 21)).thenReturn(firstPage);
     when(store.run(last.id())).thenReturn(last);
     when(store.history(task, "admin", last.startedAt(), last.id(), 21)).thenReturn(List.of(earlier.getLast()));
-    var history = reads.triggerPanelRunRecords((language, key) -> key).handler();
+    when(principalNames.principalNames(eq("tenant"), argThat(ids -> Set.copyOf(ids).equals(Set.of("admin")))))
+        .thenReturn(Map.of("admin", "Administrator"));
+    var history = reads.triggerPanelRunRecords((language, key) -> key, principalNames).handler();
 
     var active = assertInstanceOf(ValueResult.class, history.read(subject, Map.of("primaryKey", task.id())));
     assertEquals(5000, active.rereadAfterMs());
@@ -279,9 +325,11 @@ class TriggerPanelReadsTest {
     assertEquals(20, page.get("rows").size());
     assertEquals(last.id().toString(), page.get("nextCursor").asText());
     assertEquals("running", page.at("/rows/0/outputs/status").asText());
+    assertEquals("Administrator", page.at("/rows/0/fields/executorId").asText());
     var older = assertInstanceOf(JsonNode.class, history.read(subject,
         Map.of("primaryKey", task.id(), "cursor", last.id().toString())));
     assertEquals(earlier.getLast().id().toString(), older.at("/rows/0/primaryKey").asText());
+    assertEquals("Administrator", older.at("/rows/0/fields/executorId").asText());
     assertFalse(older.has("nextCursor"));
   }
 
@@ -297,15 +345,19 @@ class TriggerPanelReadsTest {
     var completed = run(task, "completed", "admin");
     when(store.history(task, "admin", null, null, 2)).thenReturn(List.of(active), List.of());
     when(store.run(completed.id())).thenReturn(completed);
-    var record = reads.triggerPanelRunRecord((language, key) -> key).handler();
+    when(principalNames.principalNames(eq("tenant"), argThat(ids -> Set.copyOf(ids).equals(Set.of("admin")))))
+        .thenReturn(Map.of("admin", "Administrator"));
+    var record = reads.triggerPanelRunRecord((language, key) -> key, principalNames).handler();
 
     var current = assertInstanceOf(ValueResult.class, record.read(subject, Map.of("primaryKey", task.id())));
     assertEquals(5000, current.rereadAfterMs());
     assertEquals("The trigger is paused", ((JsonNode) current.payload()).at("/fields/pauseMessage").asText());
+    assertEquals("Administrator", ((JsonNode) current.payload()).at("/fields/executorId").asText());
     var focused = assertInstanceOf(JsonNode.class, record.read(subject,
         Map.of("primaryKey", task.id(), "runId", completed.id().toString())));
     assertEquals(completed.id().toString(), focused.get("primaryKey").asText());
     assertEquals("platformSchedules.runStatus.completed", focused.at("/fields/status").asText());
+    assertEquals("Administrator", focused.at("/fields/executorId").asText());
     assertEquals("Earlier result\n\nSecond paragraph", focused.at("/fields/result").asText());
     assertEquals("/agents/chat?sessionId=old", focused.at("/outputs/resultPath").asText());
     assertEquals(object("kind", "json", "value", completed.resultLink()), focused.at("/fields/resultLink"));

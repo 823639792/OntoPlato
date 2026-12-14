@@ -22,6 +22,7 @@ import io.ontomato.dataengine.service.authorization.ManagementOperations;
 import io.ontomato.dataengine.service.identity.UserCredentials;
 import java.time.Instant;
 import java.time.ZoneId;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
@@ -801,17 +802,19 @@ public class PlatformTasks {
     return new RunPage(selected, rows.size() > limit ? selected.getLast().id().toString() : null);
   }
 
-  Object panelRunRecords(SubjectContext subject, String id, String cursor, Function<String, String> labels) {
+  Object panelRunRecords(SubjectContext subject, String id, String cursor, Function<String, String> labels,
+      Function<Collection<String>, Map<String, String>> principalNames) {
     var task = accessible(id, subject, Verb.USE, false);
     var member = subject.identity().userId();
     var page = runPage(task, member, cursor, 20);
-    return new TriggerRunRecords(labels).page(page.runs(), page.nextCursor(), member);
+    return new TriggerRunRecords(labels, principalNames).page(page.runs(), page.nextCursor(), member);
   }
 
-  Object panelRunRecord(SubjectContext subject, String id, UUID runId, Function<String, String> labels) {
+  Object panelRunRecord(SubjectContext subject, String id, UUID runId, Function<String, String> labels,
+      Function<Collection<String>, Map<String, String>> principalNames) {
     var task = accessible(id, subject, Verb.USE, false);
     var member = subject.identity().userId();
-    var records = new TriggerRunRecords(labels);
+    var records = new TriggerRunRecords(labels, principalNames);
     if (runId != null) return records.detail(run(task, runId, member), member, null);
     var page = runPage(task, member, null, 1);
     var pause = pauseView(task, member);
