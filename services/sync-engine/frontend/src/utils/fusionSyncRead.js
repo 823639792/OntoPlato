@@ -4,7 +4,32 @@ export function isFusionSyncRead(browser = window) {
   return fusionBuild && browser.parent !== browser && new URLSearchParams(browser.location.search).get('fusionSyncRead') === '1'
 }
 
-export function readFusionSync(operation, value, browser = window) {
+/**
+ * The module runs inside the platform origin, so it can read the synchronization list over the
+ * platform route directly; the host bridge remains for deployments where the module is framed
+ * from another origin. Both paths return the wrapper's `data` payload.
+ */
+async function readFromPlatform(operation, value, browser) {
+  const token = browser.localStorage?.getItem('data_agent_token')
+  if (!token) return undefined
+  const path = operation === 'list'
+    ? `/api/datagov-sync/releases?page=${value}`
+    : `/api/datagov-sync/releases/${value}`
+  const response = await browser.fetch(path, { headers: { tk: token }, credentials: 'same-origin' })
+  const body = await response.json().catch(() => null)
+  if (response.ok && body && typeof body.data === 'object') return body.data
+  throw Object.assign(new Error(response.status === 403 ? '当前域没有同步记录读取权限' : '平台同步记录暂不可用'), { status: response.status })
+}
+
+export async function readFusionSync(operation, value, browser = window) {
+  // The nested module carries no embed context of its own, but it shares the platform origin
+  // and session storage, which is enough for the direct route.
+  try {
+    const direct = await readFromPlatform(operation, value, browser)
+      if (direct !== undefined) return direct
+  } catch (error) {
+    if (error?.status) throw error
+  }
   const parent = browser.parent
   const origin = browser.location.origin
   const requestId = Array.from(browser.crypto.getRandomValues(new Uint32Array(4)), n => n.toString(16).padStart(8, '0')).join('-')
