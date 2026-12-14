@@ -57,6 +57,7 @@ const entries = computed(() => [
 .knowledge-nav-scroll { flex: 1; min-height: 0; overflow-y: auto; }
 .nav-label { margin: var(--spacing-md) var(--spacing-sm) var(--spacing-sm); }
 nav > button { box-sizing: border-box; display: flex; align-items: center; gap: var(--spacing-sm); width: 100%; min-height: var(--control-height); padding: var(--spacing-sm); border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--el-text-color-regular); text-align: start; font: inherit; font-size: var(--text-sm); cursor: pointer; }
+nav > button + button { margin-block-start: 2px; }
 nav > button > svg { flex-shrink: 0; color: var(--el-text-color-secondary); }
 nav > button > span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 nav > button:hover { background: var(--shell-panel-hover, var(--el-fill-color)); }
