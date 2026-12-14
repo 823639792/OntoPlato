@@ -97,15 +97,28 @@ test("images workflow keeps BuildKit cache in a dedicated package and read-only 
   assert.match(registry, /BUILD_CACHE_REF="\$\{BUILD_CACHE_REPO\}:\$\{target\}-\$\{arch\}"/);
 });
 
-test("images workflow publishes develop without waiting on checks while gating tags on tag-guard and dual-arch builds", () => {
+test("images workflow builds amd64-only for develop without waiting on checks while gating tags on tag-guard and dual-arch builds", () => {
   const workflow = readFileSync(join(github, "workflows", "images.yml"), "utf8");
   const jobs = parseWorkflowJobs(workflow);
 
   assert.ok(!jobs.has("checks"), "images.yml must not run checks; post-merge checks belong in pr-checks.yml");
   const buildJob = jobs.get("build") ?? "";
   assert.match(buildJob, /^\s*needs:\s*\[tag-guard\]/m);
-  assert.match(buildJob, /arch:\s*amd64/);
-  assert.match(buildJob, /arch:\s*arm64/);
+  const matrixMatch = buildJob.match(
+    /^\s*matrix:\s*\$\{\{\s*fromJson\(github\.ref == 'refs\/heads\/develop' && '([^']+)' \|\| '([^']+)'\)\s*\}\}\s*$/m,
+  );
+  assert.ok(matrixMatch, "build job matrix must branch on refs/heads/develop via fromJson");
+  assert.deepEqual(JSON.parse(matrixMatch[1]), {
+    include: [{ arch: "amd64", runner: "ubuntu-24.04" }],
+  });
+  assert.deepEqual(JSON.parse(matrixMatch[2]), {
+    include: [
+      { arch: "amd64", runner: "ubuntu-24.04" },
+      { arch: "arm64", runner: "ubuntu-24.04-arm" },
+    ],
+  });
+  const timeoutMatch = buildJob.match(/^\s*timeout-minutes:\s*(\d+)\s*$/m);
+  assert.ok(timeoutMatch && Number(timeoutMatch[1]) <= 60, "build job timeout-minutes must stay bounded (<= 60)");
 
   const indexJob = jobs.get("index") ?? "";
   assert.match(indexJob, /^\s*needs:\s*\[tag-guard,\s*build\]/m);
