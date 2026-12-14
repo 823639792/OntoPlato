@@ -1557,6 +1557,14 @@ class PermissionPolicyGovernancePanelSvcTest {
                 result.getJSONArray("options").getJSONObject(0).getString("description"));
     }
 
+    @Test
+    void policyTypeSchemaIncludesObjectPolicyType() {
+        JSONObject createForm = owner.form(actor, null, null, COPY);
+        JSONObject typeField = fieldByPath(createForm.getJSONArray("fields"), "/postType");
+        List<Integer> enumValues = typeField.getJSONObject("valueSchema").getList("enum", Integer.class);
+        assertTrue(enumValues.containsAll(List.of(PolicyTypes.MANAGEMENT, PolicyTypes.BUSINESS_DATA, PolicyTypes.OBJECT)));
+    }
+
     private static final class InMemoryAuthorizationStore extends JdbcAuthorizationStore {
         private final Map<String, List<PolicyRef>> rolePolicies = new LinkedHashMap<>();
         private final Map<String, Set<String>> managementOperations = new LinkedHashMap<>();

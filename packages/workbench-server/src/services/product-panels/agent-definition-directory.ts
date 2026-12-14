@@ -229,12 +229,14 @@ export const agentDefinitionDataReadRegistrations: RegisteredDataReadRegistratio
         const { agents } = await listAssistantAgentsInRange(owner, credentials, range, entryApplication);
         return agents.map(agent => {
           const row = conversationAgentRow(agent);
-          // Panel outputs hold scalars only, so the composer reads the attachment support as two flags.
-          const outputs = { ...row.outputs, attachmentFiles: agent.attachments.files, attachmentImages: agent.attachments.images };
-          const fields = agent.shortcuts?.length
-            ? { ...row.fields, shortcuts: { kind: "json" as const, value: agent.shortcuts } }
-            : row.fields;
-          return { ...row, fields, outputs: agent.kind ? { ...outputs, kind: agent.kind } : outputs };
+          // Panel outputs hold scalars only, so the shell reads attachment and report skill support as scalar flags.
+          const outputs = {
+            ...row.outputs,
+            attachmentFiles: agent.attachments.files,
+            attachmentImages: agent.attachments.images,
+            ...(agent.reportSkill ? { reportSkill: true } : {}),
+          };
+          return { ...row, outputs: agent.kind ? { ...outputs, kind: agent.kind } : outputs };
         });
       });
     },

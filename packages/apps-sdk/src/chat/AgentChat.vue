@@ -21,7 +21,7 @@ import {
   type ShellFeedbackPort,
   type ShellLabels,
 } from "@ontomato/agent-shell-ui";
-import { agentSkillShortcutSchema, type AgentHostSession } from "@ontomato/contracts/agent-host";
+import type { AgentHostSession } from "@ontomato/contracts/agent-host";
 import { agentAttachmentSupportSchema } from "@ontomato/contracts/user-attachments";
 import { panelOperationConfirmationResultSchema } from "@ontomato/contracts/panel-agent";
 import type { RuntimeJsonValue } from "@ontomato/contracts/agent-runtime-values";
@@ -191,25 +191,18 @@ const candidates = computed(() => {
   const answer = candidateData?.value;
   return answer?.status === "ready" ? panelRecordListSchema.safeParse(answer.value) : null;
 });
-const agents = computed<AgentHostAgent[]>(() => (candidates.value?.data ?? []).map(row => {
-  const rawShortcuts = row.fields.shortcuts;
-  const shortcuts = rawShortcuts && typeof rawShortcuts === "object" && !Array.isArray(rawShortcuts)
-    && "kind" in rawShortcuts && rawShortcuts.kind === "json"
-    ? agentSkillShortcutSchema.array().parse(rawShortcuts.value)
-    : undefined;
-  return {
-    id: row.primaryKey,
-    name: row.label,
-    description: row.subtitle ?? "",
-    icon: typeof row.fields.icon === "string" ? row.fields.icon || null : null,
-    enabled: true,
-    applicationId: typeof row.outputs?.applicationId === "string" ? row.outputs.applicationId : null,
-    // What the agent can use a message's files and images for: the composer offers only that. A row's outputs are scalars.
-    attachments: agentAttachmentSupportSchema.parse({ files: row.outputs?.attachmentFiles, images: row.outputs?.attachmentImages }),
-    ...(shortcuts?.length ? { shortcuts } : {}),
-    ...(typeof row.outputs?.kind === "string" ? { kind: row.outputs.kind } : {}),
-  };
-}));
+const agents = computed<AgentHostAgent[]>(() => (candidates.value?.data ?? []).map(row => ({
+  id: row.primaryKey,
+  name: row.label,
+  description: row.subtitle ?? "",
+  icon: typeof row.fields.icon === "string" ? row.fields.icon || null : null,
+  enabled: true,
+  applicationId: typeof row.outputs?.applicationId === "string" ? row.outputs.applicationId : null,
+  // What the agent can use a message's files and images for: the composer offers only that. A row's outputs are scalars.
+  attachments: agentAttachmentSupportSchema.parse({ files: row.outputs?.attachmentFiles, images: row.outputs?.attachmentImages }),
+  ...(row.outputs?.reportSkill === true ? { reportSkill: true } : {}),
+  ...(typeof row.outputs?.kind === "string" ? { kind: row.outputs.kind } : {}),
+})));
 const agentRequest = computed<DefaultAgent | null>(() => {
   if (props.agentId) return { kind: "id", id: props.agentId };
   return props.agentKind ? { kind: "preset", agentKind: props.agentKind } : null;
@@ -440,6 +433,7 @@ if (chat) {
   useMemberOutput("sessionId", () => currentSessionId.value);
   useMemberOutput("busy", () => innerBusy.value);
   useMemberOutput("cancelRunId", () => chat.cancelRun.value);
+  useMemberOutput("reportSkill", () => activeAgent.value?.reportSkill === true);
 }
 
 function handleArtifactUpdate(target: AgentArtifactTarget | null) {
@@ -460,6 +454,7 @@ async function reset() {
     draftScopeRevision++;
     draftRevision++;
     createdSessionForDraft = null;
+    if (currentArtifact.value !== null) handleArtifactUpdate(null);
     prefill("");
     return true;
   } catch (reason) {

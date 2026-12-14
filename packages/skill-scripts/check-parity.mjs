@@ -7,10 +7,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import {
-  SKILL_SUPPORTED_LOCALES,
-  ontoplatoSkillConfigSchema,
-} from "@ontomato/contracts/agent-runtime-skills";
+import { ontoplatoSkillConfigSchema } from "@ontomato/contracts/agent-runtime-skills";
 import { parse as parseYaml } from "yaml";
 
 const PKG_DIR = path.dirname(fileURLToPath(import.meta.url));
@@ -57,7 +54,6 @@ export const EXPECTED_MANIFEST_SKILLS = new Set([
   "ontoplato-page-operator",
   "ontoplato-panel-builder",
   "ontoplato-query",
-  "ontoplato-report",
 ]);
 
 export const RUNTIME_ONLY_ARTIFACTS = new Set([
@@ -171,17 +167,6 @@ function validateOntoplatoJson(filePath, skillId, errors) {
       errors.push(`${relPath}: duplicate callback "${cb}"`);
     }
     seenCallbacks.add(cb);
-  }
-  // Built-in skills must ship every supported platform locale on each declared shortcut.
-  for (const shortcut of config.shortcuts) {
-    for (const field of ["label", "prompt"]) {
-      const map = shortcut[field];
-      for (const locale of SKILL_SUPPORTED_LOCALES) {
-        if (typeof map[locale] !== "string" || !map[locale].trim()) {
-          errors.push(`${relPath}: shortcut "${shortcut.id}" ${field} missing locale "${locale}"`);
-        }
-      }
-    }
   }
   if (!EXPECTED_MANIFEST_SKILLS.has(skillId)) {
     errors.push(`${relPath}: ontoplato.json is not allowed for ${skillId}`);

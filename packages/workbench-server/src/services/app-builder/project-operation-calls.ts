@@ -391,7 +391,7 @@ export const builderPublishHooks: Pick<Extract<PanelWriteServerOperation, { kind
   "prepareCall" | "describeConfirmation" | "supersedesPending"
 > = {
   async prepareCall({ executor, locale }: PanelOperationHost, call, { agentRun }) {
-    if (!agentRun || executor.credentials.executionKind === "preview") return call;
+    if (!agentRun) return call;
     const { appId, commit } = builderPublishFieldsSchema.parse(call.input.values);
     let frozenCommit: string;
     if (commit) {

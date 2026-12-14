@@ -60,6 +60,7 @@ vi.mock("../../services/skills/operations", () => ({
 vi.mock("../../services/assistant/model-panel-form", async original => ({
   ...await original<typeof import("../../services/assistant/model-panel-form")>(),
   readModelChoices: async () => ({ options: [] }),
+  readKnowledgeSpaceOptions: async () => [],
 }));
 
 import assistantRouter from "../routes/assistant";

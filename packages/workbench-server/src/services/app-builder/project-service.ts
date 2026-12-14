@@ -1,3 +1,4 @@
+import { AGENT_EXECUTION_HEADER } from "@ontomato/contracts/agent-runtime-business-callbacks";
 import { PREVIEW_WRITE_FORBIDDEN, PREVIEW_WRITE_MESSAGE } from "@ontomato/contracts/execution-context";
 import type { initialEntryOpeningResultSchema } from "@ontomato/contracts/entry-dependencies";
 import { randomUUID } from "node:crypto";
@@ -1100,8 +1101,11 @@ export async function publishApplicationBuilderSource(
   appId: string,
   input: { commit?: string | null; name?: string; icon?: string },
 ): Promise<BuilderPublication> {
-  if (credentials.executionKind === "preview") {
-    throw new HttpError(422, PREVIEW_WRITE_MESSAGE, PREVIEW_WRITE_FORBIDDEN);
+  if (credentials.headers?.[AGENT_EXECUTION_HEADER] !== undefined) {
+    if (credentials.executionKind === "preview") {
+      throw new HttpError(422, PREVIEW_WRITE_MESSAGE, PREVIEW_WRITE_FORBIDDEN);
+    }
+    throw new HttpError(403, "Application publication requires user confirmation", "FORBIDDEN");
   }
   const ctx = await authorizeBuilderProject(owner, credentials, appId);
   if (!ctx.project) {

@@ -2,8 +2,10 @@
 export default {
   conversationResults: {
     "dashboard": "Dashboard erstellen",
+    "ppt": "PPT erstellen",
     "pdf": "PDF herunterladen",
     "dashboardName": "Analyse-Dashboard",
+    "pptRequest": "Lies den aktuellen Skill ontoplato-report erneut und erstelle aus diesem Bericht eine neue PowerPoint-Datei, auch wenn bereits eine PPT existiert. Behalte Belege und Umfang bei und gib den Link zur neuen .pptx-Datei zurück. Bericht: {source}",
     "dashboardSaved": "Unter Ihren Dashboards gespeichert.",
     "dashboardSavedWithoutSomeCharts": "Das Dashboard wurde gespeichert. Diagramme ohne Datenquelle wurden ausgelassen.",
     "openDashboardFailed": "Gespeichert, aber nicht geöffnet. Rufen Sie die Dashboard-Seite auf.",
