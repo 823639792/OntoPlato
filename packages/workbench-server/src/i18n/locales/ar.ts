@@ -596,7 +596,7 @@ export const ar = {
   "panels.trigger.fields.nextRunAt": "التشغيل التالي",
   "panels.trigger.fields.lastFiredAt": "آخر تشغيل",
   "panels.trigger.fields.createdBy": "أنشأه",
-  "panels.trigger.fields.reviewedBy": "آخر من نشره",
+  "panels.trigger.fields.reviewedBy": "راجعه",
   "panels.trigger.fields.updatedAt": "آخر تحديث",
   "panels.trigger.operations.save": "حفظ",
   "panels.trigger.operations.setStatus": "تغيير الحالة",

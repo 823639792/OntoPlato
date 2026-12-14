@@ -556,7 +556,7 @@ export const en = {
   "panels.trigger.fields.nextRunAt": "Next run",
   "panels.trigger.fields.lastFiredAt": "Last fired",
   "panels.trigger.fields.createdBy": "Created by",
-  "panels.trigger.fields.reviewedBy": "Last published by",
+  "panels.trigger.fields.reviewedBy": "Reviewed by",
   "panels.trigger.fields.updatedAt": "Last updated",
   "panels.trigger.operations.save": "Save",
   "panels.trigger.operations.setStatus": "Change status",
