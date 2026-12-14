@@ -66,6 +66,22 @@ public class EpistemeReadService {
         if (result.getBooleanValue("truncated") || page.getBooleanValue("truncated"))
             throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "Knowledge scope is incomplete");
         var rows = page.getJSONArray("answer");
+        if ("document_relation".equals(kind)) {
+            var visible = new JSONArray();
+            for (Object value : rows) {
+                var row = JSONObject.from(value);
+                try {
+                    one(access, "space", row.getString("space_id"));
+                    var source = one(access, "document", row.getString("document_id"));
+                    var target = one(access, "document", row.getString("target_document_id"));
+                    if (java.util.Objects.equals(source.getString("space_id"), row.getString("space_id"))
+                        && java.util.Objects.equals(target.getString("space_id"), row.getString("space_id"))) visible.add(row);
+                } catch (ResponseStatusException denied) {
+                    if (denied.getStatusCode().value() != 403 && denied.getStatusCode().value() != 404) throw denied;
+                }
+            }
+            return visible;
+        }
         if (List.of("source", "subscription").contains(kind)) {
             var visible = new JSONArray();
             for (Object value : rows) {

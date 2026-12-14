@@ -39,7 +39,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 /** The knowledge package's only fact writer; normal Action admission precedes every invocation. */
 @Component
 public class EpistemeActions implements NativeActionExecutor {
-    public static final List<String> OPERATIONS = List.of("save-space", "register", "update-document", "submit-parsed", "submit-extracted", "index", "review", "publish", "offline", "save-term", "feedback", "save-qa", "review-qa", "save-article", "save-evaluation", "save-evaluation-run", "review-feedback", "save-proposal", "review-proposal", "apply-schema-proposal", "adopt-proposal", "adopt-claim", "save-source", "save-source-item", "save-subscription", "ack-change");
+    public static final List<String> OPERATIONS = List.of("save-space", "save-document-relation", "register", "update-document", "submit-parsed", "submit-extracted", "index", "review", "publish", "offline", "save-term", "feedback", "save-qa", "review-qa", "save-article", "save-evaluation", "save-evaluation-run", "review-feedback", "save-proposal", "review-proposal", "apply-schema-proposal", "adopt-proposal", "adopt-claim", "save-source", "save-source-item", "save-subscription", "ack-change");
     private static final List<FunctionFile> FILES = List.of(new FunctionFile("main.py", "# ontomato-python:2\nraise RuntimeError('This system Action requires the Episteme native executor')\n"));
     private final JdbcTemplate jdbc;
     private final TransactionTemplate transaction;
@@ -151,7 +151,7 @@ public class EpistemeActions implements NativeActionExecutor {
             action.setName(function.getName()); action.setDescription(function.getDescription()); action.setFunction(function);
             action.setOrigin(Action.ORIGIN_SYSTEM); action.setStatus(Action.STATUS_PUBLISHED); action.setAdopted(true);
             action.setApprovalMode(Action.APPROVAL_AUTO); action.setCreatedBy(actorUserId); action.setReviewedBy(actorUserId);
-            if (Set.of("update-document", "submit-parsed", "submit-extracted", "index", "review", "publish", "offline").contains(operation))
+            if (Set.of("save-document-relation", "update-document", "submit-parsed", "submit-extracted", "index", "review", "publish", "offline").contains(operation))
                 action.setTarget(new ActionTarget("episteme_document", "document_id"));
             actions.saveDraft(action, "zh-CN");
             created.add(operation);
@@ -253,6 +253,7 @@ public class EpistemeActions implements NativeActionExecutor {
                     ? evolution.objectRefs(domain, body.getString("document_id")) : List.<Map<String, Object>>of();
                 Object result = switch (operation) {
                     case "save-space" -> saveSpace(domain, body, user);
+                    case "save-document-relation" -> saveDocumentRelation(domain, body, user);
                     case "register" -> register(domain, body, user, lang);
                     case "update-document" -> updateDocument(domain, body, user, lang);
                     case "submit-parsed" -> parsed(domain, body, user, lang);
@@ -289,10 +290,12 @@ public class EpistemeActions implements NativeActionExecutor {
     }
 
     private Object saveSpace(String domain, JSONObject body, User user) {
+        String title = required(body, "title").strip();
+        if (title.isEmpty() || title.length() > 200) throw new IllegalArgumentException("Invalid knowledge space title");
         String id = body.getString("id"); if (id == null) id = UUID.randomUUID().toString();
         var rows = jdbc.queryForList("SELECT owner_id FROM " + table(domain, "space") + " WHERE id=? FOR UPDATE", id);
         if (!rows.isEmpty() && !user.getId().equals(rows.getFirst().get("owner_id"))) throw new IllegalArgumentException("Only the space owner may update its metadata");
-        var row = JSONObject.of("id", id, "title", required(body, "title"), "owner_id", user.getId(), "labels", JSON.toJSONString(body.getOrDefault("labels", List.of())), "state", "active");
+        var row = JSONObject.of("id", id, "title", title, "owner_id", user.getId(), "labels", JSON.toJSONString(body.getOrDefault("labels", List.of())), "state", "active");
         if (rows.isEmpty()) insert(domain, "space", row);
         else {
             jdbc.update("UPDATE " + table(domain, "space") + " SET title=?,labels=? WHERE id=?", row.getString("title"), row.getString("labels"), id);
@@ -308,7 +311,48 @@ public class EpistemeActions implements NativeActionExecutor {
         return row;
     }
 
+    static JSONObject chunkingOptions(JSONObject supplied) {
+        var value = supplied == null ? new JSONObject() : supplied;
+        if (!Set.of("maxLength", "overlap").containsAll(value.keySet())) throw new IllegalArgumentException("Unknown chunking option");
+        int length = value.containsKey("maxLength") ? value.getIntValue("maxLength") : 1600;
+        int overlap = value.containsKey("overlap") ? value.getIntValue("overlap") : 0;
+        if (length < 200 || length > 16000 || overlap < 0 || overlap > 2000 || overlap >= length
+            || value.containsKey("maxLength") && (!(value.get("maxLength") instanceof Number number) || number.doubleValue() != length)
+            || value.containsKey("overlap") && (!(value.get("overlap") instanceof Number number) || number.doubleValue() != overlap))
+            throw new IllegalArgumentException("Invalid document chunking options");
+        return JSONObject.of("maxLength", length, "overlap", overlap);
+    }
+
+    private Object saveDocumentRelation(String domain, JSONObject body, User user) {
+        String sourceId = required(body, "document_id"), targetId = required(body, "target_document_id");
+        if (sourceId.equals(targetId)) throw new IllegalArgumentException("A document cannot link to itself");
+        authority.require(user, "episteme_document", sourceId);
+        authority.require(user, "episteme_document", targetId);
+        var source = one(domain, "document", sourceId);
+        var target = one(domain, "document", targetId);
+        if (!source.get("space_id").equals(target.get("space_id"))) throw new IllegalArgumentException("Documents must belong to the same knowledge space");
+        authority.require(user, "episteme_space", String.valueOf(source.get("space_id")));
+        String kind = required(body, "kind");
+        if (!Set.of("related", "references", "supplements", "supersedes").contains(kind)) throw new IllegalArgumentException("Unsupported document relationship");
+        String note = body.getString("note");
+        if (note != null && note.length() > 1000) throw new IllegalArgumentException("Relationship note is too long");
+        String state = body.getString("state");
+        if (state == null) state = "active";
+        if (!Set.of("active", "archived").contains(state)) throw new IllegalArgumentException("Invalid relationship state");
+        String id = digest(sourceId + ":" + targetId + ":" + kind);
+        var labels = new java.util.LinkedHashSet<String>();
+        for (var document : List.of(source, target)) {
+            if (document.get("labels") instanceof String value) labels.addAll(JSON.parseArray(value, String.class));
+        }
+        jdbc.update("INSERT INTO " + table(domain, "document_relation")
+            + " (id,space_id,document_id,target_document_id,kind,note,labels,state,created_by,created_at) VALUES (?,?,?,?,?,?,?,?,?,?)"
+            + " ON CONFLICT (id) DO UPDATE SET note=EXCLUDED.note,labels=EXCLUDED.labels,state=EXCLUDED.state",
+            id, source.get("space_id"), sourceId, targetId, kind, note == null ? "" : note, JSON.toJSONString(labels), state, user.getId(), Instant.now().toString());
+        return JSONObject.of("id", id, "state", state);
+    }
+
     private Object register(String domain, JSONObject body, User user, String lang) {
+        String chunking = chunkingOptions(body.getJSONObject("chunking")).toJSONString();
         String space = required(body, "space_id"); var spaceRecord = one(domain, "space", space);
         for (String key : List.of("effective_from", "effective_to", "review_at")) {
             String date = body.getString(key); if (date != null && !date.isBlank()) Instant.parse(date);
@@ -321,7 +365,7 @@ public class EpistemeActions implements NativeActionExecutor {
         jdbc.queryForObject("SELECT pg_advisory_xact_lock(hashtext(?))", Object.class, domain + space + hash);
         if ((documentId == null || documentId.isBlank()) && !body.getBooleanValue("independent_document")) {
             var duplicates = jdbc.queryForList("SELECT v.id,v.document_id FROM " + table(domain, "version") + " v JOIN " + table(domain, "document")
-                + " d ON d.id=v.document_id WHERE d.space_id=? AND v.file_hash=?", space, hash);
+                + " d ON d.id=v.document_id WHERE d.space_id=? AND v.file_hash=? AND COALESCE(v.chunking_json,?)=?", space, hash, chunkingOptions(null).toJSONString(), chunking);
             for (var candidate : duplicates) {
                 try { authority.require(user, "episteme_document", (String) candidate.get("document_id")); }
                 catch (org.springframework.web.server.ResponseStatusException denied) {
@@ -347,13 +391,13 @@ public class EpistemeActions implements NativeActionExecutor {
                 "state", "draft", "revision", 0, "effective_from", body.getString("effective_from"), "effective_to", body.getString("effective_to"),
                 "review_at", body.getString("review_at"), "updated_at", now));
         } else if (!space.equals(docs.getFirst().get("space_id"))) throw new IllegalArgumentException("Document belongs to a different space");
-        var duplicate = jdbc.queryForList("SELECT * FROM " + table(domain, "version") + " WHERE document_id=? AND file_hash=?", documentId, hash);
+        var duplicate = jdbc.queryForList("SELECT * FROM " + table(domain, "version") + " WHERE document_id=? AND file_hash=? AND COALESCE(chunking_json,?)=?", documentId, hash, chunkingOptions(null).toJSONString(), chunking);
         if (!duplicate.isEmpty()) return JSONObject.of("document_id", documentId, "version_id", duplicate.getFirst().get("id"), "duplicate", true);
         String version = UUID.randomUUID().toString();
         Integer number = jdbc.queryForObject("SELECT COALESCE(MAX(version_no),0)+1 FROM " + table(domain, "version") + " WHERE document_id=?", Integer.class, documentId);
         jdbc.update("INSERT INTO " + table(domain, "media") + " (id,bytes) VALUES (?,?)", version, bytes);
         insert(domain, "version", JSONObject.of("id", version, "document_id", documentId, "filename", required(body, "filename"), "mime", body.getString("mime"),
-            "file_hash", hash, "media_ref", version, "version_no", number, "parse_revision", 0, "processing_state", "registered", "state", "draft", "created_by", user.getId(), "created_at", now));
+            "file_hash", hash, "chunking_json", chunking, "media_ref", version, "version_no", number, "parse_revision", 0, "processing_state", "registered", "state", "draft", "created_by", user.getId(), "created_at", now));
         if (existingDocument) {
             jdbc.update("UPDATE " + table(domain, "document") + " SET \"updated_at\"=? WHERE id=?", now, documentId);
         }

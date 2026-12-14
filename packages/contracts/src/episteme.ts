@@ -134,8 +134,16 @@ export const epistemeSearchSchema = z.object({
   definitionId: z.string().optional(), parameters: knowledgeParameters.optional(),
   document_type: z.string().optional(), from: z.string().datetime().optional(), to: z.string().datetime().optional(),
 }).strict();
+/** Lengths use UTF-16 code units; table and image blocks retain their source structure. */
+export const knowledgeChunkingSchema = z.object({
+  maxLength: z.number().int().min(200).max(16000).default(1600),
+  overlap: z.number().int().min(0).max(2000).default(0),
+}).strict().refine(value => value.overlap < value.maxLength, "Overlap must be smaller than chunk length");
+export type KnowledgeChunking = z.infer<typeof knowledgeChunkingSchema>;
+
 export const epistemeMetadataSchema = z.object({ space_id: z.string().min(1), title: z.string().min(1).max(500), document_id: z.string().optional(),
   activate: z.boolean().default(true),
+  chunking: knowledgeChunkingSchema.optional(),
   owner_id: z.string().min(1).optional(),
   document_type: z.string().max(100).optional(), labels: z.array(z.string().max(100)).max(30).default([]),
   effective_from: z.string().datetime().optional(), effective_to: z.string().datetime().optional(), review_at: z.string().datetime().optional(),
@@ -185,7 +193,18 @@ export interface KnowledgeBacklinks {
 }
 
 /** Current, readable evidence connecting documents through confirmed object mentions. */
+export interface KnowledgeDocumentRelation {
+  id: string;
+  sourceId: string;
+  targetId: string;
+  kind: "related" | "references" | "supplements" | "supersedes";
+  note: string;
+  sourceTitle: string;
+  targetTitle: string;
+}
+
 export interface KnowledgeDocumentGraph {
+  relations?: KnowledgeDocumentRelation[];
   documents: { id: string; title: string; documentType: string; state: string }[];
   objects: {
     className: string;
