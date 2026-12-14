@@ -38,7 +38,7 @@
     projection's `config` instead; no other attribute on `<Projection>` configures the component, and a value written in
     both places is an offline-check error. If the header shows the primary key, that class has no display field
     configured; add one following `ontoplato-model-builder`.
-  - optional `back-label` + `@back` (wired to `navigateBack(CATALOG_PATH)` on detail entries or `usePanelBack` for panel-local views)
+  - optional `back-label` + `@back` (wired to `navigateBack(instance.state.values.value.catalogPath)` on detail entries, where `catalogPath` is passed via entry `inputs`, or `usePanelBack` for panel-local views)
   - Always declare `<template #actions>` for custom actions and put visibility conditions inside. Unmount actions that
     are unavailable in the current view or mode with `v-if` (or gate them with `usePanelOperation(..., { available })`)
     so inactive entries do not remain registered for `page_action`. Use `v-show` only in the specific case where a
@@ -60,10 +60,10 @@ import { mountPanel, usePanelContext, usePanelFormDraft } from "@ontomato/sdk/pa
 
 await mountPanel({
   setup() {
-    const { navigateBack } = usePanelContext();
+    const { instance, navigateBack } = usePanelContext();
     const formDraft = usePanelFormDraft("form");
-    // Steps back to the in-platform previous page when available, else falls back to CATALOG_PATH, with unified unsaved-changes guard.
-    const goBack = () => navigateBack(CATALOG_PATH);
+    // Steps back to the in-platform previous page when available, else falls back to the entry-wired catalogPath, with unified unsaved-changes guard.
+    const goBack = () => navigateBack(instance.state.values.value.catalogPath);
     return { formDraft, goBack };
   },
 });

@@ -94,7 +94,7 @@ assets/
 - `application.json` 存放完整应用定义：`declaration` 含多语言 `names`/`descriptions`、`icon`（从 `sdk icons` 选取，如 `"app-window"`；`"chat"` 与 `"settings"` 仅限平台内置）与 `groups`；`entry` 仅含 `path` 与 `renderer: "panels"`（**严禁写 `entry.home` 或 `entryKey`**，由平台派生）；保留 `panelUses` 及存在的 `allowStandalone`、`framePanelId`、`theme`、`delivery`。
 - `panels/<panelId>/panel.json` 在应用目录树中必须包含 `name`、`description`、`visibility`（`"private"` 或 `"domain"`，禁止 `publicationAccess`）与 `manifest`（可选 `template`、`theme`、`content.messages`）；`manifest.members` 通过 `target: { projectionId: "…" }` 放置正式投影或按 ID 引用面板（简写内联成员仅用于平台内置面板与旧单面板登记材料）。
 - `projections/<projectionId>.json` 存放本应用自有投影的完整定义；跨应用复用时在消费方仅引用已登记的面板 ID 或投影 ID，不复制源码。同一个域内面板 ID 和投影 ID 共用一个 ID 空间，面板和投影不能同 ID。
-- 每个入口（`panelUse`）含稳定 `id`、域内唯一 `pageKey`、`panelId`、`path` 与多语言 `names`（必填，菜单、页面目录和权限策略都用它显示）。
+- 每个入口（`panelUse`）含稳定 `id`、域内唯一 `pageKey`、`panelId`、`path` 与多语言 `names`（必填，菜单、页面目录和权限策略都用它显示）；可按需配 `inputs`（给面板 `external: true` 状态接线，含跳往同级入口的地址）与 `defaultAgent`（覆盖默认智能助手，写 `{"kind":"id","id":"<agentId>"}` 或 `{"kind":"preset","agentKind":"<kind>"}`）。
 - **进不进菜单和谁能进是两回事。** `inMenu: false` 只让入口不出现在应用菜单，用于详情页这类要带对象、从别的页面跳进来的入口；它照常按地址打开、照常判准入。谁能进入只看权限策略里对该入口的授权，进菜单、应用拥有者、域管理员都不会因此放行。
 - **`initialOpenEntryIds` 只在首次发布（创建应用）时生效**：所列入口向本域全体成员开放；登记人无权授予的依赖对象不会授予，回执写明实际给了什么与没给什么，之后由管理员在权限策略「入口」页签查看缺口并补上。用户要能进的入口都要列入，包括 `inMenu: false` 的详情页；空数组表示全部受限。应用创建后再发布会忽略该字段，之后新增的入口由管理员在权限策略里授权。
 
@@ -111,7 +111,7 @@ assets/
 - **平台内运行**：发布只包含已提交的内容，未提交的改动不会被发布；发布表单不选提交即发布最新一次提交。
 - **平台外运行**：`panel check` 零报错后运行 `panel register <应用目录>`，源码作为该应用的应用构建器项目的新提交按同一规则发布，见[检查、预览与发布](references/panel-authoring/recipes/register-and-open.md)。
 
-兼容旧单面板根目录（`panel.json` + `panel.html` + `registration.json`）的约束（每份材料仅限一个面板、子面板先登记、更新带当前 `revision` 等）见[检查、预览与发布](references/panel-authoring/recipes/register-and-open.md)。内置面板校验见[平台页面改造](references/platform-development.md#检查内置面板)。
+兼容旧单面板根目录（`panel.json` + `panel.html` + `registration.json`）的约束（每份材料仅限一个面板、被嵌入的面板先登记、更新带当前 `revision` 等）见[检查、预览与发布](references/panel-authoring/recipes/register-and-open.md)。内置面板校验见[平台页面改造](references/platform-development.md#检查内置面板)。
 
 ## 发现与保存业务能力
 

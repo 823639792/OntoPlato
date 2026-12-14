@@ -8,17 +8,13 @@ compatibility: Requires Node.js 24+. Inside the platform, host-injected URLs, cr
 
 **Application IDs must start with `app-`; place application and entry paths under `/applications/<app-id>/`.**
 
-## How OntoPlato fits together
+## How an application is structured and what this skill owns
 
-OntoPlato is an ontology-driven platform. Applications are composed as product-layer Vue panels (`panel.html`, `panel.mjs`, `panel.json`, optional `panel.css` and `recipes.md`) whose projections bind official SDK components to owner-declared reads, MetricViews, and Actions. Business data, calculations, and permission checks always stay with their owners; the same registered panel works full-page, embedded, and beside a conversation, sharing the exact same forms, operations, and permissions with the page assistant.
+OntoPlato is an ontology-driven platform: business data, rules for computing and changing it, and who may do what are maintained by their own owners in the ontology. An application handles only presentation and interaction, composed as product-layer Vue panels that use owner-declared reads, MetricViews, and Actions through projections. Building an application therefore starts by decomposing the requirement across layers and completing the lower layers before assembling panels.
 
-Build an application in three stages:
+**Before building or modifying an application, read [Principles and Approach to Building Applications](references/methodology.md)**: it explains why the platform is designed this way, how to decompose requirements across layers, and how to reason through cases this skill does not explicitly cover. The clauses every page must follow are in [Product Layer Standard](references/standard.md).
 
-1. **Model the ontology and load data** — classes, properties, relations, and business records.
-2. **Define capabilities, workflows, agents, and permissions** — MetricViews for calculated reads, Actions and workflows for writes, roles/permissions, and agents where needed.
-3. **Assemble and check application source (this skill)** — inspect available reads and operations (`panel type`), pick components from the two-layer SDK catalogue (`sdk read docs/components.md` → `sdk read docs/components/<Name>.md`), write the [application source tree](GUIDE.md#application-source), and run `panel check`.
-
-**What other skills handle:**
+This skill owns applications, entries, panels, projections, and domain components: inspect available reads and operations (`panel type`), pick components from the two-layer SDK catalogue (`sdk read docs/components.md` → `sdk read docs/components/<Name>.md`), write the [application source tree](GUIDE.md#application-source), run `panel check`, preview, and publish. Lower layers belong to other skills:
 
 | Area | Skill |
 | --- | --- |
@@ -26,15 +22,17 @@ Build an application in three stages:
 | Author Actions, MetricViews, and Functions | `ontoplato-capability-builder` (this skill's matching script commands are in [GUIDE.md](GUIDE.md#discover-and-save-business-capabilities)) |
 | Build and publish multi-step business workflows and triggers | `ontoplato-workflow-admin` |
 | Set up organizations, roles, and entry, object, API, and row/column permissions | `ontoplato-permission` |
-| Data analysis, delegated retrieval, and agent configuration | `ontoplato-analyst`, `ontoplato-agent-builder` |
+| Define agents | `ontoplato-agent-builder` |
+| Data analysis and delegated retrieval | `ontoplato-analyst` |
 
-## Publishing and synchronization
+## Preview, publishing, and synchronization
 
 Inside the platform, each conversation commits its own source changes:
 
 - **When to commit**: commit after finishing a complete change and passing checks such as `panel check`.
 - **How to commit**: call `commit_files` with only the files you changed (created, modified, or deleted) and a clear commit message.
 - **Commit before publishing**: publishing includes only committed content; uncommitted changes are not published.
+- **Decide who may enter before publishing**: decide before first publication who may enter every entry (including detail pages excluded from the menu) and who may use the MetricViews and Actions each entry relies on; `initialOpenEntryIds` takes effect only on first publication. Syntax: [Application source](GUIDE.md#application-source); reasoning: [Three questions of permissions](references/methodology.md#three-questions-of-permissions).
 
 A full application (with `application.json`) is published only through Application Builder and needs the user's agreement: inside the platform the user clicks the page's **Publish**, or the agent requests that operation after the user agrees in the conversation (confirmed in the conversation by default, without confirmation in full-auto sessions); outside the platform `panel register <app dir>` hands it to Application Builder to publish. Steps: [GUIDE.md Check, preview, and publish](GUIDE.md#check-preview-and-publish).
 
@@ -56,10 +54,11 @@ There is no `sdk list` or top-level `read ObjectType`. For `<sdk-*>` data-free U
 
 ## What you want to do → where to look
 
-Start here: pick the row for your task and read only that recipe or component page.
+Pick the row for your task and read only the reference or component page you need:
 
 | What you want to do | Where to look |
 | --- | --- |
+| Decompose a business requirement across ontology layers, decide where something belongs, or handle a case not listed below | [Principles and Approach to Building Applications](references/methodology.md) |
 | Browse available panel components by purpose | `sdk read docs/components.md` (then `sdk read docs/components/<Name>.md`) |
 | Find reusable projections by component or bound object type | `panel projections [--component <componentId>] [--object-type <typeId>] [--q <text>]` (filters full visible catalogue before paging) |
 | Pick a starter page layout (catalog + detail, split editor, modal edit, app frame) | [Page templates](references/templates/README.md) · [Panel authoring guide](references/panel-authoring/guide.md) |
@@ -87,19 +86,11 @@ Start here: pick the row for your task and read only that recipe or component pa
 | Run `panel check` offline against an installed SDK release | [Offline check & SDK docs](references/panel-authoring/recipes/offline-check-and-sdk-docs.md) |
 | Declare application entries, menu placement, and who may enter | [Application source](GUIDE.md#application-source) |
 | Check, preview, and publish application source | [Check, preview, and publish](references/panel-authoring/recipes/register-and-open.md) · [Application source](GUIDE.md#application-source) |
-| Understand what the page assistant receives and verify assistant control | [Assistant context](references/panel-authoring/recipes/assistant-context.md) · [Runtime hooks](references/panel-authoring/RUNTIME.md) |
-| Author customer Actions / MetricViews, full CLI contract, or management page recipes | [Technical guide](GUIDE.md) · [Management page recipes](references/management-pages.md) · [Full standard](references/standard.md) |
+| Understand the page context agents receive and verify that agents can operate the page | [Assistant context](references/panel-authoring/recipes/assistant-context.md) · [Runtime hooks](references/panel-authoring/RUNTIME.md) |
+| Author customer Actions / MetricViews, full CLI contract, or management page recipes | [Technical guide](GUIDE.md) · [Management page recipes](references/management-pages.md) · [Product Layer Standard](references/standard.md) |
 
-## Rules the author must follow
+## What checks cannot catch, the author must uphold
 
-`panel check` automatically catches structural errors, disallowed imports (only `vue` and `@ontomato/sdk/panel`; direct `fetch`/`XMLHttpRequest`/`EventSource`/`WebSocket` are rejected), third-party UI/CSS violations (`el-*`, `v-loading`, `--el-*`, `element-plus`, `:deep`/`::v-deep`), and declaration/binding mismatches. Follow these judgment rules that machine checks cannot enforce:
+`panel check` automatically catches structural errors, disallowed imports (only `vue` and `@ontomato/sdk/panel`; direct `fetch`/`XMLHttpRequest`/`EventSource`/`WebSocket` are rejected), third-party UI/CSS violations (`el-*`, `v-loading`, `--el-*`, `element-plus`, `:deep`/`::v-deep`), and declaration/binding mismatches. Passing `panel check` does not mean the standard is met: whether reads and writes go solely through projections and registered operations, whether business calculations and judgments stay in the capability layer, whether the panel works full-page, embedded, and beside a conversation, whether opening the page performs no writes, whether every state an agent needs to inspect or change is declared, and whether components follow the reuse order cannot be verified mechanically and must be upheld by the author under section 3 of the [Product Layer Standard](references/standard.md). For why each rule is shaped that way and how to reason through uncovered cases, see [Principles and Approach to Building Applications](references/methodology.md).
 
-1. **Container-driven layout.** Size by container width and height (`@container`, flex, grid), never by window width or hardcoded viewport subtractions; the same panel must work full-page, embedded, and beside a conversation. Every `<projection>` sits inside the platform's `.sdk-panel-member` wrapper: when a member must fill a definite-height grid or flex cell, constrain that wrapper explicitly in panel CSS.
-2. **Reads through projections, writes through declared operations.** Never render raw ontology records in panel HTML or call business APIs. Use `<sdk-button>` for local UI actions only; every business write invokes a declared member operation, every inline `ObjectForm` must bind an operation or have its draft referenced via `draft`/`operationDrafts`, and post-action updates/navigation rely strictly on the operation outcome (never inferred from list changes).
-3. **No business calculations or judgments in panels or components.** Calculations, metrics, and thresholds belong in MetricViews, Actions, or platform built-in reads. Use `usePanelOutput` / `usePanelOutputs` only for wiring, visibility/equality/zero checks, or text-only slots; never present loaded row counts as a paged `total`.
-4. **No automatic writes on display.** Writes occur only on explicit user action or an explicit agent `page_action`.
-5. **Reuse first, CSS for appearance, `config` for behavior and data.** Follow the [component and asset reuse order](references/panel-authoring/recipes/component-vs-panel-responsibility.md#component-and-asset-reuse-order-authoritative-rule); `ObjectList` column labels default to the ontology display names; set `labelKey` (with entries in `content.messages`) only to rename a column.
-6. **Public state, `deepLink`, and human-only operations.** Follow the [public state and `deepLink` rules](references/panel-authoring/recipes/url-parameters.md#public-state-and-deeplink-rules-authoritative-rule) to separate view-restoration state from dialog/edit state. Under standard §2.4.2, only the human chooses local files to upload and enters/receives secrets.
-7. **Custom component contract.** Domain components never call business APIs directly and must clearly declare `meaning`, data ports, config, inputs, outputs, and operations.
-
-Read [Application design](references/application-design.md) before designing or polishing a panel. For delegated retrieval, use `ontoplato-analyst` and follow [Agent delegation](GUIDE.md#agent-delegation).
+Read [Application design](references/application-design.md) before designing or polishing an application. For delegated retrieval, use `ontoplato-analyst` and follow [Agent delegation](GUIDE.md#agent-delegation).

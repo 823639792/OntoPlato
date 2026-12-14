@@ -106,7 +106,8 @@ An object-targeted `OperationButton` is shown in [Invoke owner operations](invok
 owner reported none; plain result text and `affected.objects` carry no create identity.
 
 1. **With a key:** close the create dialog and select or open the new object's detail
-   (`panelAddress(DETAIL_PATH, { selected: saved.primaryKey })`).
+   (`panelAddress(instance.state.values.value.detailPath, { selected: saved.primaryKey })`, with `detailPath` wired
+   from the entry's `inputs`).
 2. **Without a key:** close or reset the create form or dialog and let `affected.objectTypes` (`affects`) refresh sibling
    lists and metrics (humans and agents alike). To jump straight to the new record, have the Action owner return the
    created identity in the capability layer.

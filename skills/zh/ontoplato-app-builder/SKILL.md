@@ -8,17 +8,13 @@ compatibility: 需要 Node.js 24+。平台内自动使用宿主注入地址、�
 
 **应用 ID 必须以 `app-` 开头；应用路径和入口路径一律放在 `/applications/<app-id>/` 下。**
 
-## OntoPlato 的三阶段构建与分工
+## 应用怎样构成，本技能管哪一段
 
-OntoPlato 是本体驱动的平台。应用以产品层 Vue 面板（`panel.html`、`panel.mjs`、`panel.json`、可选 `panel.css` 与 `recipes.md`）组装而成，通过投影把官方 SDK 组件绑定到属主声明的读法、指标视图（MetricView）和动作（Action）。业务数据、计算与权限裁决始终留在各自拥有者处；同一份已登记面板在整页、嵌入其他面板和对话旁均可运行，并与页面助手共用同一套表单、操作与权限。
+OntoPlato 是本体驱动的平台：业务数据、计算与修改的规则、谁能做什么，分别由本体里各自的拥有者维护；应用只负责呈现和操作，以产品层 Vue 面板组装，经投影使用拥有者提供的读法、指标视图（MetricView）和动作（Action）。所以构建应用要先把需求拆到各层、补齐下层，最后才是组装面板。
 
-构建应用分三步：
+**动手构建或修改应用之前，先读[构建应用的原理与思路](references/methodology.md)**：它讲平台为什么这样设计、拿到需求怎样拆到各层、遇到本技能没写到的情形怎样推。写页面必须遵守的条文见[产品层规范](references/standard.md)。
 
-1. **建立本体模型并导入数据** — 类、属性、关系与业务记录。
-2. **配置能力、流程、智能体与权限** — 用指标承载带口径计算读、用动作与流程承载业务写、配置角色权限与智能体。
-3. **组装并校验应用源码（本技能）** — 查询可用读法与操作（`panel type`），按两层 SDK 目录选型（`sdk read docs/components.md` → `sdk read docs/components/<Name>.md`），编写[应用源码目录](GUIDE.md#应用源码结构)并运行 `panel check`。
-
-**其他技能分工：**
+本技能负责应用、入口、面板、投影与域组件：查可用读法与操作（`panel type`），按两层 SDK 目录选组件（`sdk read docs/components.md` → `sdk read docs/components/<Name>.md`），编写[应用源码目录](GUIDE.md#应用源码结构)，运行 `panel check`，预览并发布。下层由其他技能负责：
 
 | 领域 | 对应技能 |
 | --- | --- |
@@ -26,7 +22,8 @@ OntoPlato 是本体驱动的平台。应用以产品层 Vue 面板（`panel.html
 | 编写动作（Action）、指标视图（MetricView）与函数 | `ontoplato-capability-builder`（本技能脚本的对应命令见 [GUIDE.md](GUIDE.md#发现与保存业务能力)） |
 | 编排并发布多步业务流程与触发器 | `ontoplato-workflow-admin` |
 | 配置组织、角色与入口、对象、接口及行列数据权限 | `ontoplato-permission` |
-| 数据分析、委派取数与智能体配置 | `ontoplato-analyst`、`ontoplato-agent-builder` |
+| 定义智能体 | `ontoplato-agent-builder` |
+| 数据分析与委派取数 | `ontoplato-analyst` |
 
 ## 预览、发布与同步
 
@@ -35,6 +32,7 @@ OntoPlato 是本体驱动的平台。应用以产品层 Vue 面板（`panel.html
 - **何时提交**：改完一处完整的改动并通过 `panel check` 等检查后再提交。
 - **如何提交**：调用 `commit_files`，只提交自己改过（新增、修改或删除）的文件，并写清提交说明。
 - **发布前先提交**：发布只包含已提交的内容，未提交的改动不会被发布。
+- **发布前定好谁能进**：每个入口（包括不进菜单的详情页）谁能进、入口用到的指标视图和动作谁能用，在首次发布前定好，`initialOpenEntryIds` 只在首次发布时生效。写法见[应用源码结构](GUIDE.md#应用源码结构)，道理见[权限分三问](references/methodology.md#权限分三问)。
 
 完整应用（含 `application.json`）只经应用构建器发布，且须经用户同意：平台内由用户点页面上的**发布**，或用户在对话里同意后由智能体请求该操作（默认在对话里确认，全自动会话免确认）；平台外用 `panel register <应用目录>` 交给应用构建器发布。步骤见 [GUIDE.md 检查、预览与发布](GUIDE.md#检查预览与发布)。
 
@@ -60,6 +58,7 @@ panel check <dir>                                                          # 离
 
 | 你想做什么 | 去哪看 |
 | --- | --- |
+| 把业务需求拆到本体各层，判断某样东西该放在哪里，或遇到本表没写到的情形 | [构建应用的原理与思路](references/methodology.md) |
 | 按用途浏览可用面板组件 | `sdk read docs/components.md`（再看 `sdk read docs/components/<Name>.md`） |
 | 按组件或绑定对象类型查找可复用投影 | `panel projections [--component <componentId>] [--object-type <typeId>] [--q <text>]`（先全量过滤再分页） |
 | 挑选起步页面版式（目录+详情、分栏编辑、弹窗编辑、应用外框） | [页面模板](references/templates/README.md) · [面板开发指南](references/panel-authoring/guide.md) |
@@ -87,19 +86,11 @@ panel check <dir>                                                          # 离
 | 对照本地 SDK 发行包离线运行 `panel check` | [离线校验与 SDK 文档](references/panel-authoring/recipes/offline-check-and-sdk-docs.md) |
 | 声明应用入口、是否进菜单与谁能进入 | [应用源码结构](GUIDE.md#应用源码结构) |
 | 检查、预览并发布应用源码 | [检查、预览与发布](references/panel-authoring/recipes/register-and-open.md) · [应用源码结构](GUIDE.md#应用源码结构) |
-| 了解页面助手上下文并验证助手可控性 | [助手上下文](references/panel-authoring/recipes/assistant-context.md) · [运行时契约](references/panel-authoring/RUNTIME.md) |
+| 了解智能体读到的页面上下文，验证智能体能否操作页面 | [助手上下文](references/panel-authoring/recipes/assistant-context.md) · [运行时契约](references/panel-authoring/RUNTIME.md) |
 | 编写客户动作/指标视图、完整 CLI 契约或管理页配方 | [技术指南](GUIDE.md) · [管理页配方](references/management-pages.md) · [产品层规范](references/standard.md) |
 
-## 作者必须遵守的判断规则
+## 检查查不出的，由作者守
 
-`panel check` 会自动拦住结构错误、非法导入（仅允许 `vue` 与 `@ontomato/sdk/panel`，禁止直接 `fetch`/`XMLHttpRequest`/`EventSource`/`WebSocket`）、第三方 UI/样式违规（禁止 `el-*`、`v-loading`、`--el-*`、`element-plus`、`:deep`/`::v-deep`）以及声明绑定错误。以下判断规则需由作者遵守：
-
-1. **按容器布局。** 使用 `@container`、Flex 与 Grid 按容器宽高排版，绝不按浏览器窗口宽度写死或做固定视口高度减法；同一面板在整页、嵌入与对话旁都必须正常显示。每个 `<projection>` 外层都有平台的 `.sdk-panel-member` 包装器：成员需要撑满定高网格或 Flex 区域时，在面板 CSS 中显式约束该包装器。
-2. **读走投影，改走已登记操作。** 绝不在面板 HTML 中自行渲染原始本体记录或直调业务接口。`<sdk-button>` 仅用于本地界面交互；业务写入必须调用已声明的成员操作，内联 `ObjectForm` 必须绑定操作或由同面板操作通过 `draft`/`operationDrafts` 引用其草稿；操作后的状态更新与跳转必须依据操作返回结果（绝不凭列表变化猜测成功或新 ID）。
-3. **面板与基础组件不做业务计算与判断。** 业务计算、口径和阈值归指标视图、动作或平台内置读法；面板仅使用 `usePanelOutput` / `usePanelOutputs` 暴露的声明输出做接线、显隐/相等/为零判断或纯文字位填入，绝不拿已加载行数冒充有分页的 `total`。
-4. **展示时不自动写数据。** 写入只发生在用户明确操作或智能体显式调用已登记 `page_action` 时。
-5. **复用优先、样式归 CSS、行为数据归 `config`。** 严格遵循[组件与资产复用顺序](references/panel-authoring/recipes/component-vs-panel-responsibility.md#组件与资产复用顺序权威规则)选择组件、复写外观与扩展能力；`ObjectList` 列名默认取本体里的显示名；只有需要改写列名时才配 `labelKey` 并在 `content.messages` 补齐词条。
-6. **公开状态、`deepLink` 与人工专属操作。** 严格遵循[公开状态与 `deepLink` 规则](references/panel-authoring/recipes/url-parameters.md#公开状态与-deeplink-规则权威规则)区分视图恢复状态与弹窗/编辑态。按规范 2.4.2，本地文件选择上传与秘密字段/一次性秘密仅归人类操作人填写与接收，智能体既不读取也不代填。
-7. **自定义组件契约。** 域组件不得直调业务接口，必须写清 `meaning`、数据端口、配置、输入、输出与操作声明。
+`panel check` 会自动拦住结构错误、非法导入（仅允许 `vue` 与 `@ontomato/sdk/panel`，禁止直接 `fetch`/`XMLHttpRequest`/`EventSource`/`WebSocket`）、第三方 UI/样式违规（禁止 `el-*`、`v-loading`、`--el-*`、`element-plus`、`:deep`/`::v-deep`）以及声明绑定错误。通过检查不等于守住了规范：读写是否只经投影和已登记的操作、业务计算和判断是否留在能力层、面板在整页、嵌入和对话旁是否都能用、打开页面时是否不写数据、智能体要看和要改的状态是否都已声明、组件是否按复用顺序选用，这些检查查不出，由作者按[产品层规范](references/standard.md)第三节守住。每一条为什么这样定、条文没写到的情形怎样推，见[构建应用的原理与思路](references/methodology.md)。
 
 设计或打磨应用前请先阅读[应用设计指南](references/application-design.md)。需要委派取数时使用 `ontoplato-analyst` 并遵循[智能体委派](GUIDE.md#智能体委派)。

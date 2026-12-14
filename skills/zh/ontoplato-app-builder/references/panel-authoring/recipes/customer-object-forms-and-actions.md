@@ -90,7 +90,7 @@
 
 `saved` 携带 `{ className, primaryKey }`。其中的键来自新建属主回报的 `created` 标识（`{ kind: "success", created: { objectType, primaryKey } }`，平台以 `operation.created` 传递）；属主未回报时为 `null`。普通结果文本与 `affected.objects` 都不承载新建标识。
 
-1. **有键时：** 关闭新建弹窗，选中或打开新对象的详情（`panelAddress(DETAIL_PATH, { selected: saved.primaryKey })`）。
+1. **有键时：** 关闭新建弹窗，选中或打开新对象的详情（`panelAddress(instance.state.values.value.detailPath, { selected: saved.primaryKey })`，`detailPath` 由入口经 `inputs` 传入）。
 2. **无键时：** 关闭或重置新建表单/弹窗，由 `affected.objectTypes`（`affects`）刷新同类列表与指标（人与智能体行为一致）。需要直接跳到新记录时，由 Action 拥有者在能力层返回新建对象的标识。
 
 ### 4. 当前能力边界（客户表单与无目标 Action）

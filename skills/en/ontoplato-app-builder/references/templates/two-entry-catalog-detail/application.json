@@ -25,6 +25,11 @@
       "pageKey": "app-template-two-entry-catalog",
       "panelId": "template-two-entry-catalog",
       "path": "/applications/app-template-two-entry/catalog",
+      "inputs": {
+        "detailPath": {
+          "literal": "/applications/app-template-two-entry/detail"
+        }
+      },
       "names": {
         "en": "Agent Definitions",
         "zh-CN": "智能体定义"
@@ -35,6 +40,11 @@
       "pageKey": "app-template-two-entry-detail",
       "panelId": "template-two-entry-detail",
       "path": "/applications/app-template-two-entry/detail",
+      "inputs": {
+        "catalogPath": {
+          "literal": "/applications/app-template-two-entry/catalog"
+        }
+      },
       "names": { "en": "Agent Definition Detail", "zh-CN": "智能体定义详情" },
       "inMenu": false
     }

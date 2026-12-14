@@ -4,6 +4,14 @@
   "visibility": "domain",
   "manifest": {
     "state": {
+      "catalogPath": {
+        "type": {
+          "kind": "scalar",
+          "type": "string"
+        },
+        "external": true,
+        "default": ""
+      },
       "selected": {
         "type": {
           "kind": "object",

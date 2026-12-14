@@ -6,7 +6,7 @@ After decomposition, follow the [App Builder Technical Guide](../../GUIDE.md) to
 
 ## Read first
 
-Read the [Product Layer and Application Composition Standard](../standard.md) first. If you already have an existing page (such as a legacy page or prototype) to move into the product layer, read [Migrating an existing page into the product layer](../migrate-existing-page.md) alongside this guide.
+Read [Principles and Approach to Building Applications](../methodology.md) and the [model and authoring clauses of the standard](../standard.md) first: the former explains why each piece belongs where it does and how to judge borderline cases, and the latter lists the clauses every page must follow. If you already have an existing page (such as a legacy page or prototype) to move into the product layer, read [Migrating an existing page into the product layer](../migrate-existing-page.md) alongside this guide.
 
 ## Steps
 
@@ -16,7 +16,7 @@ Record four items per page: path, menu label, who can enter, and what actions ar
 
 ### 2. Decompose page by page
 
-Use the [decomposition checklist](references/decomposition.md) to produce one sheet per page, assigning every block to one of five buckets:
+Use the [decomposition checklist](references/decomposition.md) to produce one sheet per page, assigning every block to one of six buckets:
 
 | On the page | Belongs to |
 | --- | --- |
@@ -24,13 +24,14 @@ Use the [decomposition checklist](references/decomposition.md) to produce one sh
 | A base component bound to ontology elements (which data, which operation, or which agent) | Projection |
 | How blocks are laid out, what is selected, and how members coordinate | Panel |
 | Path, menu label, and entry admission | Application entry |
-| How values are calculated, mutated, and authorized | Capability layer (MetricViews, Functions, Actions) — never in the UI |
+| How values are calculated, mutated, and carried out step by step | Capability layer (MetricViews, Functions, Actions, workflows) — never in the UI |
+| Who may perform an operation and who may view which data | Governance (operation grants, row/column permissions via roles) — never by hiding UI |
 
-Key rules:
+Key rules (for the reasoning behind this split, see [Principles and Approach to Building Applications](../methodology.md)):
 
-- **Decide by ontology binding, not future reuse.** Anything bound to ontology data is a projection, even if used only once.
-- **Decompose completely.** What the page assistant can observe and operate equals what is decomposed into projections; anything hidden in private page code is invisible to the assistant.
-- **Leave no business rules in the UI.** List calculations, validations, state transitions, and permission checks under the capability layer; for business-defined summary sentences ("12 total, 3 pending"), owners provide the numbers and `RecordTemplate` fills the fixed template without calculating new values.
+- **Decide by ontology binding, not future reuse.** Anything bound to ontology data or operations is a projection, even if used only once.
+- **Decompose completely.** Every block connected to ontology data and every business operation becomes a projection and operation; anything left in private page code is invisible to agents and cannot be operated by them.
+- **Leave no business rules in the UI.** List calculations, validations, and state transitions under the capability layer, and list permission checks under governance. Numbers and conclusions come from the capability layer; components only change how values are displayed (see [Component vs. panel responsibility](../panel-authoring/recipes/component-vs-panel-responsibility.md)).
 - **Turn reusable composed blocks into panels** so other panels can nest them cleanly instead of reassembling them.
 - **Do not over-build for hypothetical future needs.** Decompose only what the page actually uses now.
 
@@ -51,12 +52,12 @@ Create one entry table per application: path, panel, wired inputs, menu label an
 - List search, filters, sort, and pagination preserve selection; missing or forbidden targets explain the reason in place; cross-member wiring uses `{ output: { member, name, path? } }`.
 - Unmount closed/unavailable forms and actions with `v-if`; keep same-object tabs and off-screen lists with `v-show`; confirm before leaving dirty forms (`blocked_unsaved` protects agents).
 - Frame-shared state is declared deep-linkable on the frame and passed into content panels via entry `inputs`.
-- Verify every original page action maps to a projection/operation, zero business rules remain in UI buckets, no component fetches APIs directly, no selection is hardcoded, and every entry users must reach (including detail pages outside the menu) has its admission decided.
+- Verify every original page action maps to a projection/operation, zero business rules remain in UI buckets, no "who may act" rule is expressed merely by hiding a button, no component fetches APIs directly, no selection is hardcoded, and every entry users must reach (including detail pages outside the menu) has its admission decided.
 
 ### 6. Deliverables
 
 - One decomposition sheet per page.
-- One summary of missing ontology items, logic moving to capabilities, and any last-resort custom components.
+- One summary of missing ontology items, logic moving to capabilities, permissions to configure under governance, and any last-resort custom components.
 - The application entry table.
 
 See [examples](references/example.md).

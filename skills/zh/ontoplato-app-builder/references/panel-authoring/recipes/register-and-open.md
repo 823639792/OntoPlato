@@ -26,7 +26,7 @@
 适用于旧的 `panel.json` + `panel.html` + `registration.json` 根目录（`panel.json` 省略 `name`、`description`、`visibility`，由登记材料提供）：
 
 - **每份登记材料仅限一个面板**：旧 `panel register` 每份登记材料只接受一个面板；多面板应用请改用 `application.json` 目录树（`panels/<id>/`）。
-- **依赖自底向上登记**：若面板嵌套了另一张子面板（`target.panelId`），先登记子面板，否则单面板 `panel check` 报未找到。
+- **依赖自底向上登记**：若面板嵌入了另一张面板（`target.panelId`），先登记被嵌入的面板，否则单面板 `panel check` 报未找到。
 - **更新既有对象须带当前 `revision`**：`mode: "update"` 更新已有面板或投影前，先通过 `panel get <id>` 或 `panel projection <id>` 获取当前正整数 `revision` 写入 `registration.json`（缺失或过期会报错或 409 冲突）。
 - **应用入口字段**：`mode: "create"` 需提供 `entry`、`panelUses`、`declaration` 与 `initialOpenEntryIds`；`mode: "update"` 仅接受 `entry`、`panelUses` 及可选 `framePanelId`、`theme`、`delivery` 和部分 `declaration`（`names`、`descriptions`、`icon`、`allowStandalone`，不含 `initialOpenEntryIds` 与 `groups`）。
 

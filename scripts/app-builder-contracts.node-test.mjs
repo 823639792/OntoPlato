@@ -631,6 +631,13 @@ test("the app-builder CLI checks a workspace and registers with the current SDK"
     const readJson = async file => JSON.parse(await readFile(file, "utf8"));
     const scaffoldApp = await readJson(join(draft, "application.json"));
     assert.equal(JSON.parse(scaffold.stdout).entry, scaffoldApp.entry.path);
+    assert.deepEqual(scaffoldApp.panelUses[0].inputs, { detailPath: { literal: "/applications/app-template-two-entry/detail" } });
+    assert.deepEqual(scaffoldApp.panelUses[1].inputs, { catalogPath: { literal: "/applications/app-template-two-entry/catalog" } });
+    const [scaffoldCatalogDir, scaffoldDetailDir] = scaffoldApp.panelUses.map(({ panelId }) => join(draft, "panels", panelId));
+    assert.equal((await readJson(join(scaffoldCatalogDir, "panel.json"))).manifest.state.detailPath.external, true);
+    assert.equal((await readJson(join(scaffoldDetailDir, "panel.json"))).manifest.state.catalogPath.external, true);
+    assert.equal((await readFile(join(scaffoldCatalogDir, "panel.mjs"), "utf8")).includes("DETAIL_PATH"), false);
+    assert.equal((await readFile(join(scaffoldDetailDir, "panel.mjs"), "utf8")).includes("CATALOG_PATH"), false);
     assert.equal(requests.some(([method]) => method !== "GET"), false);
     assert.equal(JSON.parse((await run("panel", "check", draft)).stdout).status, "valid");
     // An application directory is published only through its Application Builder project.

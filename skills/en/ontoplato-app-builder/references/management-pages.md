@@ -74,9 +74,11 @@ For a form inside a dialog, follow `panel.html` and `panel.mjs` of the
 
 ## Reuse a catalog and detail across applications
 
-Declare `detailPath` on the catalog and `catalogPath` on the detail as scalar string states with
-`external: true` and default paths. Read these states when navigating. Each application's `panelUse.inputs`
-can wire a sibling path, for example `{ detailPath: { literal: "/applications/app-examples/detail" } }`.
-The host removes wired inputs from the URL.
+Never hardcode another entry's path inside a panel. Declare `detailPath` on the catalog and `catalogPath` on the
+detail as scalar string states with `external: true` and `"default": ""`, and read those states when navigating or
+going back. Each application wires its own sibling entry paths in `panelUse.inputs` (for example
+`{ "detailPath": { "literal": "/applications/app-examples/detail" } }`), and the host removes wired inputs from the
+URL. Reusing the same pair in another application only wires that application's own paths in `panelUse.inputs` with no
+changes to panel code.
 
 The catalog and detail panels themselves follow the [two-entry catalog and detail template](templates/two-entry-catalog-detail/README.md).

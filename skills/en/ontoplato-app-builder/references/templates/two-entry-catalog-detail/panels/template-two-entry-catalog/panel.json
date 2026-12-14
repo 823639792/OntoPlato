@@ -4,6 +4,14 @@
   "visibility": "domain",
   "manifest": {
     "state": {
+      "detailPath": {
+        "type": {
+          "kind": "scalar",
+          "type": "string"
+        },
+        "external": true,
+        "default": ""
+      },
       "creating": {
         "type": {
           "kind": "scalar",

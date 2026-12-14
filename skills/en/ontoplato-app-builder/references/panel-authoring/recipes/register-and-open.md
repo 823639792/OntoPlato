@@ -39,8 +39,8 @@ For an existing root with `panel.json`, `panel.html` and `registration.json` (wh
 
 - **One panel per registration material**: legacy `panel register` accepts exactly one panel per registration
   material; use an `application.json` tree (`panels/<id>/`) for multi-panel apps.
-- **Register dependencies bottom-up**: when a standalone panel nests another panel (`target.panelId`), register the
-  referenced child panel first; otherwise single-panel `panel check` reports it as not found.
+- **Register dependencies bottom-up**: when a standalone panel embeds another panel (`target.panelId`), register the
+  referenced embedded panel first; otherwise single-panel `panel check` reports it as not found.
 - **Existing owner updates require the current `revision`**: before `mode: "update"` updates an existing panel or
   projection, fetch its current positive integer `revision` via `panel get <id>` or `panel projection <id>` and write it
   into `registration.json` (a missing or stale value is rejected as an error or a 409 conflict).

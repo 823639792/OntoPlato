@@ -4,18 +4,22 @@ Starter for a management application with a multi-column catalog and a full-widt
 catalog → detail pattern. The template binds the platform type `platform:AgentDefinition`.
 
 - **Catalog entry (`panels/template-two-entry-catalog/`)** appears in the application menu. Its `<page-header>` has a
-  top-right primary `+ New …` button. On row click (`@choose`), the full-width `ObjectList` navigates to the detail entry
-  with `navigate(panelAddress(DETAIL_PATH, { selected: item.primaryKey }))`. The New button sets the public state
-  `creating` (not written to the address) to open a centered `<sdk-dialog>`. The dialog mounts `createForm` with
-  `v-if="creating"` (`config.actions: "create-only"`) and shows only the required fields (here `/name`). The form's
-  `@saved` carries the key from the owner's `created` receipt: close the dialog, and open the new object's detail when a
-  key was reported.
+  top-right primary `+ New …` button. Rather than hardcoding the detail path, the panel declares `detailPath` as an
+  `external: true` state wired from `application.json` `panelUses[].inputs`. On row click (`@choose`), the full-width
+  `ObjectList` navigates to the detail entry with
+  `navigate(panelAddress(instance.state.values.value.detailPath, { selected: item.primaryKey }))`. The New button sets
+  the public state `creating` (not written to the address) to open a centered `<sdk-dialog>`. The dialog mounts
+  `createForm` with `v-if="creating"` (`config.actions: "create-only"`) and shows only the required fields (here
+  `/name`). The form's `@saved` carries the key from the owner's `created` receipt: close the dialog, and open the new
+  object's detail when a key was reported.
 - **Detail entry (`panels/template-two-entry-detail/`)** stays out of the menu with `inMenu: false`. It opens from the
   catalog or a direct link `?selected=<primaryKey>`, also at narrow widths. A single-row `<page-header>` holds Back, the
   title, and Discard and Save wired to `usePanelFormDraft("form")`. Two equal-height cards form a two-column `@container`
-  grid that collapses to one column below `850px`. Back calls `navigateBack(CATALOG_PATH)`: the host confirms unsaved
-  edits, returns to the in-platform previous page (or `CATALOG_PATH` on a direct open), and the catalog keeps its state
-  and refreshes its list. A missing or forbidden record is shown in place. The form mounts only when the record is ready.
+  grid that collapses to one column below `850px`. The catalog path is likewise wired from entry `inputs` into the
+  `external: true` state `catalogPath`, and Back calls `navigateBack(instance.state.values.value.catalogPath)`: the host
+  confirms unsaved edits, returns to the in-platform previous page (or `catalogPath` on a direct open), and the catalog
+  keeps its state and refreshes its list. A missing or forbidden record is shown in place. The form mounts only when the
+  record is ready.
 
 Both entries have `names`. Because the detail entry sets `inMenu: false`, list it in the first publish's
 `initialOpenEntryIds` too; entry and admission rules are in [Application source](../../../GUIDE.md#application-source).
@@ -51,13 +55,13 @@ After publishing through Application Builder, open `/applications/app-template-t
      `config: { operation: "<its local name>", hideWhenUnavailable: true }`.
    - In the detail `panel.json`, add the member `remove` with `target: { projectionId: "<that ID>" }` and
      `inputs: { target: { state: "selected" } }`.
-   - In the detail `panel.mjs`, add `onDeleted(outcome)` that calls `navigateBack(CATALOG_PATH)` when
+   - In the detail `panel.mjs`, add `onDeleted(outcome)` that calls `navigateBack(instance.state.values.value.catalogPath)` when
      `outcome?.kind === "success"`, and return it from `setup`.
    - Place `<projection v-show="selectedKey && ready" slot="remove" @done="onDeleted">` in `<template #actions>`.
      A successful delete clears the `selected` state that held the removed object, so `v-show` keeps the button mounted
      until `@done` navigates. Unmount actions that are invalid in the current mode with `v-if`, or gate them with
      `usePanelOperation(..., { available })`.
-4. Update IDs, `CATALOG_PATH` / `DETAIL_PATH` and `application.json` to match your application ID.
+4. Update IDs and the entry paths and `inputs` (`detailPath` / `catalogPath`) in `application.json` to match your application ID.
 
 To reuse the pair in another application, see
 [reuse a catalog and detail across applications](../../management-pages.md#reuse-a-catalog-and-detail-across-applications).
