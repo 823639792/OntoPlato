@@ -36,10 +36,6 @@ const policyObjectSchema = z.object({
   editField: z.string().optional(),
   /** Values accepted by the form control, including "none" for tier controls. */
   levels: z.array(z.object({ id, label: z.string() })),
-  /** True when the granted object no longer exists in the domain catalog and is shown only so admins can clean it up. */
-  missing: z.boolean().optional(),
-  /** Owner-localized badge text for a missing object (e.g. "Missing" / "已不存在"). */
-  missingBadge: z.string().optional(),
 });
 export const policyObjectCatalogSchema = z.array(policyObjectSchema);
 

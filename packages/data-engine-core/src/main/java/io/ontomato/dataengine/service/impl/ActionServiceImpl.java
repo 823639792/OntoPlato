@@ -3,6 +3,9 @@ package io.ontomato.dataengine.service.impl;
 import io.ontomato.dataengine.productstorage.CoreAssetProductReferences;
 import io.ontomato.dataengine.productstorage.CoreAssetProductReferences.Asset;
 import io.ontomato.dataengine.service.authorization.ActionAuthorization;
+import io.ontomato.dataengine.service.authorization.AuthorizationPolicies;
+import io.ontomato.dataengine.service.authorization.AuthorizationTypes.Kind;
+import io.ontomato.dataengine.service.authorization.AuthorizationTypes.ObjectTarget;
 import io.ontomato.dataengine.service.authorization.AuthorizationService.ActionPath;
 import io.ontomato.dataengine.service.authorization.AuthorizationService.Standalone;
 import io.ontomato.dataengine.service.authorization.AuthorizationService.SubjectContext;
@@ -125,6 +128,7 @@ public class ActionServiceImpl implements ActionService, ActionRuntimeGrant.Owne
   @Autowired private ActionPreconditionService preconditions;
 
   @Autowired private ActionAuthorization authorization;
+  @Autowired(required = false) private AuthorizationPolicies authorizationPolicies;
   @Autowired private OntologyQueryService queries;
   @Autowired private UserPermissionSvc dataPermissions;
 
@@ -618,6 +622,7 @@ public class ActionServiceImpl implements ActionService, ActionRuntimeGrant.Owne
       functionDao.lock(functionId);
     }
     actionDao.delete(id);
+    retireObject(domainId, Kind.ACTION, id);
     if (functionId == null || functionId.isBlank()) return;
     Function storedFunction = functionDao.queryById(functionId);
     if (storedFunction == null
@@ -628,6 +633,13 @@ public class ActionServiceImpl implements ActionService, ActionRuntimeGrant.Owne
     }
     if (isFunctionReferenced(domainId, functionId)) return;
     functionDao.delete(functionId);
+    retireObject(domainId, Kind.WRITE_FUNCTION, functionId);
+  }
+
+  private void retireObject(String domainId, Kind kind, String id) {
+    if (authorizationPolicies != null && domainId != null && !domainId.isBlank() && id != null && !id.isBlank()) {
+      authorizationPolicies.retireObject(new ObjectTarget(domainId, kind, id));
+    }
   }
 
   private boolean isFunctionReferenced(String domainId, String functionId) {

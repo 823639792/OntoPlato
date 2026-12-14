@@ -250,7 +250,7 @@ public class PermissionPolicyObjectForm {
                 byKind.get(Kind.APPLICATION),
                 verbsByKind.getOrDefault(Kind.APPLICATION, Map.of()), activeRestrictions, draft, copy, fields, values);
 
-        values.put(OBJECT_CATALOG, objectCatalogue(byKind, verbsByKind, savedActionGrants, activeRestrictions, copy));
+        values.put(OBJECT_CATALOG, objectCatalogue(byKind, activeRestrictions, copy));
         values.put("grantVocabulary", PermissionPolicyGrantVocabulary.describe(copy, activeRestrictions));
         String policyRestrictionNotice = restrictionNotice(restrictedVerbs(activeRestrictions.keySet(), activeRestrictions), copy);
         values.put("grantRestrictionNotice", policyRestrictionNotice == null ? "" : policyRestrictionNotice);
@@ -355,14 +355,9 @@ public class PermissionPolicyObjectForm {
         return result;
     }
 
-    private JSONArray objectCatalogue(
-            Map<Kind, List<CatalogItem>> byKind,
-            Map<Kind, Map<String, Set<Verb>>> verbsByKind,
-            List<ObjectGrant> savedActionGrants,
-            Map<Verb, String> restrictions,
+    private JSONArray objectCatalogue(Map<Kind, List<CatalogItem>> byKind, Map<Verb, String> restrictions,
             GovernancePanelCopy copy) {
         var rows = new JSONArray();
-        String missingBadge = copy.get("policy.object.missingBadge");
         for (var spec : ObjectPermissionVocabulary.objectSpecs()) {
             var kind = spec.kind();
             String layer = switch (kind) {
@@ -370,9 +365,7 @@ public class PermissionPolicyObjectForm {
                 default -> "CAPABILITY";
             };
             String field = "/" + PermissionPolicyGrantVocabulary.fieldForKind(kind);
-            Set<String> seenIds = new LinkedHashSet<>();
             for (var item : byKind.get(kind)) {
-                seenIds.add(item.id());
                 boolean builtin = AuthorizationPolicies.builtinProduct(kind, item.id())
                         || kind == Kind.AGENT && item.id().startsWith("preset:");
                 var levels = new JSONArray();
@@ -388,35 +381,6 @@ public class PermissionPolicyObjectForm {
                 var row = JSONObject.of("layer", layer, "kind", kind.name(),
                         "kindLabel", ObjectPermissionVocabulary.kindLabel(kind, copy), "id", item.id(),
                         "label", item.label(), "builtin", builtin, "field", field, "levels", levels);
-                if (spec.action()) row.put("editField", "/" + ACTION_EDITS_FIELD);
-                rows.add(row);
-            }
-
-            // Retain saved grants whose target object was later deleted so admins can see and clean them up.
-            Map<String, Set<Verb>> savedForKind = verbsByKind.getOrDefault(kind, Map.of());
-            Set<String> missingIds = new LinkedHashSet<>();
-            if (spec.action()) {
-                for (var grant : savedActionGrants) {
-                    if (seenIds.add(grant.target().id())) missingIds.add(grant.target().id());
-                }
-            }
-            for (String savedId : savedForKind.keySet()) {
-                if (seenIds.add(savedId)) missingIds.add(savedId);
-            }
-            for (String missingId : missingIds) {
-                var levels = new JSONArray();
-                if (!spec.action()) {
-                    levels.add(JSONObject.of("id", TIER_NONE, "label", copy.get("objectPerm.none")));
-                    Verb highest = ObjectPermissionVocabulary.highestLevel(kind, savedForKind.get(missingId));
-                    if (highest != null && !restrictions.containsKey(highest)) {
-                        levels.add(JSONObject.of("id", highest.name().toLowerCase(Locale.ROOT),
-                                "label", ObjectPermissionVocabulary.verbLabel(highest, copy)));
-                    }
-                }
-                var row = JSONObject.of("layer", layer, "kind", kind.name(),
-                        "kindLabel", ObjectPermissionVocabulary.kindLabel(kind, copy), "id", missingId,
-                        "label", missingId, "builtin", false, "field", field, "levels", levels,
-                        "missing", true, "missingBadge", missingBadge);
                 if (spec.action()) row.put("editField", "/" + ACTION_EDITS_FIELD);
                 rows.add(row);
             }
@@ -564,11 +528,11 @@ public class PermissionPolicyObjectForm {
         }
 
         if (patch.containsKey(ACTIONS_FIELD)) {
+            List<ObjectGrant> parsed = new ArrayList<>();
+            parseActionGrants(domainId, policyId, patch.get(ACTIONS_FIELD), activeRestrictions, parsed, errors, copy);
             Set<ObjectGrant> existing = currentGrants.stream()
                     .filter(g -> g.target().kind() == Kind.ACTION && g.verb() == Verb.EXECUTE)
                     .collect(Collectors.toCollection(LinkedHashSet::new));
-            List<ObjectGrant> parsed = new ArrayList<>();
-            parseActionGrants(domainId, policyId, patch.get(ACTIONS_FIELD), existing, activeRestrictions, parsed, errors, copy);
             Set<ObjectGrant> desired = new LinkedHashSet<>(parsed);
             existing.stream().filter(g -> !desired.contains(g)).forEach(toRemove::add);
             desired.stream().filter(g -> !existing.contains(g)).forEach(toAdd::add);
@@ -820,10 +784,7 @@ public class PermissionPolicyObjectForm {
             parseAgentMatrix(domainId, policyId, patch.get(AGENTS_FIELD), activeRestrictions, result, errors, copy);
         }
         if (patch.containsKey(ACTIONS_FIELD)) {
-            Set<ObjectGrant> existing = currentGrants.stream()
-                    .filter(g -> g.target().kind() == Kind.ACTION && g.verb() == Verb.EXECUTE)
-                    .collect(Collectors.toCollection(LinkedHashSet::new));
-            parseActionGrants(domainId, policyId, patch.get(ACTIONS_FIELD), existing, activeRestrictions, result, errors, copy);
+            parseActionGrants(domainId, policyId, patch.get(ACTIONS_FIELD), activeRestrictions, result, errors, copy);
         }
         if (patch.containsKey(ACTION_EDITS_FIELD)) {
             parseEditMatrix(domainId, policyId, Kind.ACTION, ACTION_EDITS_FIELD, patch.get(ACTION_EDITS_FIELD), activeRestrictions, result, errors, copy);
@@ -1320,7 +1281,6 @@ public class PermissionPolicyObjectForm {
             String domainId,
             String policyId,
             Object raw,
-            Set<ObjectGrant> existing,
             Map<Verb, String> restrictions,
             List<ObjectGrant> out,
             List<ObjectNode> errors,
@@ -1355,14 +1315,6 @@ public class PermissionPolicyObjectForm {
             }
             Object[] actionRow = actionDao.queryById(actionId);
             if (actionRow == null || !(actionRow[0] instanceof Action action) || !Objects.equals(domainId, action.getDomainId())) {
-                // Keep untouched legacy grants for deleted actions so editing other actions is not blocked;
-                // adding a missing action or altering a missing action's scope is still refused.
-                ObjectGrant preserved = matchingExistingActionGrant(
-                        domainId, policyId, actionId, scopeKindRaw, className, fieldName, existing);
-                if (preserved != null) {
-                    out.add(preserved);
-                    continue;
-                }
                 errors.add(fieldError(rowPrefix + "/actionId", "target_unavailable", copy.get("policy.error.actionNotFound")));
                 continue;
             }
@@ -1407,41 +1359,6 @@ public class PermissionPolicyObjectForm {
             }
             out.add(new ObjectGrant(policyId, new ObjectTarget(domainId, Kind.ACTION, actionId), Verb.EXECUTE, scope));
         }
-    }
-
-    private static ObjectGrant matchingExistingActionGrant(
-            String domainId,
-            String policyId,
-            String actionId,
-            String scopeKindRaw,
-            String className,
-            String fieldName,
-            Set<ObjectGrant> existing) {
-        if (existing == null || existing.isEmpty() || scopeKindRaw == null) return null;
-        GrantScope.Kind scopeKind;
-        try {
-            scopeKind = GrantScope.Kind.valueOf(scopeKindRaw);
-        } catch (IllegalArgumentException e) {
-            return null;
-        }
-        GrantScope candidateScope;
-        try {
-            candidateScope = scopeKind == GrantScope.Kind.all
-                    ? GrantScope.ALL
-                    : new GrantScope(scopeKind, className, fieldName);
-        } catch (IllegalArgumentException e) {
-            return null;
-        }
-        ObjectTarget target = new ObjectTarget(domainId, Kind.ACTION, actionId);
-        for (ObjectGrant saved : existing) {
-            if (!Objects.equals(saved.policyId(), policyId)) continue;
-            if (!Objects.equals(saved.target(), target) || saved.verb() != Verb.EXECUTE) continue;
-            GrantScope savedScope = saved.scope() == null ? GrantScope.ALL : saved.scope();
-            if (Objects.equals(savedScope, candidateScope)) {
-                return saved;
-            }
-        }
-        return null;
     }
 
     // -------------------------------------------------------------------------

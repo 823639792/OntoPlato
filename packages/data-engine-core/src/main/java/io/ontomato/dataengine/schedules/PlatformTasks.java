@@ -13,9 +13,11 @@ import io.ontomato.dataengine.core.bean.User;
 import io.ontomato.dataengine.service.identity.SaTokenIdentityService;
 import io.ontomato.dataengine.service.OntologyNeighborFacts.Name;
 import io.ontomato.dataengine.service.PreviewExecution;
+import io.ontomato.dataengine.service.authorization.AuthorizationPolicies;
 import io.ontomato.dataengine.service.authorization.AuthorizationService.Management;
 import io.ontomato.dataengine.service.authorization.AuthorizationService.SubjectContext;
 import io.ontomato.dataengine.service.authorization.AuthorizationTypes.Kind;
+import io.ontomato.dataengine.service.authorization.AuthorizationTypes.ObjectTarget;
 import io.ontomato.dataengine.service.authorization.AuthorizationTypes.Verb;
 import io.ontomato.dataengine.service.authorization.CapabilityDefinitions;
 import io.ontomato.dataengine.service.authorization.ManagementOperations;
@@ -64,6 +66,9 @@ public class PlatformTasks {
 
   @Autowired(required = false)
   private TriggerSourceSecrets sourceSecrets;
+
+  @Autowired(required = false)
+  private AuthorizationPolicies authorizationPolicies;
 
   @Value("${SCHEDULE_TIMEZONE:}")
   private String configuredZone;
@@ -564,6 +569,9 @@ public class PlatformTasks {
       checkRevision(task, expected);
       requireIdle(id);
       store.jdbc().update("DELETE FROM trigger_def WHERE id=?", id);
+      if (authorizationPolicies != null && task.domain() != null && !task.domain().isBlank()) {
+        authorizationPolicies.retireObject(new ObjectTarget(task.domain(), Kind.TRIGGER, id));
+      }
     });
   }
 
