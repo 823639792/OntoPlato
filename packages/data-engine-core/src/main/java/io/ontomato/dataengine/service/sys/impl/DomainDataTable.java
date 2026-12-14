@@ -56,6 +56,9 @@ public enum DomainDataTable {
     SYS_DOMAIN_MEMBERSHIP,
     SYS_API_KEY,
     SYS_APPLICATION,
+    DOMAIN_COMPONENT_PACKAGE_MEMBER,
+    DOMAIN_COMPONENT_PACKAGE_FILE,
+    DOMAIN_COMPONENT_PACKAGE,
     GOVERNED_PRODUCT_REFERENCE,
     GOVERNED_PRODUCT_OBJECT,
     BUSINESS_CONFIG,
@@ -138,6 +141,9 @@ public enum DomainDataTable {
             // Applications and entry dependency publication state
             ENTRY_DEPENDENCY_PUBLICATION_CURSOR,
             SYS_APPLICATION,
+            DOMAIN_COMPONENT_PACKAGE_MEMBER,
+            DOMAIN_COMPONENT_PACKAGE_FILE,
+            DOMAIN_COMPONENT_PACKAGE,
             GOVERNED_PRODUCT_REFERENCE,
             GOVERNED_PRODUCT_OBJECT,
             // Schedules and triggers (including optional legacy staging tables)

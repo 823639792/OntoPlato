@@ -70,6 +70,7 @@ import {installPlatformObjectProviders} from '../services/product-assets/platfor
 import platformHomeRouter from "../api/routes/platform-home";
 import queryHistoryRouter from "../api/routes/query-history";
 import skillsRouter from "../api/routes/skills";
+import platformSkillsRouter from "../api/routes/platform-skills";
 import autotestRouter from "../platform/diagnosis/autotest/routes";
 import observeRouter from "../platform/diagnosis/observe/routes";
 import artifactRetentionRouter from "../platform/diagnosis/artifact-retention-routes";
@@ -263,6 +264,7 @@ export function createWorkbenchApp(): Express {
   app.use("/api/memories", memoriesRouter);
 
   app.use("/api/skills", skillsRouter);
+  app.use("/api/platform-skills", platformSkillsRouter);
   app.use("/api/mcp", mcpRouter);
   app.use("/api/query-history", queryHistoryRouter);
   app.use("/api/observe/retention", artifactRetentionRouter);
