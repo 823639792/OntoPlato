@@ -1,5 +1,7 @@
 package io.ontomato.dataengine.productstorage;
 
+import io.ontomato.dataengine.service.authorization.ObjectSave;
+import io.ontomato.dataengine.service.authorization.ManagementEndpoint;
 import static io.ontomato.dataengine.productstorage.ProductStorageTypes.*;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -75,6 +77,7 @@ public class GovernedProductStorageController {
         return storage.list(input);
     }
 
+    @ManagementEndpoint(value = {ObjectSave.PANEL, ObjectSave.PROJECTION, ObjectSave.COMPONENT, ObjectSave.AGENT}, enforced = false)
     @PostMapping("/upsert")
     public UpsertResult upsert(HttpServletRequest request, @RequestBody UpsertInput input) {
         workbench.authenticate(request);
@@ -84,6 +87,7 @@ public class GovernedProductStorageController {
         return storage.upsert(input, subject);
     }
 
+    @ManagementEndpoint(value = {ObjectSave.PANEL, ObjectSave.PROJECTION, ObjectSave.COMPONENT, ObjectSave.AGENT}, enforced = false)
     @PostMapping("/batch-upsert")
     public BatchResult batchUpsert(HttpServletRequest request, @RequestBody BatchInput input) {
         workbench.authenticate(request);
