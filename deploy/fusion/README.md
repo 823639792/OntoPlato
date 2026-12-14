@@ -47,3 +47,10 @@ docker ps | grep sync-worker
 # 模型投影
 tail -n 5 "$OPS_DIR/logs/model-sync.log"
 ```
+
+
+## 数据治理作为平台应用
+
+`ensure_datagov_app.sql` 把「数据治理」标记为 native 平台应用，并把条目/面板授权补到每个域。
+平台按域授权应用可见性，所以**新域创建后要重跑一次**该脚本；数据隔离仍由治理侧
+`config.platform_domain_id` 与项目绑定保证。
