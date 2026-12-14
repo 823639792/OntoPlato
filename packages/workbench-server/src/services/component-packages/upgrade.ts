@@ -3,7 +3,7 @@ import { packageComponentId } from "@ontomato/contracts/component-reference";
 import { transaction } from "../../infrastructure/postgres-transaction";
 import { usableCurrentIds } from "../product-panels/access";
 import { productReferenceKey } from "../product-panels/references";
-import { declarationChanges, findComponentUsers, type DeclarationChange } from "../product-panels/component-users";
+import { declarationChanges, directDeclarationChanges, findComponentUsers, type DeclarationChange } from "../product-panels/component-users";
 import type { CheckComponentPackageUpgrade, ComponentPackageUpgradeChange } from "./store";
 
 type ResourceRef = ComponentPackageUpgradeChange["projections"][number];
@@ -41,13 +41,12 @@ export const checkComponentPackageUpgrade: CheckComponentPackageUpgrade = async 
       for (const { id, domainId } of panels) entry.panels.set(productReferenceKey({ id, domainId }), { id, domainId });
     }
   }
-  for (const { component, id, domainId } of directPanels) {
-    const replacement = next.get(component);
-    const problem = !replacement ? { field: "component", before: old.get(component)!.componentId }
-      : replacement.data && Object.keys(replacement.data).length ? { field: "data", after: "projection" } : undefined;
-    if (!problem) continue;
-    const entry = changeFor(component, problem);
-    entry.panels.set(productReferenceKey({ id, domainId }), { id, domainId });
+  for (const panel of directPanels) {
+    const { component, id, domainId } = panel;
+    for (const change of directDeclarationChanges(panel, old.get(component)!, next.get(component))) {
+      const entry = changeFor(component, change);
+      entry.panels.set(productReferenceKey({ id, domainId }), { id, domainId });
+    }
   }
   if (!found.size) return [];
 

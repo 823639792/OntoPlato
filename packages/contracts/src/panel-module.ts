@@ -69,12 +69,12 @@ export async function readModuleFacts(source: string, name?: string) {
 
 /** Resolve the static argument of new URL(path, import.meta.url) at a lexer-provided import.meta span. */
 export function staticModuleAsset(source: string, start: number, end: number) {
-  const suffix = /^\s*\.url\s*\)/u.exec(source.slice(end));
+  const suffix = /^\s*\.\s*url\s*,?\s*\)/u.exec(source.slice(end));
   if (!suffix) return;
   const prefix = source.slice(0, start);
   const match = /\bnew\s+URL\s*\(\s*(?:"([^"\\]*)"|'([^'\\]*)'|`([^`\\]*)`)\s*,\s*$/u.exec(prefix);
   if (!match) {
-    if (/\bnew\s+URL\s*\([^;]*,\s*$/u.test(prefix))
+    if (/\bnew\s+URL\s*\([^;()]*,\s*$/u.test(prefix))
       throw new Error(`Expected a static asset path at offset ${start}`);
     return;
   }
@@ -190,6 +190,8 @@ interface TemplateAttribute {
 }
 
 interface TemplateOpeningTag {
+  readonly parentIndex?: number;
+  hasTextChild?: boolean;
   readonly tagName: string;
   readonly nameOffset: number;
   readonly tagStart: number;
@@ -235,12 +237,16 @@ function findMustacheEnd(source: string, openIndex: number): number {
  */
 function scanTemplateOpeningTags(sanitized: string): TemplateOpeningTag[] {
   const tags: TemplateOpeningTag[] = [];
-  const ancestors: { name: string; scopedChildren: boolean }[] = [];
+  const ancestors: { name: string; scopedChildren: boolean; index: number }[] = [];
   const len = sanitized.length;
   let i = 0;
 
   while (i < len) {
     const ch = sanitized[i]!;
+    if (ch !== "<" && ancestors.length && !/\s/u.test(ch)) {
+      // Includes Vue interpolation. Comments and script/style bodies have already been blanked.
+      tags[ancestors[ancestors.length - 1]!.index]!.hasTextChild = true;
+    }
     if (ch === "{" && sanitized[i + 1] === "{") {
       const end = findMustacheEnd(sanitized, i);
       i = end !== -1 ? end : i + 2;
@@ -299,13 +305,13 @@ function scanTemplateOpeningTags(sanitized: string): TemplateOpeningTag[] {
     const attributes = readTagAttributes(tagText);
     const parent = ancestors.at(-1);
     const insideScopedSlot = parent?.scopedChildren ?? false;
-    tags.push({ tagName, nameOffset, tagStart, attributes, insideScopedSlot });
+    tags.push({ tagName, nameOffset, tagStart, attributes, insideScopedSlot, parentIndex: parent?.index });
     const lowerTag = tagName.toLowerCase();
     if (!htmlVoidTags.has(lowerTag) && !tagText.endsWith("/>")) {
       const slotOwner = lowerTag === "template" ? parent?.name : tagName;
       const opensScopedSlot = slotOwner !== undefined && canSupplySlotProps(slotOwner)
         && attributes.some(attr => /^(?:#.+|v-slot(?::.+)?)$/u.test(attr.name) && attr.value?.trim());
-      ancestors.push({ name: tagName, scopedChildren: insideScopedSlot || opensScopedSlot });
+      ancestors.push({ name: tagName, scopedChildren: insideScopedSlot || opensScopedSlot, index: tags.length - 1 });
     }
     i = tagEnd;
   }
@@ -613,6 +619,58 @@ function duplicateValueViolation(file: string, member: string, name: string, whe
   };
 }
 
+function panelTemplateTags(template: string) {
+  const sanitized = template
+    .replace(/<!--[\s\S]*?-->/gu, match => match.replace(/[^\r\n]/gu, " "))
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/giu, match => match.replace(/[^\r\n]/gu, " "))
+    .replace(/<style\b[^>]*>([\s\S]*?)<\/style>/giu, match => match.replace(/[^\r\n]/gu, " "));
+  return scanTemplateOpeningTags(sanitized);
+}
+
+/** Bindings made directly by a template, including named slots written on a child template tag. */
+export function templateComponentBindings(template: string, components: Record<string, string>) {
+  const aliases = new Map(Object.entries(components).map(([tag, id]) => [toKebabCase(tag), id]));
+  const tags = panelTemplateTags(template);
+  const bindings = new Map<number, {
+    componentId: string; props: Set<string>; events: Set<string>; slots: Set<string>;
+  }>();
+  for (const [index, tag] of tags.entries()) {
+    const componentId = aliases.get(toKebabCase(tag.tagName));
+    const parent = tag.parentIndex === undefined ? undefined : bindings.get(tag.parentIndex);
+    if (parent) {
+      const slot = tag.tagName.toLowerCase() === "template"
+        ? tag.attributes.find(attr => /^(?:#|v-slot:)/u.test(attr.name)) : undefined;
+      parent.slots.add(slot ? slot.name.replace(/^(?:#|v-slot:)/u, "") : "default");
+    }
+    if (!componentId) continue;
+    const use = { componentId, props: new Set<string>(), events: new Set<string>(), slots: new Set<string>() };
+    bindings.set(index, use);
+    if (tag.hasTextChild) use.slots.add("default");
+    for (const attr of tag.attributes) {
+      const name = attr.name.split(".")[0]!;
+      if (name === "v-bind" || name === "v-on") {
+        const fields = name === "v-bind" ? use.props : use.events;
+        for (const { key } of objectLiteralEntries(attr.value ?? "") ?? []) fields.add(toKebabCase(key));
+      } else if (/^(?:v-on:|@)/u.test(name)) {
+        use.events.add(toKebabCase(name.replace(/^(?:v-on:|@)/u, "")));
+      } else if (/^(?:v-slot|#)/u.test(name)) {
+        use.slots.add(name.replace(/^(?:v-slot:?|#)/u, "") || "default");
+      } else if (/^v-model(?::|$)/u.test(name)) {
+        const model = toKebabCase(name.slice(8) || "modelValue");
+        use.props.add(model);
+        use.events.add("update:" + model);
+      } else {
+        use.props.add(toKebabCase(name.replace(/^(?:v-bind:|:)/u, "")));
+      }
+    }
+  }
+  return [...bindings.values()];
+}
+
+export function templateUsesPort(names: ReadonlySet<string>, name: string) {
+  return names.has(toKebabCase(name));
+}
+
 /**
  * Check that one member writes one value in one place: its fixed configuration in the declaration, or its input, never
  * both, and never the same input in the declaration and where the member is placed.
@@ -630,11 +688,7 @@ export function checkProjectionConfigSources(
     }
   }
   if (template === undefined) return violations;
-  const sanitized = template
-    .replace(/<!--[\s\S]*?-->/gu, match => match.replace(/[^\r\n]/gu, " "))
-    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/giu, match => match.replace(/[^\r\n]/gu, " "))
-    .replace(/<style\b[^>]*>([\s\S]*?)<\/style>/giu, match => match.replace(/[^\r\n]/gu, " "));
-  for (const tag of scanTemplateOpeningTags(sanitized)) {
+  for (const tag of panelTemplateTags(template)) {
     if (tag.tagName.toLowerCase() !== "projection") continue;
     const slot = tag.attributes.find(attr => attr.name === "slot" || attr.name === ":slot" || attr.name === "v-bind:slot");
     if (slot?.value === undefined) continue;
