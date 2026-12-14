@@ -545,7 +545,7 @@ describe("readBuiltinProducts", () => {
 
       const repoRoot = path.resolve(packagesRoot, "..");
       const { checkBuiltinPanelSource } = await import(
-        path.resolve(repoRoot, "skills/en/ontoplato-app-builder/scripts/panel-check.mjs")
+        path.resolve(repoRoot, "skills/en/ontoplato-panel-builder/scripts/panel-check.mjs")
       );
       for (const panelName of [
         "application-gallery",

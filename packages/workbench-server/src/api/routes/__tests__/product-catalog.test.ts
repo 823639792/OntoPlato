@@ -413,7 +413,7 @@ it("filters projections across the full catalog before paging by componentId and
   expect((await request("product-panels?objectType=Student")).status).toBe(400);
 
   // Skill CLI uses the same owner read with identical filter params
-  const cliPath = join(process.cwd(), "../../skills/en/ontoplato-app-builder/scripts/ontomato.mjs");
+  const cliPath = join(process.cwd(), "../../skills/en/ontoplato-panel-builder/scripts/ontomato.mjs");
   const { stdout } = await execFileAsync(process.execPath, [
     cliPath, "panel", "projections",
     "--component", "@ontomato/sdk:ObjectList",

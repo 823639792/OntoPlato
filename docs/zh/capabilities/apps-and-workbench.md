@@ -27,9 +27,9 @@
 
 | 你要做什么 | 去哪里查 |
 | --- | --- |
-| 新建应用、迁移旧页面，或查看检查、预览与登记流程 | 本仓 `skills/zh/ontoplato-app-builder/SKILL.md` 技能 |
-| 挑选基础组件，或查某个组件支持哪些属性配置 | 按 `ontoplato-app-builder` 技能及其配套参考里的说明，读取当前安装版 SDK 生成的组件参考 |
-| 给面板上的投影绑定查询、指标或业务动作 | 用目标域作者身份按 `ontoplato-app-builder` 技能的业务能力发现流程查找可用能力 |
+| 新建应用、按四层拆分需求，或查看预览与发布流程 | 本仓 `skills/zh/ontoplato-app-builder/SKILL.md` 技能 |
+| 挑选基础组件、查组件属性配置，或编写与校验面板、投影与自定义组件 | 按 `ontoplato-panel-builder`（本仓 `skills/zh/ontoplato-panel-builder/SKILL.md`）读取安装版 SDK 组件参考并运行 `panel check` |
+| 给面板上的投影绑定查询、指标或业务动作 | 用 `ontoplato-panel-builder` 的 `panel type` 查看可用读法与操作；缺少指标或动作时按 `ontoplato-capability-builder` 编写发布 |
 | 在实时页面旁让智能体解读或操作当前页面 | 平台内置 `ontoplato-page-operator` 技能（自动按当前页面说明工作） |
 | 在无实时页面环境下通过 CLI 操作仪表盘卡片布局 | 本仓 `skills/zh/ontoplato-dashboard/SKILL.md` 技能 |
 

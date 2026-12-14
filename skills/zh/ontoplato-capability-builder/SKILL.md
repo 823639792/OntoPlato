@@ -11,7 +11,7 @@ compatibility: Node.js 24+
 ## 运行模式与连接方式
 
 - **平台生成会话（沙箱开发模式）**：本技能随包脚本 `node <this-skill>/scripts/generation.mjs <command>`（`<this-skill>` 指本 `SKILL.md` 所在目录）依赖平台生成会话注入的 `ONTOMATO_GENERATION_URL` 与回调凭据 `ONTOMATO_EXECUTION_CALLBACK`，仅在活跃的平台生成会话内可用。
-- **平台外或常规管理场景（含无生成会话的普通页面助手）**：若当前环境未注入 `ONTOMATO_GENERATION_URL`（非系统级生成会话），不要强行调用 `generation.mjs`；请按本技能规范在页面表单直接操作，或通过 `ontoplato-app-builder`（`action` / `metric-view` 命令）与 `ontoplato-workflow-admin`（`action-save` / `action-trial` / `action-reexplain` / `action-publish` / `action-retire` 命令）调用平台公开接口完成保存、沙箱试跑、刷新解释、发布与退休。MetricView 按[生成会话之外保存与发布 MetricView](#生成会话之外保存与发布-metricview)操作。
+- **平台外或常规管理场景（含无生成会话的普通页面助手与任务对话）**：若当前环境未注入 `ONTOMATO_GENERATION_URL`（非系统级生成会话），不要强行调用 `generation.mjs`；请按本技能规范在页面表单直接操作，或使用随包脚本 `node <this-skill>/scripts/capability.mjs action|metric-view|function <command>` 完成保存、沙箱试跑、刷新解释、发布、退休与函数管理。MetricView 与 Action 的具体命令见[生成会话之外保存与发布 MetricView](#生成会话之外保存与发布-metricview)和[生成会话之外保存、试跑与发布 Action](#生成会话之外保存试跑与发布-action)。
 - **查询本体与 DSL**：探索已授权的本体 Schema、关系、枚举值或执行只读 DSL，使用 `ontoplato-query` 并遵循其 DSL 规范。
 - **随包契约**：编写任何函数包前，必须阅读随包参考文档[函数包规范](references/function-package.md)与[查询子图规范](references/query-subgraph.md)（两份文件由 `@ontomato/contracts` 单源镜像，保持英文原文契约以避免技术语义漂移）。Java 服务端路径不是工作区路径。
 
@@ -60,7 +60,7 @@ node <this-skill>/scripts/generation.mjs query verify-dsl.json
 
 ## Action 三步发布闭环（全平台唯一权威口径）
 
-无论通过界面、`ontoplato-app-builder` 还是 `ontoplato-workflow-admin` 创建和发布 Action，必须严格按「**保存草稿 → 沙箱试跑 → 校验发布**」三步推进：
+无论通过界面还是 `node <this-skill>/scripts/capability.mjs` 创建和发布 Action，必须严格按「**保存草稿 → 沙箱试跑 → 校验发布**」三步推进：
 
 1. **保存草稿（`POST /action/save`）**：
    - 将动作保存为 `PENDING_REVIEW` 草稿；**新建严禁自编 `id`（以及 `function.id`）**，必须省略 `id` 由服务端生成并返回，仅修改已有草稿时才传 `id`。
@@ -83,7 +83,7 @@ node <this-skill>/scripts/generation.mjs query verify-dsl.json
 
 ## 生成会话之外保存与发布 MetricView
 
-使用 `ontoplato-app-builder` 的脚本 `node <app-builder>/scripts/ontomato.mjs metric-view <command>`（`<app-builder>` 指该技能 `SKILL.md` 所在目录）：
+使用本技能脚本 `node <this-skill>/scripts/capability.mjs metric-view <command>`（也支持 `function list|get|save|delete` 管理独立函数）：
 
 1. **试跑并保存**：`metric-view generate --save @metric.json` 先用各参数的 `value` 在实时数据上运行函数包，全部通过后保存为草稿，输出带 `id` 的定义；不带 `--save` 只试跑。修改已保存的指标时，在定义里保留其 `id` 与 `function.id`（不带 `id` 会另建一个指标），保存后须重新发布。
 2. **发布**：`metric-view publish <id> [--access <受众>]`。首次发布默认 `self`（仅自己）；也可由用户选择 `domain`（本域全员），或在具备「权限与策略管理·更改」权限时选择 `policy:<policyId>`（仅授给该权限策略，无权选择指定策略时服务端直接拒绝）。之后再发布沿用已有授权，不带 `--access`。
@@ -118,11 +118,11 @@ node <this-skill>/scripts/generation.mjs query verify-dsl.json
 
 ## 生成会话之外保存、试跑与发布 Action
 
-使用 `ontoplato-app-builder` 的脚本 `node <app-builder>/scripts/ontomato.mjs action <command>`，按上文三步闭环：
+使用本技能脚本 `node <this-skill>/scripts/capability.mjs action <command>`，按上文三步闭环：
 
 1. **保存草稿**：`action save @action.json`。新建省略 `id`，修改已有草稿带 `id`。写助手的精确签名先用 `action context` 查。
 2. **沙箱试跑**：`action trial <id> --sample @sample.json --parameters '{"org_id":"e2e-org-1","name":"新名称"}'`；`passed` 为 `false` 时命令非零退出。
-3. **发布**：`action publish <id>`。发布后默认没有任何角色能执行它，须在权限策略里把执行权授给要用它的角色（`ontoplato-permission`）。
+3. **发布与退休**：`action publish <id>` 发布（发布后默认没有任何角色能执行它，须按 `ontoplato-permission` 在权限策略里把执行权授给要用它的角色）；退休用 `action retire <id>`，刷新解释用 `action re-explain [--missing] [--id <id> ...]`，执行用 `action execute <id> [<params>] [--file <path> ...]`。
 
 定义写法：顶层写 `name`、`description` 与内嵌的 `function`；操作既有对象的动作写 `target: {className, keyParameter}`（`keyParameter` 是 `function.parameters` 里声明为 `TYPE_STRING` 的参数），创建新对象的动作不写 `target`。`function.operation` 为 `OPERATION_WRITE`；函数包按上文“编写函数包”编写，路径不带 `outputs/` 前缀，入参从 `query_runtime.parameters` 读取。编排 Praxis 流程的动作，先读 `ontoplato-workflow-admin` 技能的 `references/praxis-helpers.md`；平台注入的 `ONTOMATO_CALLER_TK` 绝不写入参数、日志、本体对象或返回值。
 

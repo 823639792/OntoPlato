@@ -10,8 +10,8 @@ import { directPanelPortTypeSchema, panelChildObjectIdentitySchema } from "@onto
 import { panelModuleSpecifiers } from "@ontomato/contracts/panel-module";
 
 const destinations = [
-  new URL("../../../skills/zh/ontoplato-app-builder/references/panel-authoring/RUNTIME.md", import.meta.url),
-  new URL("../../../skills/en/ontoplato-app-builder/references/panel-authoring/RUNTIME.md", import.meta.url),
+  new URL("../../../skills/zh/ontoplato-panel-builder/references/panel-authoring/RUNTIME.md", import.meta.url),
+  new URL("../../../skills/en/ontoplato-panel-builder/references/panel-authoring/RUNTIME.md", import.meta.url),
 ];
 const root = fileURLToPath(new URL("../", import.meta.url));
 const tsconfig = fileURLToPath(new URL("../tsconfig.json", import.meta.url));

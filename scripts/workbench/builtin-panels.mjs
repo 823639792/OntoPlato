@@ -80,7 +80,7 @@ export async function stageBuiltinPanels({ directory, members, applications, che
 }
 
 export async function prepareBuiltinPanels(root, members, javaApplications) {
-  const skill = join(root, "skills/en/ontoplato-app-builder/scripts");
+  const skill = join(root, "skills/en/ontoplato-panel-builder/scripts");
   const { installedPanelSdk } = await import(pathToFileURL(join(skill, "current-sdk.mjs")).href);
   const { checkBuiltinPanelSource } = await import(pathToFileURL(join(skill, "panel-check.mjs")).href);
   const sdkPath = join(root, "dist/apps-sdk");

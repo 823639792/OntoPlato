@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { lstat, readdir, readFile, writeFile } from "node:fs/promises";
-import { resolve } from "node:path";
+import { basename, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import { installedPanelSdk } from "./current-sdk.mjs";
@@ -922,7 +922,7 @@ export function describePanelType(typeTable, id, readName = null) {
   return result;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+if (process.argv[1] && basename(process.argv[1]) === "panel-check.mjs" && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   const [, , directory, sdkFlag, sdkDirectory, typeFlag, typeTableFile, ...extra] = process.argv;
   if (!directory || sdkFlag !== "--sdk-dir" || !sdkDirectory || typeFlag !== "--type-table" || !typeTableFile || extra.length) {
     throw new Error("Usage: node panel-check.mjs <panel-directory> --sdk-dir <installed-release> --type-table <type-table.json>");

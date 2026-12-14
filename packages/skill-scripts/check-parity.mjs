@@ -39,6 +39,7 @@ export const EXPECTED_SKILLS = [
   "ontoplato-model-builder",
   "ontoplato-ops-diagnosis",
   "ontoplato-page-operator",
+  "ontoplato-panel-builder",
   "ontoplato-permission",
   "ontoplato-query",
   "ontoplato-report",
@@ -54,6 +55,7 @@ export const EXPECTED_MANIFEST_SKILLS = new Set([
   "ontoplato-knowledge-submit",
   "ontoplato-ops-diagnosis",
   "ontoplato-page-operator",
+  "ontoplato-panel-builder",
   "ontoplato-query",
   "ontoplato-report",
 ]);
