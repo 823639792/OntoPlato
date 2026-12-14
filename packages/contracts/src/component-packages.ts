@@ -3,7 +3,7 @@ import { platformErrorBodySchema } from "./error-body";
 import { runtimeJsonValueSchema, runtimeRelativePathSchema } from "./agent-runtime-values";
 import { appsSdkBuildSchema, appsSdkComponentCatalogEntrySchema, componentDeclarationSchema } from "./apps-sdk";
 import { productCurrentIdParamsSchema } from "./product-record-id";
-import { componentPackageNameSchema } from "./component-reference";
+import { componentPackageNameSchema, componentReferenceIdSchema } from "./component-reference";
 
 export { componentPackageNameSchema } from "./component-reference";
 
@@ -45,7 +45,6 @@ export const componentPackageManifestSchema = packageIdentity.extend({
 }).superRefine(({ name, ontomato }, ctx) => checkEntryNames(name, ontomato.entries, ctx, ["ontomato", "entries"]));
 export type ComponentPackageManifest = z.infer<typeof componentPackageManifestSchema>;
 
-const componentId = componentDeclarationSchema.shape.componentId;
 export const componentPackageComponentSchema = componentDeclarationSchema.merge(
   appsSdkComponentCatalogEntrySchema.pick({ module: true, exportName: true }),
 );
@@ -132,12 +131,14 @@ export const componentPackageUpgradeErrorSchema = z.object({
     package: componentPackageNameSchema,
     scope: z.enum(["domain", "deployment"]),
     changes: z.array(z.object({
-      component: componentId,
+      component: componentReferenceIdSchema,
       field: nonblank,
       before: runtimeJsonValueSchema.optional(),
       after: runtimeJsonValueSchema.optional(),
       projectionIds: z.array(productId),
       panelIds: z.array(productId),
+      hiddenProjectionCount: z.number().int().nonnegative().optional(),
+      hiddenPanelCount: z.number().int().nonnegative().optional(),
       projections: z.array(affectedResource),
       panels: z.array(affectedResource),
     }).strict()).nonempty(),

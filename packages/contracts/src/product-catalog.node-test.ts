@@ -752,6 +752,11 @@ test("a component selected from a package keeps its source without changing the 
   assert.equal(parseComponentReference("@ontomato/sdk:ObjectList").source, "sdk");
   assert.equal(componentReferenceIdSchema.safeParse("domain-package:charts:Pie:extra").success, false);
 
+  const { applicationDeliverySchema } = await import("./product-catalogue-values");
+  const delivery = { panels: [], projections: [], packages: items.map(item => item.packageRef), agents: [], skills: [] };
+  assert.deepEqual(applicationDeliverySchema.parse(delivery), delivery);
+  assert.equal(applicationDeliverySchema.safeParse({ ...delivery, packages: [declaration.componentId] }).success, false);
+
   const componentId = items[1]!.componentId;
   const digest = "a".repeat(64);
   const release = { name, version: "1.0.0", digest, entries: { [name]: "pie.js" }, components: [declaration] };

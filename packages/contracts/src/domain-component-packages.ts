@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { workbenchManagement, workbenchRoutePath } from "./workbench-management";
 import { runtimeRelativePathSchema } from "./agent-runtime-values";
 import { appsSdkBuildSchema } from "./apps-sdk";
 import {
@@ -9,7 +10,7 @@ import { firstPublicationAccessSchema } from "./object-publication";
 
 export const DOMAIN_COMPONENT_PACKAGES_PATH = "/api/domain-component-packages";
 export const DOMAIN_COMPONENT_PACKAGE_PATHS = {
-  install: DOMAIN_COMPONENT_PACKAGES_PATH + "/install",
+  install: workbenchRoutePath(workbenchManagement.componentSave.routes.install, ""),
   resolve: DOMAIN_COMPONENT_PACKAGES_PATH + "/resolve",
   asset: DOMAIN_COMPONENT_PACKAGES_PATH + "/asset",
 } as const;

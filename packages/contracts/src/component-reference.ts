@@ -51,6 +51,11 @@ export function parseComponentReference(componentId: string) {
 
 export type ComponentReference = ReturnType<typeof parseComponentReference>;
 
+export function isDomainOwnedComponent(id: string): boolean {
+  const { source } = parseComponentReference(id);
+  return source === "domain-component" || source === "domain-package";
+}
+
 export const domainPackageComponentIdSchema = z.string().max(200).refine(id => {
   const ref = parseComponentReference(id);
   return ref.source === "domain-package" && componentPackageNameSchema.safeParse(ref.packageName).success
