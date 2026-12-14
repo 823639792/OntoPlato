@@ -615,7 +615,7 @@ export const zhCN = {
   "panels.trigger.fields.nextRunAt": "下次运行",
   "panels.trigger.fields.lastFiredAt": "上次触发",
   "panels.trigger.fields.createdBy": "创建人",
-  "panels.trigger.fields.reviewedBy": "最近发布人",
+  "panels.trigger.fields.reviewedBy": "审阅人",
   "panels.trigger.fields.updatedAt": "最近更新",
   "panels.trigger.operations.save": "保存",
   "panels.trigger.operations.setStatus": "修改状态",
