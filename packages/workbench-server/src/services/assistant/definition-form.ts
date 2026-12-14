@@ -1,5 +1,4 @@
 import { z } from "zod";
-import { queryKnowledge } from "../episteme/service";
 import type { RuntimeJsonValue } from "@ontomato/contracts/agent-runtime-values";
 import type { RuntimeSkillSelection } from "@ontomato/contracts/agent-runtime-skills";
 import { assistantEngineSchema, assistantAgentInputSchema, assistantAgentPanelValuesSchema as inputSchema, type AssistantAgentDefinition } from "@ontomato/contracts/assistant-chat";
@@ -23,7 +22,10 @@ import {
 import { readExecutionOptions } from "./execution-setting";
 import { readFirstPublicationOptions } from "../product-governance/authorization";
 import { assistantDescription, assistantName } from "./labels";
-import { modelChoicesSchema, readModelChoices, type ModelChoices } from "./model-panel-form";
+import {
+  knowledgeSpaceOptionsSchema, modelChoicesSchema, readKnowledgeSpaceOptions, readModelChoices,
+  type KnowledgeSpaceOptions, type ModelChoices,
+} from "./model-panel-form";
 import { isPresetAgentKind, presetAgentDefinitions } from "./preset-definitions";
 import { defaultSystemPrompt } from "./prompts";
 import { readAssistantSkillView, visibleAssistantSkillRefs, type AssistantSkillView } from "./skills";
@@ -166,22 +168,18 @@ export async function describeAgentDefinitionForm(
       errors = error.errors;
     }
   }
-  const [{ canSetExecutionUser }, modelChoices] = await Promise.all([
+  const [{ canSetExecutionUser }, modelChoices, knowledgeSpaceOptions] = await Promise.all([
     openOptions ?? readExecutionOptions(credentials, null),
     readModelChoices(owner, credentials, values.modelSelection),
+    readKnowledgeSpaceOptions(owner, credentials),
   ]);
-  const form = presentAgentDefinitionForm(target, values, errors, canEdit, canSetExecutionUser, modelChoices, credentials.locale, agentKind, skillView, publicationOptions);
-  try {
-    const scopes = await queryKnowledge({ ...owner, credentials }, "space");
-    const field = form.fields.find(field => field.path === "/knowledgeSpaceIds");
-    if (field?.control.kind === "select") field.control.options = scopes.map(scope => ({ value: String(scope.id), label: String(scope.title), description: null, disabled: false, disabledReason: null }));
-  } catch { /* Agent editing remains available when Episteme is not installed or not readable. */ }
-  return form;
+  return presentAgentDefinitionForm(target, values, errors, canEdit, canSetExecutionUser, modelChoices, knowledgeSpaceOptions, credentials.locale, agentKind, skillView, publicationOptions);
 }
 
 export const agentFormExecutionFactsSchema = z.object({
   canSetExecutionUser: z.boolean(),
   modelChoices: modelChoicesSchema,
+  knowledgeSpaceOptions: knowledgeSpaceOptionsSchema,
   firstPublicationOptions: firstPublicationOptionsSchema.optional(),
   executionError: z.string().optional(),
   modelAllowed: z.unknown(),
@@ -209,8 +207,9 @@ export function prepareAgentDefinitionFormFromFacts(
     values: PanelFormValues,
     errors: FormFieldError[] = [],
     skillView?: AssistantSkillView,
-  ) => withKnowledgeScopes(
-    presentAgentDefinitionForm(target, values, errors, facts.editable, facts.canSetExecutionUser, facts.modelChoices, credentials.locale, agentKind, skillView, facts.firstPublicationOptions), owner, credentials);
+  ) => presentAgentDefinitionForm(
+    target, values, errors, facts.editable, facts.canSetExecutionUser, facts.modelChoices, facts.knowledgeSpaceOptions,
+    credentials.locale, agentKind, skillView, facts.firstPublicationOptions);
   const shown = { modelSelection: submitted?.modelSelection ?? current.modelSelection };
 
   if (submitted === undefined) {
@@ -267,15 +266,6 @@ export function prepareAgentDefinitionFormFromFacts(
   };
 }
 
-async function withKnowledgeScopes(form: PanelFormDescription, owner: AssistantOwner, credentials: AssistantCredentials) {
-  try {
-    const scopes = await queryKnowledge({ ...owner, credentials }, "space");
-    const field = form.fields.find(field => field.path === "/knowledgeSpaceIds");
-    if (field?.control.kind === "select") field.control.options = scopes.map(scope => ({ value: String(scope.id), label: String(scope.title), description: null, disabled: false, disabledReason: null }));
-  } catch { /* Episteme is optional; the rest of the agent form remains usable. */ }
-  return form;
-}
-
 function parseDraft(target: PanelFormRequest["target"], current: CurrentValues, submitted: PanelFormValues, locale?: string) {
   const { skills: _skills, ...stored } = current;
   return target.kind === "object"
@@ -289,7 +279,8 @@ function storedFormValues({ id: _id, sortOrder: _sortOrder, applicationId: _appl
 
 function presentAgentDefinitionForm(
   target: PanelFormRequest["target"], values: PanelFormValues, errors: FormFieldError[],
-  canEdit: boolean, canSetExecutionUser: boolean, modelChoices: ModelChoices, locale?: string,
+  canEdit: boolean, canSetExecutionUser: boolean, modelChoices: ModelChoices,
+  knowledgeSpaceOptions: KnowledgeSpaceOptions, locale?: string,
   agentKind?: string, skillView?: AssistantSkillView, publicationOptions?: FirstPublicationOptions,
 ): PanelFormDescription {
   const text = (key: string) => tForLocale(locale, `panels.agentForm.${key}`);
@@ -361,6 +352,9 @@ function presentAgentDefinitionForm(
         ...(key === "modelSelection" && field.control.kind === "select" ? {
           control: { ...field.control, options: modelChoices.options },
           ...(modelChoices.warning && { warning: modelChoices.warning }),
+        } : {}),
+        ...(key === "knowledgeSpaceIds" && field.control.kind === "select" ? {
+          control: { ...field.control, options: knowledgeSpaceOptions },
         } : {}),
         label: text(key), readOnly,
         ...(readOnly && { readOnlyReason: canEdit ? text("executionReadOnly")

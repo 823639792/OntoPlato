@@ -144,12 +144,6 @@ public class EpistemeController {
         return rows;
     }
 
-    @PostMapping("/episteme/space-organizations")
-    public Object spaceOrganizations(HttpServletRequest request) {
-        var user = queryAccess.access(request).user();
-        return jdbc.queryForList("SELECT id,name,parent_id FROM sys_org_unit WHERE domain_id=? ORDER BY name,id", user.getDomainId());
-    }
-
     @PostMapping("/episteme/search")
     public Object search(@RequestBody Map<String, Object> input, HttpServletRequest request) {
         return reads.search(queryAccess.access(request), JSONObject.from(input));

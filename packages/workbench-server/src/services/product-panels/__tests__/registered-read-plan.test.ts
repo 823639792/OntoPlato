@@ -1646,17 +1646,20 @@ it("reads AgentDefinition form and createForm from one admitted second batch", a
   const modelChoices = { options: [{
     value: { modelId: null }, label: "Follow domain default", description: null, disabled: false, disabledReason: null,
   }] };
+  const knowledgeSpaceOptions = [{
+    value: "space-1", label: "Product docs", description: null, disabled: false, disabledReason: null,
+  }];
   mocks.read.mockResolvedValueOnce({ viewer, results: [
-    { status: "ready", payload: { editable: false, canSetExecutionUser: false, modelChoices } },
+    { status: "ready", payload: { editable: false, canSetExecutionUser: false, modelChoices, knowledgeSpaceOptions } },
     { status: "ready", payload: { retriever: {
       id: RETRIEVAL_AGENT_ID, kind: "retrieval", name: "retriever", applicationId: null, modelSelection: { modelId: null }, editable: false,
     }, modelChoices, definition: { systemPrompt: "Retrieve", skills: [], delegationTargets: [] } } },
-    { status: "ready", payload: { canSetExecutionUser: true, modelChoices } },
+    { status: "ready", payload: { canSetExecutionUser: true, modelChoices, knowledgeSpaceOptions } },
     { status: "forbidden", error: "View revoked" },
     { status: "forbidden", error: "Create revoked" },
-    { status: "ready", payload: { canSetExecutionUser: true, modelChoices } },
-    { status: "ready", payload: { canSetExecutionUser: true, modelChoices, modelAllowed: false, reasoningAllowed: true } },
-    { status: "ready", payload: { canSetExecutionUser: true, modelChoices, modelAllowed: true, reasoningAllowed: true } },
+    { status: "ready", payload: { canSetExecutionUser: true, modelChoices, knowledgeSpaceOptions } },
+    { status: "ready", payload: { canSetExecutionUser: true, modelChoices, knowledgeSpaceOptions, modelAllowed: false, reasoningAllowed: true } },
+    { status: "ready", payload: { canSetExecutionUser: true, modelChoices, knowledgeSpaceOptions, modelAllowed: true, reasoningAllowed: true } },
   ] });
   try {
     const prepared = await prepareRegisteredDataReads(credentials, selections.map(() => request));
@@ -1679,6 +1682,7 @@ it("reads AgentDefinition form and createForm from one admitted second batch", a
       { path: "/name", readOnly: true, readOnlyReason: expect.any(String) },
       { path: "/executionUserId", readOnly: true, readOnlyReason: expect.any(String) },
       { path: "/modelSelection", control: { kind: "select", presentation: "cascade", options: modelChoices.options } },
+      { path: "/knowledgeSpaceIds", control: { kind: "select", multiple: true, options: knowledgeSpaceOptions } },
     ].map(field => expect.objectContaining(field))) });
     const follow = { modelId: null };
     const explicit = { modelId: "explicit" };
