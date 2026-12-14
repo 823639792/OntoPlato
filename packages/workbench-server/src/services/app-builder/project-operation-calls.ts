@@ -219,8 +219,14 @@ export function builderOperationRefusal(
   if (error.localized) {
     const code = error.code ?? fallbackCode;
     if (error.technicalDetail) {
-      const normalized = normalizeErrorBody(error, { status: error.status, source });
-      return { kind: "refusal" as const, code: normalized.code, message: error.message, error: normalized };
+      const problem = createPlatformErrorBody({
+        code,
+        message: error.message,
+        ...(error.params ? { params: error.params } : {}),
+        ...(error.fieldErrors?.length ? { fieldErrors: [...error.fieldErrors] } : {}),
+        detail: error.technicalDetail,
+      });
+      return { kind: "refusal" as const, code, message: error.message, error: problem };
     }
     return { kind: "refusal" as const, code, message: error.message };
   }

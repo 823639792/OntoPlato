@@ -76,6 +76,32 @@ describe("portable application package", () => {
     expect(first.projections[0].input.data).toEqual(source.projections[0].input.data);
   });
 
+  it("preserves entry id and declaration metadata when an owned panel ID matches an entry id", () => {
+    const collidingSource: PackageSource = {
+      ...source,
+      application: {
+        ...source.application,
+        declaration: { names: { en: "main" }, descriptions: {}, icon: "main", groups: [] },
+        panelUses: [{ id: "main", pageKey: "main", path: "/inspection/main", names: { en: "main" }, panelId: "main" }],
+      },
+      panels: [{ ...source.panels[0], id: "main" }],
+    };
+    const plan: ApplicationRelocationPlan = {
+      ...ownerRelocationPlan("app-same"),
+      panelIdMap: { main: "app-same-panel-1" },
+    };
+    const relocated = parseApplicationSource(applyPackageRelocation(collidingSource, "app-same", plan));
+    expect(relocated.kind).toBe("panel-app");
+    if (relocated.kind !== "panel-app") throw new Error("Expected application");
+    const entry = relocated.application.panelUses[0];
+    expect(entry.id).toBe("main");
+    expect(entry.pageKey).toBe("app-same:main");
+    if (!("panelId" in entry)) throw new Error("Expected panel entry");
+    expect(entry.panelId).toBe("app-same-panel-1");
+    expect(relocated.application.declaration.names.en).toBe("main");
+    expect(relocated.application.declaration.icon).toBe("main");
+  });
+
   it("rejects tampering, duplicate entries, unlisted files and incompatible protocols with stable codes and reader-language messages", () => {
     const corrupt = new AdmZip(bundle());
     corrupt.updateFile("panels/inspection-panel/panel.html", Buffer.from("changed"));

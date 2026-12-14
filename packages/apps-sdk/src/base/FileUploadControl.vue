@@ -82,13 +82,13 @@ const rulesOpen = ref(false);
 const uploading = ref(false);
 const failure = shallowRef<Error | null>(null);
 /** What the owner said of the last file, with that file. */
-const receipt = shallowRef<{ message: string; ok: boolean; file: PanelUploadReceipt; error?: PlatformErrorBody } | null>(null);
+const receipt = shallowRef<{ message: string; ok: boolean; file: PanelUploadReceipt; code?: string; error?: PlatformErrorBody } | null>(null);
 const failureErrorBody = computed<PlatformErrorBody | null>(() =>
   failure.value ? errorBodyFromCaught(failure.value, "UPLOAD_FAILED") : null,
 );
 const receiptErrorBody = computed<PlatformErrorBody | null>(() => {
   if (!receipt.value || receipt.value.ok) return null;
-  return receipt.value.error ?? createPlatformErrorBody({ code: "UPLOAD_REFUSED", message: receipt.value.message });
+  return receipt.value.error ?? createPlatformErrorBody({ code: receipt.value.code ?? "UPLOAD_REFUSED", message: receipt.value.message });
 });
 
 /** The member's operations, as their owners admit them now. */
@@ -165,10 +165,11 @@ async function write(
   }
   const message = outcome === null || outcome.kind === "batch" ? t("platform.operationUnknown", { message: "" })
     : formatOperationOutcome(outcome, t);
+  const code = outcome && (outcome.kind === "refusal" || outcome.kind === "failure") ? outcome.code : undefined;
   const error = outcome && (outcome.kind === "refusal" || outcome.kind === "failure") && outcome.error
     ? outcome.error
     : undefined;
-  receipt.value = { message, ok: false, file, ...(error ? { error } : {}) };
+  receipt.value = { message, ok: false, file, ...(code ? { code } : {}), ...(error ? { error } : {}) };
   if (outcome?.kind === "refusal") {
     emit("refused", response, { file });
   }

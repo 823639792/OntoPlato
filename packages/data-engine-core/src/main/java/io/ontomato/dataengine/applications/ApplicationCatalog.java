@@ -4,6 +4,7 @@ import com.alibaba.fastjson2.JSON;
 import com.alibaba.fastjson2.JSONObject;
 import com.alibaba.fastjson2.JSONWriter;
 import com.alibaba.fastjson2.TypeReference;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.databind.JsonNode;
 import io.ontomato.dataengine.core.bean.User;
 import io.ontomato.dataengine.service.identity.SaTokenIdentityService;
@@ -68,8 +69,11 @@ public class ApplicationCatalog {
     /** Where a panel is used: the entries that show it and the applications that frame their entries with it. */
     public record PanelUsers(List<PanelUseLocation> entries, List<PanelFrameUse> frames) {}
     public record EntryMenu(Map<String, String> names, List<Group> groups, List<ApplicationPanelUse> panelUses, boolean singleEntry) {}
+    @JsonInclude(JsonInclude.Include.NON_NULL)
     public record SkillNamespace(String kind, String provider, String domainId) {}
+    @JsonInclude(JsonInclude.Include.NON_NULL)
     public record SkillRef(SkillNamespace namespace, String name) {}
+    @JsonInclude(JsonInclude.Include.NON_NULL)
     public record Delivery(List<String> panels, List<String> projections, List<String> packages, List<String> agents,
                            List<SkillRef> skills) {}
     private record PanelSettings(String framePanelId, JsonNode theme, Delivery delivery) {
@@ -149,11 +153,6 @@ public class ApplicationCatalog {
 
         String localizedConflict(String pageKey, Locale locale) {
             return entries.containsKey(pageKey) ? ApplicationRefusals.pageKeyReservedMessage(locale, pageKey) : null;
-        }
-
-        String conflict(String pageKey, String domainId, String applicationId) {
-            var owner = entries.get(pageKey);
-            return owner == null ? null : owner.conflict(domainId, applicationId);
         }
 
         void reportConflicts(List<JSONObject> applications, Set<String> updatedBuiltins) {

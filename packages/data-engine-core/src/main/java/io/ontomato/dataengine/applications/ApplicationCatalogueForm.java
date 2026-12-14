@@ -61,10 +61,6 @@ public final class ApplicationCatalogueForm {
         return new ApplicationCatalogueForm(requested).copy.getString("error.notFound");
     }
 
-    String builtinCopyNotAllowedMessage() {
-        return copy.getString("error.builtinCopyNotAllowed");
-    }
-
     public JSONObject identity(JSONObject app, JSONObject draft) {
         var values = draft == null ? JSONObject.of("names", app.getJSONObject("names"),
             "descriptions", app.getJSONObject("descriptions"), "icon", app.getString("icon"),

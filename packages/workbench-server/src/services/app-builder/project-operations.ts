@@ -72,7 +72,7 @@ export const builderProjectOperations: readonly PanelServerOperation[] = [
     uploads: [{ input: "/file", accept: [{ mime: "application/zip", extension: ".zip" }], maxBytes: 20 * 1024 * 1024 }],
     inspectImpact: inspectImpact(APPLICATION_IMPORT_PACKAGE, async ({ initiator, locale }, [call]) => {
       try {
-        const inspected = await inspectBuilderPackage(initiator.owner, initiator.credentials, (call.input.file as PanelUploadedFile).bytes);
+        const inspected = await inspectBuilderPackage(initiator.owner, initiator.credentials, (call.input.file as PanelUploadedFile).bytes, locale);
         const dependencies = inspected.dependencyChecks.map(item => `${item.kind}: ${item.id} [${item.state}]`).join("; ") || tForLocale(locale, "panels.appBuilder.packageNoDependencies");
         return { summary: tForLocale(locale, "panels.appBuilder.packageImportImpact", { name: inspected.manifest.name, count: inspected.dependencies.length, dependencies }), total: 1, objects: [] };
       } catch (error) {
@@ -81,7 +81,7 @@ export const builderProjectOperations: readonly PanelServerOperation[] = [
     }),
     execute(host: PanelOperationHost, _target: null, input: Record<string, unknown>) {
       return runWithHttpRefusal(async () => {
-        const data = importPackageResult.parse(await importBuilderPackage(host.executor.owner, host.executor.credentials, (input.file as PanelUploadedFile).bytes));
+        const data = importPackageResult.parse(await importBuilderPackage(host.executor.owner, host.executor.credentials, (input.file as PanelUploadedFile).bytes, host.locale));
         const created = { objectType: APPLICATION, primaryKey: data.appId };
         return { kind: "success", data, created, affected: { objects: [created], objectTypes: [APPLICATION] }, message: tForLocale(host.locale, "panels.appBuilder.packageImported") };
       }, error => importPackageRefusal(error, host));

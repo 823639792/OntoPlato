@@ -2,6 +2,7 @@ package io.ontomato.dataengine.applications;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
@@ -65,5 +66,29 @@ class ApplicationRelocationTest {
         assertEquals("/applications/app-copy/fallback", plan.panelUses().get(1).path());
         assertTrue(plan.panelIdMap().isEmpty());
         assertTrue(plan.projectionIdMap().isEmpty());
+    }
+
+    @Test
+    void disambiguatesCollidingEntryPathsAndOmitsNullDeliverySkillFieldsInJacksonJson() throws Exception {
+        var uses = List.of(
+                new ApplicationPanelUse("home", "p1", "panel-a", "/inspection/detail", null, Map.of("en", "Home")),
+                new ApplicationPanelUse("detail", "p2", "panel-b", "/detail", null, Map.of("en", "Detail")));
+        var delivery = new ApplicationCatalog.Delivery(
+                List.of("panel-a"),
+                List.of(),
+                List.of(),
+                List.of(),
+                List.of(new ApplicationCatalog.SkillRef(
+                        new ApplicationCatalog.SkillNamespace("provider", "platform", null), "ontoplato-chart")));
+
+        var plan = ApplicationRelocation.relocate(
+                "app-multi", "/inspection", uses, null, delivery, List.of("panel-a", "panel-b"), List.of());
+
+        assertEquals("/applications/app-multi/detail", plan.panelUses().get(0).path());
+        assertEquals("/applications/app-multi/detail-2", plan.panelUses().get(1).path());
+
+        var json = new ObjectMapper().writeValueAsString(plan);
+        assertFalse(json.contains("\"domainId\":null"), "SkillNamespace must omit null domainId for strict contracts");
+        assertTrue(json.contains("\"provider\":\"platform\""));
     }
 }

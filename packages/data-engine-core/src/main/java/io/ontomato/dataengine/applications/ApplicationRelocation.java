@@ -86,10 +86,11 @@ public final class ApplicationRelocation {
                 var suffix = relativeEntrySuffix(use.path(), sourceEntryPath, use.id());
                 var candidatePath = ApplicationPanelUse.canonicalPath(suffix.isEmpty() ? root : root + "/" + suffix);
                 if (!usedPaths.add(candidatePath)) {
-                    candidatePath = ApplicationPanelUse.canonicalPath(
-                            root + "/" + UriUtils.encodePathSegment(use.id(), StandardCharsets.UTF_8));
-                    if (!usedPaths.add(candidatePath)) {
-                        throw ApplicationRefusals.entryPathDuplicate(candidatePath);
+                    var encodedId = UriUtils.encodePathSegment(use.id(), StandardCharsets.UTF_8);
+                    candidatePath = ApplicationPanelUse.canonicalPath(root + "/" + encodedId);
+                    var attempt = 2;
+                    while (!usedPaths.add(candidatePath)) {
+                        candidatePath = ApplicationPanelUse.canonicalPath(root + "/" + encodedId + "-" + attempt++);
                     }
                 }
                 if (use.path() != null && !use.path().isBlank()) {

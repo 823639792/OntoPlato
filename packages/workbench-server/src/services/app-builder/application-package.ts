@@ -226,7 +226,7 @@ export function applyPackageRelocation(
 
   const relocatedUsesById = new Map(plan.panelUses.map(use => [use.id, use]));
   const application = {
-    ...rewrite(source.application),
+    ...source.application,
     entry: plan.entry,
     initialOpenEntryIds: plan.initialOpenEntryIds,
     ...(plan.framePanelId ? { framePanelId: plan.framePanelId } : {}),
@@ -235,7 +235,8 @@ export function applyPackageRelocation(
       const relocated = relocatedUsesById.get(use.id);
       if (!relocated) throw new Error(`Missing relocated entry '${use.id}' in relocation plan`);
       return {
-        ...rewrite(use),
+        ...use,
+        ...("inputs" in use && use.inputs !== undefined ? { inputs: rewrite(use.inputs) } : {}),
         pageKey: relocated.pageKey,
         path: relocated.path,
         ...("panelId" in relocated ? { panelId: relocated.panelId } : {}),

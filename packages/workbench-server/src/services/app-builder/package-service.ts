@@ -52,10 +52,12 @@ export async function exportBuilderPackage(owner: AssistantOwner, credentials: A
   return { kind: "file" as const, bytes: new Uint8Array(createApplicationPackage(name, files, await packageSdk(), credentials.locale)), suggestedName: `${appId}.zip`, mime: "application/zip" as const };
 }
 
-export async function inspectBuilderPackage(owner: AssistantOwner, credentials: AssistantCredentials, bytes: Buffer) {
-  await assertAppBuilderAccess(credentials);
-  const inspected = inspectApplicationPackage(bytes, await packageSdk(), credentials.locale);
-  const [components, types] = await Promise.all([readPanelComponentCatalogue(), readPanelTypeTable(owner, credentials)]);
+export async function inspectBuilderPackage(owner: AssistantOwner, credentials: AssistantCredentials, bytes: Buffer, locale?: string) {
+  const effectiveLocale = locale ?? credentials.locale;
+  const localizedCredentials = effectiveLocale === credentials.locale ? credentials : { ...credentials, locale: effectiveLocale };
+  await assertAppBuilderAccess(localizedCredentials);
+  const inspected = inspectApplicationPackage(bytes, await packageSdk(), effectiveLocale);
+  const [components, types] = await Promise.all([readPanelComponentCatalogue(), readPanelTypeTable(owner, localizedCredentials)]);
   const dependencyChecks = await Promise.all(inspected.dependencies.map(async dependency => {
     let state = "review";
     if (dependency.kind === "COMPONENT" && dependency.id.startsWith("@ontomato/sdk:")) state = components.components.has(dependency.id) ? "available" : "missing";
@@ -74,10 +76,12 @@ export async function inspectBuilderPackage(owner: AssistantOwner, credentials: 
   return { ...inspected, dependencyChecks };
 }
 
-export async function importBuilderPackage(owner: AssistantOwner, credentials: AssistantCredentials, bytes: Buffer) {
-  const inspected = await inspectBuilderPackage(owner, credentials, bytes);
+export async function importBuilderPackage(owner: AssistantOwner, credentials: AssistantCredentials, bytes: Buffer, locale?: string) {
+  const effectiveLocale = locale ?? credentials.locale;
+  const localizedCredentials = effectiveLocale === credentials.locale ? credentials : { ...credentials, locale: effectiveLocale };
+  const inspected = await inspectBuilderPackage(owner, localizedCredentials, bytes, effectiveLocale);
   const appId = `app-${randomUUID()}`;
-  const plan = await applicationCatalogueClient(credentials).relocateSource(appId, {
+  const plan = await applicationCatalogueClient(localizedCredentials).relocateSource(appId, {
     entry: inspected.source.application.entry,
     panelUses: inspected.source.application.panelUses,
     ...(inspected.source.application.framePanelId ? { framePanelId: inspected.source.application.framePanelId } : {}),
@@ -86,7 +90,7 @@ export async function importBuilderPackage(owner: AssistantOwner, credentials: A
     ownedProjectionIds: inspected.source.projections.map(row => row.id),
   });
   const files = applyPackageRelocation(inspected.source, appId, plan);
-  const zh = credentials.locale?.startsWith("zh");
+  const zh = effectiveLocale?.startsWith("zh");
   const dependencyState = (state: string) => zh ? ({ available: "可用", missing: "缺失", unavailable: "无权访问", review: "待核对" }[state] ?? state) : state;
   files.push({ path: "IMPORT.md", encoding: "utf8", content: zh ? [
     "# 应用导入核对", "", `应用：${inspected.manifest.name}`, "",

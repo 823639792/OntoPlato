@@ -66,7 +66,7 @@ import {
 import { tForLocale as builderOperationText } from "../../i18n";
 import { threeWayMergeFiles } from "./three-way-merge";
 
-const PREFERRED_FILES = [APPLICATION_SOURCE_FILE, "panel.json", "panel.html"];
+const PREFERRED_FILES = [APPLICATION_SOURCE_FILE];
 const logger = createLogger("app-builder-publication");
 
 type BusyReasonKey = "busyRestore" | "busySync" | "busyImport" | "busyDeleteDraft" | "busyDeleteApp";
