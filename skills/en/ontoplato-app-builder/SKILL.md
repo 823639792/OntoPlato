@@ -10,16 +10,29 @@ compatibility: Requires Node.js 24+. Inside the platform, host-injected URLs, cr
 
 ## How an application is structured and what this skill owns
 
-OntoPlato is an ontology-driven platform: business data, rules for computing and changing it, and who may do what are maintained by their own owners in the ontology. An application handles only presentation and interaction, composed as product-layer Vue panels that use owner-declared reads, MetricViews, and Actions through projections. Building an application therefore starts by decomposing the requirement across layers and completing the lower layers before assembling panels.
+Applications get rewritten repeatedly, so anything that must not be lost — business data, metric definitions, business operations, and who may do what — never lives in the application. The platform separates them into four layers, each maintained by one owner and executed in one place. Dependencies point one way (Product → Capability → Fact, with Governance constraining all three): decompose top-down from what users need to accomplish, build bottom-up from the lowest layer, and add missing lower-layer items there instead of patching around them in a panel.
 
-**Before building or modifying an application, read [Principles and Approach to Building Applications](references/methodology.md)**: it explains why the platform is designed this way, how to decompose requirements across layers, and how to reason through cases this skill does not explicitly cover. The clauses every page must follow are in [Product Layer Standard](references/standard.md).
+| Layer | Question it answers | What lives here |
+| --- | --- | --- |
+| Fact | What exists and what state is it in? | Business classes, properties, relations, and records; people, departments, and positions from the platform organization directory |
+| Capability | How is it calculated, changed, or carried out? | MetricViews, Actions, workflows, task triggers, functions, and business knowledge |
+| Governance | Who may use which capability and touch which data? | Roles, Action and MetricView grants, row/column data permissions, and per-step workflow grants |
+| Product | How is it presented and operated? | Base components, projections, panels, applications, and agents |
 
-This skill owns applications, entries, panels, projections, and domain components: inspect available reads and operations (`panel type`), pick components from the two-layer SDK catalogue (`sdk read docs/components.md` → `sdk read docs/components/<Name>.md`), write the [application source tree](GUIDE.md#application-source), run `panel check`, preview, and publish. Lower layers belong to other skills:
+Three boundaries: **Fact vs. Capability** separates data from logic; **Capability vs. Governance** asks whether it restricts *who* ("my tickets" is just a query input in Capability; "only see my workshop" is Governance); **Capability vs. Product** asks whether the value must match everywhere and withstand audit (yes → Capability; display preference only → Product). Platform objects (accounts, applications, entries, and definitions themselves) are exposed as `platform:*` types with built-in reads and management operations.
+
+**Three questions of permissions — decide who may enter before publishing:**
+
+1. **May this person enter this entry?** (decided by the platform application catalogue from entry grants): being in the menu or being a domain administrator does not grant entry. Only entries listed in `initialOpenEntryIds` on first publication open to domain members (list non-menu detail pages too); entries added later are granted in permission policies.
+2. **May this person use this content?** (decided by the platform from use grants): MetricViews default to self-only on first publication; panels and projections have their own use grants.
+3. **Which data may be read and which operation executed?** (decided per request by the owner for the caller's identity): Action execute rights must be granted to the roles using the page (`panel type` omits ungranted Actions); hiding a button never revokes permission.
+
+This skill owns applications, entries, panels, projections, and domain components (`panel type` for capabilities, `sdk read` for components, [application source tree](GUIDE.md#application-source), `panel check`, preview, and publish). Lower layers and permissions belong to other skills:
 
 | Area | Skill |
 | --- | --- |
 | Build ontology, mappings, and import business/test data | `ontoplato-model-builder` |
-| Author Actions, MetricViews, and Functions | `ontoplato-capability-builder` (this skill's matching script commands are in [GUIDE.md](GUIDE.md#discover-and-save-business-capabilities)) |
+| Author Actions, MetricViews, and Functions | `ontoplato-capability-builder` (matching script commands in [GUIDE.md](GUIDE.md#discover-and-save-business-capabilities)) |
 | Build and publish multi-step business workflows and triggers | `ontoplato-workflow-admin` |
 | Set up organizations, roles, and entry, object, API, and row/column permissions | `ontoplato-permission` |
 | Define agents | `ontoplato-agent-builder` |
@@ -31,14 +44,13 @@ Inside the platform, each conversation commits its own source changes:
 
 - **When to commit**: commit after finishing a complete change and passing checks such as `panel check`.
 - **How to commit**: call `commit_files` with only the files you changed (created, modified, or deleted) and a clear commit message.
-- **Commit before publishing**: publishing includes only committed content; uncommitted changes are not published.
-- **Decide who may enter before publishing**: decide before first publication who may enter every entry (including detail pages excluded from the menu) and who may use the MetricViews and Actions each entry relies on; `initialOpenEntryIds` takes effect only on first publication. Syntax: [Application source](GUIDE.md#application-source); reasoning: [Three questions of permissions](references/methodology.md#three-questions-of-permissions).
+- **Commit and decide admission before publishing**: publishing includes only committed content; before first publication, configure `initialOpenEntryIds` and required capability grants per the three permission questions above and [Application source](GUIDE.md#application-source).
 
-A full application (with `application.json`) is published only through Application Builder and needs the user's agreement: inside the platform the user clicks the page's **Publish**, or the agent requests that operation after the user agrees in the conversation (confirmed in the conversation by default, without confirmation in full-auto sessions); outside the platform `panel register <app dir>` hands it to Application Builder to publish. Steps: [GUIDE.md Check, preview, and publish](GUIDE.md#check-preview-and-publish).
+A full application (with `application.json`) is published only through Application Builder with the user's agreement: inside the platform the user clicks **Publish** or agrees in conversation for the agent to request it (confirmed by default, automatic in full-auto sessions); outside the platform run `panel register <app dir>`. Steps: [GUIDE.md Check, preview, and publish](GUIDE.md#check-preview-and-publish).
 
 ## Essential commands
 
-Run all commands via `node <this-skill>/scripts/ontomato.mjs` (where `<this-skill>` is the directory containing this `SKILL.md`; connections adapt automatically between platform callbacks and external `ONTOMATO_URL` + `ONTOMATO_TK`/`ONTOMATO_API_KEY` or `application.yml`, see [GUIDE.md](GUIDE.md#connection-and-workspace)):
+Run all commands via `node <this-skill>/scripts/ontomato.mjs` (connection setup in [GUIDE.md](GUIDE.md#connection-and-workspace)):
 
 ```text
 sdk current                                                                # current SDK release info
@@ -58,7 +70,6 @@ Pick the row for your task and read only the reference or component page you nee
 
 | What you want to do | Where to look |
 | --- | --- |
-| Decompose a business requirement across ontology layers, decide where something belongs, or handle a case not listed below | [Principles and Approach to Building Applications](references/methodology.md) |
 | Browse available panel components by purpose | `sdk read docs/components.md` (then `sdk read docs/components/<Name>.md`) |
 | Find reusable projections by component or bound object type | `panel projections [--component <componentId>] [--object-type <typeId>] [--q <text>]` (filters full visible catalogue before paging) |
 | Pick a starter page layout (catalog + detail, split editor, modal edit, app frame) | [Page templates](references/templates/README.md) · [Panel authoring guide](references/panel-authoring/guide.md) |
@@ -91,6 +102,6 @@ Pick the row for your task and read only the reference or component page you nee
 
 ## What checks cannot catch, the author must uphold
 
-`panel check` automatically catches structural errors, disallowed imports (only `vue` and `@ontomato/sdk/panel`; direct `fetch`/`XMLHttpRequest`/`EventSource`/`WebSocket` are rejected), third-party UI/CSS violations (`el-*`, `v-loading`, `--el-*`, `element-plus`, `:deep`/`::v-deep`), and declaration/binding mismatches. Passing `panel check` does not mean the standard is met: whether reads and writes go solely through projections and registered operations, whether business calculations and judgments stay in the capability layer, whether the panel works full-page, embedded, and beside a conversation, whether opening the page performs no writes, whether every state an agent needs to inspect or change is declared, and whether components follow the reuse order cannot be verified mechanically and must be upheld by the author under section 3 of the [Product Layer Standard](references/standard.md). For why each rule is shaped that way and how to reason through uncovered cases, see [Principles and Approach to Building Applications](references/methodology.md).
+`panel check` automatically catches structural errors, disallowed imports (only `vue` and `@ontomato/sdk/panel`; direct `fetch`/`XMLHttpRequest`/`EventSource`/`WebSocket` are rejected), third-party UI/CSS violations (`el-*`, `v-loading`, `--el-*`, `element-plus`, `:deep`/`::v-deep`), and declaration/binding mismatches. Passing `panel check` does not mean the standard is met: the authoritative page-authoring clauses and examples (reads/writes via projections and operations, no business calculations in panels, container-driven layout, no writes on open, public state declarations, and component reuse order) live in section 3 of the [Product Layer Standard](references/standard.md) and must be upheld by the author.
 
 Read [Application design](references/application-design.md) before designing or polishing an application. For delegated retrieval, use `ontoplato-analyst` and follow [Agent delegation](GUIDE.md#agent-delegation).

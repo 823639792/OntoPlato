@@ -20,7 +20,7 @@ Use subtle borders and supported small radii for content panels; reserve shadows
 
 ## Render and interact correctly
 
-For how business data is read and written and where calculations and permission checks belong, follow [Principles and Approach to Building Applications](methodology.md). Render Action forms from their declared fields. After a successful write, the platform handles re-reading affected data, while the page notifies and navigates based on the operation's actual outcome. Disable busy actions explicitly rather than silently ignoring clicks.
+Follow the [standard](standard.md) and [SKILL.md](../SKILL.md#how-an-application-is-structured-and-what-this-skill-owns) for business data reads/writes, calculations, and permissions. Render Action forms from their declared fields. After a successful write, the platform handles re-reading affected data, while the page notifies and navigates based on the operation's actual outcome. Disable busy actions explicitly rather than silently ignoring clicks.
 
 Give charts the available plot area, retain enough room for labels and legends, and choose a chart suited to the data. Do not drop categories to solve layout problems without telling the reader. Use the platform chart theme and renderer. Avoid duplicate metrics on the same work surface.
 

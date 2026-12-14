@@ -10,16 +10,29 @@ compatibility: 需要 Node.js 24+。平台内自动使用宿主注入地址、�
 
 ## 应用怎样构成，本技能管哪一段
 
-OntoPlato 是本体驱动的平台：业务数据、计算与修改的规则、谁能做什么，分别由本体里各自的拥有者维护；应用只负责呈现和操作，以产品层 Vue 面板组装，经投影使用拥有者提供的读法、指标视图（MetricView）和动作（Action）。所以构建应用要先把需求拆到各层、补齐下层，最后才是组装面板。
+应用会被反复重写，所以重写时不能丢的业务数据、计算口径、操作步骤和谁能做什么，都不写在应用里，而是分四层归各自拥有者维护、在平台一处执行。依赖单向（产品 → 能力 → 事实，治理约束前三层）；动手时按人要办的事往下拆、从最底层往上建，下层缺什么由下层补，不在面板里顶上：
 
-**动手构建或修改应用之前，先读[构建应用的原理与思路](references/methodology.md)**：它讲平台为什么这样设计、拿到需求怎样拆到各层、遇到本技能没写到的情形怎样推。写页面必须遵守的条文见[产品层规范](references/standard.md)。
+| 层 | 回答什么 | 放什么 |
+| --- | --- | --- |
+| 事实 | 有什么、现在是什么状态 | 业务类、属性、关系和记录；人员、部门和岗位以平台组织为准 |
+| 能力 | 怎么算、怎么改、按什么步骤办 | 指标视图（MetricView）、动作（Action）、流程、任务触发与函数；业务知识 |
+| 治理 | 谁能用哪个能力、能碰哪些数据 | 角色、动作和指标视图的授权、行列数据权限、流程步骤授权 |
+| 产品 | 怎么呈现、怎么操作 | 基础组件、投影、面板、应用、智能体 |
 
-本技能负责应用、入口、面板、投影与域组件：查可用读法与操作（`panel type`），按两层 SDK 目录选组件（`sdk read docs/components.md` → `sdk read docs/components/<Name>.md`），编写[应用源码目录](GUIDE.md#应用源码结构)，运行 `panel check`，预览并发布。下层由其他技能负责：
+三条边界：**事实与能力**分数据和逻辑；**能力与治理**看是不是在限制“谁能看/谁能做”（“我的单”只是查询输入属能力，“只能看本车间”属治理）；**能力与产品**看这个值要不要各处一致、经得起核对（要则属能力，仅呈现偏好属产品）。账号、应用、入口及各类定义属于平台对象（`platform:*`），用平台内置读法和管理操作。
+
+**权限分三问，发布前先定好谁能进：**
+
+1. **能不能进这个入口**（平台应用目录按入口授权判）：进菜单、是域管理员都不会自动放行。首次发布列进 `initialOpenEntryIds` 的入口才对本域开放（不进菜单的详情页也要列）；之后新增的入口在权限策略补授。
+2. **能不能用这块内容**（平台按使用授权判）：指标视图首次发布默认仅自己；面板和投影各有使用授权。
+3. **能读哪些数据、能做哪个操作**（拥有者每次请求按请求人身份判）：动作执行权要授给用页面的角色（未授权时 `panel type` 不列出）；隐藏按钮不等于收回权限。
+
+本技能负责应用、入口、面板、投影与域组件（`panel type` 查能力，`sdk read` 查组件，编写[应用源码目录](GUIDE.md#应用源码结构)，`panel check` 校验，预览并发布）。下层与权限配置由对应技能负责：
 
 | 领域 | 对应技能 |
 | --- | --- |
 | 本体建模、数据映射与业务/测试数据导入 | `ontoplato-model-builder` |
-| 编写动作（Action）、指标视图（MetricView）与函数 | `ontoplato-capability-builder`（本技能脚本的对应命令见 [GUIDE.md](GUIDE.md#发现与保存业务能力)） |
+| 编写动作（Action）、指标视图（MetricView）与函数 | `ontoplato-capability-builder`（本技能对应命令见 [GUIDE.md](GUIDE.md#发现与保存业务能力)） |
 | 编排并发布多步业务流程与触发器 | `ontoplato-workflow-admin` |
 | 配置组织、角色与入口、对象、接口及行列数据权限 | `ontoplato-permission` |
 | 定义智能体 | `ontoplato-agent-builder` |
@@ -29,16 +42,15 @@ OntoPlato 是本体驱动的平台：业务数据、计算与修改的规则、�
 
 平台内运行时，源码提交由各条对话自己掌握：
 
-- **何时提交**：改完一处完整的改动并通过 `panel check` 等检查后再提交。
-- **如何提交**：调用 `commit_files`，只提交自己改过（新增、修改或删除）的文件，并写清提交说明。
-- **发布前先提交**：发布只包含已提交的内容，未提交的改动不会被发布。
-- **发布前定好谁能进**：每个入口（包括不进菜单的详情页）谁能进、入口用到的指标视图和动作谁能用，在首次发布前定好，`initialOpenEntryIds` 只在首次发布时生效。写法见[应用源码结构](GUIDE.md#应用源码结构)，道理见[权限分三问](references/methodology.md#权限分三问)。
+- **何时提交**：改完一处完整改动并通过 `panel check` 等检查后提交。
+- **如何提交**：调用 `commit_files`，只提交自己改过（新增、修改或删除）的文件并写清说明。
+- **发布前先提交并定好谁能进**：发布只包含已提交内容；首次发布前按上节权限三问和[应用源码结构](GUIDE.md#应用源码结构)配好 `initialOpenEntryIds` 与依赖能力授权。
 
-完整应用（含 `application.json`）只经应用构建器发布，且须经用户同意：平台内由用户点页面上的**发布**，或用户在对话里同意后由智能体请求该操作（默认在对话里确认，全自动会话免确认）；平台外用 `panel register <应用目录>` 交给应用构建器发布。步骤见 [GUIDE.md 检查、预览与发布](GUIDE.md#检查预览与发布)。
+完整应用（含 `application.json`）只经应用构建器发布且须经用户同意：平台内由用户点**发布**，或用户同意后由智能体请求该操作（默认对话确认，全自动会话免确认）；平台外用 `panel register <应用目录>`。步骤见 [GUIDE.md 检查、预览与发布](GUIDE.md#检查预览与发布)。
 
 ## 常用命令
 
-所有命令通过 `node <this-skill>/scripts/ontomato.mjs` 运行（`<this-skill>` 指本 `SKILL.md` 所在目录；平台内自动注入回调与工作区，平台外通过 `ONTOMATO_URL` + `ONTOMATO_TK`/`ONTOMATO_API_KEY` 或 `application.yml` 连接，详见 [GUIDE.md](GUIDE.md#连接与工作区)）：
+所有命令通过 `node <this-skill>/scripts/ontomato.mjs` 运行（连接方式见 [GUIDE.md](GUIDE.md#连接与工作区)）：
 
 ```text
 sdk current                                                                # 查看当前 SDK 发行信息
@@ -58,7 +70,6 @@ panel check <dir>                                                          # 离
 
 | 你想做什么 | 去哪看 |
 | --- | --- |
-| 把业务需求拆到本体各层，判断某样东西该放在哪里，或遇到本表没写到的情形 | [构建应用的原理与思路](references/methodology.md) |
 | 按用途浏览可用面板组件 | `sdk read docs/components.md`（再看 `sdk read docs/components/<Name>.md`） |
 | 按组件或绑定对象类型查找可复用投影 | `panel projections [--component <componentId>] [--object-type <typeId>] [--q <text>]`（先全量过滤再分页） |
 | 挑选起步页面版式（目录+详情、分栏编辑、弹窗编辑、应用外框） | [页面模板](references/templates/README.md) · [面板开发指南](references/panel-authoring/guide.md) |
@@ -91,6 +102,6 @@ panel check <dir>                                                          # 离
 
 ## 检查查不出的，由作者守
 
-`panel check` 会自动拦住结构错误、非法导入（仅允许 `vue` 与 `@ontomato/sdk/panel`，禁止直接 `fetch`/`XMLHttpRequest`/`EventSource`/`WebSocket`）、第三方 UI/样式违规（禁止 `el-*`、`v-loading`、`--el-*`、`element-plus`、`:deep`/`::v-deep`）以及声明绑定错误。通过检查不等于守住了规范：读写是否只经投影和已登记的操作、业务计算和判断是否留在能力层、面板在整页、嵌入和对话旁是否都能用、打开页面时是否不写数据、智能体要看和要改的状态是否都已声明、组件是否按复用顺序选用，这些检查查不出，由作者按[产品层规范](references/standard.md)第三节守住。每一条为什么这样定、条文没写到的情形怎样推，见[构建应用的原理与思路](references/methodology.md)。
+`panel check` 会自动拦住结构错误、非法导入（仅允许 `vue` 与 `@ontomato/sdk/panel`，禁止直接 `fetch`/`XMLHttpRequest`/`EventSource`/`WebSocket`）、第三方 UI/样式违规（禁止 `el-*`、`v-loading`、`--el-*`、`element-plus`、`:deep`/`::v-deep`）以及声明绑定错误。通过检查不等于满足规范：写页面必须遵守的条文与正反例（读写走投影与操作、面板不做业务计算、按容器布局、打开不写、公开状态声明与组件复用顺序）唯一见[产品层规范](references/standard.md)第三节，由作者把关。
 
 设计或打磨应用前请先阅读[应用设计指南](references/application-design.md)。需要委派取数时使用 `ontoplato-analyst` 并遵循[智能体委派](GUIDE.md#智能体委派)。

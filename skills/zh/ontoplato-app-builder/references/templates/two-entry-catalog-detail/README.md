@@ -2,8 +2,8 @@
 
 多列目录配全宽详情的管理应用起手模板。“目录 → 详情”的写法以本文为准。模板绑定平台类型 `platform:AgentDefinition`。
 
-- **目录入口（`panels/template-two-entry-catalog/`）**：出现在应用菜单中。`<page-header>` 右上放主按钮“+ 新建…”。面板不写死详情地址，而是在 `manifest.state` 声明 `external: true` 的 `detailPath`，由 `application.json` 的 `panelUses[].inputs` 传入。全宽 `ObjectList` 在行点击（`@choose`）时用 `navigate(panelAddress(instance.state.values.value.detailPath, { selected: item.primaryKey }))` 跳到详情入口。新建按钮把公开状态 `creating`（不写入地址）设为 `true`，打开居中 `<sdk-dialog>`；弹窗用 `v-if="creating"` 挂载 `createForm`（`config.actions: "create-only"`），只放必填字段（此处为 `/name`）。表单的 `@saved` 带回属主 `created` 回执里的主键：关闭弹窗，有主键时打开新对象的详情。
-- **详情入口（`panels/template-two-entry-detail/`）**：设 `inMenu: false`，不出现在菜单中。从目录跳入或用直接链接 `?selected=<主键>` 打开，窄宽度下同样直接打开。单行 `<page-header>` 放返回、标题，以及接 `usePanelFormDraft("form")` 的放弃与保存；下方两张等高卡片组成两列 `@container` 网格，宽度低于 `850px` 时折成一列。目录地址同样通过 `external: true` 的 `catalogPath` 由入口传入，返回调用 `navigateBack(instance.state.values.value.catalogPath)`：宿主先确认未保存的修改，再回到站内上一页（直接打开时回到 `catalogPath`），目录保留原状态并刷新列表。记录缺失或无权读取时在原位显示；记录就绪后才挂载表单。
+- **目录入口（`panels/template-two-entry-catalog/`）**：出现在应用菜单中。`<page-header>` 右上放主按钮“+ 新建…”。全宽 `ObjectList` 在行点击（`@choose`）时用入口传入的 `detailPath`（`external: true` 状态）调用 `navigate(panelAddress(instance.state.values.value.detailPath, { selected: item.primaryKey }))` 跳到详情。新建按钮设 `creating`（不进地址）打开居中 `<sdk-dialog>`，用 `v-if="creating"` 挂载 `createForm`（`config.actions: "create-only"`，只放必填字段 `/name`）；`@saved` 收到属主 `created` 主键后关闭弹窗并打开详情。
+- **详情入口（`panels/template-two-entry-detail/`）**：设 `inMenu: false`，从目录或 `?selected=<主键>` 打开。单行 `<page-header>` 放返回、标题和接 `usePanelFormDraft("form")` 的放弃/保存；下方两张等高卡片组成两列 `@container` 网格（`< 850px` 折成一列）。返回调用 `navigateBack(instance.state.values.value.catalogPath)`（`catalogPath` 由入口传入）：宿主确认未保存修改后回上一页（直接打开时回 `catalogPath`），目录保状态并刷新。记录缺失或无权时原位提示，就绪后才挂载表单。
 
 两个入口都写 `names`。详情页设 `inMenu: false` 后同样要列入首次发布的 `initialOpenEntryIds`；入口与准入规则见[应用源码结构](../../../GUIDE.md#应用源码结构)。
 

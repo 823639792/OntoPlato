@@ -3,23 +3,18 @@
 Starter for a management application with a multi-column catalog and a full-width detail. This README owns the
 catalog → detail pattern. The template binds the platform type `platform:AgentDefinition`.
 
-- **Catalog entry (`panels/template-two-entry-catalog/`)** appears in the application menu. Its `<page-header>` has a
-  top-right primary `+ New …` button. Rather than hardcoding the detail path, the panel declares `detailPath` as an
-  `external: true` state wired from `application.json` `panelUses[].inputs`. On row click (`@choose`), the full-width
-  `ObjectList` navigates to the detail entry with
+- **Catalog entry (`panels/template-two-entry-catalog/`)** appears in the menu with a primary `+ New …` header button.
+  On row click (`@choose`), `ObjectList` navigates using entry-wired `detailPath` (`external: true` state):
   `navigate(panelAddress(instance.state.values.value.detailPath, { selected: item.primaryKey }))`. The New button sets
-  the public state `creating` (not written to the address) to open a centered `<sdk-dialog>`. The dialog mounts
-  `createForm` with `v-if="creating"` (`config.actions: "create-only"`) and shows only the required fields (here
-  `/name`). The form's `@saved` carries the key from the owner's `created` receipt: close the dialog, and open the new
-  object's detail when a key was reported.
-- **Detail entry (`panels/template-two-entry-detail/`)** stays out of the menu with `inMenu: false`. It opens from the
-  catalog or a direct link `?selected=<primaryKey>`, also at narrow widths. A single-row `<page-header>` holds Back, the
-  title, and Discard and Save wired to `usePanelFormDraft("form")`. Two equal-height cards form a two-column `@container`
-  grid that collapses to one column below `850px`. The catalog path is likewise wired from entry `inputs` into the
-  `external: true` state `catalogPath`, and Back calls `navigateBack(instance.state.values.value.catalogPath)`: the host
-  confirms unsaved edits, returns to the in-platform previous page (or `catalogPath` on a direct open), and the catalog
-  keeps its state and refreshes its list. A missing or forbidden record is shown in place. The form mounts only when the
-  record is ready.
+  `creating` (not deep-linked) to open a centered `<sdk-dialog>` mounting `createForm` with `v-if="creating"`
+  (`config.actions: "create-only"`, required `/name` only); `@saved` closes the dialog and opens the new detail when a
+  key is returned.
+- **Detail entry (`panels/template-two-entry-detail/`)** sets `inMenu: false` and opens from the catalog or
+  `?selected=<primaryKey>`. A single-row `<page-header>` holds Back, title, and `usePanelFormDraft("form")` controls;
+  two cards form a `@container` grid collapsing below `850px`. Back calls
+  `navigateBack(instance.state.values.value.catalogPath)` (wired from entry `inputs`), confirming unsaved edits and
+  returning to the previous page (or `catalogPath` on direct open). Missing/forbidden records show in place; the form
+  mounts once ready.
 
 Both entries have `names`. Because the detail entry sets `inMenu: false`, list it in the first publish's
 `initialOpenEntryIds` too; entry and admission rules are in [Application source](../../../GUIDE.md#application-source).

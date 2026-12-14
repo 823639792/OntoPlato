@@ -54,6 +54,4 @@ node <this-skill>/scripts/ontomato.mjs panel scaffold platform:AgentDefinition .
 
 ## 跨应用复用目录页与详情页
 
-面板里不写死其他入口的地址。在目录页声明 `detailPath`、详情页声明 `catalogPath` 为 `external: true` 的标量字符串状态（`"default": ""`），跳转与返回时读取该状态；每个应用在 `panelUse.inputs` 中传入本应用的同级入口地址（如 `{ "detailPath": { "literal": "/applications/app-examples/detail" } }`），宿主会自动从 URL 移除已接线输入。同一对面板挂到别的应用时只需在那个应用的 `panelUse.inputs` 里传自己的路径，面板代码无需改动。
-
-目录页与详情页本身的写法见[双入口目录与详情模板](templates/two-entry-catalog-detail/README.md)。
+面板不写死同级入口地址：目录页声明 `detailPath`、详情页声明 `catalogPath` 为 `external: true` 字符串状态（`"default": ""`），由各应用的 `panelUse.inputs` 传入对应路径（宿主自动从 URL 移除已接线输入）。详情写法见[双入口目录与详情模板](templates/two-entry-catalog-detail/README.md)。

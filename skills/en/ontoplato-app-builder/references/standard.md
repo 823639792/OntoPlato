@@ -1,6 +1,6 @@
 # OntoPlato Product Layer and Application Composition Standard (clauses for application authors)
 
-This page excerpts the clauses of the platform's Product Layer and Application Composition Standard that application authors need, keeping the original clause numbers: which object types make up the product layer and how they form an application, what page authors must follow, and what the platform handles so authors do not have to. For why these clauses are shaped this way and how to reason through uncovered cases, see [Principles and Approach to Building Applications](methodology.md).
+This page excerpts the clauses of the platform's Product Layer and Application Composition Standard that application authors need, keeping the original clause numbers: which object types make up the product layer and how they form an application, what page authors must follow, and what the platform handles so authors do not have to.
 
 ## 2. Model
 
