@@ -9,7 +9,7 @@ const repoRoot = path.resolve(__dirname, "../../../../../..");
 describe("agent-settings and agent-detail builtin panels", () => {
   it("pass builtin panel source checks without authoring violations", async () => {
     const { checkBuiltinPanelSource } = await import(
-      path.resolve(repoRoot, "skills/en/ontoplato-app-builder/scripts/panel-check.mjs")
+      path.resolve(repoRoot, "skills/en/ontoplato-panel-builder/scripts/panel-check.mjs")
     );
     const settingsResult = await checkBuiltinPanelSource(
       builtinPanelDir("agent-settings"),

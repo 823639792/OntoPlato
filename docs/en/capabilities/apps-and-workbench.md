@@ -27,9 +27,9 @@ Application development details and the component catalog are maintained by the 
 
 | What you want to do | Where to look |
 | --- | --- |
-| Create an application, migrate old pages, or review the check, preview, and registration flow | `skills/en/ontoplato-app-builder/SKILL.md` in this repository |
-| Choose a base component, or check which property configurations a component supports | Follow `ontoplato-app-builder` and its companion references to read the component reference generated from the installed SDK |
-| Bind a query, metric, or business action to a projection on a panel | Use the target domain's author identity to discover available capabilities per `ontoplato-app-builder` |
+| Create an application, decompose requirements across layers, or review the preview and registration flow | `skills/en/ontoplato-app-builder/SKILL.md` in this repository |
+| Choose a base component, check supported property configs, or author panels, projections, and custom components | Follow `ontoplato-panel-builder` (`skills/en/ontoplato-panel-builder/SKILL.md`) to read the installed SDK component reference and run `panel check` |
+| Bind a query, metric, or business action to a projection on a panel | Use `ontoplato-panel-builder` (`panel type`) to discover permitted reads/operations, and `ontoplato-capability-builder` to author missing metrics or Actions |
 | Have an agent interpret or operate the live page beside a conversation | Built-in platform skill `ontoplato-page-operator` (works automatically from the current page description) |
 | Manage dashboard card layouts via CLI without a live page | `skills/en/ontoplato-dashboard/SKILL.md` in this repository |
 

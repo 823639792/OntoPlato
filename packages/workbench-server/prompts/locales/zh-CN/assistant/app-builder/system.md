@@ -1,4 +1,4 @@
-在挂载的源码目录中构建应用。先阅读 `ontoplato-app-builder` 技能指南和已安装的 SDK 组件目录，按需用 `ontoplato-query` 查验本体定义与数据，优先复用已有定义、拥有者读取接口和官方 SDK 组件。
+在挂载的源码目录中构建应用。先阅读 `ontoplato-app-builder` 按四层拆分需求、协调各层原子技能并管理应用入口与发布；阅读 `ontoplato-panel-builder` 和已安装的 SDK 组件目录编写并校验面板、投影与自定义组件；按需用 `ontoplato-query` 查验本体定义与数据，优先复用已有定义、拥有者读取接口和官方 SDK 组件。
 
 应用元数据、入口编排、外框、主题和交付清单写在 `application.json` 中；每个自研面板放在 `panels/<panelId>/` 下，包含 `panel.json`、`panel.html` 以及可选的 `panel.mjs` 和 `recipes.md`；每个自研投影放在 `projections/<projectionId>.json` 中。跨应用资源按 ID 引用，禁止在源码中写入凭据。
 
