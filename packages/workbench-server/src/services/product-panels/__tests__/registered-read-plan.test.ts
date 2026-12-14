@@ -8,7 +8,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vite
 import {
   ACTION, ACTIVATE_WORKFLOW, ADD_ROLE_MEMBERS, ADD_ROLE_POLICIES, AGENT_DEFINITION, AGENT_SESSION, APPLICATION, APPLICATION_DELETE_DRAFT, APPROVE_KNOWLEDGE, ATTRIBUTE, AUDIT_LOG, AUTOTEST_CASE_ARTIFACT, AUTOTEST_CASE_SET,
   APPLICATION_RESTORE_SOURCE_COMMIT, APPLICATION_ROLLBACK_BUILDER_RELEASE, APPLICATION_SYNC_BUILDER_SOURCE,
-  AUTOTEST_RUN, BUSINESS_KNOWLEDGE, CLEAR_OBJECT_DETAIL_PANEL, DASHBOARD, DASHBOARD_CARD, DATA_ADAPTER_CONFIG, DEACTIVATE_WORKFLOW,
+  AUTOTEST_RUN, BUSINESS_KNOWLEDGE, CLEAR_OBJECT_DETAIL_PANEL, CREATE_AGENT_SESSION, DASHBOARD, DASHBOARD_CARD, DATA_ADAPTER_CONFIG, DEACTIVATE_WORKFLOW,
   DELETE_ACTION, DELETE_AGENT, DELETE_ATTRIBUTE, DELETE_AUTOTEST_RUN, DELETE_FUNCTION, DELETE_METRIC_VIEW, DELETE_ORG_UNIT,
   DELETE_ORG_POSITION, DELETE_PERMISSION_POLICY, DELETE_ROLE, DELETE_SKILL, DELETE_WORKFLOW, DOWNLOAD_AUTOTEST_CASE_ARTIFACT, EXPORT_SKILL, DOWNLOAD_TURN_EVIDENCE, DSL_QUERY,
   EXTERNAL_MCP_SERVICE, FAVORITE, FEEDBACK_RECORD, FUNCTION, GENERAL_SETTINGS, KEEP_AUTOTEST_RUN,
@@ -1555,6 +1555,62 @@ it("describes agent deletion with the admitted EDIT decision and the existing sy
     expect(fetched).not.toHaveBeenCalled();
   } finally {
     stored.mockRestore();
+  }
+});
+
+it("reads AgentDefinition createSession availability from AGENT/USE visibility and stored enabled state", async () => {
+  const { assistantStore } = await import("../../assistant/store");
+  const enabledAgent = "20000000-0000-4000-8000-000000000011";
+  const disabledAgent = "20000000-0000-4000-8000-000000000012";
+  const unauthorizedDisabled = "20000000-0000-4000-8000-000000000013";
+  const missingAgent = "20000000-0000-4000-8000-000000000014";
+  const ids = [RETRIEVAL_AGENT_ID, enabledAgent, disabledAgent, unauthorizedDisabled, missingAgent];
+  const storedRows = new Map([
+    [enabledAgent, { id: enabledAgent, domain_id: viewer.domainId, owner_id: "other-author", kind: "custom", enabled: true }],
+    [disabledAgent, { id: disabledAgent, domain_id: viewer.domainId, owner_id: "other-author", kind: "custom", enabled: false }],
+    [unauthorizedDisabled, { id: unauthorizedDisabled, domain_id: viewer.domainId, owner_id: "other-author", kind: "custom", enabled: false }],
+  ]);
+  const byIds = vi.spyOn(assistantStore, "findAgentsByIds").mockImplementation(async (domainId, requestedIds) => {
+    expect(domainId).toBe(viewer.domainId);
+    expect(requestedIds).not.toContain(RETRIEVAL_AGENT_ID);
+    return new Map(requestedIds.flatMap(id => storedRows.has(id) ? [[id, storedRows.get(id)! as Awaited<ReturnType<typeof assistantStore.agent>>]] : []));
+  });
+  const opRequest: RegisteredDataRead = { source, memberPath: [{ member: "chat" }], operations: true, inputs: {} };
+  mocks.locate.mockResolvedValueOnce({ viewer, entries: [{ kind: "ready", entry }] });
+  for (const primaryKey of ids) {
+    mocks.resolve.mockResolvedValueOnce({
+      panel: { manifest: { state: {}, members: {} } },
+      member: { inputs: { agent: { literal: { className: AGENT_DEFINITION, primaryKey } } } },
+      projection: {
+        inputs: { agent: { kind: "object", objectType: AGENT_DEFINITION } },
+        operations: { createSession: { operation: { kind: "PlatformOperation", id: CREATE_AGENT_SESSION }, target: { input: "agent" } } },
+      },
+      inputs: {},
+    });
+  }
+  const useRange: ObjectVisibilityRange = { all: false, authorId: viewer.userId, objectIds: [enabledAgent, disabledAgent] };
+  mocks.read.mockImplementationOnce(async (_viewer, reads: JavaPanelRead[]) => ({
+    viewer,
+    results: reads.map(() => ({ status: "ready", visibility: { AGENT: { USE: useRange } } })),
+  }));
+  const unavailable = (reason: string) => ({ status: "ready", value: { createSession: { unavailable: { reason } } } });
+  try {
+    const zhCredentials = { ...credentials, locale: "zh-CN" };
+    const prepared = await prepareRegisteredDataReads(zhCredentials, ids.map(() => opRequest));
+    const results = await runPreparedDataReads(zhCredentials, prepared);
+    expect(results).toMatchObject([
+      unavailable(tForLocale("zh-CN", "panels.agentDefinition.systemLevelCannotChat")),
+      { status: "ready", value: { createSession: { handlerRef: CREATE_AGENT_SESSION } } },
+      unavailable(tForLocale("zh-CN", "panels.agentDefinition.disabledCannotChat")),
+      unavailable(tForLocale("zh-CN", "panels.agentDefinition.useForbidden")),
+      unavailable(tForLocale("zh-CN", "panels.agentDefinition.notFound")),
+    ]);
+    expect(results[1]).not.toHaveProperty("value.createSession.unavailable");
+    const reads: JavaPanelRead[] = mocks.read.mock.lastCall![1];
+    expect(reads.map(({ visibleKinds }) => visibleKinds)).toEqual(ids.map(() => [{ kind: "AGENT", verbs: ["USE"] }]));
+    expect(mocks.read).toHaveBeenCalledOnce();
+  } finally {
+    byIds.mockRestore();
   }
 });
 

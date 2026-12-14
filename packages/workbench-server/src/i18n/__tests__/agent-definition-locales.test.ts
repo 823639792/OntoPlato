@@ -13,6 +13,9 @@ it.each(Object.entries({ "zh-CN": zhCN, "zh-TW": zhTW, ja, ar, fr, de, it: itali
     for (const key of [
       "platformOntology.typeDetails.agentDefinition.rules",
       "panels.agentForm.systemReadOnly",
+      "panels.agentDefinition.disabledCannotChat",
+      "panels.agentDefinition.systemLevelCannotChat",
+      "panels.agentDefinition.useForbidden",
     ] as const) {
       expect(messages[key].trim()).not.toBe("");
     }

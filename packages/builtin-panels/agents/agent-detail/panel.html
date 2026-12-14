@@ -23,6 +23,10 @@
   .agent-detail-page > .sdk-page-header.nested .sdk-page-header-actions:not(:has(*)) {
     display: none;
   }
+  .agent-detail-chat-action {
+    display: inline-flex;
+    align-items: center;
+  }
   .agent-detail-title {
     margin: 0;
     min-width: 0;
@@ -629,7 +633,18 @@
         <h1 v-else class="agent-detail-title">{{ creating ? t("detail.new") : t("panel.name") }}</h1>
       </template>
       <template #actions>
-        <sdk-button v-if="detailReady && !creating" type="primary" @click="openChat">{{ t("action.chatWithAgent") }}</sdk-button>
+        <span v-if="selectedKey && !creating" v-show="detailReady" class="agent-detail-chat-action">
+          <operation-button
+            operation="chat.createSession"
+            trigger-only
+            type="primary"
+            label-key="action.chatWithAgent"
+            tooltip-placement="bottom"
+            @trigger="openChat"
+          >
+            {{ t("action.chatWithAgent") }}
+          </operation-button>
+        </span>
         <sdk-dropdown v-if="canRunDelete" trigger="click" placement="bottom-end" @command="onMoreCommand">
           <sdk-button :aria-label="t('action.more')">···</sdk-button>
           <template #dropdown>
