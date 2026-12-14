@@ -38,7 +38,7 @@
 | `POST /api/episteme/document-links` | 返回指定文档版本中已确认提及的可读对象及原文依据 |
 | `POST /mcp/episteme` | Streamable HTTP MCP；每次按调用者权限生成能力清单 |
 
-上传元数据包含 `space_id`、`title`、可选 `document_id`、`document_type`、`owner_id`、`labels`、`effective_from`、`effective_to`、`review_at` 和 `activate`。生效文档超过有效期或复审日期后进入待复审列表，责任人在文档库看到提醒，并可更新复审日期。时间采用 ISO 8601；`activate: false` 将已处理版本保留为草稿。新版本上传一次只接受一个文件。
+上传元数据包含 `space_id`、`title`、可选 `document_id`、`document_type`、`owner_id`、`labels`、`effective_from`、`effective_to`、`review_at` 和 `activate`。生效文档超过有效期或复审日期后显示到期提醒，分别标明「有效期已过」或「复审日期已到」及对应日期。责任人可在文档库筛选到期文档，点击「处理提醒」检查并更新日期；不再使用的文档可下线。「待审内容」确认的是对象提及和文档声称，不会自动延长有效期或变更复审日期。时间采用 ISO 8601；`activate: false` 将已处理版本保留为草稿。新版本上传一次只接受一个文件。责任人显示成员姓名（无姓名时显示账号）；上传与编辑信息时可按姓名或账号搜索本域成员，保存的 `owner_id` 仍为成员标识。成员名称暂时不可用时保留原责任人，不用数字标识代替姓名。
 
 在左侧「当前知识库」旁点击「新建知识库」，输入名称后自动切换到新库；各库的文档、检索、术语和文档图谱按空间标识分别读取。新建空间不自动创建私有或部门权限，访问范围仍由平台权限策略控制。
 
@@ -107,6 +107,8 @@ MCP 能力包括 `search_knowledge`、`get_passage`、`get_document`、`get_obje
 `POST /api/episteme/search` 接受 `version_scope`（`current`、`history`、`all`）与可选的 `version_ids`。默认只读取当前版本；历史结果包含版本号和历史标识。开启 `neighborhood` 时必须指定一类对象和一个对象标识，仅扩展管理员在 `EPISTEME_NEIGHBOR_RELATIONSHIPS` 逗号列表中允许、且调用者可见的一跳关系，最多纳入 30 个邻居。各邻居按类与标识配对，不混淆不同类的同名标识。
 
 `POST /api/episteme/answer` 接受 `space_id`、`query`、`route=auto|narrative|fact|mixed`、版本范围与可选对象。文档问题检索原文；业务统计和属性问题经现有取数员走 ABC 与 MQL；混合问题拆成两路。每句返回引用，证据不足返回 `insufficient`，混合问题只找到一路时返回 `partial`。事实结果保留取数员的正式数据集引用，以可读列展示，不把业务数据再次送入文档综合模型。工作台以右侧抽屉阅读问答、检索结果及对象知识的出处，关闭后保留当前页面。检索筛选可以选择已发布的 Definition 并填写声明的参数。
+
+问答正文以紧凑段落展示，句末编号引用可直接打开对应版本的依据；同一来源重复引用时编号一致，完整来源列表默认折叠。回答的来源类型按实际引用区分文档、业务事实或两者混合。底栏可复制正文与编号来源、标记有帮助或提交纠错；纠错需选择原因，可补充说明，选择其他问题时必须填写说明。提交成功后显示反馈状态，失败保留输入以便重试；反馈进入知识治理审阅，不直接修改原文或业务数据。
 
 SDK 的 `createKnowledgeClient` 使用调用方已有的认证 JSON transport，可入库、问答、检索、取段落、取文档、读取对象知识、解析术语、读取体检与提交反馈。REST 的 `POST /api/episteme/capabilities/:name` 与 MCP 从同一授权能力面编译。`inspect_knowledge_health` 供知识治理智能体读取所选空间的体检与指标；外部报告排除禁止出境的来源和工作台问答快照。MCP 的 `ask_knowledge` 返回文档答案和引用；业务事实问答当前在工作台执行，运行中的智能体继续使用自己的 `agent_channel` 调用取数员，不借用其他身份。
 

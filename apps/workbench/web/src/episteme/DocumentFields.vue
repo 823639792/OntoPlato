@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { useEpistemeText } from "./text";
+import KnowledgeMemberPicker from "./KnowledgeMemberPicker.vue";
 export interface DocumentFieldsValue {
   title: string; document_type: string; owner_id: string; labels: string[];
   effective_from: string; effective_to: string; review_at: string;
@@ -20,7 +21,7 @@ const t = useEpistemeText();
       </el-select>
     </el-form-item>
     <el-form-item :label="t('owner')">
-      <el-input v-model="model.owner_id" :placeholder="t('me')" />
+      <KnowledgeMemberPicker v-model="model.owner_id" />
       <small>{{ t('ownerHint') }}</small>
     </el-form-item>
   </div>

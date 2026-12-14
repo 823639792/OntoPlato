@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
-import { ArrowUp, ArrowUpRight, Plus, BookOpen, Check, ChevronDown, FileText, MessageSquare, Search, Share2, SlidersHorizontal, Square, Upload } from "lucide-vue-next";
-import { ElMessage, ElMessageBox } from "element-plus";
-import { MarkdownView } from "@ontomato/foundation-ui/markdown";
+import { ArrowUp, ArrowUpRight, Copy, Flag, ThumbsUp, Plus, BookOpen, Check, ChevronDown, MessageSquare, Search, Share2, SlidersHorizontal, Square, Upload } from "lucide-vue-next";
+import { ElMessage } from "element-plus";
+import { copyText } from "@ontomato/foundation-ui/clipboard";
+import KnowledgeAnswerText from "./KnowledgeAnswerText.vue";
 import { knowledgeAnswerSchema, type KnowledgeAnswer, type KnowledgeCitation } from "@ontomato/contracts/episteme";
 import { randomId } from "@ontomato/contracts/random-id";
 import { useEpistemeText } from "./text";
 import { useKnowledgeLabels } from "./knowledge-links";
-export interface InquiryTurn { id: string; question: string; answer?: KnowledgeAnswer; error?: string; cancelled?: boolean; feedback?: boolean }
+export interface InquiryTurn { id: string; question: string; answer?: KnowledgeAnswer; error?: string; cancelled?: boolean; feedback?: boolean; feedbackPending?: boolean; feedbackKind?: "helpful" | "correction" }
 const props = defineProps<{
   spaceId: string; spaceTitle: string; documentCount: number;
   floating?: boolean;
@@ -17,6 +18,17 @@ const emit = defineEmits<{ cite: [citation: KnowledgeCitation]; navigate: [view:
 const t = useEpistemeText(), { text } = useKnowledgeLabels();
 const question = ref(""), turns = ref<InquiryTurn[]>([]), loading = ref(false), route = ref<"auto" | "narrative" | "fact" | "mixed">("auto"), version = ref("current");
 const expanded = ref(false), scopeOpen = ref(false);
+const copiedTurn = ref("");
+let copyTimer: ReturnType<typeof setTimeout> | undefined;
+const feedbackTarget = ref<InquiryTurn>();
+const feedbackReason = ref("incorrect"), feedbackComment = ref(""), feedbackError = ref("");
+const feedbackReasons = computed(() => [
+  { id: "incorrect", label: text("答案不准确", "Inaccurate answer") },
+  { id: "citation", label: text("引用不匹配", "Mismatched sources") },
+  { id: "missing", label: text("内容不完整", "Incomplete answer") },
+  { id: "outdated", label: text("信息已过时", "Outdated information") },
+  { id: "other", label: text("其他问题", "Other issue") },
+]);
 const visible = computed(() => !props.floating || expanded.value);
 const modes = computed(() => [
   { value: "auto", description: text("根据问题选择合适的依据", "Choose the right evidence for your question") },
@@ -34,15 +46,31 @@ function sources(answer: KnowledgeAnswer) {
   return [...unique.values()];
 }
 function sourceNumber(answer: KnowledgeAnswer, source: KnowledgeCitation) { return sources(answer).findIndex(item => item.kind === source.kind && item.id === source.id) + 1; }
+function evidenceKind(answer: KnowledgeAnswer) {
+  const kinds = new Set(sources(answer).map(source => source.kind));
+  return kinds.size > 1 ? "mixed" : kinds.has("fact") ? "fact" : kinds.has("passage") ? "narrative" : "none";
+}
+async function copyAnswer(turn: InquiryTurn) {
+  if (!turn.answer) return;
+  const answer = turn.answer;
+  const content = answer.sentences.map(sentence => sentence.text + sentence.citations.map(source => ` [${sourceNumber(answer, source)}]`).join("")).join("\n\n");
+  const references = sources(answer).map(source => `[${sourceNumber(answer, source)}] ${source.title}`).join("\n");
+  if (!await copyText([content, references].filter(Boolean).join("\n\n"))) {
+    ElMessage.error(text("复制失败，请选择文本复制", "Could not copy. Select the text to copy it.")); return;
+  }
+  copiedTurn.value = turn.id;
+  if (copyTimer) clearTimeout(copyTimer);
+  copyTimer = setTimeout(() => { copiedTurn.value = ""; }, 2000);
+}
 async function toBottom() { await nextTick(); if (scroll.value) scroll.value.scrollTop = scroll.value.scrollHeight; }
 function cancel() { active?.abort(); active = undefined; loading.value = false; }
 function collapse() { expanded.value = false; scopeOpen.value = false; }
 async function expand() { expanded.value = true; await toBottom(); input.value?.focus(); }
 watch(() => props.floating, collapse);
-function reset() { cancel(); turns.value = []; question.value = ""; void nextTick(() => input.value?.focus()); }
+function reset() { cancel(); feedbackTarget.value = undefined; turns.value = []; question.value = ""; void nextTick(() => input.value?.focus()); }
 watch(() => props.spaceId, reset);
-onBeforeUnmount(cancel);
-function showRecord(turn: InquiryTurn) { cancel(); turns.value = [turn]; question.value = ""; void toBottom(); }
+onBeforeUnmount(() => { cancel(); if (copyTimer) clearTimeout(copyTimer); });
+function showRecord(turn: InquiryTurn) { cancel(); feedbackTarget.value = undefined; turns.value = [turn]; question.value = ""; void toBottom(); }
 function startQuestion() { question.value = text("请根据当前知识库，说明", "Using this knowledge space, explain "); input.value?.focus(); }
 async function ask(value = question.value) {
   const query = value.trim();
@@ -67,20 +95,37 @@ function stop() {
   if (last && !last.answer && !last.error) last.cancelled = true;
   cancel();
 }
-async function feedback(turn: InquiryTurn, helpful: boolean) {
-  if (!turn.answer?.recordId || turn.feedback) return;
+function feedback(turn: InquiryTurn, helpful: boolean) {
+  if (!turn.answer?.recordId || turn.feedback || turn.feedbackPending) return;
+  if (helpful) { void submitFeedback(turn, true, ""); return; }
+  feedbackReason.value = "incorrect"; feedbackComment.value = ""; feedbackError.value = "";
+  feedbackTarget.value = turn;
+}
+async function submitFeedback(turn: InquiryTurn, helpful: boolean, comment: string) {
+  if (!turn.answer?.recordId || turn.feedback || turn.feedbackPending) return;
   const spaceId = props.spaceId;
-  let comment = "";
-  if (!helpful) {
-    try {
-      const result = await ElMessageBox.prompt(t("feedbackPrompt"), t("sendFeedback"), { inputType: "textarea", confirmButtonText: t("submitFeedback"), cancelButtonText: t("cancel"), inputValidator: value => !value?.trim() || value.length > 4000 ? t("feedbackRequired") : true });
-      comment = result.value.trim();
-    } catch { return; }
-  }
-  if (props.spaceId !== spaceId || !turns.value.includes(turn)) return;
-  turn.feedback = true;
-  try { await props.request("/actions/feedback", { space_id: spaceId, qa_id: turn.answer.recordId, helpful: String(helpful), comment }); ElMessage.success(t("feedbackSubmitted")); }
-  catch (reason) { turn.feedback = false; ElMessage.error(reason instanceof Error ? reason.message : String(reason)); }
+  if (!turns.value.includes(turn)) return;
+  turn.feedbackPending = true; feedbackError.value = "";
+  try {
+    await props.request("/actions/feedback", { space_id: spaceId, qa_id: turn.answer.recordId, helpful: String(helpful), comment });
+    if (props.spaceId !== spaceId || !turns.value.includes(turn)) return;
+    turn.feedback = true; turn.feedbackKind = helpful ? "helpful" : "correction";
+    if (feedbackTarget.value === turn) feedbackTarget.value = undefined;
+    ElMessage.success(t("feedbackSubmitted"));
+  } catch (reason) {
+    if (props.spaceId !== spaceId || !turns.value.includes(turn)) return;
+    const message = reason instanceof Error ? reason.message : String(reason);
+    if (!helpful && feedbackTarget.value === turn) feedbackError.value = message;
+    else ElMessage.error(message);
+  } finally { turn.feedbackPending = false; }
+}
+async function submitCorrection() {
+  const turn = feedbackTarget.value;
+  if (!turn) return;
+  const detail = feedbackComment.value.trim();
+  if (feedbackReason.value === "other" && !detail) { feedbackError.value = t("feedbackRequired"); return; }
+  const reason = feedbackReasons.value.find(item => item.id === feedbackReason.value)!;
+  await submitFeedback(turn, false, `[${reason.label}]${detail ? " " + detail : ""}`);
 }
 function onKey(event: KeyboardEvent) { if (event.key === "Enter" && !event.shiftKey && !event.isComposing) { event.preventDefault(); if (!loading.value) void ask(); } }
 defineExpose({ reset, showRecord, collapse, focus: () => input.value?.focus() });
@@ -106,20 +151,41 @@ defineExpose({ reset, showRecord, collapse, focus: () => input.value?.focus() })
         <article v-for="(turn, turnIndex) in turns" :key="turn.id" class="inquiry-turn">
           <div class="inquiry-question">{{ turn.question }}</div>
           <div class="inquiry-answer">
-            <div class="answer-byline"><BookOpen :size="16" /><strong>{{ text('致知', 'Episteme') }}</strong><span v-if="turn.answer">{{ t(turn.answer.route) }}</span></div>
+            <div class="answer-byline"><BookOpen :size="16" /><strong>{{ text('致知', 'Episteme') }}</strong><span v-if="turn.answer" :data-source-kind="evidenceKind(turn.answer)">{{ evidenceKind(turn.answer) === 'none' ? text('暂无可引用依据', 'No cited evidence') : t(evidenceKind(turn.answer) as 'narrative' | 'fact' | 'mixed') }}</span></div>
             <div v-if="loading && turnIndex === turns.length - 1" class="answer-pending" role="status"><span class="working-dot" />{{ text('正在检索依据并整理回答…', 'Finding evidence and preparing an answer…') }}</div>
             <div v-else-if="turn.error" class="answer-error" role="alert"><p>{{ turn.error }}</p><el-button text type="primary" :disabled="loading" @click="ask(turn.question)">{{ text('重新提问', 'Try again') }}</el-button></div>
             <p v-else-if="turn.cancelled" class="answer-note">{{ text('已停止本次等待，可重新提问。', 'Stopped waiting. You can ask again.') }}</p>
             <template v-else-if="turn.answer">
               <p v-if="turn.answer.status !== 'answered'" class="answer-note" role="status">{{ t(turn.answer.status === 'partial' ? 'partialAnswer' : 'insufficientAnswer') }}</p>
-              <div v-for="(sentence, index) in turn.answer.sentences" :key="index" class="inquiry-sentence"><MarkdownView :content="sentence.text" /><div class="sentence-citations"><button v-for="source in sentence.citations" :key="source.kind + source.id" :title="source.title" :aria-label="`${t('openSource')} ${source.title}`" @click="emit('cite', source)">{{ sourceNumber(turn.answer, source) }}<ArrowUpRight :size="10" /></button></div></div>
-              <details v-if="sources(turn.answer).length" class="answer-sources"><summary>{{ text(`${sources(turn.answer).length} 处依据`, `${sources(turn.answer).length} sources`) }}</summary><button v-for="source in sources(turn.answer)" :key="source.kind + source.id" @click="emit('cite', source)"><FileText :size="14" /><span>{{ source.title }}</span><ArrowUpRight :size="13" /></button></details>
-              <div v-if="turn.answer.recordId" class="inquiry-feedback"><el-button text size="small" :disabled="turn.feedback" @click="feedback(turn, true)">{{ t('helpful') }}</el-button><el-button text size="small" :disabled="turn.feedback" @click="feedback(turn, false)">{{ t('sendFeedback') }}</el-button></div>
+              <div class="answer-body">
+                <div v-for="(sentence, index) in turn.answer.sentences" :key="index" class="inquiry-sentence"><KnowledgeAnswerText :content="sentence.text" :citations="sentence.citations.map(source => ({ source, number: sourceNumber(turn.answer!, source) }))" @cite="emit('cite', $event)" /></div>
+              </div>
+              <footer class="answer-footer">
+                <details v-if="sources(turn.answer).length" class="answer-sources"><summary><BookOpen :size="13" />{{ text(`查看全部依据 · ${sources(turn.answer).length}`, `View all sources · ${sources(turn.answer).length}`) }}<ChevronDown :size="13" /></summary><ol><li v-for="source in sources(turn.answer)" :key="source.kind + source.id"><button type="button" @click="emit('cite', source)"><span class="source-number">{{ sourceNumber(turn.answer, source) }}</span><span class="source-title">{{ source.title }}<small>{{ source.kind === 'fact' ? t('fact') : t('narrative') }}</small></span><ArrowUpRight :size="13" /></button></li></ol></details>
+                <div class="answer-actions">
+                  <button type="button" class="answer-action" :title="text('复制回答', 'Copy answer')" :aria-label="text('复制回答', 'Copy answer')" @click="copyAnswer(turn)"><Check v-if="copiedTurn === turn.id" :size="14" /><Copy v-else :size="14" /><span>{{ copiedTurn === turn.id ? text('已复制', 'Copied') : text('复制', 'Copy') }}</span></button>
+                  <template v-if="turn.answer.recordId">
+                    <span v-if="turn.feedback" class="feedback-received" role="status"><Check :size="14" />{{ turn.feedbackKind === 'helpful' ? text('已评价有帮助', 'Marked helpful') : t('feedbackSubmitted') }}</span>
+                    <template v-else><button type="button" class="answer-action" :disabled="turn.feedbackPending" :aria-label="t('helpful')" @click="feedback(turn, true)"><ThumbsUp :size="14" />{{ t('helpful') }}</button><button type="button" class="answer-action" :disabled="turn.feedbackPending" :aria-label="t('sendFeedback')" @click="feedback(turn, false)"><Flag :size="14" />{{ text('纠错', 'Report') }}</button></template>
+                  </template>
+                </div>
+              </footer>
             </template>
           </div>
         </article>
       </div>
     </div>
+    <el-dialog :model-value="!!feedbackTarget" :title="t('sendFeedback')" width="min(480px, 94vw)" append-to-body destroy-on-close :close-on-click-modal="false" :close-on-press-escape="!feedbackTarget?.feedbackPending" :show-close="!feedbackTarget?.feedbackPending" @update:model-value="(value: boolean) => { if (!value) feedbackTarget = undefined; }">
+      <div class="inquiry-correction">
+        <p class="correction-question">{{ feedbackTarget?.question }}</p>
+        <p class="correction-label">{{ text('这条回答有什么问题？', 'What needs correcting?') }}</p>
+        <div class="correction-reasons" role="group" :aria-label="text('反馈原因', 'Feedback reason')"><button v-for="reason in feedbackReasons" :key="reason.id" type="button" :aria-pressed="feedbackReason === reason.id" :disabled="feedbackTarget?.feedbackPending" @click="feedbackReason = reason.id">{{ reason.label }}</button></div>
+        <el-input v-model="feedbackComment" type="textarea" :rows="3" maxlength="3800" show-word-limit :disabled="feedbackTarget?.feedbackPending" :aria-label="text('补充说明', 'Additional details')" :placeholder="feedbackReason === 'other' ? text('请说明需要核对的问题（必填）', 'Describe the issue to review (required)') : text('补充说明或正确依据（选填）', 'Add details or the correct source (optional)')" />
+        <p class="correction-hint">{{ text('反馈将进入知识治理的审阅队列，不会直接修改原文或业务数据。', 'Feedback goes to the knowledge review queue without changing source documents or business data.') }}</p>
+        <el-alert v-if="feedbackError" :title="feedbackError" type="error" :closable="false" />
+      </div>
+      <template #footer><el-button :disabled="feedbackTarget?.feedbackPending" @click="feedbackTarget = undefined">{{ t('cancel') }}</el-button><el-button type="primary" :loading="feedbackTarget?.feedbackPending" :disabled="feedbackReason === 'other' && !feedbackComment.trim()" @click="submitCorrection">{{ t('submitFeedback') }}</el-button></template>
+    </el-dialog>
     <div v-show="visible" class="composer-area">
       <form class="knowledge-composer" @submit.prevent="ask()">
         <el-input ref="input" v-model="question" type="textarea" :autosize="{ minRows: floating ? 1 : 2, maxRows: 6 }" maxlength="4000" resize="none" :disabled="!spaceId" :aria-label="t('query')" :placeholder="text('提出你的问题，例如：这项制度有哪些要求？', 'Ask a question, for example: What does this policy require?')" @keydown="onKey" />
@@ -168,6 +234,11 @@ defineExpose({ reset, showRecord, collapse, focus: () => input.value?.focus() })
 .floating .composer-area { padding: var(--spacing-md); }
 .floating .composer-hint { margin-bottom: 0; }
 .floating .inquiry-question { font-size: var(--text-sm); }
+.floating .inquiry-answer { margin-top: var(--spacing-lg); }
+.conversation-scroll { flex: 0 1 auto; padding: var(--spacing-lg); }
+.floating .composer-area { padding: var(--spacing-md); }
+.floating .composer-hint { margin-bottom: 0; }
+.floating .inquiry-question { font-size: var(--text-sm); }
 .floating .inquiry-answer { margin-top: var(--spacing-md); }
 .conversation-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: var(--spacing-xl); display: flex; flex-direction: column; }
 .conversation-welcome { width: 100%; max-width: 720px; margin: auto; padding-block: var(--spacing-2xl); box-sizing: border-box; }
@@ -186,22 +257,39 @@ defineExpose({ reset, showRecord, collapse, focus: () => input.value?.focus() })
 .conversation-turns { width: 100%; max-width: 740px; margin: 0 auto; }
 .inquiry-turn + .inquiry-turn { margin-top: var(--spacing-2xl); }
 .inquiry-question { margin-inline-start: auto; max-width: 88%; width: fit-content; padding: var(--spacing-md) var(--spacing-lg); background: var(--el-fill-color-light); border-radius: var(--radius-lg); white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--text-reading); line-height: var(--leading-reading); }
-.inquiry-answer { margin-top: var(--spacing-xl); }
-.answer-byline { display: flex; gap: var(--spacing-sm); align-items: center; font-size: var(--text-sm); margin-bottom: var(--spacing-md); }
+.inquiry-answer { margin-top: 24px; }
+.answer-byline { display: flex; gap: 8px; align-items: center; font-size: var(--text-sm); margin-bottom: 12px; }
 .answer-byline svg { color: var(--brand-link, var(--el-color-primary)); }
 .answer-byline strong { font-weight: var(--font-medium); }
 .answer-byline span { color: var(--el-text-color-secondary); font-size: var(--text-xs); }
-.inquiry-sentence { margin-block: var(--spacing-md); font-size: var(--text-reading); }
-.inquiry-sentence :deep(.markdown-view) { font-size: var(--text-reading); line-height: var(--leading-reading); }
-.inquiry-sentence :deep(p:last-child) { margin-bottom: 0; }
-.sentence-citations { display: inline-flex; gap: var(--spacing-xs); flex-wrap: wrap; margin-top: var(--spacing-xs); }
-.sentence-citations > button { display: inline-flex; align-items: center; gap: 2px; min-width: 24px; padding: 1px var(--spacing-xs); border: 0; border-radius: var(--radius-xs); background: var(--el-fill-color-light); color: var(--brand-link, var(--el-color-primary)); font: inherit; font-size: var(--text-xs); cursor: pointer; }
-.answer-sources { margin-top: var(--spacing-lg); border-block-start: 1px solid var(--el-border-color-lighter); padding-top: var(--spacing-md); font-size: var(--text-xs); color: var(--el-text-color-secondary); }
-.answer-sources summary { cursor: pointer; }
-.answer-sources > button { display: flex; align-items: center; gap: var(--spacing-sm); width: 100%; padding: var(--spacing-sm) 0; background: none; border: 0; color: var(--el-text-color-regular); font: inherit; text-align: start; cursor: pointer; }
-.answer-sources > button > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.inquiry-feedback { margin-top: var(--spacing-sm); }
-.inquiry-feedback :deep(.el-button) { margin-inline-start: 0; }
+.answer-body { display: flex; flex-direction: column; gap: var(--spacing-md); }
+.inquiry-sentence { font-size: var(--text-reading); }
+.inquiry-sentence:first-child { font-weight: var(--font-medium); }
+.answer-footer { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-top: 16px; padding-top: 10px; border-top: 1px solid var(--el-border-color-lighter); font-size: var(--text-xs); color: var(--el-text-color-secondary); }
+.answer-sources { flex: 1; min-width: 0; }
+.answer-sources summary { display: flex; align-items: center; gap: 6px; width: fit-content; min-height: 28px; cursor: pointer; list-style: none; }
+.answer-sources summary::-webkit-details-marker { display: none; }
+.answer-sources[open] summary > svg:last-child { transform: rotate(180deg); }
+.answer-sources ol { list-style: none; margin: 8px 0 0; padding: 0; }
+.answer-sources li + li { margin-top: 4px; }
+.answer-sources li button { display: flex; align-items: center; gap: 8px; width: 100%; padding: 8px; background: var(--el-fill-color-lighter); border: 0; border-radius: var(--radius-sm); color: var(--el-text-color-regular); font: inherit; text-align: start; cursor: pointer; }
+.answer-sources li button:hover { background: var(--el-fill-color-light); }
+.source-number { display: grid; place-items: center; width: 20px; height: 20px; flex-shrink: 0; border: 1px solid var(--el-border-color-lighter); border-radius: 5px; color: var(--el-text-color-secondary); }
+.source-title { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.source-title small { display: block; margin-top: 2px; color: var(--el-text-color-secondary); font-size: 11px; }
+.answer-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 2px; flex-shrink: 0; }
+.answer-action { display: inline-flex; align-items: center; gap: 5px; min-height: 28px; padding: 4px 7px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--el-text-color-secondary); font: inherit; font-size: var(--text-xs); cursor: pointer; }
+.answer-action:hover:not(:disabled) { color: var(--el-text-color-primary); background: var(--el-fill-color-light); }
+.answer-action:disabled { opacity: .5; cursor: wait; }
+.feedback-received { display: inline-flex; align-items: center; gap: 4px; padding: 4px 7px; color: var(--el-color-success); }
+.inquiry-correction { display: flex; flex-direction: column; gap: 14px; }
+.correction-question { margin: 0; padding: 10px 12px; border-radius: var(--radius-sm); background: var(--el-fill-color-lighter); color: var(--el-text-color-secondary); font-size: var(--text-sm); line-height: 1.6; max-height: 100px; overflow-y: auto; }
+.correction-label { margin: 0; color: var(--el-text-color-primary); font-size: var(--text-sm); }
+.correction-reasons { display: flex; flex-wrap: wrap; gap: 8px; }
+.correction-reasons button { padding: 6px 10px; border: 1px solid var(--el-border-color); border-radius: var(--radius-sm); color: var(--el-text-color-regular); background: var(--el-bg-color); font: inherit; font-size: var(--text-xs); cursor: pointer; }
+.correction-reasons button[aria-pressed="true"] { color: var(--el-color-primary); border-color: var(--el-color-primary); background: var(--el-color-primary-light-9); }
+.correction-reasons button:focus-visible { outline: 2px solid var(--el-color-primary); outline-offset: 2px; }
+.correction-hint { margin: 0; font-size: var(--text-xs); line-height: 1.6; color: var(--el-text-color-secondary); }
 .answer-note, .answer-pending, .answer-error { color: var(--el-text-color-secondary); font-size: var(--text-sm); line-height: var(--leading-reading); }
 .answer-pending { display: flex; align-items: center; gap: var(--spacing-sm); }
 .working-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--el-color-primary); animation: inquiry-pulse 1.5s ease-in-out infinite; }
@@ -239,5 +327,5 @@ button:focus-visible, summary:focus-visible { outline: 2px solid var(--el-color-
 @keyframes inquiry-pulse { 50% { opacity: .35; } }
 @media (prefers-reduced-motion: reduce) { .working-dot { animation: none; } .inquiry-launcher { transition: none; } .inquiry-launcher:hover { transform: none; } }
 @container (max-width: 900px) { .knowledge-starters { grid-template-columns: 1fr; } .knowledge-starters > button { display: grid; grid-template-columns: 20px 1fr; column-gap: var(--spacing-md); } .knowledge-starters svg { grid-row: span 2; margin: 0; } .conversation-welcome h1 { font-size: var(--text-2xl); } }
-@container (max-width: 540px) { .conversation-heading { padding-inline: var(--spacing-lg); } .conversation-scroll { padding: var(--spacing-lg); } .composer-area { padding-inline: var(--spacing-lg); } .composer-version { display: none; } }
+@container (max-width: 540px) { .answer-footer { flex-direction: column; gap: 6px; } .answer-actions { justify-content: flex-start; } .conversation-heading { padding-inline: var(--spacing-lg); } .conversation-scroll { padding: var(--spacing-lg); } .composer-area { padding-inline: var(--spacing-lg); } .composer-version { display: none; } }
 </style>

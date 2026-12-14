@@ -26,6 +26,9 @@ import { MarkdownView } from "@ontomato/foundation-ui/markdown";
 import "./surface.css";
 import ObjectPicker from "./ObjectPicker.vue";
 import DocumentFields, { type DocumentFieldsValue } from "./DocumentFields.vue";
+import DocumentDeadlineStatus from "./DocumentDeadlineStatus.vue";
+import { documentDeadlines } from "./document-deadlines";
+import { knowledgeMembers } from "./knowledge-members";
 import { useEpistemeText, type EpistemeTextKey } from "./text";
 
 type Row = Record<string, any>;
@@ -38,6 +41,7 @@ const api = readRuntimeConfig().apiBase, currentRoute = useRoute(), router = use
 const route = computed(() => props.address ? router.resolve(props.address) : currentRoute);
 const citationTab = ref("passages");
 const user = getUserInfo();
+const ownerNames = ref(new Map<string, string>()), ownersLoading = ref(false);
 const spaces = ref<(Row & { id: string; title: string })[]>([]), space = ref(typeof route.value.query.spaceId === "string" ? route.value.query.spaceId : ""), documents = ref<Row[]>([]), terms = ref<Row[]>([]);
 const selected = ref<Row | null>(null), version = ref(""), selectedPassage = ref("");
 const busy = ref(false), error = ref(""), ready = ref(false);
@@ -50,6 +54,20 @@ const inquiryHistory = ref<(Row & { id: string; question: string })[]>([]), hist
 const spaceTitle = computed(() => spaces.value.find(item => item.id === space.value)?.title ?? t("space"));
 const panelVisible = computed(() => isReader.value || view.value !== "assistant" || inlineCitation.value && citationOpen.value);
 const activeDocumentCount = computed(() => documents.value.filter(item => item.state === "active").length);
+watch([space, documents], async (_, __, onCleanup) => {
+  const controller = new AbortController(); onCleanup(() => controller.abort());
+  ownerNames.value = new Map();
+  const ids = [...new Set(documents.value.map(row => String(row.owner_id || "")).filter(Boolean))];
+  ownersLoading.value = ids.length > 0;
+  try {
+    for (let start = 0; start < ids.length; start += 100) {
+      const members = await knowledgeMembers({ kind: "member", ids: ids.slice(start, start + 100) }, controller.signal);
+      if (controller.signal.aborted) return;
+      ownerNames.value = new Map([...ownerNames.value, ...members.map(item => [item.id, item.name] as const)]);
+    }
+  } catch { /* Keep document actions available when the member directory is unavailable. */ }
+  finally { if (!controller.signal.aborted) ownersLoading.value = false; }
+});
 let historyController: AbortController | undefined;
 async function loadInquiryHistory() {
   historyController?.abort();
@@ -247,6 +265,7 @@ const dialog = ref<"upload" | "metadata" | "term" | "space" | null>(null), basel
 const files = ref<File[]>([]), uploadTarget = ref(""), activate = ref(true), dragging = ref(false);
 const emptyMetadata = (): DocumentFieldsValue => ({ title: "", document_type: "manual", owner_id: "", labels: [], effective_from: "", effective_to: "", review_at: "" });
 const metadata = ref(emptyMetadata());
+const metadataDocument = shallowRef<Row>();
 const spaceName = ref("");
 const chunking = ref({ maxLength: 1600, overlap: 0 });
 const backlinksPanel = ref<{ refresh: () => Promise<void> }>();
@@ -292,7 +311,11 @@ function openUpload(target = "") {
   if (target && selected.value) metadata.value = { ...emptyMetadata(), ...selected.value.document, title: selected.value.document.title, labels: [] };
   showDialog("upload");
 }
-function openMetadata() { metadata.value = { ...emptyMetadata(), ...selected.value!.document, labels: [] }; showDialog("metadata"); }
+function openMetadata(document: Row = selected.value!.document) {
+  metadataDocument.value = document;
+  metadata.value = { ...emptyMetadata(), ...document, labels: [] };
+  showDialog("metadata");
+}
 function openTerm(row?: Row) { editingTermId.value = row?.id ?? ""; term.value = row ? { text: row.text, target_class: row.target_class, target_id: row.target_id || "", target_kind: row.target_kind, language: row.language } : emptyTerm(); showDialog("term"); }
 function versionOptionLabel(item: Row): string {
   const base = props.embedded ? `${t("version")} ${item.version_no}` : `${t("version")} ${item.version_no} · ${item.filename}`;
@@ -392,7 +415,7 @@ async function saveDialog() {
 
   } else if (dialog.value === "metadata") {
     if (!metadata.value.title.trim() || !metadata.value.document_type.trim()) throw new Error(t("required"));
-    await request("/actions/update-document", { document_id: selected.value!.document.id, revision: selected.value!.document.revision, title: metadata.value.title.trim(), document_type: metadata.value.document_type.trim(), owner_id: metadata.value.owner_id || user?.userId, effective_from: metadata.value.effective_from ? new Date(metadata.value.effective_from).toISOString() : null, effective_to: metadata.value.effective_to ? new Date(metadata.value.effective_to).toISOString() : null, review_at: metadata.value.review_at ? new Date(metadata.value.review_at).toISOString() : null });
+    await request("/actions/update-document", { document_id: metadataDocument.value!.id, revision: metadataDocument.value!.revision, title: metadata.value.title.trim(), document_type: metadata.value.document_type.trim(), owner_id: metadata.value.owner_id || user?.userId, effective_from: metadata.value.effective_from ? new Date(metadata.value.effective_from).toISOString() : null, effective_to: metadata.value.effective_to ? new Date(metadata.value.effective_to).toISOString() : null, review_at: metadata.value.review_at ? new Date(metadata.value.review_at).toISOString() : null });
   } else {
     if (!term.value.text.trim() || !term.value.target_class.trim() || (term.value.target_kind !== "type" && !term.value.target_id.trim())) throw new Error(t("required"));
     await request("/actions/save-term", { ...term.value, text: term.value.text.trim(), ...(editingTermId.value ? { id: editingTermId.value } : {}), space_id: space.value, source: "manual" });
@@ -460,8 +483,11 @@ watch([version, () => location.value.page, () => !props.embedded || citationTab.
 onBeforeUnmount(() => { historyController?.abort(); stopped = true; if (taskTimer) clearTimeout(taskTimer); previewGeneration++; if (sourceUrl.value) URL.revokeObjectURL(sourceUrl.value); });
 function typeLabel(value: string) { if (!value) return "—"; return ["manual", "policy", "report", "contract", "other"].includes(value) ? t(value as EpistemeTextKey) : value; }
 function stateLabel(value: string) { return ["active", "draft", "offline", "superseded"].includes(value) ? t(value as EpistemeTextKey) : value; }
-function date(value: string) { if (!value) return "—"; const parsed = new Date(value); return Number.isNaN(parsed.getTime()) ? "—" : parsed.toLocaleDateString(locale.value); }
-function owner(row: Row) { return String(row.owner_id) === String(user?.userId ?? user?.id) ? t("me") : row.owner_name || row.owner_id || "—"; }
+function owner(row: Row) {
+  if (!row.owner_id) return "—";
+  const currentName = String(row.owner_id) === String(user?.userId ?? user?.id) ? user?.userName || user?.loginCode : "";
+  return ownerNames.value.get(String(row.owner_id)) || row.owner_name || currentName || t(ownersLoading.value ? "memberNameLoading" : "memberNameUnavailable");
+}
 function heading(value: string) {
   const display = (part: unknown) => String(part).replace(/^xl\/worksheets\/sheet(\d+)\.xml$/, (_, number) => `${t("worksheet")} ${number}`);
   try { const data = JSON.parse(value); return Array.isArray(data) ? data.map(display).join(" › ") : display(data); }
@@ -469,9 +495,10 @@ function heading(value: string) {
 }
 function locationLabel(value: unknown) { const data = sourceLocation(value); return data.page ? `${t("page")} ${data.page}` : data.startLine ? `${t("lines")} ${data.startLine}–${data.endLine ?? data.startLine}` : t("sourceLocation"); }
 function clearDocumentFilters() { documentQuery.value = ""; documentState.value = ""; documentType.value = ""; onlyReview.value = false; }
+function showDueDocuments() { clearDocumentFilters(); onlyReview.value = true; }
 const actions = computed<PlatformPageAction[]>(() => isReader.value ? [
   { id: "download", label: t("download"), icon: Download, disabled: busy.value, onClick: () => run(downloadSource) },
-  { id: "edit", label: t("edit"), icon: Pencil, disabled: busy.value, onClick: openMetadata },
+  { id: "edit", label: t("edit"), icon: Pencil, disabled: busy.value, onClick: () => openMetadata() },
   { id: "publish", label: t("publish"), primary: true, disabled: busy.value || !canPublishCurrentVersion.value, onClick: () => run(() => lifecycle("publish")) },
 ] : [
   { id: "refresh", label: t("refresh"), icon: RefreshCw, iconOnly: true, disabled: busy.value, onClick: () => view.value === "governance" ? governancePanel.value?.refresh() : run(refresh) },
@@ -531,7 +558,7 @@ watch(citationTab, async () => { await nextTick(); scrollToPassage(); });
 
 
         <section v-if="!embedded && !isReader && view === 'documents'" class="page-body platform-page-gutter">
-          <el-alert v-if="dueReviews.length" :title="`${t('reviewReminder')} · ${dueReviews.length}`" type="warning" show-icon :closable="false" />
+          <el-alert v-if="dueReviews.length" class="deadline-reminder" :title="`${t('reviewReminder')} · ${dueReviews.length}`" type="warning" show-icon :closable="false"><p>{{ t('reviewReminderHint') }}</p><el-button link type="primary" @click="showDueDocuments">{{ t('showDueDocuments') }}</el-button></el-alert>
           <div class="filter-bar"><el-input v-model="documentQuery" clearable :placeholder="t('filterDocuments')" :aria-label="t('filterDocuments')" class="query-input"><template #prefix><Search :size="15" /></template></el-input><el-select v-model="documentState" :aria-label="t('state')" :placeholder="t('allStates')" clearable><el-option v-for="state in ['active', 'draft', 'offline']" :key="state" :value="state" :label="stateLabel(state)" /></el-select><el-select v-model="documentType" :aria-label="t('type')" :placeholder="t('allTypes')" clearable><el-option v-for="kind in documentTypes" :key="kind" :value="kind" :label="typeLabel(kind)" /></el-select><el-checkbox v-model="onlyReview">{{ t('onlyReview') }}</el-checkbox><span class="catalog-count">{{ visibleDocuments.length }} {{ t('total') }}</span></div>
           <div class="episteme-table-surface clickable-rows">
             <el-table :data="pagedDocuments" height="100%" row-class-name="document-row" @row-click="(row: Row) => openDocument(row.id)">
@@ -539,7 +566,7 @@ watch(citationTab, async () => { await nextTick(); scrollToPassage(); });
               <el-table-column :label="t('type')" min-width="100"><template #default="{ row }">{{ typeLabel(row.document_type) }}</template></el-table-column>
               <el-table-column :label="t('state')" min-width="150"><template #default="{ row }"><div class="document-state"><el-tag :type="row.state === 'active' ? 'success' : 'info'" effect="light" size="small">{{ stateLabel(row.state) }}</el-tag><button v-if="documentTask(row.id) && documentTask(row.id)!.state !== 'completed'" type="button" class="document-processing" :class="{ failed: documentTask(row.id)!.state === 'failed' }" :aria-label="`${row.title} · ${t('processingProgress')}`" @click.stop="openTaskPanel"><span>{{ taskStage(documentTask(row.id)!) }}</span><ChevronRight :size="12" /></button></div></template></el-table-column>
               <el-table-column :label="t('owner')" min-width="90" show-overflow-tooltip><template #default="{ row }">{{ owner(row) }}</template></el-table-column>
-              <el-table-column :label="t('reviewAt')" min-width="120"><template #default="{ row }"><el-tag v-if="row.review_due" type="warning" size="small" effect="light">{{ t('due') }}</el-tag><span v-else class="muted">{{ date(row.review_at) }}</span></template></el-table-column>
+              <el-table-column :label="t('reviewDates')" min-width="190"><template #default="{ row }"><DocumentDeadlineStatus :document="row" @edit="openMetadata(row)" /></template></el-table-column>
               <template #empty><KnowledgeEmptyState :description="documents.length ? t('noMatches') : t('emptyDocuments')" :hint="documents.length ? t('emptyResultHint') : t('emptyDocumentsHint')"><el-button v-if="documents.length" @click="clearDocumentFilters">{{ t('clearFilters') }}</el-button><el-button v-else type="primary" @click="openUpload()">{{ t('upload') }}</el-button></KnowledgeEmptyState></template>
             </el-table>
           </div><footer v-if="visibleDocuments.length > 20" class="table-footer"><el-pagination v-model:current-page="page" :page-size="20" :total="visibleDocuments.length" layout="prev, pager, next" /></footer>
@@ -633,7 +660,7 @@ watch(citationTab, async () => { await nextTick(); scrollToPassage(); });
       <el-form label-position="top" :disabled="busy" @submit.prevent="run(saveDialog)">
         <template v-if="dialog === 'space'"><el-form-item :label="text('知识库名称', 'Knowledge base name')" required><el-input v-model="spaceName" maxlength="200" show-word-limit autofocus /></el-form-item><p class="form-hint">{{ text('新知识库拥有独立的文档、检索和图谱范围。访问权限仍由平台权限策略控制。', 'The new knowledge base has its own documents, search and graph scope. Access is governed by platform permission policies.') }}</p></template>
         <template v-else-if="dialog === 'upload'"><el-form-item :label="t('files')" required><label class="file-drop" :class="{ dragging }" @dragover.prevent="dragging = true" @dragleave.prevent="dragging = false" @drop.prevent="drop"><input type="file" :multiple="!uploadTarget" accept=".pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.md,.markdown,.txt,.htm,.html,.png,.jpg,.jpeg,.tif,.tiff,.bmp,.webp" :disabled="busy" @change="pick" /><Upload :size="24" /><strong>{{ t('dropFiles') }}</strong><span>{{ t('formats') }}</span><small>{{ t('fileLimits') }}</small></label><ul v-if="files.length" class="file-list"><li v-for="(file, index) in files" :key="`${file.name}-${file.size}`"><FileText :size="16" /><span>{{ file.name }}</span><small>{{ (file.size / 1024).toFixed(1) }} KB</small><el-button text :aria-label="`${t('removeFile')} ${file.name}`" @click="files.splice(index, 1)"><X :size="14" /></el-button></li></ul></el-form-item><DocumentFields v-model="metadata" upload /><el-collapse class="chunking-settings"><el-collapse-item name="chunking" :title="text('切片设置', 'Chunk settings')"><div class="form-grid"><el-form-item :label="text('切片长度（字符）', 'Chunk length (characters)')"><el-input-number v-model="chunking.maxLength" :min="200" :max="16000" :step="100" :precision="0" /></el-form-item><el-form-item :label="text('重叠长度（字符）', 'Overlap (characters)')"><el-input-number v-model="chunking.overlap" :min="0" :max="Math.min(2000, chunking.maxLength - 1)" :step="50" :precision="0" /></el-form-item></div><p class="form-hint">{{ text('优先保留段落、标题和页码；超长文本按设置拆分，表格和图片保持完整。设置只影响本次上传的新版本。', 'Preserves paragraphs, headings and page references; splits long text while keeping tables and images intact. Applies only to this uploaded version.') }}</p></el-collapse-item></el-collapse><el-form-item><el-switch v-model="activate" :active-text="t('publishAfter')" /><p class="form-hint">{{ t('draftHint') }}</p></el-form-item></template>
-        <DocumentFields v-else-if="dialog === 'metadata'" v-model="metadata" />
+        <template v-else-if="dialog === 'metadata'"><el-alert v-if="metadataDocument && documentDeadlines(metadataDocument).length" class="metadata-deadline-hint" :title="t('reviewDates')" :description="t('reviewReminderHint')" type="warning" show-icon :closable="false" /><DocumentFields v-model="metadata" /></template>
         <template v-else-if="dialog === 'term'"><el-form-item :label="t('term')" required><el-input v-model="term.text" maxlength="200" /></el-form-item><div class="form-grid"><el-form-item :label="t('termKind')"><el-select v-model="term.target_kind" @change="term.target_id = ''"><el-option :label="t('object')" value="object" /><el-option :label="t('objectType')" value="type" /><el-option :label="t('attribute')" value="property" /></el-select></el-form-item><el-form-item :label="t('language')"><el-select v-model="term.language" filterable allow-create><el-option label="中文" value="zh" /><el-option label="English" value="en" /></el-select></el-form-item></div><ObjectPicker v-model:class-name="term.target_class" v-model:object-id="term.target_id" v-model:property-name="term.target_id" :require-object="term.target_kind === 'object'" :show-property="term.target_kind === 'property'" :require-property="term.target_kind === 'property'" @error="error = $event" /></template>
       </el-form>
       <template #footer><el-button :disabled="busy" @click="discardDialog">{{ t('cancel') }}</el-button><el-button type="primary" :loading="busy" :disabled="dialog === 'upload' && !files.length" @click="run(saveDialog)">{{ busy && dialog === 'upload' ? t('uploadingFile') : t(dialog === 'upload' ? 'upload' : 'save') }}</el-button></template>
@@ -694,6 +721,9 @@ watch(citationTab, async () => { await nextTick(); scrollToPassage(); });
 :global(.episteme-tasks) { max-width: 100vw; }
 :global(.episteme-tasks .el-drawer__body) { overflow-y: auto; }
 .page-body { display: flex; flex: 1; flex-direction: column; gap: var(--manager-content-gap, var(--spacing-lg)); min-height: 0; padding-block: var(--manager-content-gap, var(--spacing-lg)) var(--page-content-gap); }
+.deadline-reminder { flex-shrink: 0; }
+.deadline-reminder p { margin: var(--spacing-xs) 0; line-height: var(--leading-base); }
+.metadata-deadline-hint { margin-bottom: var(--spacing-lg); }
 .error-banner { padding-top: 12px; }
 .filter-bar { display: flex; align-items: center; gap: var(--manager-control-gap, var(--spacing-sm)); flex-wrap: wrap; flex-shrink: 0; min-height: var(--control-height-lg); }
 .filter-bar .el-select { width: 148px; }

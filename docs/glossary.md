@@ -153,6 +153,10 @@ Source: `packages/data-engine-core/src/main/resources/applications/ontology.json
 | 新建知识库 | New knowledge base | `apps/workbench/web/src/episteme/KnowledgeWorkspaceNav.vue` | Creates and selects a knowledge space. |
 | 切片设置 | Chunk settings | `apps/workbench/web/src/episteme/EpistemePage.vue` | Per-upload text chunk length and overlap. |
 | 文档间关系 | Document relationships | `apps/workbench/web/src/episteme/DocumentRelations.vue` | Explicit links between documents. |
+| 复审与有效期 | Review and validity | `apps/workbench/web/src/episteme/text.ts` | Document date status, independent of extracted content review. |
+| 复审日期已到 | Review date reached | `apps/workbench/web/src/episteme/text.ts` | The active document reached its scheduled review date. |
+| 有效期已过 | Validity expired | `apps/workbench/web/src/episteme/text.ts` | The active document passed its validity end date. |
+| 处理提醒 | Manage reminder | `apps/workbench/web/src/episteme/text.ts` | Opens document metadata to check and update dates. |
 | 文档库 | Documents | `apps/workbench/web/src/episteme/text.ts` | Episteme workspace |
 | 知识检索 | Knowledge search | `apps/workbench/web/src/episteme/text.ts` | Episteme workspace |
 | 术语表 | Terms | `apps/workbench/web/src/episteme/text.ts` | Episteme workspace |
