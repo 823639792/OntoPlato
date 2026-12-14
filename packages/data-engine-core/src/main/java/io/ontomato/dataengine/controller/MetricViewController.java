@@ -1,9 +1,13 @@
 package io.ontomato.dataengine.controller;
 
+import io.ontomato.dataengine.productstorage.CoreAssetProductReferences;
+import io.ontomato.dataengine.productstorage.CoreAssetProductReferences.Asset;
 import io.ontomato.dataengine.service.authorization.ManagementRequestAccess.Owned;
 
 import io.ontomato.dataengine.service.authorization.CapabilityDefinitions;
 import io.ontomato.dataengine.service.authorization.AuthorizationService.SubjectContext;
+import io.ontomato.dataengine.service.sys.panel.GovernancePanelCopy;
+import io.ontomato.dataengine.service.authorization.AuthorizationPolicies;
 import io.ontomato.dataengine.service.authorization.AuthorizationPolicies.Selection;
 import io.ontomato.dataengine.service.authorization.AuthorizationTypes.Verb;
 import static io.ontomato.dataengine.service.authorization.CapabilityDefinitions.access;
@@ -12,6 +16,7 @@ import io.ontomato.dataengine.bean.function.Function;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -22,6 +27,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseBody;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.time.Instant;
 import java.time.format.DateTimeFormatter;
@@ -30,6 +36,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import io.ontomato.dataengine.paneloperations.PanelOperationCommonCopy;
 import io.ontomato.dataengine.panelreads.WorkbenchPanelRead;
 import org.springframework.context.annotation.Bean;
 import org.springframework.util.StringUtils;
@@ -87,9 +94,15 @@ public class MetricViewController {
 	private MetricViewService metricViewService;
 
     @Autowired private CapabilityDefinitions definitions;
+
+	@Autowired
+	private AuthorizationPolicies authorizationPolicies;
 	
 	@Autowired
 	private LangService langService;
+
+	@Autowired
+	private CoreAssetProductReferences productReferences;
 
 	@Autowired
 	private BackendSessionEntrance sessionEntrance;
@@ -169,7 +182,15 @@ public class MetricViewController {
 			if (metricView.getFunction() != null) {
 				metricView.getFunction().setDomainId(user.getDomainId());
 			}
-			Selection publication = objectMapper.convertValue(param.get("publicationAccess"), Selection.class);
+			Object rawPublicationAccess = param.get("publicationAccess");
+			Selection publication = (rawPublicationAccess != null && MetricView.STATUS_PUBLISHED.equals(metricView.getStatus()))
+					? MetricViewForm.validatePublicationAccess(
+							rawPublicationAccess,
+							authorizationPolicies.firstPublicationOptions(definitions.current(), GovernancePanelCopy.of(lang)),
+							lang,
+							langService)
+						.requireSelection()
+					: null;
             MetricView saved = (explanationRef == null && publication == null)
                     ? metricViewService.save(metricView, lang)
                     : (explanationRef == null
@@ -208,6 +229,56 @@ public class MetricViewController {
 		}
 		return ret;
 	}
+
+	@PostMapping(MetricViewPanelOperations.SAVE_PATH)
+	public ResponseEntity<JSONObject> savePanel(@RequestHeader(ControllerConst.LANG_HEADER_KEY) String lang,
+			@RequestBody JSONObject call) {
+		var locale = LocaleContextHolder.getLocale();
+		try {
+			var target = call.getJSONObject("target");
+			var input = call.getJSONObject("input");
+			var values = input == null ? null : input.getJSONObject("values");
+			if (values == null) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Expected form values");
+			String id = MetricViewPanelOperations.targetId(target);
+			if (values.containsKey("id") && (id == null || !id.equals(values.get("id")))) {
+				return ResponseEntity.badRequest().body(PanelOperationCommonCopy.idMismatchRefusal(id == null, locale));
+			}
+			if (id != null) values.put("id", id);
+			for (String field : List.of("submittedFields", "publicationAccess", "explanationRef")) {
+				if (input.containsKey(field)) values.put(field, input.get(field));
+			}
+			if (values.get("explanationRef") == null || "".equals(values.get("explanationRef"))) {
+				values.remove("explanationRef");
+			}
+			return ResponseEntity.ok(MetricViewPanelOperations.saveReceipt(save(lang, values), locale));
+		} catch (ResponseStatusException error) {
+			if (error.getStatusCode().value() == 400) {
+				String message = error.getReason() != null && !error.getReason().isBlank()
+						? error.getReason() : PanelOperationCommonCopy.saveFailed(locale);
+				return ResponseEntity.badRequest().body(JSONObject.of("kind", "refusal", "code", "INVALID_REQUEST", "message", message));
+			}
+			throw error;
+		}
+	}
+
+	@PostMapping(MetricViewPanelOperations.DELETE_IMPACT_PATH)
+	public JSONObject inspectPanelDelete(@RequestHeader(ControllerConst.LANG_HEADER_KEY) String lang,
+			@RequestBody JSONObject request) {
+		var subject = definitions.subject(SystemUtils.getCurUser());
+		var calls = request.getJSONArray("calls");
+		if (calls == null || calls.isEmpty()) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Expected a metric selection");
+		var metrics = new ArrayList<MetricView>(calls.size());
+		for (int i = 0; i < calls.size(); i++) {
+			String id = MetricViewPanelOperations.selectedId(calls.getJSONObject(i).getJSONObject("target"));
+			MetricView metric = metricViewService.queryById(id, subject.identity().domainId());
+			if (metric == null) return JSONObject.of("success", false, "message", langService.get(lang, "MetricView.notFound"));
+			definitions.requireRead(subject, access(metric, Verb.USE));
+			metrics.add(metric);
+		}
+		var references = productReferences.find(subject, Asset.METRIC_VIEW, metrics.stream().map(MetricView::getId).toList());
+		return JSONObject.of("success", true, "data",
+				MetricViewPanelOperations.deleteImpact(metrics, lang, references, productReferences));
+	}
 	@PostMapping("/metricView/queryById")
     @ResponseBody
     public JSONObject queryById(@RequestHeader(value = ControllerConst.LANG_HEADER_KEY, defaultValue = "en") String lang,
@@ -232,9 +303,20 @@ public class MetricViewController {
 	
 	@Bean
 	WorkbenchPanelRead metricViewPanelDeleteRefusal() {
-		return new WorkbenchPanelRead("platform:MetricView", "deleteRefusal", (subject, parameters) ->
-				JSONObject.of("reason", metricViewService.systemDeletionRefusal((String) parameters.get("primaryKey"),
-						LocaleContextHolder.getLocale().toLanguageTag(), subject)));
+		return new WorkbenchPanelRead("platform:MetricView", "deleteRefusal", (subject, parameters) -> {
+			var keys = WorkbenchPanelRead.availabilityPrimaryKeys(parameters);
+			String lang = LocaleContextHolder.getLocale().toLanguageTag();
+			var reasons = new ArrayList<String>(keys.size());
+			for (String key : keys) {
+				try {
+					reasons.add(metricViewService.systemDeletionRefusal(key, lang, subject));
+				} catch (OwnerRefusal refusal) {
+					if ("METRIC_VIEW_NOT_FOUND".equals(refusal.code())) reasons.add(refusal.getMessage());
+					else throw refusal;
+				}
+			}
+			return reasons;
+		});
 	}
 
 	@Bean
@@ -422,11 +504,6 @@ public class MetricViewController {
 	@Bean
 	WorkbenchPanelRead metricViewPanelForm() {
 		return WorkbenchPanelRead.form("platform:MetricView", false, metricViewService::form);
-	}
-
-	@Bean
-	WorkbenchPanelRead metricViewPanelCreateForm() {
-		return WorkbenchPanelRead.form("platform:MetricView", true, metricViewService::form);
 	}
 
 	@Bean
@@ -674,6 +751,54 @@ public class MetricViewController {
             io.ontomato.dataengine.service.ExecutionTarget.failure(ret,e);
 		}
 		return ret;
+	}
+
+	@PostMapping(MetricViewPanelOperations.TEST_PATH)
+	public ResponseEntity<JSONObject> testPanel(@RequestHeader(ControllerConst.LANG_HEADER_KEY) String lang,
+			@RequestBody JSONObject call, jakarta.servlet.http.HttpServletRequest executionRequest) {
+		var locale = LocaleContextHolder.getLocale();
+		try {
+			var response = test(lang, MetricViewPanelOperations.markdownDraft(call), executionRequest);
+			if (!response.getBooleanValue("success")) {
+				return ResponseEntity.unprocessableEntity().body(
+						MetricViewPanelOperations.trialFailure(response, "METRIC_VIEW_TEST_REFUSED", locale));
+			}
+			var content = (MetricViewContent) response.get("data");
+			return ResponseEntity.ok(JSONObject.of("kind", "success",
+					"data", JSONObject.of("kind", "markdown", "markdown", content.getMd())));
+		} catch (ResponseStatusException error) {
+			if (error.getStatusCode().value() == 400) {
+				String message = error.getReason() != null && !error.getReason().isBlank()
+						? error.getReason() : MetricViewPanelOperations.text(locale, MetricViewPanelOperations.COPY + "trialRefused");
+				return ResponseEntity.badRequest().body(JSONObject.of("kind", "refusal", "code", "INVALID_REQUEST", "message", message));
+			}
+			throw error;
+		}
+	}
+
+	@PostMapping(MetricViewPanelOperations.TEST_EXECUTE_PATH)
+	public ResponseEntity<JSONObject> testExecutePanel(@RequestHeader(ControllerConst.LANG_HEADER_KEY) String lang,
+			@RequestBody JSONObject call, jakarta.servlet.http.HttpServletRequest executionRequest) {
+		var locale = LocaleContextHolder.getLocale();
+		try {
+			var response = testExecute(lang, MetricViewPanelOperations.executionDraft(call), executionRequest);
+			if (!response.getBooleanValue("success")) {
+				return ResponseEntity.unprocessableEntity().body(
+						MetricViewPanelOperations.trialFailure(response, "METRIC_VIEW_TEST_EXECUTE_REFUSED", locale));
+			}
+			var result = JSONObject.of("kind", "json", "value", response.get("data"));
+			if (response.getBooleanValue("truncated")) {
+				result.put("truncation", JSONObject.of("rowLimit", response.get("rowLimit"), "hint", response.get("truncationHint")));
+			}
+			return ResponseEntity.ok(JSONObject.of("kind", "success", "data", result));
+		} catch (ResponseStatusException error) {
+			if (error.getStatusCode().value() == 400) {
+				String message = error.getReason() != null && !error.getReason().isBlank()
+						? error.getReason() : MetricViewPanelOperations.text(locale, MetricViewPanelOperations.COPY + "trialRefused");
+				return ResponseEntity.badRequest().body(JSONObject.of("kind", "refusal", "code", "INVALID_REQUEST", "message", message));
+			}
+			throw error;
+		}
 	}
 
 	private String failureMessage(Exception e) {

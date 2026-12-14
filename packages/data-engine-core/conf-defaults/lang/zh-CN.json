@@ -505,7 +505,7 @@
   },
   {
     "key": "panels.objectDetail.classTableNotFound",
-    "value": "数据源中不存在该对象类型对应的表或视图。"
+    "value": "数据源中尚不存在该对象类型对应的物理表或视图。请在数据源中创建物理表，或将该对象类型绑定到已有的表或视图。"
   },
   {
     "key": "panels.objectDetail.classColumnNotFound",
@@ -525,7 +525,7 @@
   },
   {
     "key": "panels.objectDetail.classForbidden",
-    "value": "当前账号没有查看该对象类型的权限。"
+    "value": "你还没有这个对象类型的业务数据权限，请联系管理员在业务数据策略中授权。"
   },
   {
     "key": "panels.objectDetail.classReadFailed",
@@ -717,7 +717,7 @@
   },
   {
     "key": "Data.dataPermission.noPermission",
-    "value": "您没有数据权限"
+    "value": "你还没有这个对象类型的业务数据权限，请联系管理员在业务数据策略中授权。"
   },
   {
     "key": "Data.object.notExist",
@@ -858,6 +858,14 @@
   {
     "key": "Admin.attr.typeError",
     "value": "属性类型错误"
+  },
+  {
+    "key": "Admin.model.duplicateAttribute",
+    "value": "类“%s”（%s）的属性“%s”重名。"
+  },
+  {
+    "key": "Admin.model.emptyAttributeName",
+    "value": "类“%s”（%s）有一个属性名为空。"
   },
   {
     "key": "Admin.attr.exist",
@@ -1142,10 +1150,6 @@
   {
     "key": "Action.explanationMissing",
     "value": "解读未生成"
-  },
-  {
-    "key": "Action.explanationRequired",
-    "value": "请先为当前动作代码生成解读，再发布。"
   },
   {
     "key": "Action.explanationRunning",
@@ -1594,6 +1598,50 @@
   {
     "key": "PanelForm.status.unused",
     "value": "未使用"
+  },
+  {
+    "key": "PanelForm.publicationAccess",
+    "value": "使用范围"
+  },
+  {
+    "key": "PanelForm.publicationAccess.help",
+    "value": "首次发布时决定谁可以使用此指标"
+  },
+  {
+    "key": "PanelForm.publicationAccess.domain",
+    "value": "本域全员"
+  },
+  {
+    "key": "PanelForm.publicationAccess.policy",
+    "value": "指定对象策略"
+  },
+  {
+    "key": "PanelForm.publicationAccess.policyId",
+    "value": "对象策略"
+  },
+  {
+    "key": "PanelForm.publicationAccess.noPolicies",
+    "value": "当前域暂无可选的对象策略"
+  },
+  {
+    "key": "PanelForm.publicationAccess.required",
+    "value": "首次发布请选择使用范围"
+  },
+  {
+    "key": "PanelForm.publicationAccess.invalidKind",
+    "value": "使用范围仅支持仅自己、本域全员或指定对象策略"
+  },
+  {
+    "key": "PanelForm.publicationAccess.policyForbidden",
+    "value": "需要权限与策略管理权限才能指定对象策略"
+  },
+  {
+    "key": "PanelForm.publicationAccess.policyRequired",
+    "value": "请选择一个对象策略"
+  },
+  {
+    "key": "PanelForm.publicationAccess.invalidPolicy",
+    "value": "所选对象策略不存在或不是入口与对象权限策略"
   },
   {
     "key": "PanelForm.matchQuestions",
@@ -2088,6 +2136,14 @@
     "value": "对象类名以字母或下划线开头，只能包含字母、数字和下划线"
   },
   {
+    "key": "Admin.class.m3PathError",
+    "value": "这个域的数据在 M3，对象类名要写成 /命名空间/类名，例如 /plant/Pump"
+  },
+  {
+    "key": "Admin.class.m3NamespaceError",
+    "value": "这个域的数据在 M3，对象类名要写成 /命名空间/类名，命名空间要用已有类的：%s"
+  },
+  {
     "key": "PanelForm.trigger.namePlaceholder",
     "value": "例如：夜间库存巡检"
   },
@@ -2348,42 +2404,6 @@
     "value": "{name} · {endpoint}"
   },
   {
-    "key": "panels.productCatalog.grantView",
-    "value": "查看"
-  },
-  {
-    "key": "panels.productCatalog.application.grantDomain",
-    "value": "本域成员"
-  },
-  {
-    "key": "panels.productCatalog.application.grantVerb",
-    "value": "权限"
-  },
-  {
-    "key": "panels.productCatalog.application.grantUse",
-    "value": "使用"
-  },
-  {
-    "key": "panels.productCatalog.application.grantEdit",
-    "value": "维护"
-  },
-  {
-    "key": "panels.productCatalog.projection.grantDomain",
-    "value": "域内成员"
-  },
-  {
-    "key": "panels.productCatalog.projection.grantVerb",
-    "value": "权限"
-  },
-  {
-    "key": "panels.productCatalog.projection.grantUse",
-    "value": "使用"
-  },
-  {
-    "key": "panels.productCatalog.projection.grantEdit",
-    "value": "编辑"
-  },
-  {
     "key": "panels.workflow.fields.name",
     "value": "流程名称"
   },
@@ -2513,15 +2533,15 @@
   },
   {
     "key": "panels.workflow.scope.self_organization",
-    "value": "本人所属组织"
+    "value": "仅所在组织"
   },
   {
     "key": "panels.workflow.scope.self_subtree",
-    "value": "本人所属组织及下级"
+    "value": "所在组织及下级"
   },
   {
     "key": "panels.workflow.scope.self_descendants",
-    "value": "本人下级组织"
+    "value": "仅下级组织"
   },
   {
     "key": "panels.workflow.scope.initiated_by_self",
@@ -2744,16 +2764,28 @@
     "value": "定时"
   },
   {
+    "key": "platformSchedules.trigger.http",
+    "value": "HTTP 事件"
+  },
+  {
+    "key": "platformSchedules.trigger.kafka",
+    "value": "Kafka 事件"
+  },
+  {
+    "key": "platformSchedules.trigger.rabbitmq",
+    "value": "RabbitMQ 事件"
+  },
+  {
+    "key": "platformSchedules.trigger.activemq",
+    "value": "ActiveMQ 事件"
+  },
+  {
+    "key": "platformSchedules.trigger.platform",
+    "value": "平台事件"
+  },
+  {
     "key": "platformSchedules.trigger.unknown",
     "value": "未知触发"
-  },
-  {
-    "key": "Action.trialWaitExplanation",
-    "value": "正在等待代码解读完成，解读就绪后再执行沙箱试跑。"
-  },
-  {
-    "key": "Action.trialExplanationRequired",
-    "value": "当前代码的解读尚未就绪，请先点击「重新解读」后再试跑。"
   },
   {
     "key": "Action.writeClassNotInExplanation",
@@ -2782,5 +2814,117 @@
   {
     "key": "panels.action.trial.writeScopePending",
     "value": "待代码解读生成"
+  },
+  {
+    "key": "Episteme.errors.EPISTEME_FILE_TOO_LARGE",
+    "value": "文件大小超过 48 MB 限制"
+  },
+  {
+    "key": "Episteme.errors.EPISTEME_INVALID_DATE_RANGE",
+    "value": "失效时间必须晚于生效时间"
+  },
+  {
+    "key": "Episteme.errors.EPISTEME_VERSION_NOT_READY",
+    "value": "该版本尚未处理完成，暂不能发布"
+  },
+  {
+    "key": "Episteme.errors.EPISTEME_VERSION_FAILED",
+    "value": "该版本处理失败，无法发布"
+  },
+  {
+    "key": "Episteme.errors.EPISTEME_DOCUMENT_REVISION_CHANGED",
+    "value": "文档已被更新，请刷新后重试"
+  },
+  {
+    "key": "Episteme.errors.EPISTEME_PROCESSING_FAILED",
+    "value": "文档处理失败，请检查文档后重试"
+  },
+  {
+    "key": "CoreAssetReferences.actionDelete",
+    "value": "此动作仍被引用，无法删除。"
+  },
+  {
+    "key": "CoreAssetReferences.actionOffline",
+    "value": "此动作仍被引用，无法下线。"
+  },
+  {
+    "key": "CoreAssetReferences.metricViewDelete",
+    "value": "此指标视图仍被引用，无法删除。"
+  },
+  {
+    "key": "CoreAssetReferences.metricViewOffline",
+    "value": "此指标视图仍被引用，无法下线。"
+  },
+  {
+    "key": "CoreAssetReferences.functionDelete",
+    "value": "此函数仍被引用，无法删除。"
+  },
+  {
+    "key": "CoreAssetReferences.objectTypeDelete",
+    "value": "此对象类型仍被引用，无法删除。"
+  },
+  {
+    "key": "CoreAssetReferences.panels",
+    "value": "面板：{names}。"
+  },
+  {
+    "key": "CoreAssetReferences.projections",
+    "value": "投影：{names}。"
+  },
+  {
+    "key": "CoreAssetReferences.objectDetails",
+    "value": "对象详情配置：{names}。"
+  },
+  {
+    "key": "CoreAssetReferences.hidden",
+    "value": "另有 {count} 处你无权查看的引用。"
+  },
+  {
+    "key": "CoreAssetReferences.clearProducts",
+    "value": "请先到相应的面板或投影中解除引用。"
+  },
+  {
+    "key": "CoreAssetReferences.clearObjectDetails",
+    "value": "请先到「对象详情配置」中解除绑定。"
+  },
+  {
+    "key": "CoreAssetReferences.objectDetailLabel",
+    "value": "对象详情配置 · {panel}"
+  },
+  {
+    "key": "PanelForm.error.valueTooLong",
+    "value": "最多 {max} 个字符。"
+  },
+  {
+    "key": "Action.trialMissingSampleData",
+    "value": "沙箱里缺少对象类型「{0}」的数据，无法完成试跑。请展开试跑表单底部的「自定义样例数据（JSON）」补充几条样例记录后再试。"
+  },
+  {
+    "key": "Action.trialMissingSampleDataGeneric",
+    "value": "沙箱里缺少动作所需的对象数据，无法完成试跑。请展开试跑表单底部的「自定义样例数据（JSON）」补充样例记录后再试。"
+  },
+  {
+    "key": "panels.action.trial.fields.output",
+    "value": "返回结果"
+  },
+  {
+    "key": "panels.action.trial.fields.technicalDetail",
+    "value": "技术细节"
+  },
+  {
+    "key": "panels.action.trial.completedNoOutput",
+    "value": "动作执行完成，无额外返回值。"
+  },
+  {
+    "key": "panels.action.trial.outputRowCount",
+    "value": "共返回 {0} 条结果（可展开技术细节查看完整内容）。"
+  },
+  {
+    "key": "panels.action.trial.executionFailed",
+    "value": "动作试跑执行失败（错误码：ACTION_TRIAL_EXECUTION_FAILED）。请展开下方技术细节查看原始报错。"
+  },
+  {
+    "key": "panels.action.trial.technicalDetailToggle",
+    "value": "查看原始技术细节"
   }
 ]

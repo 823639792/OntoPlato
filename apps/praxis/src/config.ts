@@ -11,7 +11,12 @@ const schema = z.object({
   PORT: z.coerce.number().int().positive().default(18600),
   DATABASE_URL: z.string().min(1),
   ONTOMATO_BASE_URL: z.string().url().default("http://127.0.0.1:8080"),
-  /** Internal data-engine base URL used only for /internal/praxis/* service calls. */
+  /** Accept-Language sent on every request Praxis makes to Ontomato. */
+  ONTOMATO_LANGUAGE: z.preprocess(
+    blankToUndefined,
+    z.string().min(1).default("zh-CN"),
+  ),
+  /** Internal data-engine base URL used for service administration and long-running authenticated Actions. */
   DATA_QUERY_BASE_URL: optionalUrl,
   /** Compatibility mode for single-domain deployments without control.praxis_domain rows. */
   ONTOMATO_DOMAIN_ID: optionalText,

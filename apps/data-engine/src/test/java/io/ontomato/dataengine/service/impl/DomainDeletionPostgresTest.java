@@ -22,11 +22,13 @@ import io.ontomato.dataengine.dao.sys.impl.SysRolePostRltDaoJdbcImpl;
 import io.ontomato.dataengine.service.ActionTrialStore;
 import io.ontomato.dataengine.service.PlatformEvents;
 import io.ontomato.dataengine.service.PraxisDomainProvisioner;
+import io.ontomato.dataengine.service.agent.AgentHttpException;
+import io.ontomato.dataengine.service.identity.PraxisCallerRegistrations;
+import io.ontomato.dataengine.service.identity.UserCredentials;
 import io.ontomato.dataengine.service.QueryGrantService;
 import io.ontomato.dataengine.service.SandboxPermissionService;
 import io.ontomato.dataengine.service.agent.OntologyAgentModelSettings;
 import io.ontomato.dataengine.service.agent.OntologyAgentStore;
-import io.ontomato.dataengine.service.authorization.EntryDependencyChanges;
 import io.ontomato.dataengine.service.sys.impl.DomainDataTable;
 import io.ontomato.dataengine.test.PostgresTestDatabase;
 import io.ontomato.dataengine.upgrade.AuthorizationSchemaUpgrade;
@@ -60,6 +62,7 @@ class DomainDeletionPostgresTest {
     private TransactionTemplate transactions;
     private PlatformEvents platformEvents;
     private DomainDeletionCleanupRecovery recovery;
+    private PraxisCallerRegistrations praxisCallers;
 
     @BeforeEach
     void open() throws Exception {
@@ -76,17 +79,23 @@ class DomainDeletionPostgresTest {
                 SysDomain.class, SysUser.class, SysDomainMembership.class, SysSaTokenKV.class,
                 SysRole.class, SysPost.class, SysRolePostRlt.class, SysRoleUserRlt.class,
                 SysOrgUnit.class, SysOrgMembership.class, SysOrgPosition.class, SysOrgPositionAssignment.class,
-                SysOrgRoleGrant.class, SysOrgGrantScope.class, SysUserPermissionAttr.class, SysDataPermission.class)) {
+                SysOrgRoleGrant.class, SysOrgGrantScope.class, SysUserPermissionAttr.class, SysDataPermission.class,
+                SysApiKey.class)) {
             jdbc.execute(AbsJdbcBaseDao.get(entity).ddl());
         }
-        new AuthorizationSchemaUpgrade(jdbc, new SysRoleDaoJdbcImpl(jdbc), new SysPostDaoJdbcImpl(jdbc),
-                new SysRolePostRltDaoJdbcImpl(jdbc)).run();
+        var postDao = new SysPostDaoJdbcImpl(jdbc);
+        var rolePostDao = new SysRolePostRltDaoJdbcImpl(jdbc);
+        var postSvc = new io.ontomato.dataengine.service.sys.impl.PostSvcImpl(
+                postDao, null, rolePostDao, new io.ontomato.dataengine.service.authorization.DomainMemberPolicy(jdbc));
+        new AuthorizationSchemaUpgrade(jdbc, new SysRoleDaoJdbcImpl(jdbc), postSvc, rolePostDao).run();
         new io.ontomato.dataengine.applications.ApplicationCatalogUpgrade(jdbc).afterPropertiesSet();
         new WorkflowStepGrantUpgrade(jdbc).run();
         platformEvents = new PlatformEvents(jdbc);
         platformEvents.initialize();
         recovery = new DomainDeletionCleanupRecovery(jdbc, null, null);
         recovery.initialize();
+        praxisCallers = new PraxisCallerRegistrations(jdbc, mock(UserCredentials.class));
+        ReflectionTestUtils.invokeMethod(praxisCallers, "initialize");
 
         var businessConfigDao = new BusinessConfigDao();
         ReflectionTestUtils.setField(businessConfigDao, "jdbcTemplate", jdbc);
@@ -136,7 +145,6 @@ class DomainDeletionPostgresTest {
         var agentStore = new OntologyAgentStore(jdbc, new DataSourceTransactionManager(database.dataSource()));
         agentStore.initialize();
         new OntologyAgentModelSettings(jdbc, null).initialize();
-        new EntryDependencyChanges(null, null, transactions, jdbc).run();
 
         // Action drafts, data_sandboxes, query_jobs, reexplain_jobs, governance & action creation tables
         jdbc.execute("""
@@ -149,6 +157,13 @@ class DomainDeletionPostgresTest {
                 CREATE TABLE IF NOT EXISTS ontology_governance_windows (run_id uuid PRIMARY KEY, record_id uuid NOT NULL REFERENCES ontology_governance_records(id), external boolean NOT NULL, runtime_host_id text, session_id uuid, expires_at timestamptz NOT NULL, closed boolean NOT NULL DEFAULT false, input_message text);
                 CREATE TABLE IF NOT EXISTS ontology_governance_work (run_id uuid PRIMARY KEY, work jsonb NOT NULL, revision bigint NOT NULL DEFAULT 0);
                 """);
+    }
+
+    private static io.ontomato.dataengine.core.bean.User registrationMember(String domain, String id) {
+        var member = mock(io.ontomato.dataengine.core.bean.User.class);
+        when(member.getDomainId()).thenReturn(domain);
+        when(member.getId()).thenReturn(id);
+        return member;
     }
 
     @AfterEach
@@ -179,6 +194,12 @@ class DomainDeletionPostgresTest {
 
         seedDomain(victim);
         seedDomain(survivor);
+        var coordinate = new PraxisCallerRegistrations.Coordinate(UUID.randomUUID(), null, null);
+        var first = registrationMember(victim, "u1");
+        praxisCallers.register(first, coordinate);
+        assertThrows(AgentHttpException.class, () -> praxisCallers.register(registrationMember(victim, "u2"), coordinate));
+        assertEquals("u1", praxisCallers.requireOwner(victim, coordinate));
+        praxisCallers.register(registrationMember(survivor, "u2"), coordinate);
         String victimLongTable = VectorResourceNaming.physicalTable("/VeryLongEnterpriseClassNameExceedingSixtyThreeBytesLimit", "attachments", victim);
         String survivorLongTable = VectorResourceNaming.physicalTable("/VeryLongEnterpriseClassNameExceedingSixtyThreeBytesLimit", "attachments", survivor);
         String victimHShortTable = VectorResourceNaming.physicalTable("h_case", "docs", victim);
@@ -197,6 +218,8 @@ class DomainDeletionPostgresTest {
         assertNotNull(sealed);
         assertEquals("Name-" + victim, sealed.getName());
         assertEquals(0, count("SELECT count(*) FROM sys_domain_membership WHERE domain_id = ?", victim));
+        assertEquals(0, count("SELECT count(*) FROM sys_api_key WHERE domain_id = ?", victim));
+        assertEquals(1, count("SELECT count(*) FROM sys_api_key WHERE domain_id = ?", survivor));
         assertEquals(0, count("SELECT count(*) FROM trigger_def WHERE domain_id = ? AND enabled", victim));
         assertEquals(0, count("SELECT count(*) FROM query_runtime_grants WHERE domain_id = ? AND NOT revoked", victim));
         assertEquals(0, count("SELECT count(*) FROM platform_task_credential WHERE domain_id = ?", victim));
@@ -220,6 +243,8 @@ class DomainDeletionPostgresTest {
         assertEquals(0, count("SELECT count(*) FROM trigger_def WHERE domain_id = ?", victim));
         assertEquals(0, count("SELECT count(*) FROM trigger_run WHERE task_id = ?", "tr-" + victim));
         assertEquals(0, count("SELECT count(*) FROM workflow WHERE domain_id = ?", victim));
+        assertEquals(0, count("SELECT count(*) FROM praxis_caller_registration WHERE domain_id = ?", victim));
+        assertEquals("u2", praxisCallers.requireOwner(survivor, coordinate));
         assertEquals(0, count("SELECT count(*) FROM workflow_step_grant WHERE domain_id = ?", victim));
         assertEquals(0, count("SELECT count(*) FROM ontology_agent_sessions WHERE domain_id = ?", victim));
         assertEquals(0, count("SELECT count(*) FROM ontology_agent_runs WHERE session_id = ?::uuid", sessionUuid(victim)));
@@ -231,7 +256,6 @@ class DomainDeletionPostgresTest {
         assertEquals(0, count("SELECT count(*) FROM sys_post WHERE domain_id = ?", victim));
         assertEquals(0, count("SELECT count(*) FROM sys_data_permission WHERE post_id = ?", "post-" + victim));
         assertEquals(0, count("SELECT count(*) FROM object_policy_grant WHERE domain_id = ?", victim));
-        assertEquals(0, count("SELECT count(*) FROM pending_policy_grant WHERE domain_id = ?", victim));
 
         // Dynamic vector tables (short, h_-prefixed, and hashed long) dropped for victim, kept for survivor.
         assertEquals(0, count("SELECT count(*) FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = ?", "vector-cls-attr-" + victim));
@@ -307,14 +331,14 @@ class DomainDeletionPostgresTest {
         String oId = outputUuid(d);
         jdbc.update("INSERT INTO sys_domain(id, name, description) VALUES (?, ?, '')", d, "Name-" + d);
         jdbc.update("INSERT INTO sys_domain_membership(id, user_id, domain_id, is_admin) VALUES (?, 'u1', ?, 1)", "mem-" + d, d);
+        jdbc.update("INSERT INTO sys_api_key(id, user_id, domain_id, name, key_hash) VALUES (?, 'u1', ?, 'k', ?)", "key-" + d, d, "hash-" + d);
         jdbc.update("INSERT INTO sys_role(id, role_name, role_type, domain_id) VALUES (?, 'admin', 1, ?)", "role-" + d, d);
         jdbc.update("INSERT INTO sys_post(id, post_name, post_type, domain_id) VALUES (?, 'p', 1, ?)", "post-" + d, d);
         jdbc.update("INSERT INTO sys_role_post_rlt(id, role_id, post_id, post_type) VALUES (?, ?, ?, 1)", "rp-" + d, "role-" + d, "post-" + d);
         jdbc.update("INSERT INTO sys_role_user_rlt(id, role_id, user_id) VALUES (?, ?, 'u1')", "ru-" + d, "role-" + d);
         jdbc.update("INSERT INTO sys_data_permission(id, post_id, data_type, class_name, permission) VALUES (?, ?, 1, '/c', '{}')", "dp-" + d, "post-" + d);
         jdbc.update("INSERT INTO object_policy_grant(domain_id, policy_id, target_kind, target_key, verb, scope) VALUES (?, ?, 'ACTION', 'a1', 'USE', '{}'::jsonb)", d, "post-" + d);
-        jdbc.update("INSERT INTO management_policy_operation(domain_id, policy_id, operation_id) VALUES (?, ?, 'op.read')", d, "post-" + d);
-        jdbc.update("INSERT INTO pending_policy_grant(domain_id, policy_id, source, change_item_id, actor_id, entry_key, target_kind, target_key, verb, scope) VALUES (?, ?, 'app', 'c1', 'u1', 'e1', 'ACTION', 'a1', 'USE', '{}'::jsonb)", d, "post-" + d);
+        jdbc.update("INSERT INTO management_policy_group(domain_id, policy_id, group_id, access) VALUES (?, ?, 'records', 'READ')", d, "post-" + d);
         jdbc.update("INSERT INTO json_rule(id, content) VALUES (?, '{}')", d);
         jdbc.update("INSERT INTO business_config(id, content) VALUES (?, '{}')", d);
         jdbc.update("INSERT INTO \"function\"(id, name, domain_id) VALUES (?, 'fn', ?)", "fn-" + d, d);
@@ -325,7 +349,6 @@ class DomainDeletionPostgresTest {
         jdbc.update("INSERT INTO vector_rebuild_state(domain_id, status, cleared) VALUES (?, 'READY', true)", d);
         jdbc.update("INSERT INTO audit_log(id, domain_id, bussiness, by_ai, user_id, operation) VALUES (?, ?, 'SCHEMA', false, 'u1', 'CREATE')", "al-" + d, d);
         jdbc.update("INSERT INTO sys_application(id, names, entry_path, sort, groups, domain_id, kind, updated_at) VALUES (?, '{}'::jsonb, '/p', 1, '[]'::jsonb, ?, 'product', now())", "app-" + d, d);
-        jdbc.update("INSERT INTO entry_dependency_publication_cursor(domain_id, source, sequence) VALUES (?, 'app', 1)", d);
         jdbc.update("INSERT INTO workflow(id, name, domain_id) VALUES (?, 'wf', ?)", "wf-" + d, d);
         jdbc.update("INSERT INTO workflow_version(id, workflow_id, domain_id, version) VALUES (?, ?, ?, 1)", "wfv-" + d, "wf-" + d, d);
         jdbc.update("INSERT INTO workflow_event(id, workflow_id, domain_id, version, event) VALUES (?, ?, ?, 1, 'CREATED')", "wfe-" + d, "wf-" + d, d);

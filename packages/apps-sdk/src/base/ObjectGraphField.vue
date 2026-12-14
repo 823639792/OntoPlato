@@ -6,7 +6,7 @@ import { ElEmpty } from "element-plus/es/components/empty/index";
 import { ElSkeleton } from "element-plus/es/components/skeleton/index";
 import { ElOption, ElSelect } from "element-plus/es/components/select/index";
 import { GraphCanvas } from "@ontomato/foundation-ui/graph";
-import { useFormField } from "../panel/context";
+import { useFormField } from "@ontomato/panel-runtime/core/context";
 import { useGraphRecords, type EdgeEndsConfig } from "./object-graph-data";
 import FormFieldFrame from "./FormFieldFrame.vue";
 
@@ -64,6 +64,7 @@ function includeAdjacent() {
     :field="field.field.value"
     :path="field.field.value.path"
     :error="field.error.value ?? readError ?? undefined"
+    :immediate-error="Boolean(readError)"
     :changed="field.changed.value"
     :disabled="field.disabled.value"
     :value="field.value.value"

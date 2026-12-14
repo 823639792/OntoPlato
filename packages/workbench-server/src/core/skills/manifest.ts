@@ -16,6 +16,7 @@ export const ONTOPLATO_SKILL_CONFIG_FILE = "ontoplato.json";
 export const DEFAULT_ONTOPLATO_SKILL_CONFIG: OntoplatoSkillConfig = {
   callbacks: [],
   selectionScope: "all",
+  shortcuts: [],
 };
 
 export class InvalidSkillPackageError extends Error {
@@ -62,8 +63,18 @@ export function parseSkillMarkdown(markdown: string): ParsedSkillMarkdown | null
   }
 }
 
+const strictUtf8Decoder = new TextDecoder("utf-8", { fatal: true });
+
+function readStrictUtf8File(filePath: string, label: string): string {
+  try {
+    return strictUtf8Decoder.decode(fs.readFileSync(filePath));
+  } catch {
+    throw new InvalidSkillPackageError(`Skill package file ${label} must be valid UTF-8`);
+  }
+}
+
 export function readSkillMarkdown(skillMdPath: string): ParsedSkillMarkdown | null {
-  return parseSkillMarkdown(fs.readFileSync(skillMdPath, "utf8"));
+  return parseSkillMarkdown(readStrictUtf8File(skillMdPath, "SKILL.md"));
 }
 
 /** Extract the first top-level `# Heading` from a SKILL.md body as the display title. */
@@ -104,7 +115,7 @@ export function parseOntoplatoConfig(jsonText: string): OntoplatoSkillConfig {
 export function readOntoplatoConfig(skillDir: string): OntoplatoSkillConfig {
   const filePath = path.join(skillDir, ONTOPLATO_SKILL_CONFIG_FILE);
   if (!fs.statSync(filePath, { throwIfNoEntry: false })) {
-    return { callbacks: [], selectionScope: "all" };
+    return { callbacks: [], selectionScope: "all", shortcuts: [] };
   }
-  return parseOntoplatoConfig(fs.readFileSync(filePath, "utf8"));
+  return parseOntoplatoConfig(readStrictUtf8File(filePath, ONTOPLATO_SKILL_CONFIG_FILE));
 }

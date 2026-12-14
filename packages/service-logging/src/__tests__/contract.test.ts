@@ -89,19 +89,28 @@ describe("shared Java/Node service logging contract", () => {
     logging.logger.add(new class extends Transport {
       log(info: any, done: () => void) { lines.push(info[Symbol.for("message")]); done(); }
     }());
-    logging.module("query").info("query completed", { result: [{ secretRow: "dataset-content" }], body: "request-body" });
-    expect(lines).toHaveLength(1);
-    expect(parseLine(lines[0])?.message).toBe("query completed");
-    expect(lines[0]).not.toMatch(/dataset-content|request-body/);
+    const moduleLogger = logging.module("query");
+    // @ts-expect-error ServiceLogger only accepts Error as the second parameter; arbitrary metadata objects fail typecheck.
+    moduleLogger.info("query completed", { result: [{ secretRow: "dataset-content" }], body: "request-body" });
+    moduleLogger.downstream({ message: "ontology call completed", target: "ontology", durationMs: 12, outcome: "success" });
+
+    expect(lines).toHaveLength(2);
+    expect(lines[0]).not.toContain("dataset-content");
+    expect(lines[0]).not.toContain("request-body");
+    expect(lines[0].endsWith(' kind=app message="query completed"')).toBe(true);
+    const downstreamEvent = parseLine(lines[1]);
+    expect(downstreamEvent?.kind).toBe("downstream");
+    expect(downstreamEvent?.target).toBe("ontology");
+    expect(downstreamEvent?.durationMs).toBe(12);
     logging.logger.close();
   });
-  it("retains an exception's cause while removing unrelated metadata before transports", () => {
+  it("retains an exception's cause while keeping the fixed contract fields only", () => {
     const logging = createServiceLogging("workbench"), records: any[] = [];
     logging.logger.clear();
     logging.logger.add(new class extends Transport {
       log(info: any, done: () => void) { records.push(info); done(); }
     }());
-    logging.module("query").error("operation failed", { result: "private rows", error: new Error("outer", { cause: new Error("inner") }) });
+    logging.module("query").error("operation failed", new Error("outer", { cause: new Error("inner") }));
     const event = parseLine(records[0][Symbol.for("message")]);
     expect(event?.stack).toContain("Caused by: Error: inner");
     expect(records[0].result).toBeUndefined();

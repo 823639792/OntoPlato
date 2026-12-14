@@ -2,6 +2,7 @@ package io.ontomato.dataengine.applications;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -18,6 +19,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.alibaba.fastjson2.JSONObject;
+import io.ontomato.dataengine.service.identity.SaTokenIdentityService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.ontomato.dataengine.service.OwnerRefusal;
 import io.ontomato.dataengine.service.sys.impl.MemberPrincipalDirectory;
@@ -61,13 +63,22 @@ class ApplicationCatalogParityTest {
         local.put("panelUses", List.of(use, other));
         var foreign = domainApp("foreign", "domain-b", "bob", "Foreign");
         foreign.put("panelUses", List.of(use));
+        var framed = domainApp("framed", "domain-a", "alice", "Framed");
+        framed.put("entry", JSONObject.of("path", "/applications/framed", "renderer", "panels"));
+        framed.put("panelSettings", JSONObject.of("framePanelId", "target"));
+        var foreignFramed = domainApp("foreign-framed", "domain-b", "bob", "Foreign framed");
+        foreignFramed.put("entry", JSONObject.of("path", "/applications/foreign-framed", "renderer", "panels"));
+        foreignFramed.put("panelSettings", JSONObject.of("framePanelId", "target"));
         var catalog = spy(new ApplicationCatalog(mock(JdbcTemplate.class), mock(TransactionTemplate.class), mock(ApplicationAccess.class),
-            "{}", mock(PanelResources.class), mock(MemberPrincipalDirectory.class), EntryAuthorizationFixture.allowEntries()));
-        doReturn(List.of(local, foreign)).when(catalog).all();
+            "{}", mock(ApplicationIconCatalog.class), mock(SaTokenIdentityService.class), mock(MemberPrincipalDirectory.class),
+            EntryAuthorizationFixture.allowEntries(), EntryAuthorizationFixture.allPanelsPresent()));
+        doReturn(List.of(local, foreign, framed, foreignFramed)).when(catalog).all();
         var controller = new ApplicationController(catalog, null, null);
         var subject = new SubjectContext(new VerifiedIdentity("domain-a", "alice", CredentialLimit.UNRESTRICTED),
                 new RoleResolution(Set.of(), Set.of(), List.of(), Set.of(), Map.of(), false), Map.of(), Set.of(), Set.of());
-        var expected = List.of(new ApplicationCatalog.PanelUseLocation("local", Map.of("en", "Local"), "one", "/applications/local/one"));
+        var expected = new ApplicationCatalog.PanelUsers(
+            List.of(new ApplicationCatalog.PanelUseLocation("local", Map.of("en", "Local"), "one", "/applications/local/one")),
+            List.of(new ApplicationCatalog.PanelFrameUse("framed", Map.of("en", "Framed"))));
         for (var registration : List.of(controller.productPanelUsedByRows(), controller.productPanelReferenceGraph())) {
             assertEquals(expected, registration.handler().read(subject, Map.of("primaryKey", "target", "domainId", "domain-b")));
         }
@@ -86,7 +97,8 @@ class ApplicationCatalogParityTest {
         EntryAuthorizationFixture.allowEdit(authorization, user, maintained);
         EntryAuthorizationFixture.allowEdit(authorization, user, foreign);
         var catalog = spy(new ApplicationCatalog(mock(JdbcTemplate.class), mock(TransactionTemplate.class),
-            mock(ApplicationAccess.class), "{}", mock(PanelResources.class), mock(MemberPrincipalDirectory.class), authorization));
+            mock(ApplicationAccess.class), "{}", mock(ApplicationIconCatalog.class), mock(SaTokenIdentityService.class),
+            mock(MemberPrincipalDirectory.class), authorization, EntryAuthorizationFixture.allPanelsPresent()));
         var apps = List.of(maintained, entered, hidden, foreign);
         doReturn(apps).when(catalog).all();
         doReturn(apps).when(catalog).loadApplications(true);
@@ -117,19 +129,23 @@ class ApplicationCatalogParityTest {
         when(grants.principalNames(any(), any())).thenReturn(Map.of("alice", "Alice", "bob", "Bob"));
 
         var catalog = spy(new ApplicationCatalog(mock(JdbcTemplate.class), mock(TransactionTemplate.class), access,
-            "{}", mock(PanelResources.class), grants, authorization));
+            "{}", mock(ApplicationIconCatalog.class), mock(SaTokenIdentityService.class), grants, authorization,
+            EntryAuthorizationFixture.allPanelsPresent()));
         doReturn(List.of(mineApp, sharedApp, builtinApp)).when(catalog).loadApplications(true);
 
         var allPage1 = catalog.catalogue(user, "", "visible", null, 1, 2, "id", Locale.ENGLISH);
         assertEquals(3, allPage1.getIntValue("total"));
         assertEquals(2, allPage1.getJSONArray("rows").size());
         assertEquals("app-mine", allPage1.getJSONArray("rows").getJSONObject(0).getString("id"));
+        assertTrue(allPage1.getJSONArray("rows").getJSONObject(0).getBooleanValue("canCopy"));
+        assertTrue(allPage1.getJSONArray("rows").getJSONObject(1).getBooleanValue("canCopy"));
         assertNotNull(allPage1.getString("nextCursor"));
 
         var allPage2 = catalog.catalogue(user, "", "visible", null, 2, 2, "id", Locale.ENGLISH);
         assertEquals(3, allPage2.getIntValue("total"));
         assertEquals(1, allPage2.getJSONArray("rows").size());
         assertEquals("builtin-ops", allPage2.getJSONArray("rows").getJSONObject(0).getString("id"));
+        assertFalse(allPage2.getJSONArray("rows").getJSONObject(0).getBooleanValue("canCopy"));
 
         var mineOnly = catalog.catalogue(user, "", "mine", null, 1, 20, "id", Locale.ENGLISH);
         assertEquals(1, mineOnly.getIntValue("total"));
@@ -160,7 +176,8 @@ class ApplicationCatalogParityTest {
         mine.getJSONObject("entry").put("renderer", "panels");
         var shared = domainApp("app-workbench-owner", "1", "system", "Workbench-owned app");
         var catalog = spy(new ApplicationCatalog(mock(JdbcTemplate.class), mock(TransactionTemplate.class),
-            mock(ApplicationAccess.class), "{}", mock(PanelResources.class), mock(MemberPrincipalDirectory.class), authorization));
+            mock(ApplicationAccess.class), "{}", mock(ApplicationIconCatalog.class), mock(SaTokenIdentityService.class),
+            mock(MemberPrincipalDirectory.class), authorization, EntryAuthorizationFixture.allPanelsPresent()));
         doReturn(List.of(mine, shared)).when(catalog).loadApplications(true);
 
         var subject = authorization.resolveSubject(new VerifiedIdentity("1", "system", CredentialLimit.UNRESTRICTED))
@@ -207,7 +224,8 @@ class ApplicationCatalogParityTest {
         app.put("panelUses", List.of(new ApplicationPanelUse("main", "app-java-owner:main", "panel-main",
             "/applications/app-java-owner/main", new DefaultAgentTarget("id", "agent-main", null), Map.of("en", "Main"))));
         var catalog = spy(new ApplicationCatalog(mock(JdbcTemplate.class), mock(TransactionTemplate.class),
-            mock(ApplicationAccess.class), "{}", mock(PanelResources.class), mock(MemberPrincipalDirectory.class), authorization));
+            mock(ApplicationAccess.class), "{}", mock(ApplicationIconCatalog.class), mock(SaTokenIdentityService.class),
+            mock(MemberPrincipalDirectory.class), authorization, EntryAuthorizationFixture.allPanelsPresent()));
         doReturn(List.of(app)).when(catalog).all();
 
         var subject = authorization.resolveSubject(new VerifiedIdentity("1", "system", CredentialLimit.UNRESTRICTED))
@@ -255,7 +273,8 @@ class ApplicationCatalogParityTest {
         unrelated.put("panelSettings", JSONObject.of("framePanelId", "frame-owned"));
         var names = mock(MemberPrincipalDirectory.class);
         var catalog = spy(new ApplicationCatalog(mock(JdbcTemplate.class), mock(TransactionTemplate.class),
-                mock(ApplicationAccess.class), "{}", mock(PanelResources.class), names, authorization));
+                mock(ApplicationAccess.class), "{}", mock(ApplicationIconCatalog.class), mock(SaTokenIdentityService.class),
+                names, authorization, EntryAuthorizationFixture.allPanelsPresent()));
         doReturn(List.of(owned, shared, unrelated)).when(catalog).all();
         var subject = authorization.resolveSubject(new VerifiedIdentity("domain-a", "system", CredentialLimit.UNRESTRICTED))
                 .withJavaUserId("reader");
@@ -305,7 +324,8 @@ class ApplicationCatalogParityTest {
         when(grants.principalNames(any(), any())).thenReturn(Map.of("owner", "Owner"));
 
         var catalog = spy(new ApplicationCatalog(mock(JdbcTemplate.class), mock(TransactionTemplate.class), access,
-            "{}", mock(PanelResources.class), grants, authorization));
+            "{}", mock(ApplicationIconCatalog.class), mock(SaTokenIdentityService.class), grants, authorization,
+            EntryAuthorizationFixture.allPanelsPresent()));
         doReturn(List.of(source)).when(catalog).all();
 
         var subject = authorization.resolveSubject(new VerifiedIdentity("domain-a", "system", CredentialLimit.UNRESTRICTED))
@@ -355,6 +375,7 @@ class ApplicationCatalogParityTest {
         var draft = catalog.catalogueForm(formReq, user, Locale.ENGLISH);
         var values = draft.getJSONObject("values");
         assertNotNull(values);
+        assertFalse(values.containsKey("shared"));
         assertEquals(1, values.getJSONArray("panelUses").size());
         var copiedUse = values.getJSONArray("panelUses").getJSONObject(0);
         assertEquals("panel-visible", copiedUse.getString("panelId"));
@@ -363,6 +384,67 @@ class ApplicationCatalogParityTest {
         assertTrue(copiedUse.getString("pageKey").startsWith("app-"));
         assertFalse(copiedUse.containsKey("access"));
         assertNotNull(values.getJSONObject("theme"));
+        var fields = draft.getJSONArray("fields");
+        for (int i = 0; i < fields.size(); i++) {
+            var field = fields.getJSONObject(i);
+            assertNotEquals("/shared", field.getString("path"));
+            var control = field.getJSONObject("control");
+            if (control != null && "select".equals(control.getString("kind")) && control.getJSONArray("options") != null) {
+                for (int j = 0; j < control.getJSONArray("options").size(); j++) {
+                    var optionValue = control.getJSONArray("options").getJSONObject(j).get("value");
+                    assertFalse(optionValue instanceof Boolean, "Select option values must not be booleans");
+                }
+            }
+        }
+    }
+
+    @Test
+    void createFormOmitsRetiredSharedFieldAndCopyRejectsBuiltinApplications() {
+        var access = mock(ApplicationAccess.class);
+        var authorization = EntryAuthorizationFixture.allowEntries();
+        var grants = mock(MemberPrincipalDirectory.class);
+        var user = new QueryAccessService.GrantUser("reader", "domain-a");
+
+        var builtin = builtinApp("agents", "Agents Platform");
+        var custom = domainApp("app-custom", "domain-a", "other", "Custom App");
+        var catalog = spy(new ApplicationCatalog(mock(JdbcTemplate.class), mock(TransactionTemplate.class), access,
+            "{}", mock(ApplicationIconCatalog.class), mock(SaTokenIdentityService.class), grants, authorization,
+            EntryAuthorizationFixture.allPanelsPresent()));
+        doReturn(List.of(builtin, custom)).when(catalog).all();
+
+        assertFalse(catalog.catalogueRecord("agents", user, Locale.ENGLISH).getBooleanValue("canCopy"));
+        assertTrue(catalog.catalogueRecord("app-custom", user, Locale.ENGLISH).getBooleanValue("canCopy"));
+
+        var createReq = new ApplicationController.CatalogueFormRequest(
+            "create",
+            new ApplicationController.CatalogueFormTarget("draft", null, null, null),
+            null,
+            null,
+            null);
+        var createForm = catalog.catalogueForm(createReq, user, Locale.ENGLISH);
+        assertFalse(createForm.getJSONObject("values").containsKey("shared"));
+        var createFields = createForm.getJSONArray("fields");
+        for (int i = 0; i < createFields.size(); i++) {
+            var field = createFields.getJSONObject(i);
+            assertNotEquals("/shared", field.getString("path"));
+        }
+        assertFalse(createForm.getJSONObject("save").getJSONObject("bodySchema").getJSONObject("properties").containsKey("shared"));
+
+        var builtinCopyReq = new ApplicationController.CatalogueFormRequest(
+            "create",
+            new ApplicationController.CatalogueFormTarget("object", null, "platform:Application", "agents"),
+            null,
+            null,
+            null);
+        var refusalEn = assertThrows(ResponseStatusException.class,
+            () -> catalog.catalogueForm(builtinCopyReq, user, Locale.ENGLISH));
+        assertEquals(400, refusalEn.getStatusCode().value());
+        assertEquals("Built-in applications cannot be copied", refusalEn.getReason());
+
+        var refusalZh = assertThrows(ResponseStatusException.class,
+            () -> catalog.catalogueForm(builtinCopyReq, user, Locale.SIMPLIFIED_CHINESE));
+        assertEquals(400, refusalZh.getStatusCode().value());
+        assertEquals("内置应用不支持复制", refusalZh.getReason());
     }
 
     private static JSONObject domainApp(String id, String domainId, String ownerUserId, String name) {

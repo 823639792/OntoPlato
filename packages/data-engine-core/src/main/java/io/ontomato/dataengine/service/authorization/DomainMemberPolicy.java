@@ -5,14 +5,15 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
 
+import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
 import io.ontomato.dataengine.dao.sys.SysPost;
-import io.ontomato.dataengine.dao.sys.SysPostDao;
 import io.ontomato.dataengine.dao.sys.SysRole;
 import io.ontomato.dataengine.dao.sys.SysRoleDao;
 import io.ontomato.dataengine.dao.sys.SysRolePostRlt;
@@ -20,6 +21,9 @@ import io.ontomato.dataengine.dao.sys.SysRolePostRltDao;
 import io.ontomato.dataengine.dao.sys.SysRoleUserRlt;
 import io.ontomato.dataengine.service.authorization.AuthorizationTypes.PolicyKind;
 import io.ontomato.dataengine.service.authorization.AuthorizationTypes.PolicyRef;
+import io.ontomato.dataengine.service.sys.PostSvc;
+import io.ontomato.dataengine.service.sys.panel.GovernancePanelCopy;
+import io.ontomato.dataengine.service.sys.panel.GovernanceRefusals;
 import io.ontomato.dataengine.util.SystemUtils;
 import lombok.RequiredArgsConstructor;
 
@@ -27,6 +31,7 @@ import lombok.RequiredArgsConstructor;
 @RequiredArgsConstructor
 public class DomainMemberPolicy {
     public static final String ROLE_NAME = "domain_member";
+    public static final String POLICY_NAME = "domain_member_default";
     public static final int ROLE_TYPE = 2;
 
     private static final String RESERVED_POLICY_LINKS = """
@@ -38,11 +43,47 @@ public class DomainMemberPolicy {
     private final JdbcTemplate jdbc;
 
     public static boolean isReservedRole(SysRole role) {
-        return Integer.valueOf(ROLE_TYPE).equals(role.getRoleType());
+        return role != null && isReservedRoleType(role.getRoleType());
+    }
+
+    public static boolean isReservedRoleType(Integer roleType) {
+        return Integer.valueOf(ROLE_TYPE).equals(roleType);
+    }
+
+    public static String domainWideDisplayName(GovernancePanelCopy copy) {
+        return copy.get("objectPerm.domainWide");
+    }
+
+    public static String displayName(boolean reserved, String storedName) {
+        return displayName(reserved, storedName, GovernancePanelCopy.of(LocaleContextHolder.getLocale().toLanguageTag()));
+    }
+
+    public static String displayName(boolean reserved, String storedName, GovernancePanelCopy copy) {
+        return reserved ? domainWideDisplayName(copy) : storedName;
+    }
+
+    public static boolean matchesDisplayName(boolean reserved, String storedName, String search) {
+        return matchesDisplayName(reserved, storedName, search,
+                GovernancePanelCopy.of(LocaleContextHolder.getLocale().toLanguageTag()));
+    }
+
+    public static boolean matchesDisplayName(boolean reserved, String storedName, String search, GovernancePanelCopy copy) {
+        if (search == null || search.isBlank()) return true;
+        String display = displayName(reserved, storedName, copy);
+        return display != null && display.toLowerCase(Locale.ROOT).contains(search.trim().toLowerCase(Locale.ROOT));
+    }
+
+    public static String roleDescription(boolean reserved, String storedDescription) {
+        return roleDescription(reserved, storedDescription,
+                GovernancePanelCopy.of(LocaleContextHolder.getLocale().toLanguageTag()));
+    }
+
+    public static String roleDescription(boolean reserved, String storedDescription, GovernancePanelCopy copy) {
+        return reserved ? copy.get("role.desc.domainMember") : storedDescription;
     }
 
     public static void requireAssignable(SysRole role) {
-        SystemUtils.assertTrue(!isReservedRole(role), "The domain member role is managed by the domain lifecycle");
+        if (isReservedRole(role)) throw GovernanceRefusals.roleDomainMemberProtected();
     }
 
     public static void validateExplicitMemberLink(SysRole role, SysRoleUserRlt link) {
@@ -75,28 +116,36 @@ public class DomainMemberPolicy {
     }
 
     public void requirePolicyTypeOnEdit(SysPost policy, Integer requestedType) {
-        SystemUtils.assertTrue(Objects.equals(policy.getPostType(), requestedType)
-                || !isReservedPolicy(policy.getDomainId(), policy.getId()),
-                "The domain member policy must remain an object policy");
+        if (!Objects.equals(policy.getPostType(), requestedType)
+                && isReservedPolicy(policy.getDomainId(), policy.getId())) {
+            throw GovernanceRefusals.policyTypeImmutable();
+        }
     }
 
-    public static void create(String domainId, SysRoleDao roles, SysPostDao policies, SysRolePostRltDao links) {
+    public void requirePolicyNameOnEdit(SysPost policy, String requestedName) {
+        if (!Objects.equals(policy.getPostName(), requestedName)
+                && isReservedPolicy(policy.getDomainId(), policy.getId())) {
+            throw GovernanceRefusals.policyDomainMemberRenameProtected();
+        }
+    }
+
+    public static void create(String domainId, SysRoleDao roles, PostSvc policies, SysRolePostRltDao links) {
         SysRole role = new SysRole();
         role.setDomainId(domainId);
         role.setRoleName(ROLE_NAME);
         role.setRoleType(ROLE_TYPE);
-        role.setRoleDesc("域成员");
+        role.setRoleDesc("");
         validateRole(role);
         String roleId = roles.insert(role);
 
         SysPost policy = new SysPost();
         policy.setDomainId(domainId);
-        policy.setPostName("域成员默认对象策略");
+        policy.setPostName(POLICY_NAME);
         policy.setPostType(PolicyTypes.OBJECT);
         policy.setFullData(0);
         policy.setParentId(SystemUtils.ROOT_PARENT_ID);
         validatePolicyLink(role, policy);
-        String policyId = policies.insert(policy);
+        String policyId = policies.createPresetPolicy(policy);
         links.insert(SysRolePostRlt.builder().roleId(roleId).postId(policyId).postType(PolicyTypes.OBJECT).build());
     }
 
@@ -117,6 +166,7 @@ public class DomainMemberPolicy {
     }
 
     public Set<String> reservedPolicyIds(String domainId, Collection<String> ids) {
+        if (ids.isEmpty()) return Set.of();
         var params = new ArrayList<Object>(ids.size() + 2);
         params.add(domainId);
         params.add(ROLE_TYPE);

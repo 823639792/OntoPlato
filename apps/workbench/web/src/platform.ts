@@ -2,15 +2,14 @@ import "element-plus/dist/index.css";
 import "element-plus/theme-chalk/dark/css-vars.css";
 import "@fontsource-variable/geist";
 import "@fontsource-variable/geist-mono";
-import "@ontomato/workbench-ui/styles/style.css";
-import "@ontomato/workbench-ui/styles/admin-common.css";
+import "@ontomato/platform-web/styles/style.css";
+import "@ontomato/platform-web/styles/admin-common.css";
 import "./edition/appearance.css";
 import {
   appBuilderPages,
   dashboardPages,
   personalWorkspacePages,
   legacyAdminRoutes,
-  hasOntologyServiceEntry,
   platformLayoutRoute,
   schedulePages,
   startWorkbenchWeb,
@@ -34,7 +33,6 @@ export function startPlatform() {
   void loadAndApplySiteTabAppearance(readRuntimeConfig().apiBase);
   startWorkbenchWeb({
     content: workbenchContent,
-    ontologyService: { visible: hasOntologyServiceEntry },
     routes: (app, router) => [
       // One layout for every application: the platform shell draws the rail and the column.
       platformLayoutRoute([
@@ -45,6 +43,7 @@ export function startPlatform() {
         ...personalWorkspacePages(),
         ...schedulePages(),
         ...appBuilderPages(),
+        { path: "/episteme", component: () => import("./episteme/EpistemePage.vue"), meta: { requiresAuth: true, preserveConversation: true } },
         ...platformServicePages(app, router),
       ], ProductPlatformShell),
       ...platformStandaloneRoutes, ...legacyAdminRoutes,

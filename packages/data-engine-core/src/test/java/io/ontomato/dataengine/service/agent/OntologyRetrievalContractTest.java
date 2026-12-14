@@ -1,5 +1,6 @@
 package io.ontomato.dataengine.service.agent;
 
+import io.ontomato.dataengine.episteme.EpistemeReadService;
 import io.ontomato.dataengine.service.identity.SaTokenIdentityService;
 import io.ontomato.dataengine.service.sys.UserPermissionSvc;
 import io.ontomato.dataengine.service.sys.impl.MemberSubjectAttributeLookup;
@@ -213,7 +214,7 @@ class OntologyRetrievalContractTest {
             outputs,
             jobs,
             quality,
-            authorization, results, mock(AgentChannelRuns.class), changes, retrieverAccess);
+            authorization, results, mock(AgentChannelRuns.class), changes, retrieverAccess, mock(EpistemeReadService.class));
     var host =
         new OntologyAgentHost(
             store,
@@ -728,11 +729,18 @@ class OntologyRetrievalContractTest {
   void datasetExampleIsCompleteAndInvalidSubmissionsIdentifyTheirField() throws Exception {
     var skillFiles = new PlatformSkillLibrary().readSkillFiles("ontoplato-data-retrieval", "en");
     String reference =
-        skillFiles.stream()
-            .filter(file -> "SKILL.md".equals(file.get("path")))
-            .findFirst()
-            .orElseThrow(() -> new IllegalStateException("Missing SKILL.md in ontoplato-data-retrieval"))
-            .get("content");
+        new String(
+            java.util.Base64.getDecoder()
+                .decode(
+                    skillFiles.stream()
+                        .filter(file -> "SKILL.md".equals(file.get("path")))
+                        .findFirst()
+                        .orElseThrow(
+                            () ->
+                                new IllegalStateException(
+                                    "Missing SKILL.md in ontoplato-data-retrieval"))
+                        .get("content")),
+            java.nio.charset.StandardCharsets.UTF_8);
     var example = JSON.parseObject(reference.split("```json\\R", 2)[1].split("```", 2)[0]);
     var labels = example.remove("columnLabels");
     example.put("recipe", JSONObject.of("kind", "files",

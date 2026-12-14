@@ -1,0 +1,75 @@
+package io.ontomato.dataengine.paneloperations;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import io.ontomato.dataengine.service.impl.LangServiceImpl;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.ResourceBundle;
+import java.util.stream.Stream;
+
+/** Exports the Java owners' operation declarations and copy for the Workbench package. */
+public final class PanelOperationCatalog {
+    public static final String SCHEDULE_RUN_LANG_BUNDLE = "schedule-run-lang";
+    private static final ObjectMapper JSON = new ObjectMapper();
+
+    private PanelOperationCatalog() {}
+
+    /** Selects localized owner keys by prefix from a UTF-8 bundle or {@link #SCHEDULE_RUN_LANG_BUNDLE}. */
+    public record LabelSource(String bundle, String prefix) {}
+
+    public record Declaration(Map<String, Object> operation, List<LabelSource> labels) {
+        public Declaration(Map<String, Object> operation, LabelSource... labels) {
+            this(operation, List.of(labels));
+        }
+    }
+
+    record Catalog(List<Map<String, Object>> operations, Map<String, Map<String, String>> locales) {}
+
+    static Catalog assemble(List<Declaration> declarations) throws IOException {
+        var locales = new LinkedHashMap<String, Map<String, String>>();
+        PanelOperationBundles.SUPPORTED_TAGS.forEach(locale -> locales.put(locale, new LinkedHashMap<>()));
+
+        var labelSources = Stream.concat(
+                Stream.of(PanelOperationCommonCopy.LABEL_SOURCE),
+                declarations.stream().flatMap(declaration -> declaration.labels().stream()))
+                .distinct().toList();
+        for (LabelSource source : labelSources) {
+            if (SCHEDULE_RUN_LANG_BUNDLE.equals(source.bundle())) {
+                var keys = LangServiceImpl.scheduleRunMessages("en").keySet().stream()
+                        .filter(key -> key.startsWith(source.prefix())).sorted().toList();
+                for (String locale : PanelOperationBundles.SUPPORTED_TAGS) {
+                    var copy = LangServiceImpl.scheduleRunMessages(locale);
+                    for (String key : keys) locales.get(locale).put(key, copy.get(key));
+                }
+                continue;
+            }
+            var keys = PanelOperationBundles.exactLocaleBundle(source.bundle(), "en").keySet().stream()
+                    .filter(key -> key.startsWith(source.prefix())).sorted().toList();
+            for (String locale : PanelOperationBundles.SUPPORTED_TAGS) {
+                ResourceBundle copy = PanelOperationBundles.exactLocaleBundle(source.bundle(), locale);
+                for (String key : keys) locales.get(locale).put(key, copy.getString(key));
+            }
+        }
+        return new Catalog(declarations.stream().map(Declaration::operation).toList(), locales);
+    }
+
+    public static void main(String[] args) throws IOException {
+        Path target = Path.of(args[1]);
+        // The SDK renders input fields in the order of their schema properties.
+        String content = JSON.writerWithDefaultPrettyPrinter().writeValueAsString(assemble(PanelOperationOwners.declarations())) + "\n";
+        switch (args[0]) {
+            case "export" -> Files.writeString(target, content);
+            case "check" -> {
+                if (!Files.readString(target).replace("\r\n", "\n").equals(content)) {
+                    throw new IllegalStateException("Stale Workbench operation catalog. Run "
+                            + "./mvnw -pl packages/data-engine-core compile exec:java@export-panel-operation-catalog");
+                }
+            }
+            default -> throw new IllegalArgumentException("Unknown catalog command: " + args[0]);
+        }
+    }
+}

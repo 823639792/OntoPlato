@@ -98,21 +98,28 @@ class JdbcAuthorizationStoreTest {
     }
 
     @Test
-    void replacesLevelsInOnePolicyWithExactVerbRowsAndKeepsOtherPolicies() {
+    void replacesLevelsInOnePolicyWithSingleExplicitVerbRowAndKeepsOtherPolicies() {
         var use = new ObjectGrant("default", agent, Verb.USE, null);
         store.grantObject(use);
         replace("editors", Verb.EDIT);
-        for (var verb : List.of(Verb.USE, Verb.VIEW, Verb.EDIT))
-            assertEquals(List.of(new ObjectGrant("editors", agent, verb, null)), store.objectGrants(agent, verb, Set.of("editors")));
-        assertEquals(List.of(new AgentPolicyGrant("default", "Members", Verb.USE),
-                new AgentPolicyGrant("editors", "Editors", Verb.EDIT)), store.agentPolicyGrants(agent));
+        assertEquals(List.of(new ObjectGrant("editors", agent, Verb.EDIT, null)),
+                store.objectGrants(agent, Verb.EDIT, Set.of("editors")));
+        assertTrue(store.objectGrants(agent, Verb.USE, Set.of("editors")).isEmpty());
+        assertEquals(List.of(new ObjectGrant("editors", agent, Verb.EDIT, null)),
+                store.objectGrantsForVerbs(agent, Set.of(Verb.USE, Verb.VIEW, Verb.EDIT), Set.of("editors")));
+        assertEquals(List.of(
+                new NamedObjectGrant("editors", "Editors", agent, Verb.EDIT, null),
+                new NamedObjectGrant("default", DomainMemberPolicy.displayName(true, null), agent, Verb.USE, null)),
+                store.namedObjectGrants(agent));
 
         replace("editors", Verb.VIEW);
         assertTrue(store.objectGrants(agent, Verb.EDIT, Set.of("editors")).isEmpty());
-        assertFalse(store.objectGrants(agent, Verb.VIEW, Set.of("editors")).isEmpty());
+        assertEquals(List.of(new ObjectGrant("editors", agent, Verb.VIEW, null)),
+                store.objectGrants(agent, Verb.VIEW, Set.of("editors")));
 
         replace("editors", null);
-        assertEquals(List.of(new AgentPolicyGrant("default", "Members", Verb.USE)), store.agentPolicyGrants(agent));
+        assertEquals(List.of(new NamedObjectGrant("default", DomainMemberPolicy.displayName(true, null), agent, Verb.USE, null)),
+                store.namedObjectGrants(agent));
     }
 
     @Test
@@ -124,12 +131,42 @@ class JdbcAuthorizationStoreTest {
         assertThrows(ResponseStatusException.class, () -> store.grantObject(new ObjectGrant(policyId, agent, Verb.EDIT, null)));
         assertThrows(ResponseStatusException.class, () -> replace("foreign", Verb.EDIT));
         assertThrows(ResponseStatusException.class, () -> replace("management", Verb.EDIT));
-        assertEquals(List.of(new AgentPolicyGrant(policyId, "Members", Verb.USE)), store.agentPolicyGrants(agent));
+        assertEquals(List.of(new NamedObjectGrant(policyId, DomainMemberPolicy.displayName(true, null), agent, Verb.USE, null)),
+                store.namedObjectGrants(agent));
         store.revokeObject(use);
-        assertTrue(store.agentPolicyGrants(agent).isEmpty());
+        assertTrue(store.namedObjectGrants(agent).isEmpty());
+    }
+
+    @Test
+    void objectPolicyCandidatesReturnsOnlyNonReservedObjectPoliciesSortedByName() {
+        var jdbc = new JdbcTemplate(new DriverManagerDataSource("jdbc:h2:mem:" + UUID.randomUUID()
+                + ";MODE=PostgreSQL;DB_CLOSE_DELAY=-1", "sa", ""));
+        jdbc.execute("CREATE TABLE sys_post (id text PRIMARY KEY, domain_id text, post_type int, post_name text)");
+        jdbc.execute("CREATE TABLE sys_role (id text PRIMARY KEY, domain_id text, role_type int)");
+        jdbc.execute("CREATE TABLE sys_role_post_rlt (role_id text, post_id text, post_type int)");
+        jdbc.update("""
+                INSERT INTO sys_post VALUES
+                    ('default', 'domain', ?, 'Domain Default'),
+                    ('beta', 'domain', ?, 'Beta Policy'),
+                    ('alpha', 'domain', ?, 'alpha Policy'),
+                    ('mgmt', 'domain', ?, 'Management'),
+                    ('data', 'domain', ?, 'Business Data'),
+                    ('other-domain', 'other', ?, 'Other Domain Object')
+                """, PolicyTypes.OBJECT, PolicyTypes.OBJECT, PolicyTypes.OBJECT,
+                PolicyTypes.MANAGEMENT, PolicyTypes.BUSINESS_DATA, PolicyTypes.OBJECT);
+        jdbc.update("INSERT INTO sys_role VALUES ('member', 'domain', ?), ('custom', 'domain', 0)", DomainMemberPolicy.ROLE_TYPE);
+        jdbc.update("INSERT INTO sys_role_post_rlt VALUES ('member', 'default', ?), ('custom', 'beta', ?)",
+                PolicyTypes.OBJECT, PolicyTypes.OBJECT);
+
+        var candidateStore = new JdbcAuthorizationStore(jdbc, new DomainMemberPolicy(jdbc));
+        assertEquals(List.of(
+                new AuthorizationPolicies.ObjectPolicyCandidate("alpha", "alpha Policy"),
+                new AuthorizationPolicies.ObjectPolicyCandidate("beta", "Beta Policy")),
+                candidateStore.objectPolicyCandidates("domain"));
+        assertEquals(List.of(), candidateStore.objectPolicyCandidates("empty-domain"));
     }
 
     private void replace(String policy, Verb level) {
-        transactions.executeWithoutResult(ignored -> store.replaceAgentLevel(policy, agent, level));
+        transactions.executeWithoutResult(ignored -> store.replaceObjectLevel(policy, agent, level));
     }
 }

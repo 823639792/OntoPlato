@@ -28,7 +28,7 @@ import com.alibaba.fastjson2.JSONObject;
 class LangServiceImplTest {
 
     private static final Path LANG = Path.of("conf-defaults/lang");
-    private static final Path SCHEDULE_RUN_LANG = Path.of("../platform-schedules/resources/schedule-run-lang");
+    private static final Path SCHEDULE_RUN_LANG = Path.of("../contracts/resources/schedule-run-lang");
 
     @TempDir
     Path temp;
@@ -56,6 +56,23 @@ class LangServiceImplTest {
         assertEquals("Workflow started", lang.apply("en", "platformSchedules.runStatus.workflowStarted"));
         assertEquals("Workflow started", lang.apply("zh-CN", "platformSchedules.runStatus.workflowStarted"));
         assertEquals("Workflow run ID", lang.apply("en", "platformSchedules.runFields.workflowRunId"));
+    }
+
+    @Test
+    void normalizesTraditionalChineseAndRegionalLanguageTags() throws Exception {
+        Files.createDirectories(temp.resolve("lang"));
+        var shared = Files.createDirectories(temp.resolve("schedule-run-lang"));
+        for (var locale : List.of("en.json", "zh-CN.json", "zh-TW.json", "fr.json")) {
+            Files.copy(LANG.resolve(locale), temp.resolve("lang/" + locale));
+            Files.copy(SCHEDULE_RUN_LANG.resolve(locale), shared.resolve(locale));
+        }
+        var lang = langService(temp);
+        assertEquals(LangServiceImpl.scheduleRunMessages("zh-TW").get("platformSchedules.runStatus.workflowStarted"),
+                lang.apply("zh-Hant-HK", "platformSchedules.runStatus.workflowStarted"));
+        assertEquals(LangServiceImpl.scheduleRunMessages("zh-TW").get("platformSchedules.runStatus.workflowStarted"),
+                lang.apply("zh-HK", "platformSchedules.runStatus.workflowStarted"));
+        assertEquals(LangServiceImpl.scheduleRunMessages("fr").get("platformSchedules.panelManagement.disabled"),
+                lang.apply("fr-FR", "platformSchedules.panelManagement.disabled"));
     }
 
     @Test

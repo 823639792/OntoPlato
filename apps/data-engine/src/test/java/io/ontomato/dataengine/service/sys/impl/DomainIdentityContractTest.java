@@ -13,6 +13,7 @@ import cn.dev33.satoken.context.model.*;
 import cn.dev33.satoken.dao.SaTokenDaoDefaultImpl;
 import cn.dev33.satoken.filter.SaServletFilter;
 import cn.dev33.satoken.jwt.StpLogicJwtForSimple;
+import cn.dev33.satoken.spring.SaTokenContextRegister;
 import cn.dev33.satoken.stp.StpUtil;
 import com.alibaba.fastjson2.JSONArray;
 import com.alibaba.fastjson2.JSONObject;
@@ -27,12 +28,13 @@ import io.ontomato.dataengine.controller.sys.SSOController;
 import io.ontomato.dataengine.controller.sys.UserController;
 import io.ontomato.dataengine.core.bean.User;
 import io.ontomato.dataengine.core.exception.ServiceException;
+import io.ontomato.dataengine.service.OwnerRefusal;
 import io.ontomato.dataengine.core.utils.UserEncryptUtil;
 import io.ontomato.dataengine.dao.sys.*;
 import io.ontomato.dataengine.service.AdminService;
 import io.ontomato.dataengine.service.BusinessConfigService;
 import io.ontomato.dataengine.service.PraxisDomainProvisioner;
-import io.ontomato.dataengine.service.agent.AgentPresetsClient;
+import io.ontomato.dataengine.productstorage.PresetAgentInitializer;
 import io.ontomato.dataengine.service.agent.OntologyAgentStore;
 import io.ontomato.dataengine.service.authorization.JdbcAuthorizationStore;
 import io.ontomato.dataengine.service.authorization.PresetAgentPolicies;
@@ -74,7 +76,8 @@ public class DomainIdentityContractTest {
     private static void loginAndCredentialDomains() throws Exception {
         Fixture f = new Fixture();
         f.request(null, "/sso/doLogin");
-        assertThrows(ServiceException.class, () -> f.loginResponse("alice", "wrong", "A"));
+        var badCredentials = assertThrows(OwnerRefusal.class, () -> f.loginResponse("alice", "wrong", "A"));
+        assertEquals("AUTH_INVALID_CREDENTIALS", badCredentials.code());
         assertFalse(StpUtil.isLogin());
         // An unavailable chosen domain returns the current choices instead of an error.
         var unavailable = f.loginResponse("alice", "pw", "C");
@@ -82,7 +85,8 @@ public class DomainIdentityContractTest {
         assertNull(unavailable.tk());
         assertEquals(Set.of("A", "B"), domainIds(unavailable.domains()));
         assertFalse(StpUtil.isLogin());
-        assertThrows(ServiceException.class, () -> f.loginResponse("superAdmin", "pw", "C"));
+        var forbiddenDomain = assertThrows(OwnerRefusal.class, () -> f.loginResponse("superAdmin", "pw", "C"));
+        assertEquals("AUTH_DOMAIN_NOT_AUTHORIZED", forbiddenDomain.code());
         assertFalse(StpUtil.isLogin());
         var choose = f.loginResponse("alice", "pw", null);
         assertTrue(choose.requiresDomainSelection());
@@ -127,10 +131,10 @@ public class DomainIdentityContractTest {
     private static void keyExchangeRevocationAndLogout() throws Exception {
         Fixture f = new Fixture();
         assertFalse(aliceHasApiKey(f, "A"));
-        String aKey = f.userSvc.generateApiKey("alice", "A");
+        String aKey = f.userSvc.createApiKey("alice", "A", "a").apiKey();
         assertTrue(aliceHasApiKey(f, "A"));
         assertFalse(aliceHasApiKey(f, "B"));
-        String bKey = f.userSvc.generateApiKey("alice", "B");
+        String bKey = f.userSvc.createApiKey("alice", "B", "b").apiKey();
         String bLogin = f.login("alice", "B");
         f.sso.logout();
         assertNull(SaTokenSession.getUserByToken(bLogin));
@@ -142,7 +146,7 @@ public class DomainIdentityContractTest {
         filter.beforeAuth.run(null);
         assertFalse(StpUtil.isLogin());
         assertEquals("A", ApiKeyRequest.current().user().getDomainId());
-        f.userSvc.revokeApiKey("alice", "A");
+        f.userSvc.revokeApiKeys("alice", "A");
         // The member list reports each domain's own Key: revoking A leaves B's Key listed.
         assertFalse(aliceHasApiKey(f, "A"));
         assertTrue(aliceHasApiKey(f, "B"));
@@ -153,11 +157,15 @@ public class DomainIdentityContractTest {
         assertEquals(401, f.ssoController.verifyByApiKey(new SSOController.TokenParam(null, null, aKey, null), null)
                 .getStatusCode().value());
         assertNotNull(f.keyIdentity(bKey));
-        String replacement = f.userSvc.regenerateApiKey("alice", "B");
-        assertNull(f.keyIdentity(bKey));
-        assertNotNull(f.keyIdentity(replacement));
+        String second = f.userSvc.createApiKey("alice", "B", "second").apiKey();
+        assertNotNull(f.keyIdentity(bKey));
+        assertNotNull(f.keyIdentity(second));
         f.userSvc.deleteByIds(Set.of("alice"), "B");
-        assertNull(f.keyIdentity(replacement));
+        assertNull(f.keyIdentity(second));
+        // Rejoining starts without Keys: removal took them along instead of leaving them to revive.
+        f.memberships.add("alice", "B", false);
+        assertNull(f.keyIdentity(bKey));
+        assertFalse(aliceHasApiKey(f, "B"));
     }
 
     private static void domainLocalManagement() throws Exception {
@@ -172,15 +180,15 @@ public class DomainIdentityContractTest {
         UserInfo created = new UserInfo();
         created.setLoginCode("new-user"); created.setUserName("New"); created.setLoginPasswd(UserEncryptUtil.encrypt("pw"));
         created.setDomainId("B"); created.setIsAdmin(1); created.setRoles(List.of(f.roleDao.getById("role-a")));
-        UserDetail saved = new UserController(f.userSvc, f.permissions, null).saveOrUpdate(null, null, created).getData();
+        UserDetail saved = new UserController(f.userSvc, f.permissions, null, null).saveOrUpdate(null, null, created).getData();
         assertEquals("A", saved.getDomainId());
         assertEquals(0, saved.getIsAdmin());
         String originalPassword = f.userDao.getById(saved.getId()).getLoginPasswd();
-        assertThrows(ServiceException.class, () -> f.userSvc.addMember("only-b", Set.of("role-b"), "A"));
+        assertThrows(OwnerRefusal.class, () -> f.userSvc.addMember("only-b", Set.of("role-b"), "A"));
         assertNull(f.memberships.get("only-b", "A"));
         UserInfo rejected = f.userSvc.getUserInfoPage(1, 20, "New", "A").getData().getFirst();
         rejected.setUserName("Must not be written"); rejected.setRoles(List.of(f.roleDao.getById("role-b")));
-        assertThrows(ServiceException.class, () -> f.userSvc.saveOrUpdate(rejected));
+        assertThrows(OwnerRefusal.class, () -> f.userSvc.saveOrUpdate(rejected));
         assertEquals("New", f.userDao.getById(saved.getId()).getUserName());
         assertEquals(List.of("role-a"), f.roleSvc.getUserRoles(Set.of(saved.getId()), "A").get(saved.getId())
                 .stream().map(SysRole::getId).toList());
@@ -196,10 +204,10 @@ public class DomainIdentityContractTest {
                 .stream().map(SysRole::getId).toList());
         f.userSvc.resetUserPasswdByAdmin(saved.getId(), UserEncryptUtil.encrypt("changed"), "A");
         assertNotNull(f.userSvc.getUserByLoginCodeAndPassword("new-user", UserEncryptUtil.dbPasswdEnc("changed")));
-        assertThrows(ServiceException.class, () -> f.userSvc.resetUserPasswdByAdmin("only-b", UserEncryptUtil.encrypt("x"), "A"));
-        assertThrows(ServiceException.class, () -> f.userSvc.deleteByIds(Set.of("admin-a"), "A"));
-        assertThrows(ServiceException.class, () -> f.userSvc.deleteGlobalByIds(Set.of("alice")));
-        assertThrows(ServiceException.class, () -> f.userSvc.searchGlobalAccounts("alice", 1, 20));
+        assertThrows(OwnerRefusal.class, () -> f.userSvc.resetUserPasswdByAdmin("only-b", UserEncryptUtil.encrypt("x"), "A"));
+        assertThrows(OwnerRefusal.class, () -> f.userSvc.deleteByIds(Set.of("admin-a"), "A"));
+        assertThrows(OwnerRefusal.class, () -> f.userSvc.deleteGlobalByIds(Set.of("alice")));
+        assertThrows(OwnerRefusal.class, () -> f.userSvc.searchGlobalAccounts("alice", 1, 20));
         f.userSvc.deleteByIds(Set.of("alice"), "A");
         assertEquals(List.of("ob"), f.orgMembers.records().stream().map(SysOrgMembership::getId).toList());
         assertEquals(Map.of("code", List.of("b")), f.userSvc.getPermissionAttributes(Set.of("alice"), "B").get("alice"));
@@ -210,27 +218,27 @@ public class DomainIdentityContractTest {
     private static void builtInAdminCannotJoinAnotherDomain() throws Exception {
         Fixture f = new Fixture();
         f.userDao.insert(account("admin-b")); f.memberships.add("admin-b", "B", true);
-        UserController controller = new UserController(f.userSvc, f.permissions, null);
+        UserController controller = new UserController(f.userSvc, f.permissions, null, null);
         String aToken = f.login("admin-a", "A");
         String aPassword = f.userDao.getById("admin-a").getLoginPasswd();
         f.login("admin-b", "B");
         assertEquals("admin-a", controller.findAccount(Map.of("loginCode", "admin-a")).getData().id());
-        assertThrows(ServiceException.class, () -> controller.addMember(
+        assertThrows(OwnerRefusal.class, () -> controller.addMember(
                 new UserController.AddMember("admin-a", Set.of("role-b"))));
-        assertThrows(ServiceException.class, () -> f.memberships.add("admin-a", "B", true));
+        assertThrows(OwnerRefusal.class, () -> f.memberships.add("admin-a", "B", true));
         assertNull(f.memberships.get("admin-a", "B"));
         assertEquals(Map.of(), f.roleSvc.getUserRoles(Set.of("admin-a"), "B"));
         UserInfo edit = SystemUtils.copy(f.userDao.getById("admin-a"), UserInfo.class);
         edit.setUserName("Cross-domain change"); edit.setDomainId("A");
         edit.setRoles(List.of(f.roleDao.getById("role-b")));
-        assertThrows(ServiceException.class, () -> controller.saveOrUpdate(null, null, edit));
-        assertThrows(ServiceException.class, () -> controller.resetUserPasswdByAdmin(null, null,
+        assertThrows(OwnerRefusal.class, () -> controller.saveOrUpdate(null, null, edit));
+        assertThrows(OwnerRefusal.class, () -> controller.resetUserPasswdByAdmin(null, null,
                 new UserController.ResetPwd("admin-a", UserEncryptUtil.encrypt("forbidden"))));
         assertEquals("admin-a", f.userDao.getById("admin-a").getUserName());
         assertEquals(aPassword, f.userDao.getById("admin-a").getLoginPasswd());
         assertEquals("A", SaTokenSession.getUserByToken(aToken).getDomainId());
         assertEquals(1, ((UserDetail) SaTokenSession.getUserByToken(aToken)).getIsAdmin());
-        assertThrows(ServiceException.class, () -> controller.addMember(
+        assertThrows(OwnerRefusal.class, () -> controller.addMember(
                 new UserController.AddMember("superAdmin", Set.of("role-b"))));
         assertNull(f.memberships.get("superAdmin", "B"));
 
@@ -275,7 +283,7 @@ public class DomainIdentityContractTest {
         f.login("alice", "A");
         assertTrue(StpUtil.hasRole("superAdmin"));
         assertEquals(0, ((UserDetail) SystemUtils.getCurUser()).getIsAdmin());
-        assertThrows(ServiceException.class, () -> f.userSvc.deleteGlobalByIds(Set.of("only-b")));
+        assertThrows(OwnerRefusal.class, () -> f.userSvc.deleteGlobalByIds(Set.of("only-b")));
         assertThrows(ServiceException.class,
                 () -> f.domainSvc.create("Denied", "", "denied", UserEncryptUtil.encrypt("denied-pw")));
         assertThrows(ServiceException.class, () -> f.domainSvc.update("A", "Denied", ""));
@@ -285,7 +293,7 @@ public class DomainIdentityContractTest {
         assertThrows(ServiceException.class, () -> f.domainSvc.create("BlankPass", "", "blank-admin", ""));
         assertThrows(ServiceException.class,
                 () -> f.domainSvc.create("SpacesPass", "", "spaces-admin", UserEncryptUtil.encrypt("   ")));
-        org.mockito.Mockito.verifyNoInteractions(f.agentPresets, f.presetRoles, f.authorizationStore);
+        org.mockito.Mockito.verifyNoInteractions(f.presetAgentInitializer, f.presetRoles, f.authorizationStore);
         org.mockito.Mockito.when(f.authorizationStore.domainPolicy(org.mockito.ArgumentMatchers.anyString()))
                 .thenAnswer(call -> f.memberPolicy(call.getArgument(0)));
         SysDomain created = f.domainSvc.create("Created", "", "created-admin", UserEncryptUtil.encrypt("created-admin-pw"));
@@ -300,8 +308,8 @@ public class DomainIdentityContractTest {
         assertEquals(1, adminRoles.size());
         var initOrder = org.mockito.Mockito.inOrder(f.entryPolicies, f.presetRoles);
         initOrder.verify(f.entryPolicies).initializeDomain(created.getId(), userRoles.getFirst().getId(), adminRoles.getFirst().getId());
-        initOrder.verify(f.presetRoles).initialize(created.getId(), List.of(retriever.id()), false);
-        org.mockito.Mockito.verify(f.agentPresets).initialize(created.getId());
+        initOrder.verify(f.presetRoles).initialize(created.getId(), List.of(retriever.id()));
+        org.mockito.Mockito.verify(f.presetAgentInitializer).initializeDomain(created.getId());
         org.mockito.Mockito.verify(f.praxisProvisioner)
                 .provisionAsync(created.getId());
         List<SysRole> roles = userRoles;
@@ -333,8 +341,8 @@ public class DomainIdentityContractTest {
         f.domainSvc.update("A", "Updated A", "");
         assertEquals("Updated A", ((UserDetail) SaTokenSession.getUserByToken(aToken)).getDomainName());
         f.userSvc.resetUserPasswdByAdmin("superAdmin", UserEncryptUtil.encrypt("new-password"), null);
-        assertThrows(ServiceException.class, () -> f.userSvc.deleteGlobalByIds(Set.of("superAdmin")));
-        assertThrows(ServiceException.class, () -> f.userSvc.deleteGlobalByIds(Set.of("admin-a")));
+        assertThrows(OwnerRefusal.class, () -> f.userSvc.deleteGlobalByIds(Set.of("superAdmin")));
+        assertThrows(OwnerRefusal.class, () -> f.userSvc.deleteGlobalByIds(Set.of("admin-a")));
         f.domainSvc.delete("A");
         assertNotNull(f.userDao.getById("alice")); assertNotNull(f.userDao.getById("admin-a"));
         assertNull(SaTokenSession.getUserByToken(aToken));
@@ -357,8 +365,8 @@ public class DomainIdentityContractTest {
 
         // Only the domainless superAdmin may list global accounts.
         f.login("admin-a", "A");
-        assertThrows(ServiceException.class, () -> f.userSvc.searchGlobalAccounts("", 1, 20));
-        assertThrows(ServiceException.class, () -> f.userSvc.resetUserPasswdByAdmin("only-b", UserEncryptUtil.encrypt("x"), "A"));
+        assertThrows(OwnerRefusal.class, () -> f.userSvc.searchGlobalAccounts("", 1, 20));
+        assertThrows(OwnerRefusal.class, () -> f.userSvc.resetUserPasswdByAdmin("only-b", UserEncryptUtil.encrypt("x"), "A"));
 
         f.login("superAdmin", null);
         // The keyword matches loginCode or userName; superAdmin and deleted accounts never appear.
@@ -380,8 +388,8 @@ public class DomainIdentityContractTest {
         // superAdmin resets the password of a domain's only admin; missing or deleted targets are rejected.
         f.userSvc.resetUserPasswdByAdmin("admin-a", UserEncryptUtil.encrypt("reset-by-platform"), null);
         assertNotNull(f.userSvc.getUserByLoginCodeAndPassword("admin-a", UserEncryptUtil.dbPasswdEnc("reset-by-platform")));
-        assertThrows(ServiceException.class, () -> f.userSvc.resetUserPasswdByAdmin("ghost", UserEncryptUtil.encrypt("x"), null));
-        assertThrows(ServiceException.class, () -> f.userSvc.resetUserPasswdByAdmin("zhang-gone", UserEncryptUtil.encrypt("x"), null));
+        assertThrows(OwnerRefusal.class, () -> f.userSvc.resetUserPasswdByAdmin("ghost", UserEncryptUtil.encrypt("x"), null));
+        assertThrows(OwnerRefusal.class, () -> f.userSvc.resetUserPasswdByAdmin("zhang-gone", UserEncryptUtil.encrypt("x"), null));
     }
 
     static Set<String> domainIds(List<DomainMembershipSvc.DomainOption> domains) {
@@ -417,6 +425,7 @@ public class DomainIdentityContractTest {
         final InMemoryDao<SysDomain> domains = new InMemoryDao<>(List.of(new SysDomain("A", "A", ""), new SysDomain("B", "B", "")));
         final InMemoryDao<SysDomainMembership> members = new InMemoryDao<>(List.of());
         final SysDomainMembershipDao memberDao = members.proxy(SysDomainMembershipDao.class);
+        final InMemoryDao<SysApiKey> apiKeys = new InMemoryDao<>(List.of());
         final DomainMembershipSvc memberships = new DomainMembershipSvc(memberDao, domains.proxy(SysDomainDao.class), userDao);
         final InMemoryDao<SysRole> roles = new InMemoryDao<>(List.of());
         final SysRoleDao roleDao = roles.proxy(SysRoleDao.class);
@@ -437,7 +446,7 @@ public class DomainIdentityContractTest {
         final UserPermissionSvcImpl permissions;
         final JdbcAuthorizationStore authorizationStore = org.mockito.Mockito.mock(JdbcAuthorizationStore.class);
         final PresetAgentRolePolicies presetRoles = org.mockito.Mockito.mock(PresetAgentRolePolicies.class);
-        final AgentPresetsClient agentPresets = org.mockito.Mockito.mock(AgentPresetsClient.class);
+        final PresetAgentInitializer presetAgentInitializer = org.mockito.Mockito.mock(PresetAgentInitializer.class);
         final PraxisDomainProvisioner praxisProvisioner = org.mockito.Mockito.mock(PraxisDomainProvisioner.class);
         final io.ontomato.dataengine.service.authorization.ApplicationEntryPolicies entryPolicies =
                 org.mockito.Mockito.mock(io.ontomato.dataengine.service.authorization.ApplicationEntryPolicies.class);
@@ -450,6 +459,7 @@ public class DomainIdentityContractTest {
 
         public Fixture() throws Exception {
             io.ontomato.dataengine.core.utils.AuthCryptoTestSupport.ensureInstalled();
+            var noDerived = io.ontomato.dataengine.test.NoDerivedAttributes.sources();
             organization = new OrganizationSvcImpl(units.proxy(SysOrgUnitDao.class), orgMembers.proxy(SysOrgMembershipDao.class),
                     positions.proxy(SysOrgPositionDao.class), assignments.proxy(SysOrgPositionAssignmentDao.class), orgGrants.proxy(SysOrgRoleGrantDao.class),
                     attrs.proxy(SysUserPermissionAttrDao.class), scopes.proxy(SysOrgGrantScopeDao.class), userDao, roleDao, memberships,
@@ -457,12 +467,14 @@ public class DomainIdentityContractTest {
             roleSvc = new RoleSvcImpl(userDao, roleDao, roleUsers.proxy(SysRoleUserRltDao.class), rolePosts.proxy(SysRolePostRltDao.class),
                     posts.proxy(SysPostDao.class), orgGrants.proxy(SysOrgRoleGrantDao.class), memberships, memberDao);
             userSvc = new UserSvcImpl(userDao, roleSvc, attrs.proxy(SysUserPermissionAttrDao.class), organization, memberships, memberDao,
-                    new TransactionTemplate(new PseudoTransactionManager()), EmptyLockTables.jdbcTemplate(), org.mockito.Mockito.mock(io.ontomato.dataengine.service.PlatformEvents.class), GovernanceProviders.noop(), org.mockito.Mockito.mock(io.ontomato.dataengine.schedules.TaskStore.class));
+                    apiKeys.proxy(SysApiKeyDao.class),
+                    new TransactionTemplate(new PseudoTransactionManager()), EmptyLockTables.jdbcTemplate(), org.mockito.Mockito.mock(io.ontomato.dataengine.service.PlatformEvents.class), GovernanceProviders.noop(), org.mockito.Mockito.mock(io.ontomato.dataengine.schedules.TaskStore.class), noDerived);
             AdminService admin = stub(AdminService.class, (name, args) -> Map.of("classDef", List.of()));
             permissions = new UserPermissionSvcImpl(roleUsers.proxy(SysRoleUserRltDao.class), rolePosts.proxy(SysRolePostRltDao.class),
                     data.proxy(SysDataPermissionDao.class),
                     userDao, roleDao, posts.proxy(SysPostDao.class), organization,
-                    new ParameterizedRowPermissionSvc(admin, userSvc, userDao, memberships, organization), memberships);
+                    new ParameterizedRowPermissionSvc(admin, userDao, memberships, organization,
+                            new MemberSubjectAttributeLookup(userDao, userSvc, organization, noDerived)), memberships);
             for (String domain : List.of("A", "B")) {
                 SysRole role = new SysRole(); role.setId("role-" + domain.toLowerCase()); role.setRoleName(role.getId());
                 role.setDomainId(domain); role.setRoleType(0); roleDao.insert(role);
@@ -504,12 +516,16 @@ public class DomainIdentityContractTest {
                     domains.proxy(SysDomainDao.class).deleteById(domainId);
                 }
             };
-            domainSvc = new DomainSvcImpl(domains.proxy(SysDomainDao.class), userDao, roleDao, posts.proxy(SysPostDao.class),
+            var postSvc = new io.ontomato.dataengine.service.sys.impl.PostSvcImpl(
+                    posts.proxy(SysPostDao.class), null, rolePosts.proxy(SysRolePostRltDao.class), null);
+            domainSvc = new DomainSvcImpl(domains.proxy(SysDomainDao.class), userDao, roleDao, postSvc,
                     rolePosts.proxy(SysRolePostRltDao.class), roleUsers.proxy(SysRoleUserRltDao.class),
-                    inMemoryCleaner, memberships, memberDao, agentPresets,
+                    inMemoryCleaner, memberships, memberDao, presetAgentInitializer,
                     new PresetAgentPolicies(authorizationStore, presetRoles),
                     entryPolicies);
             field(domainSvc, "adminService", admin);
+            field(domainSvc, "episteme", org.mockito.Mockito.mock(
+                    io.ontomato.dataengine.episteme.EpistemeStartupReconciler.class));
             field(domainSvc, "transactions", new TransactionTemplate(new PseudoTransactionManager()));
             field(domainSvc, "businessConfigService", stub(BusinessConfigService.class, (name, args) -> null));
             field(domainSvc, "praxisDomainProvisioner", praxisProvisioner);
@@ -552,11 +568,13 @@ public class DomainIdentityContractTest {
             BaseConfiguration config = new BaseConfiguration();
             config.setSSOProps(props);
             var method = BaseConfiguration.class.getDeclaredMethod("getSaServletFilter", SSOProps.class, UserSvc.class,
-                    WorkbenchServiceAuthentication.class, io.ontomato.dataengine.service.PraxisServiceAuthentication.class);
+                    WorkbenchServiceAuthentication.class, io.ontomato.dataengine.service.PraxisServiceAuthentication.class,
+                    SaTokenContextRegister.class);
             method.setAccessible(true);
             return (SaServletFilter) method.invoke(config, props, userSvc,
                     new WorkbenchServiceAuthentication(serviceToken),
-                    new io.ontomato.dataengine.service.PraxisServiceAuthentication(praxisToken));
+                    new io.ontomato.dataengine.service.PraxisServiceAuthentication(praxisToken),
+                    new SaTokenContextRegister());
         }
         public void request(String token, String path) {
             headers.clear(); if (token != null) headers.put("tk", token);

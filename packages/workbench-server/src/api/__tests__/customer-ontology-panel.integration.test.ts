@@ -15,6 +15,7 @@ import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { productPanelReadResponseSchema } from "@ontomato/contracts/panel-host";
 import { writeBundledAppSdkFixture } from "../../__tests__/fixtures/bundled-app-sdk";
 import { mountEntryDependencyOwner } from "../../__tests__/fixtures/entry-dependency-owner";
+import { createFakeJavaProductStorage } from "../../__tests__/fixtures/java-product-storage";
 import { overrideContentPaths } from "../../content/layout";
 import { en } from "../../i18n/locales/en";
 import { ensureProductPanelsSchema } from "../../infrastructure/postgres-migrations/20261118-product-panels/schema";
@@ -150,6 +151,11 @@ beforeAll(async () => {
   const { productPanelsRouter, productProjectionsRouter } = await import("../routes/product-panels");
   const app = express();
   app.use(express.json());
+  const fakeStorage = createFakeJavaProductStorage();
+  fakeStorage.mount(app, {
+    token: "fixture-service",
+    onUpsert: (_req, { record }) => { resourceIds.add(record.id); },
+  });
   mountEntryDependencyOwner(app, { token: "fixture-service", entries: domain => domain === "facts"
     ? [{ entryId: `${use.applicationId}/${use.useId}`, roots: { panelIds: [panelId], agentIds: [] } }] : [] });
   mountCurrentProductDecisions(app, {
@@ -234,13 +240,15 @@ it("reads a customer class page and single objects with the owner's labels, tota
   } });
   expect(ownerCalls).toEqual([`page ${JSON.stringify({ classname: "person", pagenum: 1, pagecount: 2, search: "a" })}`]);
   expect(await read("secrets", "rows")).toEqual({
-    status: "error", code: "NO_VISIBLE_FIELDS", message: "No data permission for secret",
+    status: "error", error: { code: "NO_VISIBLE_FIELDS", message: "No data permission for secret" },
   });
 
   expect(await read("detail", "record")).toMatchObject({ status: "ready", value: { primaryKey: "p1", label: "Alice / Ops" } });
   // The owner's code decides: no data permission is forbidden, a missing object keeps the owner's reason.
   expect(await read("hidden", "record")).toEqual({ status: "forbidden", reason: "No data permission for p2" });
-  expect(await read("missing", "record")).toEqual({ status: "error", message: "Object person:p9 does not exist" });
+  expect(await read("missing", "record")).toEqual({
+    status: "error", error: expect.objectContaining({ message: "Object person:p9 does not exist" }),
+  });
 });
 
 it("reads a relationship's neighbors from the anchor's end, marking truncation and a refused relationship", async () => {
@@ -266,5 +274,7 @@ it("reads a relationship's neighbors from the anchor's end, marking truncation a
     node: { primaryKey: "o1" }, neighbors: [], edges: [],
     relations: [{ relationKind: "org_to_audit", status: "refused", edgeCount: 0, truncated: false }],
   } });
-  expect(await read("crossed", "neighbors")).toEqual({ status: "error", message: "relationKinds can only name the source relationship" });
+  expect(await read("crossed", "neighbors")).toEqual({
+    status: "error", error: expect.objectContaining({ message: "relationKinds can only name the source relationship" }),
+  });
 });

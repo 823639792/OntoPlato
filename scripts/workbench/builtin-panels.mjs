@@ -1,35 +1,44 @@
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const sourceFiles = ["registration.json", "panel.json", "panel.html", "panel.mjs"];
+const BUILTIN_PANELS_PACKAGE = "@ontomato/builtin-panels";
 
-export function javaBuiltinApplications(root) {
-  const packages = join(root, "packages");
-  if (!existsSync(packages)) return [];
-  return readdirSync(packages, { withFileTypes: true }).filter(entry => entry.isDirectory()).flatMap(entry => {
-    const resources = join(packages, entry.name, "src/main/resources/applications");
-    if (!existsSync(resources)) return [];
-    return readdirSync(resources).filter(file => file.endsWith(".json")).map(file =>
-      JSON.parse(readFileSync(join(resources, file), "utf8")));
+export function javaBuiltinApplications(sources) {
+  const roots = (Array.isArray(sources) ? sources : [{ root: sources }])
+    .map((source) => typeof source === "string" ? source : source.root)
+    .filter((root) => typeof root === "string");
+  return roots.flatMap((root) => {
+    const packages = join(root, "packages");
+    if (!existsSync(packages)) return [];
+    return readdirSync(packages, { withFileTypes: true }).filter(entry => entry.isDirectory()).flatMap(entry => {
+      const resources = join(packages, entry.name, "src/main/resources/applications");
+      if (!existsSync(resources)) return [];
+      return readdirSync(resources).filter(file => file.endsWith(".json")).map(file =>
+        JSON.parse(readFileSync(join(resources, file), "utf8")));
+    });
   });
 }
 
 export async function stageBuiltinPanels({ directory, members, applications, checks, checkSource }) {
+  rmSync(directory, { recursive: true, force: true });
   const builtinEntryIds = new Set(applications.flatMap(({ declaration }) =>
     (declaration?.panelUses ?? []).map(use => use.id)));
   const panels = new Map();
+  const panelsMember = members.find(member => member.name === BUILTIN_PANELS_PACKAGE);
+  if (!panelsMember) throw new Error(`Workspace is missing ${BUILTIN_PANELS_PACKAGE}`);
   for (const member of members) {
-    const source = join(member.absolute, "resources/builtin-panels");
-    if (!existsSync(source)) continue;
-    for (const entry of readdirSync(source, { withFileTypes: true })) {
-      if (!entry.isDirectory()) continue;
-      const folder = join(source, entry.name);
-      const { panelId } = await checkSource(folder, checks, { builtinEntryIds });
-      if (panels.has(panelId)) throw new Error(`Duplicate platform panel ${panelId}: ${panels.get(panelId).folder} and ${folder}`);
-      const files = [...sourceFiles, ...["recipes.md", "projections.json"].filter(file => existsSync(join(folder, file)))];
-      panels.set(panelId, { folder, relative: `${member.name}/${entry.name}`, files });
+    if (member.name !== BUILTIN_PANELS_PACKAGE && existsSync(join(member.absolute, "resources/builtin-panels"))) {
+      throw new Error(`Legacy builtin-panels directory found in ${member.name}; move built-in panels to ${BUILTIN_PANELS_PACKAGE}`);
     }
+  }
+  const { listBuiltinPanels } = await import(pathToFileURL(join(panelsMember.absolute, "index.mjs")).href);
+  for (const { dir: folder, relative } of listBuiltinPanels(panelsMember.absolute)) {
+    const { panelId } = await checkSource(folder, checks, { builtinEntryIds });
+    if (panels.has(panelId)) throw new Error(`Duplicate platform panel ${panelId}: ${panels.get(panelId).folder} and ${folder}`);
+    const files = [...sourceFiles, ...["recipes.md", "projections.json"].filter(file => existsSync(join(folder, file)))];
+    panels.set(panelId, { folder, relative, files });
   }
 
   for (const application of applications) {
@@ -71,8 +80,6 @@ export async function stageBuiltinPanels({ directory, members, applications, che
 }
 
 export async function prepareBuiltinPanels(root, members, javaApplications) {
-  const server = members.find(member => member.name === "@ontomato/workbench-server");
-  const { workbenchApplications } = await import(pathToFileURL(join(server.absolute, "src/services/applications/builtins.ts")).href);
   const skill = join(root, "skills/en/ontoplato-app-builder/scripts");
   const { installedPanelSdk } = await import(pathToFileURL(join(skill, "current-sdk.mjs")).href);
   const { checkBuiltinPanelSource } = await import(pathToFileURL(join(skill, "panel-check.mjs")).href);
@@ -81,6 +88,6 @@ export async function prepareBuiltinPanels(root, members, javaApplications) {
   const { checks } = await installedPanelSdk(join(sdkPath, version));
   return stageBuiltinPanels({
     directory: join(root, "dist/builtin-panels"),
-    members, applications: [...javaApplications, ...workbenchApplications], checks, checkSource: checkBuiltinPanelSource,
+    members, applications: javaApplications, checks, checkSource: checkBuiltinPanelSource,
   });
 }

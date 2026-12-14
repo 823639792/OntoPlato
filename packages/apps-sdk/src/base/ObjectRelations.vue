@@ -14,10 +14,10 @@ import {
   platformObjectTypes,
   platformRelationKinds,
 } from "@ontomato/contracts/platform-object-types";
-import { usePanelContext } from "../panel/context";
-import { useMember, useMemberData, useMemberOutput, useMemberParam, useMemberRead } from "../panel/member";
-import type { PlatformGraphStatus } from "../panel/platform-objects";
-import { stateObject, type PanelFieldValue } from "../panel/state";
+import { usePanelContext } from "@ontomato/panel-runtime/core/context";
+import { useMember, useMemberData, useMemberOutput, useMemberParam, useMemberRead } from "@ontomato/panel-runtime/core/member";
+import type { PlatformGraphStatus } from "@ontomato/panel-runtime/core/platform-objects";
+import { stateObject, type PanelFieldValue } from "@ontomato/panel-runtime/core/state";
 
 type PanelObjectValue = PanelObjectRef;
 type RelationNeighbors = PlatformOntologyNeighborsResponse | PanelRelationNeighbors;
@@ -128,7 +128,7 @@ const forbidden = computed(() =>
 );
 const failure = computed<Error | null>(() => {
   if (!usesMemberDatum.value) return manualFailure.value;
-  return memberNeighbors.value.status === "error" ? new Error(memberNeighbors.value.message) : null;
+  return memberNeighbors.value.status === "error" ? new Error(memberNeighbors.value.error.message ?? memberNeighbors.value.error.code) : null;
 });
 const result = computed<RelationNeighbors | null>(() => {
   if (!usesMemberDatum.value) return manualResult.value;
@@ -425,7 +425,7 @@ function load(target: PanelObjectValue | null) {
       manualForbidden.value = true;
     } else if (state.status === "error") {
       manualResult.value = null;
-      manualFailure.value = new Error(state.message);
+      manualFailure.value = new Error(state.error.message ?? state.error.code);
     } else {
       manualResult.value = null;
     }

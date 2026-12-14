@@ -1,18 +1,19 @@
+import "@ontomato/apps-sdk/direct";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { computed, createApp, defineComponent, h, nextTick, provide, ref, shallowRef } from "vue";
 import { createI18n } from "vue-i18n";
 import ElementPlus from "element-plus";
-import publicEn from "@ontomato/workbench-ui/locales/en";
+import publicEn from "@ontomato/platform-core/locales/en";
 import { definePanel } from "@ontomato/contracts/panel-manifest";
 import { METRIC_VIEW, TEST_METRIC_VIEW } from "@ontomato/contracts/platform-object-types";
 import type { PanelReadOperationResult } from "@ontomato/contracts/panel-operations";
 import type { DirectProjection } from "@ontomato/contracts/product-panels";
 import type { ProductPanelReadResponse } from "@ontomato/contracts/panel-host";
 import OperationResult from "../../../../../packages/apps-sdk/src/base/OperationResult.vue";
-import DirectProjectionComponent, { directMountKey } from "../../../../../packages/apps-sdk/src/panel/direct-projection";
-import { mountDirectPanel } from "../../../../../packages/apps-sdk/src/panel/direct-mount";
-import { panelContextKey } from "../../../../../packages/apps-sdk/src/panel/context";
-import { createPanelInstance } from "../../../../../packages/apps-sdk/src/panel/instance";
+import DirectProjectionComponent, { directMountKey } from "@ontomato/panel-runtime/core/direct-projection";
+import { mountDirectPanel } from "@ontomato/panel-runtime/core/direct-mount";
+import { panelContextKey } from "@ontomato/panel-runtime/core/context";
+import { createPanelInstance } from "@ontomato/panel-runtime/core/instance";
 import { noOperations } from "./panel-frame";
 
 const AGENT_RUN = {
@@ -108,6 +109,24 @@ describe("OperationResult", () => {
       result.value = { kind: "json", value: { ok: true } };
       await nextTick();
       expect(host.querySelector(".el-alert--warning")).toBeNull();
+    } finally {
+      app.unmount();
+    }
+  });
+
+  it("renders nothing inline for file download results so toolbar buttons are never pushed out of alignment", async () => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    const app = createApp(defineComponent({
+      setup: () => () => h(OperationResult, {
+        result: { kind: "file", name: "diagnostics.zip", mime: "application/zip" },
+      }),
+    }));
+    app.use(makeI18n()).use(ElementPlus).mount(host);
+    try {
+      await nextTick();
+      expect(host.querySelector(".sdk-operation-result")).toBeNull();
+      expect(host.textContent?.trim()).toBe("");
     } finally {
       app.unmount();
     }

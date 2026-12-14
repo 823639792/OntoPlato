@@ -4,9 +4,10 @@ import { createMemoryHistory, createRouter, RouterView } from "vue-router";
 import ElementPlus from "element-plus";
 import { panelAddress, panelAddressState } from "@ontomato/contracts/panel-host";
 import type { ProductDefinitionTarget } from "@ontomato/contracts/product-subscriptions";
-import { PanelHost, provideUnsavedChanges } from "@ontomato/platform-shell";
+import { provideUnsavedChanges } from "@ontomato/platform-shell";
+import { PanelHost } from "@ontomato/panel-runtime";
 import PanelApplicationRoute from "../../../../../packages/platform-web/src/pages/PanelApplicationRoute.vue";
-import { panelAuthorDefinitions, panelHostPaths, platformPanelHost } from "../../../../../packages/platform-web/src/panel-host";
+import { panelAuthorDefinitions, panelHostPaths, platformPanelHost } from "@ontomato/panel-runtime";
 import {
   sentPanelReadItems,
   ignoreChanges, installPlatform, leaveFrame, manifestP, manifestQ, mountPlatformPage, nothingAt, panelAnswer, panelRecord,
@@ -54,15 +55,45 @@ let leaveAnswer = true;
 const asked = vi.fn(async () => leaveAnswer);
 
 const field = (path: string, label: string) => ({ path, label, control: { kind: "text" as const }, valueSchema: {}, required: false, readOnly: false });
-type Read = { dataName: string; inputs: { task?: { primaryKey: string } } };
+type Read = {
+  dataName?: string;
+  operations?: boolean;
+  memberPath?: Array<{ member: string }>;
+  inputs: { task?: { primaryKey: string } };
+};
+const runNowOperation = {
+  handlerRef: "triggers.runNow",
+  label: "Run now",
+  effect: "write",
+  target: { source: "input", input: "task" },
+  inputSchema: {},
+  resultSchema: {},
+  batch: false,
+};
+const saveFormOperation = {
+  kind: "form.save" as const,
+  handlerRef: `${TRIGGER}.save`,
+  label: "Save",
+  effect: "write",
+  target: { source: "input", input: "task" },
+  inputSchema: {},
+  resultSchema: {},
+  batch: false,
+};
 function read(request: Sent) {
-  const { dataName, inputs } = request.body as Read;
+  const { dataName, operations, memberPath, inputs } = request.body as Read;
+  if (operations) {
+    if (!inputs.task) return {};
+    return memberPath?.[0]?.member === "run"
+      ? { runNow: runNowOperation }
+      : { save: saveFormOperation };
+  }
   if (dataName === "rows")
     return [task, secondTask].map(one => ({ primaryKey: one.id, label: one.title, fields: {} }));
   if (dataName === "record")
     return { primaryKey: inputs.task!.primaryKey, label: inputs.task!.primaryKey === task.id ? shownLabel : secondTask.title, fields: {} };
   if (dataName === "operation")
-    return { handlerRef: "triggers.runNow", label: "Run now", effect: "write", target: { source: "input", input: "task" }, inputSchema: {}, resultSchema: {}, batch: false };
+    return runNowOperation;
   return {
     fields: [field("/name", "Name")],
     values: { name: inputs.task?.primaryKey === secondTask.id ? "Second form" : "Nightly" },

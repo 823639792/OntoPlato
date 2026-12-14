@@ -52,6 +52,7 @@ class FunctionReExplainJobServiceTest {
     var capabilities = mock(CapabilityDefinitions.class);
     var jobs = new FunctionReExplainJobServiceImpl(store, mock(SessionRegistryService.class), dao, explanations,
         capabilities, mock(AuditLogDao.class));
+    ReflectionTestUtils.setField(jobs, "explanationStatus", new FunctionExplanationStatus());
     try {
       var ready = function("already-ready");
       var forbidden = function("forbidden");
@@ -125,6 +126,7 @@ class FunctionReExplainJobServiceTest {
     var audit = mock(AuditLogDao.class);
     var jobs = new FunctionReExplainJobServiceImpl(store, mock(SessionRegistryService.class),
         functions, mock(FunctionCodeExplanationService.class), capabilities, audit);
+    ReflectionTestUtils.setField(jobs, "explanationStatus", new FunctionExplanationStatus());
     try {
       var forbidden = function("forbidden");
       var user = new GrantUser("author", "domain");
@@ -150,6 +152,7 @@ class FunctionReExplainJobServiceTest {
     when(sessions.getNodeId()).thenReturn("local");
     var jobs = new FunctionReExplainJobServiceImpl(store, sessions, mock(FunctionDao.class),
         mock(FunctionCodeExplanationService.class), capabilities, mock(AuditLogDao.class));
+    ReflectionTestUtils.setField(jobs, "explanationStatus", new FunctionExplanationStatus());
     try {
       jobs.initialize();
       verify(store).update(contains("ADD COLUMN IF NOT EXISTS updated_at"));
@@ -192,6 +195,7 @@ class FunctionReExplainJobServiceTest {
     var capabilities = mock(CapabilityDefinitions.class);
     var jobs = new FunctionReExplainJobServiceImpl(store, mock(SessionRegistryService.class),
         dao, explanations, capabilities, audit);
+    ReflectionTestUtils.setField(jobs, "explanationStatus", new FunctionExplanationStatus());
     try {
       var graph = FunctionPackage.toSourceAnalysis(JSONArray.of(column("avg", "salary")), null, SCHEMA);
       var accepted = new ExplainedFunction(null, JSONArray.of(segment("main.py", 2)), null, graph,
@@ -277,6 +281,7 @@ class FunctionReExplainJobServiceTest {
     var audit = mock(AuditLogDao.class);
     var jobs = new FunctionReExplainJobServiceImpl(store, mock(SessionRegistryService.class),
         dao, explanations, mock(CapabilityDefinitions.class), audit);
+    ReflectionTestUtils.setField(jobs, "explanationStatus", new FunctionExplanationStatus());
     try {
       when(dao.queryExecutableByDomain("domain")).thenReturn(List.of(function("missing")));
       when(store.transaction(any())).thenAnswer(call -> call.<Supplier<?>>getArgument(0).get());
@@ -305,6 +310,7 @@ class FunctionReExplainJobServiceTest {
     var explanations = mock(FunctionCodeExplanationService.class);
     var jobs = new FunctionReExplainJobServiceImpl(store, mock(SessionRegistryService.class), dao, explanations,
         mock(CapabilityDefinitions.class), mock(AuditLogDao.class));
+    ReflectionTestUtils.setField(jobs, "explanationStatus", new FunctionExplanationStatus());
     try {
       var missing = function("missing");
       var keep = function("keep");
@@ -361,6 +367,7 @@ class FunctionReExplainJobServiceTest {
     var checkStarted = new CountDownLatch(1);
     var jobs = new FunctionReExplainJobServiceImpl(store, sessions, dao, explanations,
         mock(CapabilityDefinitions.class), mock(AuditLogDao.class));
+    ReflectionTestUtils.setField(jobs, "explanationStatus", new FunctionExplanationStatus());
     try {
       when(dao.queryExecutableByDomain("first")).thenReturn(List.of());
       when(explanations.hasConfiguredModel("first")).thenAnswer(call -> {
@@ -422,7 +429,9 @@ class FunctionReExplainJobServiceTest {
     var capabilities = mock(CapabilityDefinitions.class);
     var audit = mock(AuditLogDao.class);
     var worker = new FunctionReExplainJobServiceImpl(store, ownerNode, dao, explanations, capabilities, audit);
+    ReflectionTestUtils.setField(worker, "explanationStatus", new FunctionExplanationStatus());
     var reader = new FunctionReExplainJobServiceImpl(store, otherNode, dao, explanations, capabilities, audit);
+    ReflectionTestUtils.setField(reader, "explanationStatus", new FunctionExplanationStatus());
     var enteredModel = new CountDownLatch(1);
     var releaseModel = new CountDownLatch(1);
     var interrupted = new AtomicBoolean();
@@ -478,6 +487,7 @@ class FunctionReExplainJobServiceTest {
     var audit = mock(AuditLogDao.class);
     var jobs = new FunctionReExplainJobServiceImpl(store, mock(SessionRegistryService.class), dao,
         explanations, mock(CapabilityDefinitions.class), audit);
+    ReflectionTestUtils.setField(jobs, "explanationStatus", new FunctionExplanationStatus());
     try {
       var first = function("first");
       var second = function("second");
@@ -509,6 +519,46 @@ class FunctionReExplainJobServiceTest {
       verify(explanations, never()).explainFunction(eq(untouched), anyString());
       verify(audit, timeout(5_000)).save(argThat(event -> "model_unavailable".equals(
           JSONObject.parseObject(event.getParamter()).getString("outcome"))), eq("domain"));
+    } finally {
+      jobs.stop();
+    }
+  }
+
+  @Test
+  void backfillStopsOnGatewayProviderAuthRejection502() throws Exception {
+    var store = jobStore();
+    var dao = mock(FunctionDao.class);
+    var explanations = mock(FunctionCodeExplanationService.class);
+    var audit = mock(AuditLogDao.class);
+    var jobs = new FunctionReExplainJobServiceImpl(store, mock(SessionRegistryService.class), dao,
+        explanations, mock(CapabilityDefinitions.class), audit);
+    ReflectionTestUtils.setField(jobs, "explanationStatus", new FunctionExplanationStatus());
+    try {
+      var first = function("first");
+      var second = function("second");
+      var untouched = function("untouched");
+      when(dao.queryExecutableByDomain("domain")).thenReturn(List.of(first, second, untouched));
+      when(dao.queryById("first")).thenReturn(first);
+      when(dao.queryById("second")).thenReturn(second);
+      when(explanations.hasConfiguredModel("domain")).thenReturn(true);
+      var authRejected = new AgentHttpException(502, "MODEL_PROVIDER_AUTH_REJECTED",
+          "Model provider rejected authentication. Check the API key, API base URL, and model access in model settings.");
+      when(explanations.explainFunction(first, "en")).thenThrow(authRejected);
+      when(explanations.explainFunction(second, "en")).thenThrow(authRejected);
+      when(store.transaction(any())).thenAnswer(call -> call.<Supplier<?>>getArgument(0).get());
+      var terminal = new CompletableFuture<JSONObject>();
+      when(store.update(startsWith("UPDATE function_reexplain_jobs SET state="), any(), any())).thenAnswer(call -> {
+        JSONObject state = JSONObject.parseObject(call.getArgument(1, String.class));
+        if (!"running".equals(state.getString("status"))) terminal.complete(state);
+        return 1;
+      });
+
+      jobs.startBackfill(List.of("domain"), "superAdmin", "Operator", "en");
+      var state = terminal.get(5, TimeUnit.SECONDS);
+      assertEquals("model_unavailable", state.getString("status"));
+      assertEquals("MODEL_PROVIDER_AUTH_REJECTED", state.getJSONObject("modelFailure").getString("code"));
+      assertEquals(2, state.getJSONObject("modelFailure").getIntValue("attempts"));
+      verify(dao, never()).queryById("untouched");
     } finally {
       jobs.stop();
     }
@@ -566,6 +616,7 @@ class FunctionReExplainJobServiceTest {
     var audit = mock(AuditLogDao.class);
     var jobs = new FunctionReExplainJobServiceImpl(store, mock(SessionRegistryService.class),
         dao, explanations, mock(CapabilityDefinitions.class), audit, actionDao, schemas);
+    ReflectionTestUtils.setField(jobs, "explanationStatus", new FunctionExplanationStatus());
     try {
       String hash = FunctionPackage.hash(FILES);
       when(schemas.query("domain")).thenReturn(Map.of("classDef", List.of(Map.of("className", "Order"))));
@@ -721,6 +772,7 @@ class FunctionReExplainJobServiceTest {
     var audit = mock(AuditLogDao.class);
     var jobs = new FunctionReExplainJobServiceImpl(store, mock(SessionRegistryService.class),
         dao, explanations, mock(CapabilityDefinitions.class), audit, actionDao, schemas);
+    ReflectionTestUtils.setField(jobs, "explanationStatus", new FunctionExplanationStatus());
     try {
       var fnPending = function("fn-pending");
       fnPending.setOperation(Function.OPERATION_WRITE);

@@ -3,7 +3,6 @@ import os from "node:os";
 import path from "node:path";
 import { beforeEach, expect, it, vi } from "vitest";
 import { overrideContentPaths } from "../../../content/layout";
-import { en } from "../../../i18n/locales/en";
 import { platformSkillRef, type RuntimeSkillRef } from "@ontomato/contracts/agent-runtime-skills";
 import { RETRIEVAL_AGENT_ID } from "@ontomato/contracts/product-governance";
 import type { AgentRow } from "../store";
@@ -13,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   allowedAgents: vi.fn(),
   requirePanelEntry: vi.fn(),
   locateViaJava: vi.fn(),
+  modelOptions: vi.fn(),
 }));
 
 
@@ -20,6 +20,11 @@ vi.mock("../store", () => ({ assistantStore: { channelAgents: mocks.channelAgent
 vi.mock("../authorization", () => ({ allowedAgents: mocks.allowedAgents }));
 vi.mock("../../product-panels/application-use", () => ({ requirePanelEntry: mocks.requirePanelEntry }));
 vi.mock("../../product-panels/java-panel-reads", () => ({ locateViaJava: mocks.locateViaJava }));
+vi.mock("../../../infrastructure/agent-runtime/client", () => ({ RuntimeClient: class { modelOptions = mocks.modelOptions; } }));
+vi.mock("../../../infrastructure/product-storage-client", () => ({
+  listStoredProducts: vi.fn(async () => ({ items: [], total: 0, nextCursor: null })),
+  getStoredProducts: vi.fn(async () => new Map()),
+}));
 
 const skillsFixtureRoot = fs.mkdtempSync(path.join(os.tmpdir(), "page-candidates-public-"));
 const operatorDir = path.join(skillsFixtureRoot, "ontoplato-page-operator");
@@ -75,6 +80,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocks.channelAgents.mockResolvedValue(rows);
   mocks.allowedAgents.mockImplementation(async agents => agents);
+  mocks.modelOptions.mockResolvedValue({ models: [], defaultModel: null, embeddingModel: null });
   entry();
 });
 
@@ -167,4 +173,27 @@ it("does not resurrect an invalid registered default as a page candidate", async
 
   expect(result.defaultAgentId).toBeUndefined();
   expect(result.agents.map(agent => agent.id)).not.toContain(withoutOperator.id);
+});
+
+it("offers files to every agent and images only when the agent's model, or the domain default, has vision", async () => {
+  mocks.channelAgents.mockResolvedValue([
+    regular,
+    { ...analysis, model_selection: { modelId: "provider/text" } },
+    { ...custom, model_selection: { modelId: "provider/missing" } },
+  ]);
+  mocks.modelOptions.mockResolvedValue({
+    models: [
+      { type: "chat", name: "provider/vision", vision: true },
+      { type: "chat", name: "provider/text", vision: false },
+      { type: "embedding", name: "provider/embed", dimensions: 8 },
+    ],
+    defaultModel: "provider/vision", embeddingModel: "provider/embed",
+  });
+  const result = await listAssistantAgents(owner, credentials);
+  expect(result.agents.map(agent => [agent.id, agent.attachments])).toEqual([
+    [regular.id, { files: true, images: true }],
+    [analysis.id, { files: true, images: false }],
+    [custom.id, { files: true, images: false }],
+  ]);
+  expect(mocks.modelOptions).toHaveBeenCalledTimes(1);
 });

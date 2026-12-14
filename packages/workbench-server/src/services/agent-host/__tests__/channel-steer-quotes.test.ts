@@ -6,7 +6,7 @@ import { RuntimeClient } from "../../../infrastructure/agent-runtime/client";
 import { OntologyRetrievalClient } from "../../assistant/ontology-retrieval";
 import { restoreAgentCaller } from "../caller";
 
-vi.mock("../../../core/skills/registry/manager", () => ({
+vi.mock("../../skills/registry-manager", () => ({
   skillRegistryManager: {
     forDomain: vi.fn(async () => ({
       getSkillByRef: (ref: { name: string }) => (
@@ -53,7 +53,6 @@ it("excludes queued unclaimed unattended messages when updating retrieval user q
     stopReason: null,
     errorMessage: null,
     answerMessageId: null,
-    workspaceCommit: null,
     createdAt: "2026-11-24T05:00:00.000Z",
     finishedAt: null,
     resolvedSkills: [{ skill: { namespace: { kind: "provider", provider: "platform" }, name: "ontoplato-query" }, digest: "d1", description: "Ontology retrieval" }],

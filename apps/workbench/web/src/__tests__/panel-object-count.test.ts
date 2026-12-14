@@ -2,14 +2,14 @@ import { afterEach, expect, it, vi } from "vitest";
 import { createApp, h, nextTick, ref } from "vue";
 import { createI18n } from "vue-i18n";
 import ElementPlus from "element-plus";
-import publicEn from "@ontomato/workbench-ui/locales/en";
+import publicEn from "@ontomato/platform-core/locales/en";
 import type { DirectPanelManifest } from "@ontomato/contracts/panel-manifest";
 import type { DirectProjection } from "@ontomato/contracts/product-panels";
 import type { ProductPanelReadResponse } from "@ontomato/contracts/panel-host";
 import { FEEDBACK_RECORD, OBJECT_TYPE } from "@ontomato/contracts/panel-client-requests";
-import { createDirectPanelInstance, type PanelMemberReadRequest } from "../../../../../packages/apps-sdk/src/panel/direct";
-import PanelMember from "../../../../../packages/apps-sdk/src/panel/PanelMember.vue";
-import { createPanelText } from "../../../../../packages/apps-sdk/src/panel/text";
+import { createDirectPanelInstance, type PanelMemberReadRequest } from "@ontomato/panel-runtime/core/direct";
+import PanelMember from "@ontomato/panel-runtime/core/PanelMember.vue";
+import { createPanelText } from "@ontomato/panel-runtime/core/text";
 import { noOperations } from "./panel-frame";
 
 /*
@@ -232,7 +232,7 @@ it("renders loading (…), empty (0), forbidden (—), and error (—) states wi
   resetMount();
 
   // Error
-  const third = mountCount(projection, () => ({ status: "error", message: "Backend unavailable" }));
+  const third = mountCount(projection, () => ({ status: "error", error: { code: "PANEL_READ_FAILED", message: "Backend unavailable" } }));
   await vi.waitFor(() => {
     const el = third.container.querySelector(".sdk-object-count");
     expect(el?.getAttribute("data-state")).toBe("error");
@@ -433,7 +433,7 @@ it("marks a failed badge read in place, explained on hover and focus, while forb
     data: { rows: { source: { type: { kind: "PlatformObjectType", id: FEEDBACK_RECORD } }, read: "query", params: {} } },
   };
 
-  const failed = mountCount(badgeProjection, () => ({ status: "error", message: "Count service unreachable" }));
+  const failed = mountCount(badgeProjection, () => ({ status: "error", error: { code: "PANEL_READ_FAILED", message: "Count service unreachable" } }));
   const badge = await vi.waitFor(() => {
     const el = failed.container.querySelector<HTMLElement>(".sdk-object-count-badge");
     expect(el?.getAttribute("data-state")).toBe("error");

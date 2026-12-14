@@ -9,7 +9,7 @@ import { ElOption, ElSelect } from "element-plus/es/components/select/index";
 import { ElSkeleton } from "element-plus/es/components/skeleton/index";
 import { ElSwitch } from "element-plus/es/components/switch/index";
 import { DataState } from "@ontomato/foundation-ui/data-state";
-import { useDataStateLabels } from "./data-state-labels";
+import { useDataStateLabels } from "@ontomato/panel-runtime/core/data-state-labels";
 import type { RuntimeJsonValue } from "@ontomato/contracts/agent-runtime-values";
 import { matchesObjectType, type PanelObjectRef } from "@ontomato/contracts/panel-manifest";
 import { directReadDeclaration } from "@ontomato/contracts/panel-projection";
@@ -33,10 +33,11 @@ import {
   type GraphCanvasPoint,
   type GraphCanvasViewport,
 } from "@ontomato/foundation-ui/graph/g6";
-import { usePanelContext } from "../panel/context";
-import type { MemberDataState } from "../panel/direct";
-import { useMember, useMemberOutput, useMemberParam, useMemberRead, type PanelMemberContext } from "../panel/member";
-import { savePanelFile } from "../panel/save-file";
+import { usePanelContext } from "@ontomato/panel-runtime/core/context";
+import type { MemberDataState } from "@ontomato/panel-runtime/core/direct";
+import { useMember, useMemberOutput, useMemberParam, useMemberRead, type PanelMemberContext } from "@ontomato/panel-runtime/core/member";
+import { savePanelFile } from "@ontomato/panel-runtime/core/save-file";
+import GraphRelayoutButton from "./GraphRelayoutButton.vue";
 import type {
   PlatformGraphEdge,
   PlatformGraphNeighborsQuery,
@@ -44,23 +45,22 @@ import type {
   PlatformGraphNode,
   PlatformGraphRelationStatus,
   PlatformObjectGraph,
-} from "../panel/platform-objects";
+} from "@ontomato/panel-runtime/core/platform-objects";
 import {
   encodeGraphNodeId,
   layoutInstanceRadial,
   placeExpandedNeighbors,
   summarizeGraphRelations,
 } from "./ontology-graph-layout";
+import { mergeNodePositions, sanitizeSavedPositions } from "./graph-positions";
 import {
   buildAggregatedOverviewEdges,
   isLargeGraph,
   isOverviewGroupAnchorId,
   layoutGrid,
   layoutGroupedOverview,
-  mergeNodePositions,
   placeGroupHeadings,
   placeRadialNeighbor,
-  sanitizeSavedPositions,
   type OverviewEdgeInput,
   type OverviewHeadingInput,
   type OverviewHeadingPlacement,
@@ -364,12 +364,13 @@ function nameNodes(nodes: readonly PlatformGraphNode[]) {
 function createMemberGraphSource(ctx: PanelMemberContext): PlatformObjectGraph {
   const unwrap = <T>(state: MemberDataState): T => {
     if (state.status === "ready") return state.value as unknown as T;
-    if (state.status === "forbidden") throw new MemberReadForbiddenError(t("platform.dataForbidden"));
+    if (state.status === "forbidden") throw new MemberReadForbiddenError(state.reason?.trim() || "");
     if (state.status === "error") {
-      if (state.code === "GRAPH_VERSION_CHANGED" || state.message.includes("GRAPH_VERSION_CHANGED")) {
-        throw new MemberVersionChangedError(state.message);
+      const msg = state.error.message ?? state.error.code;
+      if (state.error.code === "GRAPH_VERSION_CHANGED" || msg.includes("GRAPH_VERSION_CHANGED")) {
+        throw new MemberVersionChangedError(msg);
       }
-      throw new Error(state.message);
+      throw new Error(msg);
     }
     throw new Error(t("platform.dataAwaiting"));
   };
@@ -441,6 +442,7 @@ const loading = ref(false);
 const loadingConnections = ref(false);
 const expanding = ref(false);
 const forbidden = ref(false);
+const forbiddenReason = ref<string | null>(null);
 const errorMessage = ref<string | null>(null);
 const versionChanged = ref(false);
 const drawing = ref({ drawn: 0, total: 0 });
@@ -647,15 +649,18 @@ function recordFailure(reason: unknown) {
   if (isVersionChangedError(reason)) {
     versionChanged.value = true;
     forbidden.value = false;
+    forbiddenReason.value = null;
     errorMessage.value = null;
     return;
   }
   if (reason instanceof MemberReadForbiddenError) {
     forbidden.value = true;
+    forbiddenReason.value = reason.message.trim() || null;
     errorMessage.value = null;
     return;
   }
   forbidden.value = false;
+  forbiddenReason.value = null;
   errorMessage.value = reason instanceof Error ? reason.message : String(reason);
 }
 
@@ -1396,12 +1401,6 @@ const relationSummary = computed(() =>
   activeRelationStatuses.value ? summarizeGraphRelations(activeRelationStatuses.value) : null,
 );
 
-const overviewOmittedRelations = computed<readonly PlatformGraphRelationStatus[]>(() =>
-  activeMode.value === "overview"
-    ? overviewRelations.value.filter((entry) => entry.status !== "ok")
-    : [],
-);
-
 const focusedNodeLabel = computed(() => {
   const targetId = focusedNodeId.value ?? (props.selected ? encodeGraphNodeId(props.selected) : null) ?? rootNodeId.value;
   if (!targetId) return "";
@@ -1475,6 +1474,7 @@ async function loadOverviewMode(generation: number) {
   loading.value = true;
   loadingConnections.value = false;
   forbidden.value = false;
+  forbiddenReason.value = null;
   errorMessage.value = null;
   versionChanged.value = false;
   overviewEdgesTruncated.value = false;
@@ -1571,6 +1571,7 @@ async function expandInstanceNode(refValue: PanelObjectValue, generation: number
   if (isRoot) loading.value = true;
   else expanding.value = true;
   forbidden.value = false;
+  forbiddenReason.value = null;
   errorMessage.value = null;
 
   const allLayersActive = availableLayers.value.length > 0
@@ -1719,6 +1720,7 @@ async function loadInstanceMode(generation: number) {
   clearGenerationTimer();
   loading.value = true;
   forbidden.value = false;
+  forbiddenReason.value = null;
   errorMessage.value = null;
   versionChanged.value = false;
   instanceNodes.value = new Map();
@@ -2115,16 +2117,15 @@ async function downloadPng() {
   });
 }
 
-const stopRefresh = panel.instance.onObjectChanged((target) => {
-  if (target === null) reload();
-});
+// The graph reads its own data, and is read again as a shown datum is: when the page is refreshed, when a write concerns
+// the data it reads, and when a write names a node it shows or the type of one (the nodes it shows are a list of them).
+member.data.follow(Object.keys(member.projection.data), reload, (affected) =>
+  [...overviewNodes.value.values(), ...instanceNodes.value.values()].some((node) =>
+    affected.objectTypes.includes(node.className)
+    || affected.objects.some((object) => object.objectType === node.className && object.primaryKey === node.primaryKey)));
 
 onMounted(() => {
   if (rootEl.value) paletteSize.value = readGraphPalette(rootEl.value).length;
-});
-
-onBeforeUnmount(() => {
-  stopRefresh();
 });
 </script>
 
@@ -2182,7 +2183,7 @@ onBeforeUnmount(() => {
       </button>
     </div>
     <div v-if="forbidden && drawnNodeCount > 0" class="sdk-ontology-graph-notice is-warning" role="status" data-graph-state="forbidden">
-      {{ t("platform.dataForbidden") }}
+      {{ forbiddenReason || t("platform.dataForbidden") }}
     </div>
     <div v-else-if="errorMessage && drawnNodeCount > 0" class="sdk-ontology-graph-notice is-error" role="alert" data-graph-state="error">
       {{ errorMessage }}
@@ -2233,14 +2234,6 @@ onBeforeUnmount(() => {
     >
       {{ t("platform.graphEdgesTruncated") }}
     </div>
-    <div
-      v-if="activeMode === 'overview' && overviewData?.status === 'READY' && overviewOmittedRelations.length > 0 && !loading && !loadingConnections"
-      class="sdk-ontology-graph-notice is-muted"
-      role="status"
-      data-graph-state="overview-relations-omitted"
-    >
-      {{ t("platform.graphOverviewRelationsOmitted", { count: overviewOmittedRelations.length, relations: formatRelationNames(overviewOmittedRelations) }) }}
-    </div>
 
     <template v-if="relationSummary && !loading">
       <div v-if="relationSummary.noNeighbors" class="sdk-ontology-graph-notice is-info" role="status" data-graph-state="no-neighbors">
@@ -2262,7 +2255,7 @@ onBeforeUnmount(() => {
 
     <DataState
       v-if="drawnNodeCount === 0 && (forbidden || errorMessage)"
-      :result="forbidden ? { status: 'forbidden' } : { status: 'error', message: errorMessage ?? '', retry: reload }"
+      :result="forbidden ? (forbiddenReason ? { status: 'forbidden', reason: forbiddenReason } : { status: 'forbidden' }) : { status: 'error', error: { code: 'GRAPH_LOAD_FAILED', ...(errorMessage ? { message: errorMessage } : {}) }, retry: reload }"
       :labels="dataStateLabels"
       :data-graph-state="forbidden ? 'forbidden' : 'error'"
       fill
@@ -2645,19 +2638,12 @@ onBeforeUnmount(() => {
           </div>
         </el-popover>
 
-        <button
-          type="button"
+        <GraphRelayoutButton
           class="sdk-ontology-graph-tool"
-          data-graph-action="relayout"
+          :positions="positionsParam.value.value"
           :disabled="loading || rendering || expanding"
-          :title="t('platform.graphRelayout')"
-          :aria-label="t('platform.graphRelayout')"
           @click="relayout"
-        >
-          <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
-            <path d="M13.5 8a5.5 5.5 0 1 1-1.3-3.55M13.5 2.5v2.75h-2.75" />
-          </svg>
-        </button>
+        />
 
         <span class="sdk-ontology-graph-tool-sep" aria-hidden="true" />
 

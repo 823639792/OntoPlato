@@ -3,9 +3,9 @@ import { computed } from "vue";
 import { useI18n } from "vue-i18n";
 import { directReadDeclaration, type PanelRecordQuery } from "@ontomato/contracts/panel-projection";
 import { ReadFailureMark } from "@ontomato/foundation-ui/data-state";
-import { usePanelContext } from "../panel/context";
-import { useMember, useMemberData, useMemberOutput } from "../panel/member";
-import type { PlatformObjectRecord } from "../panel/platform-objects";
+import { usePanelContext } from "@ontomato/panel-runtime/core/context";
+import { useMember, useMemberData, useMemberOutput } from "@ontomato/panel-runtime/core/member";
+import type { PlatformObjectRecord } from "@ontomato/panel-runtime/core/platform-objects";
 import { readConfigString, resolveLocalizedText } from "./localized-text";
 import type { ObjectCountItem } from "./object-count-types";
 import UnavailableTooltip from "./UnavailableTooltip.vue";
@@ -128,7 +128,7 @@ const parsedData = computed<ParsedCountData>(() => {
     return {
       kind: "error",
       total: null,
-      notice: state.message || t("platform.dataUnreachable"),
+      notice: state.error.message || t("platform.dataUnreachable"),
     };
   }
 

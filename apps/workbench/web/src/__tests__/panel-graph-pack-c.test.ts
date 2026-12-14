@@ -2,8 +2,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createApp, defineComponent, h, nextTick, ref } from "vue";
 import { createI18n } from "vue-i18n";
 import ElementPlus from "element-plus";
-import publicEn from "@ontomato/workbench-ui/locales/en";
-import { englishMessages, managerMessageTree } from "@ontomato/ontology-manager/i18n";
+import publicEn from "@ontomato/platform-core/locales/en";
+import { englishMessages, managerMessageTree } from "@ontomato/platform-core/ontology-i18n";
 import type { DirectPanelManifest } from "@ontomato/contracts/panel-manifest";
 import type { DirectProjection } from "@ontomato/contracts/product-panels";
 import type { ProductPanelReadResponse } from "@ontomato/contracts/panel-host";
@@ -22,9 +22,9 @@ import type {
   GraphCanvasNodeViewportBox,
   GraphCanvasStyleOverrides,
 } from "@ontomato/foundation-ui/graph/g6";
-import { createDirectPanelInstance } from "../../../../../packages/apps-sdk/src/panel/direct";
-import PanelMember from "../../../../../packages/apps-sdk/src/panel/PanelMember.vue";
-import { createPanelText } from "../../../../../packages/apps-sdk/src/panel/text";
+import { createDirectPanelInstance } from "@ontomato/panel-runtime/core/direct";
+import PanelMember from "@ontomato/panel-runtime/core/PanelMember.vue";
+import { createPanelText } from "@ontomato/panel-runtime/core/text";
 import ProductAssetGraph from "../../../../../packages/apps-sdk/src/base/ProductAssetGraph.vue";
 import {
   computeProductAssetGraphLayout,
@@ -35,11 +35,11 @@ import {
   type ProductAssetGraphTarget,
 } from "../../../../../packages/apps-sdk/src/base/product-asset-graph-types";
 import { PENDING_GRAPH_EDGE_ID } from "../../../../../packages/apps-sdk/src/base/object-graph-export";
-import type { ObjectListRef } from "../../../../../packages/apps-sdk/src/base/object-list-types";
+import type { ObjectListRef } from "@ontomato/panel-runtime/core/object-list-types";
 import { noOperations } from "./panel-frame";
 
 const savedFiles: Array<{ mime: string; suggestedName: string; size: number }> = [];
-vi.mock("../../../../../packages/apps-sdk/src/panel/save-file", () => ({
+vi.mock("@ontomato/panel-runtime/core/save-file", () => ({
   savePanelFile: (file: { bytes: Uint8Array; mime: string; suggestedName: string }) => {
     savedFiles.push({ mime: file.mime, suggestedName: file.suggestedName, size: file.bytes.byteLength });
   },
@@ -349,7 +349,7 @@ describe("ProductAssetGraph (D1, panelUsable: false)", () => {
       { id: "object-type:Order", name: "Order", kind: "object-type", category: "ontology" },
     ],
     edges: [
-      { source: "grant:role:r-1", target: "asset:app-1", relation: "use", storage: "governance" },
+      { source: "grant:role:r-1", target: "asset:app-1", relation: "edit", storage: "governance", label: "编辑" },
       { source: "asset:app-1", target: "asset:page-1", relation: "contains", storage: "product-index" },
       { source: "asset:page-1", target: "asset:proj-1", relation: "contains", storage: "product-index" },
       { source: "asset:proj-1", target: "object-type:Order", relation: "renders", storage: "ontology" },
@@ -415,6 +415,14 @@ describe("ProductAssetGraph (D1, panelUsable: false)", () => {
     expect(host.querySelector("[data-product-graph-counts]")?.textContent).toContain("4");
     expect(host.querySelectorAll("[data-product-graph-column]")).toHaveLength(5);
     expect(host.querySelector("[data-product-graph-scale]")?.textContent?.trim()).toBe("100%");
+
+    // Hovering an authorization node renders the owner-supplied edge label directly.
+    const roleNode = host.querySelector<SVGGElement>("[data-product-graph-node='grant:role:r-1']")!;
+    roleNode.dispatchEvent(new MouseEvent("mouseenter", { bubbles: true }));
+    await nextTick();
+    expect(host.querySelector("[data-product-graph-edge-label]")?.textContent?.trim()).toBe("编辑");
+    roleNode.dispatchEvent(new MouseEvent("mouseleave", { bubbles: true }));
+    await nextTick();
 
     // Hover highlights incident edges and mutes non-incident edges.
     const pageNode = host.querySelector<SVGGElement>("[data-product-graph-node='asset:page-1']")!;
@@ -508,6 +516,42 @@ describe("ProductAssetGraph (D1, panelUsable: false)", () => {
     await nextTick();
     expect(host.querySelector("[data-product-graph-scale]")?.textContent?.trim()).toBe("8%");
     expect(Number.parseFloat(svg.style.height)).toBeCloseTo(largeLayout.height * 0.08);
+  });
+
+  it("isolates trackpad ctrl+wheel pinch zoom to the graph canvas without letting the dialog or page zoom", async () => {
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const parentWheel = vi.fn();
+    host.addEventListener("wheel", parentWheel);
+
+    const app = createApp(ProductAssetGraph, { graph: sampleGraph });
+    app.use(ElementPlus);
+    app.use(createTestI18n());
+    app.mount(host);
+    mounted.push(app);
+    await flushUi();
+
+    const canvas = host.querySelector<HTMLElement>("[data-product-graph-canvas]")!;
+    expect(host.querySelector("[data-product-graph-scale]")?.textContent?.trim()).toBe("100%");
+
+    // Trackpad pinch-in (ctrlKey + negative deltaY) scales only the canvas and cancels browser zoom.
+    // happy-dom's WheelEvent constructor drops MouseEventInit.ctrlKey, so define ctrlKey explicitly.
+    const pinchIn = new WheelEvent("wheel", { deltaY: -40, bubbles: true, cancelable: true });
+    Object.defineProperty(pinchIn, "ctrlKey", { value: true });
+    canvas.dispatchEvent(pinchIn);
+    await nextTick();
+    expect(pinchIn.defaultPrevented).toBe(true);
+    expect(parentWheel).not.toHaveBeenCalled();
+    expect(Number.parseInt(host.querySelector("[data-product-graph-scale]")?.textContent ?? "0", 10)).toBeGreaterThan(100);
+
+    // Ordinary scrolling without ctrl/meta still bubbles normally without changing zoom.
+    const scaleAfterPinch = host.querySelector("[data-product-graph-scale]")?.textContent?.trim();
+    const normalScroll = new WheelEvent("wheel", { deltaY: 40, bubbles: true, cancelable: true });
+    canvas.dispatchEvent(normalScroll);
+    await nextTick();
+    expect(normalScroll.defaultPrevented).toBe(false);
+    expect(parentWheel).toHaveBeenCalledTimes(1);
+    expect(host.querySelector("[data-product-graph-scale]")?.textContent?.trim()).toBe(scaleAfterPinch);
   });
 
   it("hides the expand button in expanded mode and binds via a panel graph datum", async () => {

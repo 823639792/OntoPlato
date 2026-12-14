@@ -7,7 +7,6 @@ import java.util.Objects;
 import java.util.Set;
 
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.CommandLineRunner;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -33,6 +32,7 @@ import io.ontomato.dataengine.service.PraxisServiceAuthentication;
 import io.ontomato.dataengine.service.WorkbenchServiceAuthentication;
 import io.ontomato.dataengine.service.sys.UserSvc;
 import io.ontomato.dataengine.service.sys.impl.SaTokenDaoImpl;
+import io.ontomato.dataengine.service.sys.panel.GovernancePanelCopy;
 
 import cn.dev33.satoken.context.SaHolder;
 import cn.dev33.satoken.filter.SaServletFilter;
@@ -41,6 +41,7 @@ import cn.dev33.satoken.jwt.StpLogicJwtForSimple;
 import cn.dev33.satoken.router.SaRouter;
 import cn.dev33.satoken.session.SaSession;
 import cn.dev33.satoken.session.SaSessionCustomUtil;
+import cn.dev33.satoken.spring.SaTokenContextRegister;
 import cn.dev33.satoken.spring.SpringMVCUtil;
 import cn.dev33.satoken.spring.pathmatch.SaPathMatcherHolder;
 import cn.dev33.satoken.stp.StpLogic;
@@ -88,7 +89,12 @@ public class BaseConfiguration implements WebMvcConfigurer {
 
     @Bean
     SaServletFilter getSaServletFilter(SSOProps ssoProps, UserSvc userSvc,
-            WorkbenchServiceAuthentication workbench, PraxisServiceAuthentication praxisAuth) throws IOException {
+            WorkbenchServiceAuthentication workbench, PraxisServiceAuthentication praxisAuth,
+            SaTokenContextRegister saTokenContextRegister) throws IOException {
+        // Sa-Token's context register installs PathPatternParser as the global route matcher, which rejects the Ant
+        // patterns below (such as "/**/*.js"). Taking the register as a parameter builds this filter after it, so the
+        // Ant matcher Spring MVC also uses here is in place before the server accepts its first request.
+        SaStrategy.instance.routeMatcher = SaPathMatcherHolder.getPathMatcher()::match;
         var publicQueryPaths = OntologyQueryOpenApi.dataEnginePaths();
         return new SaServletFilter()
                 // validate all
@@ -148,14 +154,16 @@ public class BaseConfiguration implements WebMvcConfigurer {
                     // Platform service calls are authenticated by the platform; each endpoint decides what the service may do.
                     HttpServletRequest servletRequest = SpringMVCUtil.getRequest();
                     if (workbench.authenticated(servletRequest)) return;
-                    if (requestPath != null && requestPath.startsWith(PraxisServiceAuthentication.INTERNAL_PREFIX)
+                    if (PraxisServiceAuthentication.allowsPath(requestPath)
                             && praxisAuth.authenticated(servletRequest)) return;
                     if (servletRequest.getAttribute(io.ontomato.dataengine.service.QueryGrantService.ATTRIBUTE) != null) return;
                     if (io.ontomato.dataengine.util.SystemUtils.getCurUser() == null) {
                         // Return 401
                         if (publicQueryPaths.contains(requestPath) || SaHolder.getRequest().isAjax()) {
                             SpringMVCUtil.getResponse().setStatus(401);
-                            SaRouter.back(SaResult.error("Not logged in").setCode(401).set("data", ssoProps.getAuthUrl()));
+                            String notLoggedIn = GovernancePanelCopy.of(servletRequest.getHeader(ControllerConst.LANG_HEADER_KEY))
+                                    .get("auth.error.notLoggedIn");
+                            SaRouter.back(SaResult.error(notLoggedIn).setCode(401).set("data", ssoProps.getAuthUrl()));
                         } else {
                             // Non-Ajax request, perform a redirect
                             String back = SaFoxUtil.joinParam(SaHolder.getRequest().getUrl(), SpringMVCUtil.getRequest().getQueryString());
@@ -177,15 +185,6 @@ public class BaseConfiguration implements WebMvcConfigurer {
                 throw new ResponseStatusException(HttpStatus.FORBIDDEN, "The handler has no registered access rule");
             }
         })).addPathPatterns("/**");
-    }
-
-    @Bean
-    CommandLineRunner saCustomRegister() {
-        return a -> {
-            SaStrategy.instance.routeMatcher = (pattern, path) -> {
-                return SaPathMatcherHolder.getPathMatcher().match(pattern, path);
-            };
-        };
     }
 
 }

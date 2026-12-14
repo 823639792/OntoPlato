@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { access, mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -19,9 +19,10 @@ import { HarnessRegistry } from "../adapters/registry";
 import { runtimeLogger } from "../logging";
 import { ModelGatewayClient } from "../gateway-client";
 import { resolvedModel, type LitellmEntry, type ModelLease } from "../model";
-import type { OpenSessionSandbox } from "../sandbox";
+import { sessionSandboxDirectory, type OpenSessionSandbox } from "../sandbox";
 import { SessionEngines } from "../session-engines";
 import type { RuntimeStore } from "../store";
+import { writeUserAttachment } from "../user-attachments";
 
 const gatewayBaseUrl = "http://127.0.0.1:4100";
 
@@ -143,6 +144,7 @@ describe("SessionEngines lifecycle orchestration", () => {
       session: async () => ({ workspaceId: null, latestRunId: "run", activeRunId }),
       sessionEngine: async () => ({ engineRef: refs.at(-1) ?? null }),
       saveEngineRef: async (_scope: unknown, _id: string, ref: string) => { refs.push(ref); },
+      deleteSession: async (_scope: unknown, _id: string, release: () => Promise<void>) => { await release(); },
     } as unknown as RuntimeStore;
 
     const harness = createStubHarness();
@@ -358,5 +360,42 @@ describe("SessionEngines lifecycle orchestration", () => {
       info.mockRestore();
       await owner.close();
     }
+  });
+
+  it("rebuilds with previousContext on next open after markContextOutdated is called (idle or during an active run)", async () => {
+    const { id, scope, harness, owner, options } = createHarnessFixture();
+    try {
+      const opened = await owner.open(scope, id, options);
+      const updatedContext: RuntimeMessage[] = [{ role: "user", content: "[Agent notification: session-notice]\nDone in drawer", timestamp: Date.now() }];
+
+      // Idle engine is released immediately so the next open rebuilds from previousContext.
+      await owner.markContextOutdated(scope, id);
+      expect(harness.closedRefs).toEqual([opened.handle.engineRef]);
+
+      const rebuilt = await owner.open(scope, id, {
+        ...options,
+        previousContext: async () => updatedContext,
+      });
+      expect(rebuilt.handle).not.toBe(opened.handle);
+      expect(harness.openRequests.at(-1)?.previousContext).toEqual(updatedContext);
+
+      // Active run is NOT interrupted while running, then released on settle so the next run rebuilds.
+      owner.beginRun(scope, id, "run-1");
+      await owner.markContextOutdated(scope, id);
+      expect(harness.closedRefs).toHaveLength(1);
+      owner.endRun(scope, id);
+      await owner.settled(scope, { sessionId: id, channel: undefined }, true);
+      expect(harness.closedRefs).toEqual([opened.handle.engineRef, rebuilt.handle.engineRef]);
+    } finally {
+      await owner.close();
+    }
+  });
+
+  it("removes the whole session sandbox, read-only uploaded inputs included, when the session is deleted", async () => {
+    const { id, scope, owner } = createHarnessFixture();
+    const sandbox = sessionSandboxDirectory(root, scope, id);
+    await writeUserAttachment(join(sandbox, "workspace"), "report.xlsx", Buffer.from("data"));
+    await owner.remove(scope, id);
+    await expect(access(sandbox)).rejects.toMatchObject({ code: "ENOENT" });
   });
 });

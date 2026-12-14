@@ -39,7 +39,7 @@ Organize user-facing pages under `docs/zh/` and `docs/en/` by product area:
 6. **Reference** — HTTP/MCP interface entrypoints, OpenAPI links, configuration reference (`reference/`, `deployment/configuration.md`).
 7. **Release notes** — one page per minor release (`release-notes/<major>.<minor>.md`).
 
-Keep file paths and anchor slugs stable. Do not move or rename an existing published page unless a redirect is added at the same time in the documentation site configuration.
+Keep file paths and anchor slugs stable. Do not move or rename an existing page: the READMEs, other pages, and readers outside the repository link to these paths.
 
 ## 4. One Page, One Type
 
@@ -62,13 +62,13 @@ When an existing page mixes multiple types, follow the current layout for increm
   - tables (count, column count, and row count);
   - links (same target paths and external URLs, using language-appropriate anchors).
 - **Use exact English UI terminology**: Every UI label, menu path, page title, and button name in `docs/en/` must match the actual English interface string recorded in [`docs/glossary.md`](glossary.md). If a term is not yet in the glossary:
-  1. Look up its exact English string in the product locale sources (`packages/data-engine-core/conf-defaults/lang/en.json`, `packages/data-engine-core/src/main/resources/applications/*.json`, `packages/workbench-server/src/i18n/locales/en.ts`, `packages/workbench-ui/src/locales/base/en.ts`, `packages/platform-admin/src/locales/en.ts`, `packages/ontology-manager/src/locales/en.ts`, `packages/platform-schedules/src/locales/en.ts`).
+  1. Look up its exact English string in the product locale sources (`packages/data-engine-core/conf-defaults/lang/en.json`, `packages/data-engine-core/src/main/resources/applications/*.json`, `packages/workbench-server/src/i18n/locales/en.ts`, `packages/platform-core/src/locales/base/en.ts`, `packages/platform-core/src/locales/base/platform-schedules-en.ts`, `packages/platform-core/src/ontology-i18n/locales/en.ts`, `packages/platform-admin/src/locales/en.ts`, `packages/builtin-panels/*/*/panel.json`).
   2. Add the verified pair to [`docs/glossary.md`](glossary.md) in the same PR.
   3. Only invent a `Docs convention` term when the UI has no corresponding label, and document it in `docs/glossary.md`.
 
 ## 6. Agent-Friendly Writing Rules
 
-OntoPlato documentation is consumed directly by AI Agents (via `llms.txt`, raw `.md` files, and RAG/search) as well as human operators. Follow every rule below:
+OntoPlato documentation is consumed directly by AI Agents (as raw `.md` files and through RAG/search) as well as human operators. Follow every rule below:
 
 1. **Lead with the answer**: Open every page with one sentence stating who the page is for, what it does, or the core conclusion. Open major sections with a direct summary sentence before diving into details.
 2. **Make every section self-contained**: An Agent may retrieve a single H2/H3 section in isolation. Repeat the critical precondition, target file, service name, or role inside the section instead of writing "as noted above" or assuming linear reading.

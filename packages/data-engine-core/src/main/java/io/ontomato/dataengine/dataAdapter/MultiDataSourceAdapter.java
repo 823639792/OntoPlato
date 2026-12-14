@@ -8,6 +8,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.TimeZone;
 import java.util.TreeMap;
@@ -97,8 +98,10 @@ public class MultiDataSourceAdapter extends SandboxDataAdapter {
 	}
 
 	private String singleConfiguredSource() {
-		List<DataSourceEntry> sources = definition.getDataSources();
-		return sources.size() == 1 ? sources.get(0).getId() : null;
+		List<DataSourceEntry> businessSources = definition.getDataSources().stream()
+				.filter(source -> !source.isBuiltin())
+				.toList();
+		return businessSources.size() == 1 ? businessSources.get(0).getId() : null;
 	}
 
 	/** The source both ends of an edge live in. @throws IllegalArgumentException when they differ */
@@ -318,8 +321,8 @@ public class MultiDataSourceAdapter extends SandboxDataAdapter {
 	}
 
 	@Override
-	public void validateClassNameFormat(String className) throws Exception {
-		delegateOfClass(className).validateClassNameFormat(className);
+	public Optional<ClassNameRejection> rejectClassName(String className) {
+		return delegateOfClass(className).rejectClassName(className);
 	}
 
 	/**

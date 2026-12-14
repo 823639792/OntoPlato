@@ -1,6 +1,10 @@
 package io.ontomato.dataengine.schedules;
 
+import static io.ontomato.dataengine.schedules.ScheduleJson.*;
+
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import jakarta.servlet.http.HttpServletRequest;
 import io.ontomato.dataengine.service.LangService;
 import io.ontomato.dataengine.service.PreviewExecution;
 import io.ontomato.dataengine.service.authorization.ManagementRequestAccess.Owned;
@@ -23,7 +27,15 @@ public class PlatformTaskController {
       org.springframework.http.converter.HttpMessageNotReadableException.class,
       org.springframework.beans.TypeMismatchException.class,
       org.springframework.web.bind.ServletRequestBindingException.class})
-  public ResponseEntity<?> failure(Exception error, Locale locale) {
+  public ResponseEntity<?> failure(Exception error, Locale locale, HttpServletRequest request) {
+    var pattern = request.getAttribute(org.springframework.web.servlet.HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE);
+    if (!TriggerPanelOperations.MAPPING.equals(pattern)) return scheduleFailure(error, locale);
+    var variables = (java.util.Map<?, ?>) request.getAttribute(
+        org.springframework.web.servlet.HandlerMapping.URI_TEMPLATE_VARIABLES_ATTRIBUTE);
+    return TriggerPanelOperations.receipt(error, language, locale, "save".equals(variables.get("operation")));
+  }
+
+  private ResponseEntity<ObjectNode> scheduleFailure(Exception error, Locale locale) {
     int status =
         error instanceof io.ontomato.dataengine.service.agent.AgentHttpException credential
             ? credential.status()
@@ -72,6 +84,24 @@ public class PlatformTaskController {
                 "correlationId",
                 java.util.Objects.toString(
                     org.apache.logging.log4j.ThreadContext.get("correlationId"), "schedule")));
+  }
+
+  record PanelTriggerId(String id) {}
+
+  @PostMapping(TriggerPanelOperations.RECORD_SUBPATH)
+  public ObjectNode panelRecord(@RequestBody PanelTriggerId input) {
+    if (input == null || input.id() == null || input.id().isEmpty()) {
+      throw ScheduleJson.bad("Missing trigger identifier");
+    }
+    var task = service.detail(input.id());
+    return object("success", true, "data", object("title", task.get("title")));
+  }
+
+  @PostMapping(TriggerPanelOperations.WRITE_PATH)
+  public ResponseEntity<ObjectNode> panelWrite(@PathVariable String operation, @RequestBody JsonNode call,
+      @RequestHeader(value = "Idempotency-Key", required = false) UUID intentId, Locale locale,
+      HttpServletRequest request) {
+    return TriggerPanelOperations.execute(service, language, operation, call, intentId, locale, PreviewExecution.isPreview(request));
   }
 
   @GetMapping
@@ -144,6 +174,40 @@ public class PlatformTaskController {
       @PathVariable String id, @RequestHeader("Idempotency-Key") UUID key, Locale locale,
       jakarta.servlet.http.HttpServletRequest request) {
     return ResponseEntity.accepted().body(service.manual(id, key, locale.toLanguageTag(), PreviewExecution.isPreview(request)));
+  }
+
+  /** Event-driven triggers accept one idempotent event per call. */
+  @PostMapping("/{id}/events")
+  public ResponseEntity<JsonNode> event(
+      @PathVariable String id,
+      @RequestHeader(value = "Idempotency-Key", required = false) UUID key,
+      @RequestBody(required = false) JsonNode input,
+      Locale locale,
+      jakarta.servlet.http.HttpServletRequest request) {
+    var event = CloudEvent.parse(input, key);
+    return ResponseEntity.accepted().body(
+        service.event(id, event.id(), event, locale.toLanguageTag(),
+            PreviewExecution.isPreview(request)));
+  }
+
+  @PostMapping("/{id}/runs/{runId}/cancel")
+  public JsonNode cancel(
+      @PathVariable String id,
+      @PathVariable UUID runId,
+      @RequestBody(required = false) JsonNode input,
+      Locale locale) {
+    return service.cancel(id, runId, input == null ? ScheduleJson.object() : input,
+        locale.toLanguageTag());
+  }
+
+  @PostMapping("/{id}/runs/{runId}/retry")
+  public ResponseEntity<JsonNode> retry(
+      @PathVariable String id,
+      @PathVariable UUID runId,
+      @RequestHeader("Idempotency-Key") UUID retryId,
+      Locale locale) {
+    return ResponseEntity.accepted().body(
+        service.retry(id, runId, retryId, locale.toLanguageTag()));
   }
 
   @GetMapping("/{id}/runs")

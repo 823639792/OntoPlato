@@ -2,6 +2,7 @@ package io.ontomato.dataengine.applications;
 
 import com.alibaba.fastjson2.JSONObject;
 import com.fasterxml.jackson.annotation.JsonInclude;
+import io.ontomato.dataengine.service.BuiltinProductIds;
 import io.ontomato.dataengine.service.PlatformEvents;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -13,7 +14,6 @@ import org.springframework.jdbc.core.JdbcTemplate;
 /** Extracts entry root changes from application declarations and appends them to {@link PlatformEvents}. */
 public final class ApplicationEntryEvents {
     private static final String TYPE = PlatformEvents.APPLICATION_ENTRY_ROOTS_CHANGED;
-    private static final String PLATFORM_CONVERSATION_PANEL_ID = "builtin-product-agents-conversation";
 
     private ApplicationEntryEvents() {}
 
@@ -33,6 +33,19 @@ public final class ApplicationEntryEvents {
         return applicationId + "/" + useId;
     }
 
+    public static Map<String, Roots> rootsInDomain(ApplicationCatalog catalog, String domainId, String entryKey) {
+        var result = new LinkedHashMap<String, Roots>();
+        for (var application : catalog.entriesInDomain(domainId)) {
+            var app = application.application();
+            var roots = roots(app, application.entries());
+            for (var entry : application.entries()) {
+                var key = entryId(app.getString("id"), entry.id());
+                if (entryKey == null || entryKey.equals(key)) result.put(key, roots.getOrDefault(key, Roots.EMPTY));
+            }
+        }
+        return result;
+    }
+
     static Map<String, Roots> roots(JSONObject app, List<ApplicationPanelUse> entries) {
         var applicationId = app.getString("id");
         return roots(applicationId, entries, ApplicationCatalog.entryFramePanelId(app));
@@ -46,7 +59,7 @@ public final class ApplicationEntryEvents {
                 panels.add(entry.panelId());
                 if (framePanelId != null) panels.add(framePanelId);
             }
-            if (entry.frameConversationEntry()) panels.add(PLATFORM_CONVERSATION_PANEL_ID);
+            if (entry.frameConversationEntry()) panels.add(BuiltinProductIds.PLATFORM_CONVERSATION_PANEL_ID);
             var agents = entry.defaultAgent() != null && "id".equals(entry.defaultAgent().kind())
                     ? List.of(entry.defaultAgent().id()) : List.<String>of();
             if (!panels.isEmpty() || !agents.isEmpty()) {

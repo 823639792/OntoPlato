@@ -4,9 +4,9 @@ import io.ontomato.dataengine.service.authorization.ManagementRequestAccess.Owne
 
 import io.ontomato.dataengine.applications.ApplicationCatalog;
 import io.ontomato.dataengine.core.bean.R;
+import io.ontomato.dataengine.productstorage.GovernedEntryDependencies;
 import io.ontomato.dataengine.service.PlatformEvents;
 import io.ontomato.dataengine.service.WorkbenchServiceAuthentication;
-import io.ontomato.dataengine.service.authorization.EntryDependencyChanges;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.Map;
 import java.util.Set;
@@ -22,22 +22,31 @@ import org.springframework.web.server.ResponseStatusException;
 @Owned
 public final class EntryDependencyController {
     public static final String AFFECTED_ROOTS = "/platform/applications/service/affected-entry-roots";
-    public static final String PUBLICATION = "/permissions/service/entry-dependency-changes";
+    public static final String DEPENDENCIES = "/platform/applications/service/entry-dependencies";
     public static final String EVENTS = "/platform/events/service";
 
     public record AffectedRoots(String domainId, Set<String> panelIds) {}
+    public record ReadDependencies(String domainId, String entryKey) {}
 
     private final ApplicationCatalog catalog;
+    private final GovernedEntryDependencies dependencies;
     private final PlatformEvents events;
-    private final EntryDependencyChanges changes;
     private final WorkbenchServiceAuthentication authentication;
 
-    public EntryDependencyController(ApplicationCatalog catalog, PlatformEvents events,
-            EntryDependencyChanges changes, WorkbenchServiceAuthentication authentication) {
+    public EntryDependencyController(ApplicationCatalog catalog, GovernedEntryDependencies dependencies, PlatformEvents events,
+            WorkbenchServiceAuthentication authentication) {
         this.catalog = catalog;
+        this.dependencies = dependencies;
         this.events = events;
-        this.changes = changes;
         this.authentication = authentication;
+    }
+
+    @PostMapping(DEPENDENCIES)
+    public R<?> dependencies(HttpServletRequest request, @RequestBody ReadDependencies input) {
+        authentication.authenticate(request);
+        if (input.domainId() == null || input.domainId().isBlank() || input.entryKey() != null && input.entryKey().isBlank())
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "A domain ID and, if supplied, an entry key are required");
+        return R.of(Map.of("entries", dependencies.read(input.domainId(), input.entryKey())));
     }
 
     @PostMapping(AFFECTED_ROOTS)
@@ -46,13 +55,6 @@ public final class EntryDependencyController {
         if (input.panelIds() == null || input.domainId() != null && input.domainId().isBlank())
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "A panel set is required");
         return R.of(Map.of("entries", catalog.affectedEntryRoots(input.domainId(), input.panelIds())));
-    }
-
-    @PostMapping(PUBLICATION)
-    public Map<String, Boolean> publish(HttpServletRequest request, @RequestBody EntryDependencyChanges.Publication input) {
-        authentication.authenticate(request);
-        changes.apply(input);
-        return Map.of("success", true);
     }
 
     @GetMapping(EVENTS)

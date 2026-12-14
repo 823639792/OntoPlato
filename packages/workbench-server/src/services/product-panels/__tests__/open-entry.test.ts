@@ -3,8 +3,9 @@ import { PRODUCT_PROJECTION } from "@ontomato/contracts/platform-object-types";
 import type { CurrentProductRow } from "../../../infrastructure/product-current";
 import { openApplicationDefinitions } from "../open-entry";
 
-const mocks = vi.hoisted(() => ({ open: vi.fn(), find: vi.fn() }));
-vi.mock("../java-panel-reads", () => ({ openViaJava: mocks.open }));
+const mocks = vi.hoisted(() => ({ open: vi.fn(), admit: vi.fn(), find: vi.fn(), homePanelId: vi.fn() }));
+vi.mock("../java-panel-reads", () => ({ openViaJava: mocks.open, admitEntryViaJava: mocks.admit }));
+vi.mock("../../platform-home/store", () => ({ platformHomeStore: { homePanelId: mocks.homePanelId } }));
 vi.mock("../../../infrastructure/product-current", async original => ({
   ...await original<typeof import("../../../infrastructure/product-current")>(), findCurrentProducts: mocks.find,
 }));
@@ -22,29 +23,29 @@ const panel = (targets: Record<string, string>) => ({
   manifest: { state: {}, members: Object.fromEntries(Object.entries(targets).map(([name, projectionId]) => [name, { target: { projectionId } }])) },
 });
 const use = { id: "list", names: { en: "list" }, pageKey: "app-list", path: "/applications/app-test/list", panelId: "content" };
-const other = { id: "other", names: { en: "other" }, pageKey: "app-other", path: "/applications/app-test/other", panelId: "secret-panel" };
 const entry = {
   applicationId: "app-test", use, framePanelId: "frame", allowStandalone: false,
-  menu: { groups: [], panelUses: [use, other], singleEntry: false },
+  menu: { groups: [], panelUses: [use], singleEntry: false },
 };
 const range = (objectIds: string[]) => ({ USE: { fixed: false, authorId: null, objectIds, all: false } });
-const visibility = { PANEL: range(["content", "frame"]), PROJECTION: range(["shared"]), COMPONENT: range([]) };
+const visibility = { PROJECTION: range(["shared"]), COMPONENT: range([]) };
 
 beforeEach(() => {
   vi.resetAllMocks();
   for (const rows of Object.values(records)) rows.clear();
+  mocks.homePanelId.mockResolvedValue(null);
   mocks.open.mockResolvedValue({ viewer: owner, entry, visibility });
+  mocks.admit.mockResolvedValue({ viewer: owner, status: "ready" });
   mocks.find.mockImplementation(async (_domainId: string, kind: keyof typeof records, ids: string[]) =>
     new Map(ids.flatMap(id => records[kind].has(id) ? [[id, records[kind].get(id)]] : [])));
   add("panel", "frame", panel({ visible: "shared" }));
   add("panel", "content", panel({ visible: "shared", secret: "secret", removed: "missing" }));
-  add("panel", "secret-panel", panel({}));
   for (const id of ["shared", "secret"]) add("projection", id, {
     componentId: "@ontomato/sdk:DataTable", data: {}, config: {}, inputs: {}, outputs: {},
   });
 });
 
-it("assembles the current definitions only inside the authoritative opening's range", async () => {
+it("consumes the Java owner's admitted menu and panel roots directly while keeping projection checks", async () => {
   const reply = await openApplicationDefinitions({ path: use.path }, credentials);
   expect(mocks.open).toHaveBeenCalledTimes(1);
   expect(reply.entry).toMatchObject({
@@ -75,7 +76,7 @@ it("selects a registered literal for a dynamic placement and keeps the admitted 
   const placed = { ...use, panelId: "dynamic-content", inputs: { selected: { literal: ref("secret") } } };
   mocks.open.mockResolvedValue({
     viewer: owner, entry: { ...entry, framePanelId: "dynamic-frame", use: placed },
-    visibility: { ...visibility, PANEL: range(["dynamic-frame", "dynamic-content"]) },
+    visibility,
   });
 
   const result = await openApplicationDefinitions({ path: use.path }, credentials);
@@ -85,7 +86,44 @@ it("selects a registered literal for a dynamic placement and keeps the admitted 
   expect(result.entry.pageSkillContext).toMatchObject({ applicationId: entry.applicationId, useId: use.id, panelId: placed.panelId, memberPath: [] });
 });
 
-it("does not hand out either definition when the opening root is outside the range", async () => {
-  mocks.open.mockResolvedValue({ viewer: owner, entry, visibility: { ...visibility, PANEL: range(["frame"]) } });
-  await expect(openApplicationDefinitions({ path: use.path }, credentials)).rejects.toMatchObject({ status: 403 });
+it("falls back to the admitted default home panel when Java rejects a personal home override", async () => {
+  const homeUse = { id: "home", names: { en: "Home" }, pageKey: "home", path: "/home", panelId: "default-home" };
+  add("panel", "default-home", panel({}));
+  add("panel", "revoked-home", panel({}));
+  mocks.homePanelId.mockResolvedValue("revoked-home");
+  mocks.admit.mockResolvedValueOnce({ viewer: owner, status: "forbidden", code: "OBJECT_FORBIDDEN", reason: "The panel cannot be used" });
+  mocks.open.mockResolvedValue({
+    viewer: owner,
+    entry: {
+      applicationId: "home", use: homeUse, framePanelId: "frame", allowStandalone: false,
+      menu: { groups: [], panelUses: [homeUse], singleEntry: true },
+    },
+    visibility,
+  });
+
+  const result = await openApplicationDefinitions({ path: "/home" }, credentials);
+  expect(mocks.admit).toHaveBeenCalledWith({ applicationId: "home", useId: "home", panelId: "revoked-home" }, credentials);
+  expect(result.content?.panel.id).toBe("default-home");
+  expect(result.entry.pageSkillContext).toMatchObject({ applicationId: "home", useId: "home", panelId: "default-home" });
+});
+
+it("uses a personal home override when Java admits it through admit-entry", async () => {
+  const homeUse = { id: "home", names: { en: "Home" }, pageKey: "home", path: "/home", panelId: "default-home" };
+  add("panel", "default-home", panel({}));
+  add("panel", "custom-home", panel({}));
+  mocks.homePanelId.mockResolvedValue("custom-home");
+  mocks.admit.mockResolvedValueOnce({ viewer: owner, status: "ready" });
+  mocks.open.mockResolvedValue({
+    viewer: owner,
+    entry: {
+      applicationId: "home", use: homeUse, framePanelId: "frame", allowStandalone: false,
+      menu: { groups: [], panelUses: [homeUse], singleEntry: true },
+    },
+    visibility,
+  });
+
+  const result = await openApplicationDefinitions({ path: "/home" }, credentials);
+  expect(mocks.admit).toHaveBeenCalledWith({ applicationId: "home", useId: "home", panelId: "custom-home" }, credentials);
+  expect(result.content?.panel.id).toBe("custom-home");
+  expect(result.entry.pageSkillContext).toMatchObject({ applicationId: "home", useId: "home", panelId: "custom-home" });
 });

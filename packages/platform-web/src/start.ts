@@ -1,21 +1,19 @@
-import { followThemeChanges, initializePlatformTheme } from "@ontomato/workbench-ui/composables/useTheme";
+import "./panel-runtime-setup";
+import { followThemeChanges, initializePlatformTheme } from "@ontomato/platform-core/composables/useTheme";
 import { createApp, type App as VueApp } from "vue";
 import { installProductEmbedding } from './app-host';
 import { createPinia } from "pinia";
 import ElementPlus from "element-plus";
 import { createRouter, createWebHashHistory, type Router, type RouteRecordRaw } from "vue-router";
 import App from "./App.vue";
-import { installWorkbenchI18n, workbenchLanguage, type WorkbenchI18n } from "@ontomato/workbench-ui/i18n";
+import { installWorkbenchI18n, workbenchLanguage, type WorkbenchI18n } from "@ontomato/platform-core/i18n";
 import {
-  installWorkbenchGuards,
-  installWorkbenchContent,
-  ontologyServiceAccessKey,
   startWorkbenchSessionWatcher,
-  type OntologyServiceAccess,
-  type WorkbenchContent,
-} from "@ontomato/workbench-ui";
+} from "@ontomato/platform-core";
+import { installWorkbenchGuards } from "./workbench-guard";
+import { installWorkbenchContent, type WorkbenchContent } from "./content";
 import { installOntomatoTheme } from "@ontomato/design-tokens";
-import { installPanelBackPopStateListener } from "@ontomato/platform-shell";
+import { installPanelBackPopStateListener } from "@ontomato/panel-runtime";
 import { resetApplicationCatalog } from "./catalog";
 import { DETAIL_SELECTIONS, detailSelectionGuard } from "./detail-selection";
 import { installKeptPageAddressGuard } from "./kept-page-address";
@@ -28,7 +26,6 @@ export interface WorkbenchWebOptions {
   /** Static workbench content (original matching rules and sentences; module-level code reads it at call time). */
   content: WorkbenchContent;
   /** Visibility of the entries that open the Ontology Service (function-area link and admin tab). */
-  ontologyService: OntologyServiceAccess;
   routes: (app: VueApp, router: Router, i18n: WorkbenchI18n) => RouteRecordRaw[];
 }
 
@@ -67,7 +64,6 @@ export function startWorkbenchWeb(options: WorkbenchWebOptions): void {
   };
   window.addEventListener("storage", followPreferences);
   app.onUnmount(() => window.removeEventListener("storage", followPreferences));
-  app.provide(ontologyServiceAccessKey, options.ontologyService);
   app.use(i18n);
   app.use(ElementPlus);
   app.use(pinia);

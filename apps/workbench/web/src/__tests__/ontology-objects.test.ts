@@ -24,9 +24,9 @@ import { platformTypeTableEntrySchema } from "@ontomato/contracts/platform-type-
 import { components } from "../../../../../packages/apps-sdk/src/catalogue";
 import { useApplicationCatalog } from "../../../../../packages/platform-web/src/catalog";
 import PanelApplicationRoute from "../../../../../packages/platform-web/src/pages/PanelApplicationRoute.vue";
-import source from "../../../../../packages/ontology-manager/resources/builtin-panels/ontology-objects/panel.json";
-import html from "../../../../../packages/ontology-manager/resources/builtin-panels/ontology-objects/panel.html?raw";
-import module from "../../../../../packages/ontology-manager/resources/builtin-panels/ontology-objects/panel.mjs?raw";
+import source from "../../../../../packages/builtin-panels/ontology/ontology-objects/panel.json";
+import html from "../../../../../packages/builtin-panels/ontology/ontology-objects/panel.html?raw";
+import module from "../../../../../packages/builtin-panels/ontology/ontology-objects/panel.mjs?raw";
 import {
   humanIntents,
   installPlatform,
@@ -733,6 +733,7 @@ function mountObjectsRoute(
           entry: { path: "/ontology", renderer: "panels" },
           scheduleAdapter: null,
           releaseId: null,
+          entryPaths: [use.path, "/browser/data", "/browser/data/warehouse", "/ontology/relations/detail", "/ontology/panels"],
           panelUses: [use],
         },
       ];
@@ -1144,7 +1145,7 @@ describe("ontology-objects cleaned builtin panel", () => {
       {
         onRead(body) {
           if (!("operations" in body) && body.memberPath[0]?.member === "detail") {
-            return Response.json({ status: "error", message: "Upstream ontology service unavailable (503)" });
+            return Response.json({ status: "error", error: { code: "PANEL_READ_FAILED", message: "Upstream ontology service unavailable (503)" } });
           }
           return undefined;
         },
@@ -1169,7 +1170,7 @@ describe("ontology-objects cleaned builtin panel", () => {
       {
         onRead(body) {
           if (!("operations" in body) && body.memberPath[0]?.member === "attributeRowForm") {
-            return Response.json({ status: "error", message: "Attribute metadata endpoint timed out" });
+            return Response.json({ status: "error", error: { code: "PANEL_READ_FAILED", message: "Attribute metadata endpoint timed out" } });
           }
           return undefined;
         },
@@ -1200,10 +1201,10 @@ describe("ontology-objects cleaned builtin panel", () => {
       {
         onRead(body) {
           if (!("operations" in body) && body.memberPath[0]?.member === "detail" && failDetailReread) {
-            return Response.json({ status: "error", message: "Temporary class refresh failure" });
+            return Response.json({ status: "error", error: { code: "PANEL_READ_FAILED", message: "Temporary class refresh failure" } });
           }
           if (!("operations" in body) && body.memberPath[0]?.member === "attributeRowForm" && failAttrFormReread) {
-            return Response.json({ status: "error", message: "Temporary attribute refresh failure" });
+            return Response.json({ status: "error", error: { code: "PANEL_READ_FAILED", message: "Temporary attribute refresh failure" } });
           }
           return undefined;
         },

@@ -10,6 +10,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import io.ontomato.dataengine.config.ControllerConst;
 import io.ontomato.dataengine.controller.bean.IdVo;
 import io.ontomato.dataengine.core.bean.Page;
 import io.ontomato.dataengine.core.bean.PageCdt;
@@ -65,7 +66,7 @@ public class PostController {
     public R<String> saveOrUpdate(HttpServletRequest request, HttpServletResponse response, @RequestBody SysPost post) {
     	User user = SystemUtils.getCurUser();
     	post.setDomainId(user.getDomainId());
-        String id = postSvc.saveOrUpdate(post);
+        String id = postSvc.saveOrUpdate(post, request.getHeader(ControllerConst.LANG_HEADER_KEY));
         return R.ok(id);
     }
 

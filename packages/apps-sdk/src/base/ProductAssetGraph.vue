@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, useId, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { ElButton } from "element-plus/es/components/button/index";
 import { ElTooltip } from "element-plus/es/components/tooltip/index";
 import { DataState, type DataStateResult } from "@ontomato/foundation-ui/data-state";
-import { useMember, useMemberData, useMemberOutput, useMemberParam } from "../panel/member";
-import { useDataStateLabels } from "./data-state-labels";
+import { useMember, useMemberData, useMemberOutput, useMemberParam } from "@ontomato/panel-runtime/core/member";
+import { useDataStateLabels } from "@ontomato/panel-runtime/core/data-state-labels";
+import { useEntryOpenable } from "./entry-navigation";
 import { SdkDialog } from "../ui/SdkDialog";
 import {
   computeProductAssetGraphLayout,
@@ -82,6 +83,7 @@ const graphDatum = (() => {
 })();
 
 const navigateParam = member ? useMemberParam("navigate") : null;
+const { canOpenReference } = useEntryOpenable();
 
 const i18n = (() => {
   try {
@@ -128,15 +130,12 @@ const EDGE_LABELS: Record<string, readonly [string, string]> = {
   identity: ["ontology.productApplicationIdentity", "Application identity"],
   "depends-on": ["ontology.productEdgeDependsOn", "Depends on"],
   "uses-policy": ["ontology.productGraphUsesPolicy", "Uses permission policy"],
-  enter: ["ontology.productGraphGrantsEntry", "Can enter"],
-  view: ["ontology.productGraphGrantsView", "Can view"],
-  use: ["ontology.productEdgeUse", "Use grant"],
-  edit: ["ontology.productEditGrant", "Edit access"],
 };
 
-function edgeLabel(relation: string): string {
-  const entry = EDGE_LABELS[relation];
-  return entry ? translate([entry[0]], entry[1]) : relation;
+function edgeLabel(edge: ProductAssetGraphEdge): string {
+  if (edge.label) return edge.label;
+  const entry = EDGE_LABELS[edge.relation];
+  return entry ? translate([entry[0]], entry[1]) : edge.relation;
 }
 
 const KIND_LABELS: Record<string, readonly [string, string]> = {
@@ -151,7 +150,6 @@ const KIND_LABELS: Record<string, readonly [string, string]> = {
   policy: ["ontology.productGraphPermissionPolicy", "Permission policy"],
   entry: ["ontology.productGraphEntry", "Application entry"],
   role: ["ontology.productRole", "Role"],
-  domain: ["ontology.productDomainMembers", "Domain members"],
 };
 
 function nodeKindLabel(node: ProductAssetGraphNode): string {
@@ -236,14 +234,90 @@ function fitAtReadableScale(): void {
   scaleToFit(READABLE_MIN_SCALE);
 }
 
+let gestureBaseScale = 1;
+function onCanvasWheel(event: WheelEvent): void {
+  if (!event.ctrlKey && !event.metaKey) return;
+  // Isolate trackpad pinch / ctrl+wheel zoom to the graph canvas so the surrounding dialog and page never zoom.
+  event.preventDefault();
+  event.stopPropagation();
+  const el = canvasEl.value;
+  if (!el || event.deltaY === 0) return;
+  const prevScale = scale.value;
+  const factor = Math.exp(-event.deltaY * 0.01);
+  const nextScale = Math.max(MIN_SCALE, Math.min(MAX_SCALE, prevScale * factor));
+  if (nextScale === prevScale) return;
+  const rect = el.getBoundingClientRect();
+  const pointerX = event.clientX - rect.left;
+  const pointerY = event.clientY - rect.top;
+  const ratio = nextScale / prevScale;
+  const nextScrollLeft = (el.scrollLeft + pointerX) * ratio - pointerX;
+  const nextScrollTop = (el.scrollTop + pointerY) * ratio - pointerY;
+  scale.value = nextScale;
+  void nextTick(() => {
+    if (canvasEl.value === el) {
+      el.scrollLeft = Math.max(0, nextScrollLeft);
+      el.scrollTop = Math.max(0, nextScrollTop);
+    }
+  });
+}
+
+function onCanvasGestureStart(event: Event): void {
+  event.preventDefault();
+  event.stopPropagation();
+  gestureBaseScale = scale.value;
+}
+
+function onCanvasGestureChange(event: Event): void {
+  event.preventDefault();
+  event.stopPropagation();
+  const gestureScale = (event as Event & { scale?: number }).scale;
+  if (typeof gestureScale !== "number" || !Number.isFinite(gestureScale) || gestureScale <= 0) return;
+  scale.value = Math.max(MIN_SCALE, Math.min(MAX_SCALE, gestureBaseScale * gestureScale));
+}
+
+function onCanvasGestureEnd(event: Event): void {
+  event.preventDefault();
+  event.stopPropagation();
+}
+
+let boundZoomEl: HTMLElement | null = null;
+function detachCanvasZoomListeners(): void {
+  if (!boundZoomEl) return;
+  boundZoomEl.removeEventListener("wheel", onCanvasWheel);
+  boundZoomEl.removeEventListener("gesturestart", onCanvasGestureStart);
+  boundZoomEl.removeEventListener("gesturechange", onCanvasGestureChange);
+  boundZoomEl.removeEventListener("gestureend", onCanvasGestureEnd);
+  boundZoomEl = null;
+}
+
+function attachCanvasZoomListeners(el: HTMLElement | null): void {
+  if (boundZoomEl === el) return;
+  detachCanvasZoomListeners();
+  if (!el) return;
+  el.addEventListener("wheel", onCanvasWheel, { passive: false });
+  el.addEventListener("gesturestart", onCanvasGestureStart, { passive: false });
+  el.addEventListener("gesturechange", onCanvasGestureChange, { passive: false });
+  el.addEventListener("gestureend", onCanvasGestureEnd, { passive: false });
+  boundZoomEl = el;
+}
+
 let resizeObserver: ResizeObserver | undefined;
 onMounted(() => {
+  attachCanvasZoomListeners(canvasEl.value);
   if (props.expanded && canvasEl.value && typeof ResizeObserver !== "undefined") {
     resizeObserver = new ResizeObserver(fitAtReadableScale);
     resizeObserver.observe(canvasEl.value);
     fitAtReadableScale();
   }
 });
+
+watch(
+  canvasEl,
+  (el) => {
+    attachCanvasZoomListeners(el);
+  },
+  { immediate: true, flush: "post" },
+);
 
 watch(
   () => [props.expanded, canvasEl.value, layout.value?.width, layout.value?.height] as const,
@@ -257,7 +331,10 @@ watch(
   },
 );
 
-onBeforeUnmount(() => resizeObserver?.disconnect());
+onBeforeUnmount(() => {
+  detachCanvasZoomListeners();
+  resizeObserver?.disconnect();
+});
 
 function isRelatedEdge(edge: ProductAssetGraphEdge): boolean {
   return focusedNode.value !== null && (edge.source === focusedNode.value || edge.target === focusedNode.value);
@@ -268,9 +345,15 @@ function edgePath(edge: ProductAssetGraphEdge): string {
   return current ? productAssetEdgePath(edge, current.positions) : "";
 }
 
+function isNodeOpenable(node: ProductAssetGraphNode): boolean {
+  const target = resolveProductAssetTarget(node);
+  if (!target) return false;
+  return canOpenReference(target.ref, { memberKey: member?.key });
+}
+
 function activateNode(node: ProductAssetGraphNode): void {
   const target = resolveProductAssetTarget(node);
-  if (!target) return;
+  if (!target || !isNodeOpenable(node)) return;
   if (navigateParam) {
     navigateParam.set({ className: target.ref.className, primaryKey: target.ref.primaryKey });
   }
@@ -301,7 +384,7 @@ const countsText = computed(() =>
 const captionText = computed(() =>
   translate(
     ["ontology.productGraphCaption"],
-    "Reference arrows point to referenced assets. Roles use permission policies that grant access to application entries and objects. Grant details are limited to editable assets.",
+    "Reference arrows point to referenced assets. Roles use permission policies that grant access to application entries and objects. Grant details are limited to assets with edit permission.",
   ),
 );
 
@@ -465,7 +548,7 @@ defineExpose({ fit, zoomIn, zoomOut, actualSize, scale });
               :class="{ 'related-edge': isRelatedEdge(edge), 'muted-edge': focusedNode !== null && !isRelatedEdge(edge) }"
               :data-product-graph-edge="`${edge.source}:${edge.target}:${edge.relation}`"
             >
-              <title>{{ edgeLabel(edge.relation) }}</title>
+              <title>{{ edgeLabel(edge) }}</title>
               <path
                 :id="`${graphId}-edge-${index}`"
                 :d="edgePath(edge)"
@@ -473,24 +556,24 @@ defineExpose({ fit, zoomIn, zoomOut, actualSize, scale });
                 :marker-end="`url(#${graphId}-arrow)`"
               />
               <text v-if="isRelatedEdge(edge)" class="edge-label" data-product-graph-edge-label>
-                <textPath :href="`#${graphId}-edge-${index}`" startOffset="45%">{{ edgeLabel(edge.relation) }}</textPath>
+                <textPath :href="`#${graphId}-edge-${index}`" startOffset="45%">{{ edgeLabel(edge) }}</textPath>
               </text>
             </g>
             <g
               v-for="node in resolvedGraph.nodes"
               :key="node.id"
               :transform="`translate(${layout.positions.get(node.id)?.x ?? 0},${layout.positions.get(node.id)?.y ?? 0})`"
-              :class="['node', { 'is-asset': Boolean(node.assetId) }]"
-              :role="node.assetId ? 'link' : undefined"
-              :tabindex="node.assetId ? 0 : undefined"
+              :class="['node', { 'is-asset': isNodeOpenable(node) }]"
+              :role="isNodeOpenable(node) ? 'link' : undefined"
+              :tabindex="isNodeOpenable(node) ? 0 : undefined"
               :data-product-graph-node="node.id"
               :data-product-graph-asset-id="node.assetId ?? undefined"
               @mouseenter="focusedNode = node.id"
               @mouseleave="focusedNode = null"
               @focus="focusedNode = node.id"
               @blur="focusedNode = null"
-              @click="activateNode(node)"
-              @keydown.enter.prevent="activateNode(node)"
+              @click="isNodeOpenable(node) ? activateNode(node) : undefined"
+              @keydown.enter.prevent="isNodeOpenable(node) ? activateNode(node) : undefined"
             >
               <title>{{ node.name }} · {{ nodeKindLabel(node) }} · {{ node.assetId ?? node.id }}</title>
               <rect :width="PRODUCT_ASSET_CARD_WIDTH" :height="PRODUCT_ASSET_CARD_HEIGHT" rx="6" />
@@ -595,6 +678,7 @@ defineExpose({ fit, zoomIn, zoomOut, actualSize, scale });
   max-height: 480px;
   padding: var(--spacing-sm);
   overscroll-behavior: contain;
+  touch-action: pan-x pan-y;
 }
 
 .sdk-product-asset-graph.is-expanded {

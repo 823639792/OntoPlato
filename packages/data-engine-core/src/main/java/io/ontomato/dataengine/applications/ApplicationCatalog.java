@@ -6,6 +6,11 @@ import com.alibaba.fastjson2.JSONWriter;
 import com.alibaba.fastjson2.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import io.ontomato.dataengine.core.bean.User;
+import io.ontomato.dataengine.service.identity.SaTokenIdentityService;
+import io.ontomato.dataengine.applications.ApplicationPanelReferences.InitialEntryRoot;
+import io.ontomato.dataengine.applications.ApplicationPanelReferences.ValidatedReferences;
+import io.ontomato.dataengine.productstorage.PanelLookup;
+import io.ontomato.dataengine.productstorage.PanelLookup.PanelFacts;
 import io.ontomato.dataengine.service.agent.AgentHttpException;
 import io.ontomato.dataengine.service.BuiltinProductIds;
 import java.nio.charset.StandardCharsets;
@@ -24,6 +29,8 @@ import io.ontomato.dataengine.service.authorization.AuthorizationTypes.Kind;
 import io.ontomato.dataengine.service.authorization.AuthorizationTypes.OwnerFacts;
 import io.ontomato.dataengine.service.authorization.AuthorizationTypes.Verb;
 import io.ontomato.dataengine.service.authorization.AuthorizationTypes.ObjectTarget;
+import io.ontomato.dataengine.service.authorization.ObjectPermissionVocabulary;
+import io.ontomato.dataengine.service.sys.panel.GovernancePanelCopy;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 import java.util.*;
@@ -45,7 +52,20 @@ import org.springframework.http.HttpStatus;
 public class ApplicationCatalog {
     private static final org.slf4j.Logger log = LoggerFactory.getLogger(ApplicationCatalog.class);
     public static final String DEFAULT_FRAME_PANEL_ID = "builtin-product-platform-frame";
+    public record EntryOpenDecision(boolean allowed, boolean unavailable, String code, String reason) {
+        public static final EntryOpenDecision ALLOWED = new EntryOpenDecision(true, false, null, null);
+        public static EntryOpenDecision forbidden(String code, String reason) {
+            return new EntryOpenDecision(false, false, code, reason);
+        }
+        public static EntryOpenDecision unavailable(String code, String reason) {
+            return new EntryOpenDecision(false, true, code, reason);
+        }
+    }
+    private enum PanelDecision { ALLOWED, FORBIDDEN, UNAVAILABLE }
     public record PanelUseLocation(String applicationId, Map<String, String> names, String useId, String path) {}
+    public record PanelFrameUse(String applicationId, Map<String, String> names) {}
+    /** Where a panel is used: the entries that show it and the applications that frame their entries with it. */
+    public record PanelUsers(List<PanelUseLocation> entries, List<PanelFrameUse> frames) {}
     public record EntryMenu(Map<String, String> names, List<Group> groups, List<ApplicationPanelUse> panelUses, boolean singleEntry) {}
     public record SkillNamespace(String kind, String provider, String domainId) {}
     public record SkillRef(SkillNamespace namespace, String name) {}
@@ -145,14 +165,18 @@ public class ApplicationCatalog {
     private final ApplicationAccess access;
     private final AuthorizationService authorization;
     private final JSONObject upstreams;
-    private final PanelResources panels;
+    private final ApplicationIconCatalog icons;
+    private final SaTokenIdentityService identity;
     private final MemberPrincipalDirectory principals;
+    private final PanelLookup panels;
+
     public ApplicationCatalog(JdbcTemplate db, TransactionTemplate transactions, ApplicationAccess access,
-            @Value("${ONTOMATO_APP_UPSTREAMS:{}}") String upstreams, PanelResources panels,
-            MemberPrincipalDirectory principals, AuthorizationService authorization) {
+            @Value("${ONTOMATO_APP_UPSTREAMS:{}}") String upstreams, ApplicationIconCatalog icons, SaTokenIdentityService identity,
+            MemberPrincipalDirectory principals, AuthorizationService authorization, PanelLookup panels) {
         this.db = db; this.transactions = transactions; this.access = access;
         this.upstreams = JSON.parseObject(upstreams);
-        this.panels = panels; this.principals = principals; this.authorization = authorization;
+        this.icons = icons; this.identity = identity; this.principals = principals; this.authorization = authorization;
+        this.panels = Objects.requireNonNull(panels, "panels");
     }
     public List<JSONObject> all() {
         return loadApplications(false);
@@ -345,6 +369,7 @@ public class ApplicationCatalog {
     private List<JSONObject> visible(ApplicationSubject subject) {
         var apps = applicationsInDomain(subject.actor.domainId());
         var pageKeys = new BuiltinPageKeys(apps);
+        subject.preloadPanels(apps, pageKeys);
         var visible = new ArrayList<JSONObject>();
         for (var app : apps) {
             var admitted = admittedEntries(app, subject, pageKeys);
@@ -401,8 +426,8 @@ public class ApplicationCatalog {
     }
 
     private ApplicationSubject catalogueSubject(SubjectContext subject) {
-        // Application records name Java users as owners and authors.
-        return new ApplicationSubject(subject.asJavaUser());
+        // Application records name Java users as owners and authors; panel definitions name the Workbench principal.
+        return new ApplicationSubject(subject.asJavaUser(), subject);
     }
 
     private JSONObject catalogue(ApplicationSubject subject, String search, String scope, String cursor, Integer page,
@@ -454,6 +479,7 @@ public class ApplicationCatalog {
             .filter(id -> id != null && !id.isBlank())
             .distinct().toList();
         var ownerNames = principals.principalNames(subject.actor.domainId(), ownerIds);
+        var domainOpenEntries = access.domainOpenEntryIds(subject.actor.domainId());
         CatalogueKey last = null;
         if (page != null && after == null) {
             int start = (page - 1) * size;
@@ -462,7 +488,8 @@ public class ApplicationCatalog {
                 var row = matched.get(i);
                 var app = row.app();
                 boolean maintain = maintainFlags.get(i);
-                rows.add(catalogueSummary(app, maintain, catalogueEntries(app, subject, maintain, pageKeys).size(), ownerNames));
+                rows.add(catalogueSummary(app, maintain, catalogueEntries(app, subject, maintain, pageKeys).size(), ownerNames,
+                        domainWideEntriesSummary(app, subject, maintain, pageKeys, domainOpenEntries, locale), locale));
                 last = row.key();
             }
             if (end < total && last != null)
@@ -476,7 +503,8 @@ public class ApplicationCatalog {
             boolean maintain = maintainFlags.get(i);
             if (rows.size() == size)
                 return JSONObject.of("rows", rows, "total", total, "nextCursor", catalogueCursor(last, sort, cursorType));
-            rows.add(catalogueSummary(app, maintain, catalogueEntries(app, subject, maintain, pageKeys).size(), ownerNames));
+            rows.add(catalogueSummary(app, maintain, catalogueEntries(app, subject, maintain, pageKeys).size(), ownerNames,
+                    domainWideEntriesSummary(app, subject, maintain, pageKeys, domainOpenEntries, locale), locale));
             last = row.key();
         }
         return JSONObject.of("rows", rows, "total", total);
@@ -500,15 +528,17 @@ public class ApplicationCatalog {
 
     private JSONObject countApplications(ApplicationSubject subject, boolean includeMaintainable) {
         var apps = db.query("""
-            SELECT id, domain_id, owner_user_id, coauthor_ids, entry, panel_uses
+            SELECT id, domain_id, owner_user_id, coauthor_ids, entry, panel_uses, panel_settings
             FROM sys_application WHERE kind IS NOT NULL AND (domain_id IS NULL OR domain_id=?)
             """, (row, index) -> JSONObject.of(
                 "id", row.getString("id"), "domainId", row.getString("domain_id"),
                 "ownerUserId", row.getString("owner_user_id"),
                 "coauthorIds", JSON.parseArray(row.getString("coauthor_ids"), String.class),
                 "entry", JSON.parseObject(row.getString("entry")),
-                "panelUses", JSON.parseArray(row.getString("panel_uses"), ApplicationPanelUse.class)), subject.actor.domainId());
+                "panelUses", JSON.parseArray(row.getString("panel_uses"), ApplicationPanelUse.class),
+                "panelSettings", JSON.parseObject(row.getString("panel_settings"))), subject.actor.domainId());
         var pageKeys = new BuiltinPageKeys(apps);
+        subject.preloadPanels(apps, pageKeys);
         var ids = apps.stream()
             .filter(app -> (includeMaintainable && subject.canEdit(app)) || canEnter(app, subject, pageKeys))
             .map(app -> app.getString("id")).toArray(String[]::new);
@@ -681,8 +711,11 @@ public class ApplicationCatalog {
             var usedGroups = new HashSet<>(uses.stream().map(ApplicationPanelUse::groupKey).toList());
             groups = groups.stream().filter(group -> usedGroups.contains(group.key())).toList();
         }
-        if (view == CatalogueView.ENTRY_ROWS)
-            return JSONObject.of("panelUses", uses, "groups", groups, "canEditEntries", canEditEntries(app, maintain));
+        if (view == CatalogueView.ENTRY_ROWS) {
+            var copy = GovernancePanelCopy.of(locale != null ? locale.toLanguageTag() : "en");
+            return JSONObject.of("panelUses", uses, "groups", groups, "canEditEntries", canEditEntries(app, maintain),
+                "entryAdmissions", access.entryAdmissions(subject.actor.domainId(), id, uses, copy));
+        }
 
         JSONObject result;
         if (entriesOnly) {
@@ -692,7 +725,13 @@ public class ApplicationCatalog {
             var ownerNames = ownerId != null && !ownerId.isBlank()
                 ? principals.principalNames(subject.actor.domainId(), List.of(ownerId))
                 : Map.<String, String>of();
-            result = catalogueSummary(app, maintain, uses.size(), ownerNames);
+            result = catalogueSummary(app, maintain, uses.size(), ownerNames, locale);
+            boolean canReadPolicies = access.canReadPolicies(subject.context());
+            result.put("canReadPolicies", canReadPolicies);
+            if (canReadPolicies) {
+                var domainPolicyId = access.domainPolicyId(subject.actor.domainId());
+                if (domainPolicyId != null) result.put("domainPolicyId", domainPolicyId);
+            }
         }
         if (!entriesOnly && includePlatformAgentsInChat(app) != null)
             result.put("includePlatformAgentsInChat", includePlatformAgentsInChat(app));
@@ -728,21 +767,56 @@ public class ApplicationCatalog {
     }
 
     private List<ApplicationPanelUse> catalogueEntries(JSONObject app, ApplicationSubject subject, boolean maintain, BuiltinPageKeys pageKeys) {
-        if (maintain) return app.getList("panelUses", ApplicationPanelUse.class);
-        return isPanelSkillApplication(app) ? admittedEntries(app, subject, pageKeys) : List.of();
+        if (maintain) return actualEntries(app, pageKeys);
+        return enterableEntries(app, subject, pageKeys).toList();
     }
 
     private static boolean canEditEntries(JSONObject app, boolean maintain) {
         return maintain && panelManaged(app);
     }
 
-    private JSONObject catalogueSummary(JSONObject app, boolean maintain, int entryCount, Map<String, String> ownerNames) {
+    private static boolean canCopy(JSONObject app) {
+        return app.getString("domainId") != null;
+    }
+
+    private JSONObject domainWideEntriesSummary(JSONObject app, ApplicationSubject subject, boolean maintain,
+            BuiltinPageKeys pageKeys, Set<String> domainOpenEntries, Locale locale) {
+        var appId = app.getString("id");
+        var all = actualEntries(app, pageKeys);
+        int openCount = 0;
+        var visibleEntries = new ArrayList<JSONObject>();
+        for (var entry : all) {
+            boolean open = domainOpenEntries.contains(ApplicationEntryEvents.entryId(appId, entry.id()));
+            if (open) openCount++;
+            if (maintain || subject.decision(appId, entry.id()).allowed()) {
+                String label = localizedText(entry.names(), locale);
+                visibleEntries.add(JSONObject.of("id", entry.id(), "label", label != null ? label : entry.id(), "open", open));
+            }
+        }
+        int totalCount = all.size();
+        String state = totalCount > 0 && openCount == totalCount ? "all" : openCount > 0 ? "partial" : "none";
+        return JSONObject.of("state", state, "openCount", openCount, "totalCount", totalCount, "entries", visibleEntries);
+    }
+
+    private JSONObject catalogueSummary(JSONObject app, boolean maintain, int entryCount, Map<String, String> ownerNames,
+            Locale locale) {
+        return catalogueSummary(app, maintain, entryCount, ownerNames, null, locale);
+    }
+
+    private JSONObject catalogueSummary(JSONObject app, boolean maintain, int entryCount, Map<String, String> ownerNames,
+            JSONObject domainWide, Locale locale) {
         var id = app.getString("id");
         boolean builtin = app.getString("domainId") == null;
+        var copy = GovernancePanelCopy.of(locale != null ? locale.toLanguageTag() : "en");
+        String myPermissionLabel = maintain
+                ? ObjectPermissionVocabulary.verbLabel(Verb.EDIT, copy)
+                : copy.get("objectPerm.none");
         var summary = JSONObject.of("id", id, "names", app.getJSONObject("names"), "descriptions", app.getJSONObject("descriptions"),
             "icon", app.getString("icon"), "source", builtin ? "builtin" : "domain", "canMaintain", maintain,
-            "canEditEntries", canEditEntries(app, maintain), "entryCount", entryCount,
+            "myPermissionLabel", myPermissionLabel,
+            "canEditEntries", canEditEntries(app, maintain), "canCopy", canCopy(app), "entryCount", entryCount,
             "allowStandalone", allowsStandalone(app));
+        if (domainWide != null) summary.put("domainWide", domainWide);
         if (app.get("updatedAt") instanceof Instant ts) summary.put("updatedAt", ts.toString());
         var ownerId = app.getString("ownerUserId");
         if (!builtin && ownerId != null && !ownerId.isBlank()) {
@@ -785,6 +859,8 @@ public class ApplicationCatalog {
                 var pageKeys = new BuiltinPageKeys(apps);
                 if (!maintain && !canEnter(source, subject, pageKeys))
                     throw new ResponseStatusException(HttpStatus.NOT_FOUND, ApplicationCatalogueForm.notFoundMessage(locale));
+                if (!canCopy(source))
+                    throw bad(form.builtinCopyNotAllowedMessage());
                 var newId = resolveCopyDraftId(request.values(), target.id());
                 validateId(newId);
                 if (!newId.startsWith("app-")) throw bad("A domain application requires an app- ID");
@@ -890,7 +966,6 @@ public class ApplicationCatalog {
                 "descriptions", descriptions,
                 "icon", icon,
                 "groups", copiedGroups),
-            "shared", false,
             "allowStandalone", allowsStandalone(source),
             "entry", JSONObject.of("path", root, "renderer", "panels"),
             "initialOpenEntryIds", List.of(),
@@ -932,7 +1007,7 @@ public class ApplicationCatalog {
             if (update.allowStandalone() != null) candidate.put("allowStandalone", update.allowStandalone());
             var errors = ApplicationCatalogueForm.identityErrors(candidate);
             if (!errors.isEmpty()) throw bad(errors.getFirst().get("message").asText());
-            requireIconChange(current, update.icon(), user);
+            requireIconChange(current, update.icon());
             boolean allowStandalone = update.allowStandalone() != null ? update.allowStandalone() : allowsStandalone(current);
             db.update("UPDATE sys_application SET names=?::jsonb,descriptions=?::jsonb,icon=?,allow_standalone=?,updated_at=now() WHERE id=? AND domain_id=?",
                 JSON.toJSONString(update.names()), JSON.toJSONString(update.descriptions()), update.icon(), allowStandalone, id, user.getDomainId());
@@ -942,8 +1017,12 @@ public class ApplicationCatalog {
 
     private final class ApplicationSubject {
         private final VerifiedIdentity actor;
+        private final VerifiedIdentity panelActor;
         private final Map<String, Decision> decisions = new HashMap<>();
+        private final Map<String, Optional<PanelFacts>> panelCache = new HashMap<>();
         private SubjectContext context;
+        private SubjectContext panelContext;
+        private ObjectVisibilityRange panelUseRange;
 
         private ApplicationSubject(User user) {
             CredentialLimit limit;
@@ -961,17 +1040,76 @@ public class ApplicationCatalog {
                 limit = CredentialLimit.UNRESTRICTED;
             }
             this.actor = new VerifiedIdentity(user.getDomainId(), user.getId(), limit);
+            String workbenchId = identity != null ? identity.workbenchSubjectId(user) : null;
+            this.panelActor = workbenchId == null || workbenchId.equals(user.getId())
+                ? this.actor : new VerifiedIdentity(user.getDomainId(), workbenchId, limit);
         }
 
         private ApplicationSubject(SubjectContext context) {
+            this(context, context);
+        }
+
+        private ApplicationSubject(SubjectContext context, SubjectContext panelContext) {
             this.actor = context.identity();
+            this.panelActor = panelContext.identity();
             this.context = context;
+            this.panelContext = panelContext;
         }
 
         private SubjectContext context() {
             if (context == null)
                 context = authorization.resolveSubject(actor);
             return context;
+        }
+
+        private SubjectContext panelContext() {
+            if (panelContext == null) {
+                panelContext = panelActor.equals(actor) ? context() : authorization.resolveSubject(panelActor);
+            }
+            return panelContext;
+        }
+
+        private ObjectVisibilityRange panelUseRange() {
+            if (panelUseRange == null) {
+                var ranges = authorization.readObjectRanges(panelContext(), Kind.PANEL, Set.of(Verb.USE));
+                panelUseRange = ranges == null ? null : ranges.get(Verb.USE);
+                if (panelUseRange == null) {
+                    panelUseRange = new ObjectVisibilityRange(false, null, Set.of(), false);
+                }
+            }
+            return panelUseRange;
+        }
+
+        private void preloadPanels(Collection<JSONObject> apps, BuiltinPageKeys pageKeys) {
+            if (actor.domainId() == null || apps.isEmpty()) return;
+            var missing = new LinkedHashSet<String>();
+            for (var app : apps) {
+                if (!inDomainId(app, actor.domainId()) || !hasPanelUseRegistration(app)) continue;
+                var frameId = entryFramePanelId(app);
+                if (frameId != null && !panelCache.containsKey(frameId)) missing.add(frameId);
+                for (var use : actualEntries(app, pageKeys)) {
+                    var contentId = contentPanelIdFor(use);
+                    if (contentId != null && !panelCache.containsKey(contentId)) missing.add(contentId);
+                }
+            }
+            if (missing.isEmpty()) return;
+            var found = panels.findPanels(actor.domainId(), missing);
+            for (var id : missing) {
+                panelCache.put(id, Optional.ofNullable(found == null ? null : found.get(id)));
+            }
+        }
+
+        private PanelDecision panelDecision(String panelId) {
+            if (panelId == null || panelId.isBlank()) return PanelDecision.UNAVAILABLE;
+            var cached = panelCache.computeIfAbsent(panelId, id -> {
+                var found = panels.findPanels(actor.domainId(), Set.of(id));
+                return Optional.ofNullable(found == null ? null : found.get(id));
+            });
+            if (cached.isEmpty()) return PanelDecision.UNAVAILABLE;
+            var panel = cached.get();
+            boolean inScope = panel.builtin() || Objects.equals(panel.domainId(), actor.domainId());
+            boolean usable = inScope && panelUseRange().admits(panel.builtin(), panel.id(), panel.ownerId());
+            return usable ? PanelDecision.ALLOWED : PanelDecision.FORBIDDEN;
         }
 
         private boolean canEdit(JSONObject app) {
@@ -1026,10 +1164,112 @@ public class ApplicationCatalog {
         return entries;
     }
 
+    private static String contentPanelIdFor(ApplicationPanelUse use) {
+        if (use.panelEntry()) return use.panelId();
+        if (use.frameConversationEntry()) return BuiltinProductIds.PLATFORM_CONVERSATION_PANEL_ID;
+        return null;
+    }
+
+    /** Single owner determination of whether the current reader can open one application entry. */
+    private EntryOpenDecision openEntryDecision(JSONObject app, ApplicationPanelUse use, ApplicationSubject subject) {
+        return openEntryDecision(app, use, null, subject);
+    }
+
+    /** Single owner determination of whether the current reader can open one application entry, optionally with an overridden content panel. */
+    private EntryOpenDecision openEntryDecision(JSONObject app, ApplicationPanelUse use, String contentPanelOverride,
+                                                ApplicationSubject subject) {
+        if (subject.actor.domainId() == null || !inDomainId(app, subject.actor.domainId())) {
+            return EntryOpenDecision.forbidden("ENTRY_FORBIDDEN", "Application access denied");
+        }
+        var enter = subject.decision(app.getString("id"), use.id());
+        if (!enter.allowed()) {
+            return EntryOpenDecision.forbidden(enter.code(), enter.reason());
+        }
+        if (!hasPanelUseRegistration(app)) {
+            return EntryOpenDecision.ALLOWED;
+        }
+        var frameDecision = subject.panelDecision(entryFramePanelId(app));
+        if (frameDecision != PanelDecision.ALLOWED) {
+            return frameDecision == PanelDecision.UNAVAILABLE
+                ? EntryOpenDecision.unavailable("PRODUCT_UNAVAILABLE", "Current product definition not found")
+                : EntryOpenDecision.forbidden("OBJECT_FORBIDDEN", "The panel cannot be used");
+        }
+        var contentPanelId = contentPanelOverride != null ? contentPanelOverride : contentPanelIdFor(use);
+        if (contentPanelId != null) {
+            var contentDecision = subject.panelDecision(contentPanelId);
+            if (contentDecision != PanelDecision.ALLOWED) {
+                return contentDecision == PanelDecision.UNAVAILABLE
+                    ? EntryOpenDecision.unavailable("PRODUCT_UNAVAILABLE", "Current product definition not found")
+                    : EntryOpenDecision.forbidden("OBJECT_FORBIDDEN", "The panel cannot be used");
+            }
+        }
+        return EntryOpenDecision.ALLOWED;
+    }
+
+    /** Admits a registered panel entry with the same openability rule used by navigation, menus, and entry opening. */
+    public EntryOpenDecision admitOpenableEntry(String applicationId, String useId, SubjectContext context) {
+        return admitOpenableEntry(applicationId, useId, null, context);
+    }
+
+    /** Admits a registered panel entry (or caller-supplied content panel override, such as personal home) using the single openability rule. */
+    public EntryOpenDecision admitOpenableEntry(String applicationId, String useId, String overridePanelId, SubjectContext context) {
+        var subject = catalogueSubject(context);
+        var apps = applicationsInDomain(subject.actor.domainId());
+        var pageKeys = new BuiltinPageKeys(apps);
+        var app = apps.stream().filter(item -> applicationId.equals(item.getString("id"))).findFirst().orElse(null);
+        if (app == null) {
+            return EntryOpenDecision.unavailable("PANEL_ENTRY_NOT_FOUND", "Panel entry not found");
+        }
+        ApplicationPanelUse use;
+        try {
+            use = declaredPanelEntry(app, useId, pageKeys);
+        } catch (ResponseStatusException e) {
+            if (e.getStatusCode().value() == 404) {
+                return EntryOpenDecision.unavailable("PANEL_ENTRY_NOT_FOUND", "Panel entry not found");
+            }
+            throw e;
+        }
+        subject.preloadPanels(List.of(app), pageKeys);
+        return openEntryDecision(app, use, overridePanelId, subject);
+    }
+
+    public record PanelPlacementAdmission(PanelReadRegistration registration, EntryOpenDecision decision) {}
+
+    /** Request-local view of registered panel placements admitted by the single entry-openability rule. */
+    public BiFunction<String, String, PanelPlacementAdmission> panelPlacementAdmissions(SubjectContext context) {
+        var subject = catalogueSubject(context);
+        var apps = applicationsInDomain(subject.actor.domainId());
+        var pageKeys = new BuiltinPageKeys(apps);
+        var preloadedApps = new HashSet<String>();
+        var cache = new java.util.concurrent.ConcurrentHashMap<List<String>, PanelPlacementAdmission>();
+        return (applicationId, useId) -> cache.computeIfAbsent(List.of(applicationId, useId), ignored -> {
+            var app = apps.stream().filter(item -> applicationId.equals(item.getString("id"))).findFirst().orElse(null);
+            if (app == null) {
+                return new PanelPlacementAdmission(null, EntryOpenDecision.unavailable("PANEL_ENTRY_NOT_FOUND", "Panel entry not found"));
+            }
+            ApplicationPanelUse use;
+            try {
+                use = declaredPanelEntry(app, useId, pageKeys);
+            } catch (ResponseStatusException e) {
+                if (e.getStatusCode().value() == 404) {
+                    return new PanelPlacementAdmission(null, EntryOpenDecision.unavailable("PANEL_ENTRY_NOT_FOUND", "Panel entry not found"));
+                }
+                throw e;
+            }
+            synchronized (subject) {
+                if (preloadedApps.add(applicationId)) {
+                    subject.preloadPanels(List.of(app), pageKeys);
+                }
+                var registration = new PanelReadRegistration(applicationId, use, entryFramePanelId(app), includePlatformAgentsInChat(app));
+                return new PanelPlacementAdmission(registration, openEntryDecision(app, use, subject));
+            }
+        });
+    }
+
     private Stream<ApplicationPanelUse> enterableEntries(JSONObject app, ApplicationSubject subject, BuiltinPageKeys pageKeys) {
         if (subject.actor.domainId() == null || !inDomainId(app, subject.actor.domainId())) return Stream.empty();
-        var id = app.getString("id");
-        return actualEntries(app, pageKeys).stream().filter(entry -> subject.decision(id, entry.id()).allowed());
+        subject.preloadPanels(List.of(app), pageKeys);
+        return actualEntries(app, pageKeys).stream().filter(entry -> openEntryDecision(app, entry, subject).allowed());
     }
 
     private List<ApplicationPanelUse> admittedEntries(JSONObject app, ApplicationSubject subject, BuiltinPageKeys pageKeys) {
@@ -1083,7 +1323,7 @@ public class ApplicationCatalog {
             var app = require(id);
             requireDomainMaintainer(app, user);
             if (icon == null) throw bad("An application icon is required");
-            requireIconChange(app, icon, user);
+            requireIconChange(app, icon);
             db.update("UPDATE sys_application SET icon=?,updated_at=now() WHERE id=?", icon, id);
         });
     }
@@ -1107,9 +1347,10 @@ public class ApplicationCatalog {
             : use).toList();
     }
 
-    private void requireIconChange(JSONObject application, String icon, User user) {
+    private void requireIconChange(JSONObject application, String icon) {
         var changed = changedIcon(application, icon);
-        if (changed != null) panels.requireCurrent(user.getDomainId(), null, List.of(), null, null, changed, null);
+        if (changed != null && !icons.contains(changed))
+            throw bad("Unknown application icon '" + changed + "'.");
     }
     public JSONObject view(String id, User user) {
         var apps = all();
@@ -1260,7 +1501,7 @@ public class ApplicationCatalog {
                 var decision = authorization.decide(subject.context(), new Management(ApplicationController.CONNECT_APPLICATION));
                 if (!decision.allowed()) throw new ResponseStatusException(HttpStatus.FORBIDDEN, decision.reason());
             }
-            requireIconChange(old.orElse(null), declaration.icon(), user);
+            requireIconChange(old.orElse(null), declaration.icon());
             String owner = old.isEmpty() ? user.getId() : old.get().getString("ownerUserId");
             boolean allowStandalone = old.map(ApplicationCatalog::allowsStandalone).orElse(true);
             String path="/apps/"+id+"/";
@@ -1296,7 +1537,8 @@ public class ApplicationCatalog {
     }
     static void validate(Declaration d) {
         if (d == null || !validLocalizedNames(d.names())
-            || d.descriptions() == null || d.icon() == null || d.groups() == null) throw bad("Invalid application declaration");
+            || d.descriptions() == null || d.icon() == null || d.icon().length() > ApplicationCatalogueForm.ICON_MAX_LENGTH
+            || d.groups() == null) throw bad("Invalid application declaration");
         Set<String> groups = new HashSet<>();
         for (var group : d.groups()) {
             if (group.key() == null || !validLocalizedNames(group.names()) || !groups.add(group.key())) throw bad("Invalid application group");
@@ -1357,13 +1599,24 @@ public class ApplicationCatalog {
         }
     }
 
-    public List<PanelUseLocation> panelUsesByPanel(String domainId, String panelId) {
-        return applicationsInDomain(domainId).stream().filter(ApplicationCatalog::isPanelSkillApplication)
+    public PanelUsers panelUsesByPanel(String domainId, String panelId) {
+        return panelUsesByPanel(domainId, panelId, false);
+    }
+
+    public PanelUsers panelUsesByPanel(String domainId, String panelId, boolean allDomains) {
+        var applications = allDomains ? all() : applicationsInDomain(domainId);
+        var entries = applications.stream().filter(ApplicationCatalog::isPanelSkillApplication)
             .flatMap(app -> app.getList("panelUses", ApplicationPanelUse.class).stream()
                 .filter(use -> use.panelEntry() && panelId.equals(use.panelId()))
-                .map(use -> new PanelUseLocation(app.getString("id"),
-                    app.getObject("names", new TypeReference<Map<String, String>>() {}), use.id(), use.path())))
+                .map(use -> new PanelUseLocation(app.getString("id"), applicationNames(app), use.id(), use.path())))
             .toList();
+        var frames = applications.stream().filter(app -> panelId.equals(entryFramePanelId(app)))
+            .map(app -> new PanelFrameUse(app.getString("id"), applicationNames(app))).toList();
+        return new PanelUsers(entries, frames);
+    }
+
+    private static Map<String, String> applicationNames(JSONObject app) {
+        return app.getObject("names", new TypeReference<Map<String, String>>() {});
     }
 
     public List<ApplicationEntryEvents.EntryRoots> affectedEntryRoots(String domainId, Set<String> panelIds) {
@@ -1425,24 +1678,12 @@ public class ApplicationCatalog {
         return !panelManaged(app);
     }
 
-    public void requestDomainEntryOpening(String id, String entryKey, boolean open, User user) {
-        transactions.executeWithoutResult(tx -> {
-            lockCatalog();
-            var apps = all();
-            var app = require(apps, id);
-            requireDomainMaintainer(app, user);
-            if (actualEntries(app, new BuiltinPageKeys(apps)).stream().noneMatch(use -> entryKey.equals(use.id())))
-                throw entryNotFound();
-            access.requestDomainEntryOpening(user, ApplicationEntryEvents.entryId(id, entryKey), open);
-        });
-    }
-
     public JSONObject resolveEntry(String path, User user) {
         return resolveEntryByPath(path, new ApplicationSubject(user), false);
     }
 
     public JSONObject openPanelEntry(String path, String applicationId, String useId, SubjectContext context) {
-        var subject = new ApplicationSubject(context);
+        var subject = catalogueSubject(context);
         return path != null ? resolveEntryByPath(path, subject, true)
             : resolveEntryById(applicationId, useId, subject, true);
     }
@@ -1521,7 +1762,13 @@ public class ApplicationCatalog {
     private JSONObject resolveDeclaredEntry(JSONObject app, ApplicationPanelUse use, ApplicationSubject subject,
                                              BuiltinPageKeys pageKeys, boolean opening) {
         if (subject.actor.domainId() == null) throw denied();
-        subject.require(app.getString("id"), use.id());
+        subject.preloadPanels(List.of(app), pageKeys);
+        var decision = openEntryDecision(app, use, subject);
+        if (!decision.allowed()) {
+            throw new ResponseStatusException(
+                decision.unavailable() ? HttpStatus.NOT_FOUND : HttpStatus.FORBIDDEN,
+                decision.reason());
+        }
         return entryResolution(app, use, admittedEntries(app, subject, pageKeys), pageKeys, opening);
     }
 
@@ -1597,14 +1844,64 @@ public class ApplicationCatalog {
             throw bad("Delivery requires panels, projections, packages, agents and skills");
     }
 
-    public JSONObject putPanelUses(String id, ApplicationController.PanelRegistration body, User user) {
-        return putPanelUses(id, body, user, false, null);
-    }
-
-    public JSONObject putPanelUses(String id, ApplicationController.PanelRegistration body, User user, boolean createOnly, Locale locale) {
+    /**
+     * Resolve a candidate panel-application declaration by the same catalogue rules as a published panels application.
+     * The candidate itself is not admitted or persisted: every declared entry remains visible to the builder preview,
+     * while menu shape, built-in page-key reservations, the default frame, and theme projection stay Java-owned.
+     */
+    public JSONObject candidateEntryResolution(String id, ApplicationController.PanelRegistration body, String entryId, User user) {
         validateId(id);
         if (user.getDomainId() == null || !id.startsWith("app-")) throw bad("A panel application requires an app- ID and domain");
-        if (body.entry() == null || body.panelUses() == null || !"panels".equals(body.entry().renderer()))
+        if (body == null || body.entry() == null || body.panelUses() == null || !"panels".equals(body.entry().renderer()))
+            throw bad("A panels entry and local path are required");
+        var declaration = body.declaration();
+        if (declaration == null) throw bad("Candidate entry resolution requires application metadata");
+        validate(declaration);
+        var settings = new PanelSettings(body.framePanelId(), body.theme(), body.delivery());
+        validatePanelSettings(settings);
+        var uses = ApplicationPanelUse.canonical(body.panelUses());
+        var candidate = JSONObject.of("id", id, "domainId", user.getDomainId(), "kind", "product",
+            "names", declaration.names(), "descriptions", declaration.descriptions(), "icon", declaration.icon(),
+            "groups", declaration.groups(), "entry", JSONObject.of("path", ApplicationPanelUse.canonicalPath(body.entry().path()), "renderer", "panels"),
+            "panelUses", uses, "panelSettings", settings.json(), "allowStandalone", body.allowStandalone() == null || body.allowStandalone());
+        var pageKeys = new BuiltinPageKeys(all());
+        var entries = actualEntries(candidate, pageKeys);
+        var use = (entryId == null ? entries.stream().findFirst()
+            : entries.stream().filter(entry -> entry.id().equals(entryId)).findFirst())
+            .orElseThrow(ApplicationCatalog::entryNotFound);
+        var resolution = entryResolution(candidate, use, entries, pageKeys, false);
+        resolution.put("uses", entries);
+        return resolution;
+    }
+
+    public JSONObject preparePanelSource(String id, ApplicationController.PanelRegistration body, User user, boolean createOnly) {
+        requireRegistrationIdentity(user.getDomainId());
+        return processPanelSource(id, body, user, createOnly, null);
+    }
+
+    public JSONObject publishValidatedPanelSource(String id, ApplicationController.PanelRegistration body, User user, boolean createOnly,
+                                           ValidatedReferences validation) {
+        requireRegistrationIdentity(user.getDomainId());
+        if (body == null || validation == null || validation.references() == null || validation.candidates() == null)
+            throw bad("Source publication requires validated panel references");
+        return processPanelSource(id, body, user, createOnly, validation);
+    }
+
+    private void requireRegistrationIdentity(String domain) {
+        var user = identity.getCurrentUser();
+        if (user == null || !user.isEnable() || !(RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes attributes))
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "An authenticated registration request is required");
+        if (domain == null || !domain.equals(user.getDomainId()))
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Application registration must be in the registrant's domain");
+        if (attributes.getRequest().getAttribute(QueryGrantService.ATTRIBUTE) != null)
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "The current credential cannot register an application");
+    }
+
+    private JSONObject processPanelSource(String id, ApplicationController.PanelRegistration body, User user,
+                                    boolean createOnly, ValidatedReferences validation) {
+        validateId(id);
+        if (user.getDomainId() == null || !id.startsWith("app-")) throw bad("A panel application requires an app- ID and domain");
+        if (body == null || body.entry() == null || body.panelUses() == null || !"panels".equals(body.entry().renderer()))
             throw bad("A panels entry and local path are required");
         var existing = all().stream().filter(app -> id.equals(app.getString("id"))).findFirst();
         if (createOnly && existing.isPresent()) throw applicationAlreadyExists(id);
@@ -1642,11 +1939,15 @@ public class ApplicationCatalog {
             var openingIds = old == null ? entryTargets(id, body.initialOpenEntryIds()) : Set.<String>of();
             var roots = ApplicationEntryEvents.roots(id, uses, entryFramePanelId(true, settings.framePanelId()));
             var openingRoots = openingIds.stream().sorted()
-                .map(key -> new PanelResources.InitialEntryRoot(key, roots.getOrDefault(key, ApplicationEntryEvents.Roots.EMPTY)))
+                .map(key -> new InitialEntryRoot(key, roots.getOrDefault(key, ApplicationEntryEvents.Roots.EMPTY)))
                 .toList();
-            var candidates = panels.requireUsableRegistration(user.getDomainId(), id, settings.framePanelId(),
-                withChangedIcons(old, uses), settings.delivery(), settings.theme(),
-                supplied == null ? null : changedIcon(old, supplied.icon()), locale, openingRoots);
+            var changedUses = withChangedIcons(old, uses);
+            var icon = supplied == null ? null : changedIcon(old, supplied.icon());
+            var references = ApplicationPanelReferences.registrationReferences(user.getDomainId(), id, settings.framePanelId(),
+                changedUses, settings.delivery(), settings.theme(), icon, openingRoots);
+            if (validation == null) return JSONObject.of("references", references);
+            if (!references.equals(validation.references()))
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "Application registration changed since validation");
             boolean allowStandalone = body.allowStandalone() != null ? body.allowStandalone() : (old == null || allowsStandalone(old));
             JSONObject stored;
             if (old != null && supplied == null) {
@@ -1668,10 +1969,10 @@ public class ApplicationCatalog {
                     .filter(key -> !useIds.contains(key)).toList();
                 if (!removed.isEmpty()) access.retireEntries(user.getDomainId(), entryTargets(id, removed));
             }
-            var changeSequences = ApplicationEntryEvents.append(db, user.getDomainId(), user.getId(),
+            ApplicationEntryEvents.append(db, user.getDomainId(), user.getId(),
                 old == null ? Map.of() : ApplicationEntryEvents.roots(old), ApplicationEntryEvents.roots(stored));
             var openingAccess = openingIds.isEmpty() ? EntryOpeningResult.empty()
-                : access.initialOpenEntries(subject.context(), openingIds, candidates, changeSequences);
+                : access.initialOpenEntries(subject.context(), openingIds, validation.candidates());
             return JSONObject.of("applicationId", id, "entry", entry, "panelUses", uses, "openingAccess", openingAccess);
         });
     }
@@ -1695,8 +1996,10 @@ public class ApplicationCatalog {
             && app.getList("panelUses", ApplicationPanelUse.class).stream().allMatch(use -> ApplicationPanelUse.under(use.path(), root));
     }
 
+    private static final String CATALOG_LOCK = "application-catalog";
+
     private void lockCatalog() {
-        db.queryForObject("SELECT pg_advisory_xact_lock(hashtextextended(?,0))", Object.class, "application-catalog");
+        db.queryForObject("SELECT pg_advisory_xact_lock(hashtextextended(?,0))", Object.class, CATALOG_LOCK);
     }
     public static ResponseStatusException bad(String reason) { return new ResponseStatusException(HttpStatus.BAD_REQUEST, reason); }
     public static ResponseStatusException denied() { return new ResponseStatusException(HttpStatus.FORBIDDEN, "Application access denied"); }

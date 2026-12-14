@@ -24,7 +24,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.function.Supplier;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.DependsOn;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -33,13 +32,17 @@ import org.springframework.stereotype.Service;
 @Service
 @DependsOn("jdbcInitDb")
 public class ActionTrialStore {
-  public record TrialSummary(String id, String status, String result, String error, Long spendTime, Instant testedAt) {}
+  public record TrialSummary(String id, String status, String result, String error, String errorCode,
+      String errorDetail, Long spendTime, Instant testedAt) {
+    public TrialSummary(String id, String status, String result, String error, Long spendTime, Instant testedAt) {
+      this(id, status, result, error, null, null, spendTime, testedAt);
+    }
+  }
   public record PublishBlock(String code, String reason) {}
 
   private final JdbcTemplate jdbc;
   private final JSONRuleDao schemas;
   private final LangService messages;
-  @Autowired(required = false) private FunctionExplanationStatus explanationStatus;
 
   public ActionTrialStore(JdbcTemplate jdbc, JSONRuleDao schemas, LangService messages) {
     this.jdbc = jdbc;
@@ -58,11 +61,15 @@ public class ActionTrialStore {
           status text NOT NULL CHECK (status IN ('PASSED', 'FAILED')),
           result_json text,
           error_message text,
+          error_code text,
+          error_detail text,
           spend_time_ms bigint,
           created_by text,
           created_at timestamptz NOT NULL DEFAULT now()
         )
         """);
+    jdbc.execute("ALTER TABLE action_trials ADD COLUMN IF NOT EXISTS error_code text");
+    jdbc.execute("ALTER TABLE action_trials ADD COLUMN IF NOT EXISTS error_detail text");
     jdbc.execute("""
         CREATE INDEX IF NOT EXISTS action_trials_domain_digest_idx
         ON action_trials (domain_id, digest, created_at DESC, id DESC)
@@ -118,7 +125,7 @@ public class ActionTrialStore {
     String digest = digest(action.getDomainId(), function.getFiles(), action.getTarget(), function.getParameters(),
         ABCProgramServiceImpl.writeClassScope(action), classes(action.getDomainId()));
     var rows = jdbc.query("""
-        SELECT id, status, result_json, error_message, spend_time_ms, created_at
+        SELECT id, status, result_json, error_message, error_code, error_detail, spend_time_ms, created_at
         FROM action_trials WHERE domain_id=? AND digest=? AND action_id=?
         ORDER BY created_at DESC, id DESC LIMIT 1
         """, (row, index) -> summary(row), action.getDomainId(), digest, action.getId());
@@ -136,10 +143,10 @@ public class ActionTrialStore {
     var latest = new HashMap<String, TrialSummary>();
     jdbc.query("""
         SELECT candidate.action_id, trial.id, trial.status, trial.result_json,
-               trial.error_message, trial.spend_time_ms, trial.created_at
+               trial.error_message, trial.error_code, trial.error_detail, trial.spend_time_ms, trial.created_at
         FROM jsonb_to_recordset(?::jsonb) AS candidate(action_id text, digest text)
         CROSS JOIN LATERAL (
-          SELECT id, status, result_json, error_message, spend_time_ms, created_at
+          SELECT id, status, result_json, error_message, error_code, error_detail, spend_time_ms, created_at
           FROM action_trials WHERE domain_id=? AND digest=candidate.digest
             AND action_id=candidate.action_id
           ORDER BY created_at DESC, id DESC LIMIT 1
@@ -151,8 +158,8 @@ public class ActionTrialStore {
 
   private static TrialSummary summary(ResultSet row) throws SQLException {
     return new TrialSummary(row.getString("id"), row.getString("status"), row.getString("result_json"),
-        row.getString("error_message"), row.getObject("spend_time_ms", Long.class),
-        row.getObject("created_at", OffsetDateTime.class).toInstant());
+        row.getString("error_message"), row.getString("error_code"), row.getString("error_detail"),
+        row.getObject("spend_time_ms", Long.class), row.getObject("created_at", OffsetDateTime.class).toInstant());
   }
 
   public String statusCode(TrialSummary summary) {
@@ -169,17 +176,6 @@ public class ActionTrialStore {
   }
 
   private PublishBlock publicationRequirements(Action action, Supplier<TrialSummary> lookup, String lang) {
-    Function function = action.getFunction();
-    if (!FunctionPackage.isExplanationReady(function)) {
-      String status = FunctionExplanationStatus.statusOf(explanationStatus, function);
-      if (FunctionExplanationStatus.RUNNING.equals(status))
-        return new PublishBlock("ACTION_EXPLANATION_REQUIRED", messages.get(lang, "Action.explanationRunning"));
-      String error = FunctionExplanationStatus.visibleError(explanationStatus, function);
-      if (error != null)
-        return new PublishBlock("ACTION_EXPLANATION_FAILED",
-            messages.get(lang, "Action.explanationFailed") + ": " + error);
-      return new PublishBlock("ACTION_EXPLANATION_REQUIRED", messages.get(lang, "Action.explanationRequired"));
-    }
     TrialSummary latest = lookup.get();
     if (latest == null)
       return new PublishBlock("ACTION_TRIAL_REQUIRED", messages.get(lang, "Action.trialRequired"));
@@ -190,16 +186,22 @@ public class ActionTrialStore {
 
   public TrialSummary record(String id, String domainId, String actionId, String digest, PythonExecuteResult result,
       String userId) {
+    return record(id, domainId, actionId, digest, result, userId, null, null);
+  }
+
+  public TrialSummary record(String id, String domainId, String actionId, String digest, PythonExecuteResult result,
+      String userId, String errorCode, String errorDetail) {
     boolean passed = passed(result);
     Instant testedAt = Instant.now();
     var summary = new TrialSummary(id, passed ? "PASSED" : "FAILED", passed ? result.getResult() : null,
-        passed ? null : result.getError(), result.getSpendTime(), testedAt);
+        passed ? null : result.getError(), passed ? null : errorCode, passed ? null : errorDetail,
+        result.getSpendTime(), testedAt);
     jdbc.update("""
         INSERT INTO action_trials
-          (id, domain_id, action_id, digest, status, result_json, error_message, spend_time_ms, created_by, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          (id, domain_id, action_id, digest, status, result_json, error_message, error_code, error_detail, spend_time_ms, created_by, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """, id, domainId, actionId, digest, summary.status(), summary.result(), summary.error(),
-        summary.spendTime(), userId, testedAt.atOffset(ZoneOffset.UTC));
+        summary.errorCode(), summary.errorDetail(), summary.spendTime(), userId, testedAt.atOffset(ZoneOffset.UTC));
     return summary;
   }
 

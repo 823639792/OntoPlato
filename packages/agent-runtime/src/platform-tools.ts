@@ -23,6 +23,7 @@ import type {
   HarnessToolResult,
 } from "./adapters/contract";
 import { channelToolDeclaration } from "./channel";
+import { commitFilesToolDeclaration } from "./workspaces";
 import type { Scope } from "./store";
 
 export type PlatformToolPartialResult = HarnessToolPartialResult;
@@ -267,8 +268,15 @@ export function presentationToolDeclarations(): RuntimeToolDeclaration[] {
   return PRESENTATION_TOOL_SPECS.map((spec) => spec.declaration);
 }
 
+export type PresentationToolName = "present" | "observe_display" | "fill_form" | "page_action";
+
+export type PresentationNotViewingSessionHandler = (
+  toolName: PresentationToolName,
+  result: PresentationResult,
+) => void;
+
 async function executePresentationCall(
-  toolName: "present" | "observe_display" | "fill_form" | "page_action",
+  toolName: PresentationToolName,
   runId: string,
   callback: RuntimePresentationCallback,
   batch: PresentationBatchController,
@@ -277,6 +285,7 @@ async function executePresentationCall(
   rawInput: Record<string, unknown>,
   signal: AbortSignal,
   fetchImpl: typeof fetch = fetch,
+  onNotViewingSession?: PresentationNotViewingSessionHandler,
 ): Promise<PlatformToolCallResult> {
   return batch.runStep(async () => {
     signal.throwIfAborted();
@@ -319,6 +328,9 @@ async function executePresentationCall(
       if (failureSummary !== null) {
         batch.recordFailure(toolName, failureSummary);
       }
+      if (result.reason === "not_viewing_session" || result.reason === "view_unavailable") {
+        onNotViewingSession?.(toolName, result);
+      }
       return {
         result: {
           content: [{ type: "text" as const, text: JSON.stringify(result) }],
@@ -339,6 +351,7 @@ export function createPresentationTools(
   callback: RuntimePresentationCallback,
   batch: PresentationBatchController = createPresentationBatchController(),
   fetchImpl: typeof fetch = fetch,
+  onNotViewingSession?: PresentationNotViewingSessionHandler,
 ): PlatformTool[] {
   return PRESENTATION_TOOL_SPECS.map((spec) => ({
     declaration: spec.declaration,
@@ -346,11 +359,7 @@ export function createPresentationTools(
     executionMode: "sequential",
     replay: "never",
     execute(call) {
-      const toolName = spec.declaration.name as
-        | "present"
-        | "observe_display"
-        | "fill_form"
-        | "page_action";
+      const toolName = spec.declaration.name as PresentationToolName;
       return executePresentationCall(
         toolName,
         runId,
@@ -361,6 +370,7 @@ export function createPresentationTools(
         call.args,
         call.signal,
         fetchImpl,
+        onNotViewingSession,
       );
     },
   }));
@@ -370,6 +380,7 @@ export interface DeclarePlatformToolsOptions {
   readonly mcpTools?: readonly RuntimeToolDeclaration[];
   readonly hasChannel: boolean;
   readonly hasPresentation: boolean;
+  readonly hasWorkspaceCommit?: boolean;
 }
 
 export interface PlatformToolSurface {
@@ -382,6 +393,7 @@ export function declarePlatformTools(options: DeclarePlatformToolsOptions): Plat
   const tools = [
     ...(options.mcpTools ?? []),
     ...(options.hasChannel ? [channelToolDeclaration()] : []),
+    ...(options.hasWorkspaceCommit ? [commitFilesToolDeclaration()] : []),
     ...(options.hasPresentation ? presentationToolDeclarations() : []),
   ].map((declaration) => runtimeToolDeclarationSchema.parse(declaration));
   assertUniquePlatformToolNames(tools);
@@ -392,8 +404,10 @@ export interface BindPlatformToolsOptions {
   readonly runId: string;
   readonly mcpTools?: readonly PlatformTool[];
   readonly channelTool?: PlatformTool;
+  readonly workspaceCommitTool?: PlatformTool;
   readonly presentationCallback?: RuntimePresentationCallback;
   readonly presentationBatch?: PresentationBatchController;
+  readonly onNotViewingSession?: PresentationNotViewingSessionHandler;
   readonly authorize?: (call: PlatformToolCall) => void | Promise<void>;
   readonly onClose?: () => Promise<void>;
 }
@@ -439,6 +453,7 @@ export function bindPlatformTools(options: BindPlatformToolsOptions): BoundPlatf
   const surface = declarePlatformTools({
     mcpTools: options.mcpTools?.map((tool) => tool.declaration),
     hasChannel: Boolean(options.channelTool),
+    hasWorkspaceCommit: Boolean(options.workspaceCommitTool),
     hasPresentation: Boolean(options.presentationCallback),
   });
   const presentationBatch = options.presentationCallback
@@ -447,8 +462,15 @@ export function bindPlatformTools(options: BindPlatformToolsOptions): BoundPlatf
   const candidates: PlatformTool[] = [
     ...(options.mcpTools ?? []),
     ...(options.channelTool ? [options.channelTool] : []),
+    ...(options.workspaceCommitTool ? [options.workspaceCommitTool] : []),
     ...(options.presentationCallback
-      ? createPresentationTools(options.runId, options.presentationCallback, presentationBatch)
+      ? createPresentationTools(
+          options.runId,
+          options.presentationCallback,
+          presentationBatch,
+          fetch,
+          options.onNotViewingSession,
+        )
       : []),
   ];
   const candidateByName = new Map<string, PlatformTool>();

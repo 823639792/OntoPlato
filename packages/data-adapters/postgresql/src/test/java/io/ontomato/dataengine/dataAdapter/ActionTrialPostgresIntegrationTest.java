@@ -121,14 +121,14 @@ class ActionTrialPostgresIntegrationTest {
     var config=new BusinessConfig();config.setDataAdapter("postgresql");
     var configs=mock(BusinessConfigService.class);when(configs.get("contract")).thenReturn(config);
     var rule=JSON.parseObject(Files.readString(Path.of("../../data-engine-core/src/test/resources/agent-contracts/ontology.json")));
-    var rules=mock(JSONRuleDao.class);when(rules.query("contract")).thenAnswer(call->JSON.parseObject(rule.toJSONString()));
+    var rules=mock(JSONRuleDao.class);when(rules.adapterView(org.mockito.ArgumentMatchers.anyString())).thenCallRealMethod();when(rules.query("contract")).thenAnswer(call->JSON.parseObject(rule.toJSONString()));
     var connection=new DataAdapterConnection();connection.put("url",jdbcUrl+"?currentSchema="+schema+",public");connection.put("user",account[0]);connection.put("password",account[1]);
     // Persisted connections can include an unset optional field.
     connection.put("company",null);
     config.getDataAdapterConnections().put("postgresql",connection);
     var adapter=new PostgreAdapter(connection,rule);
     var queryConfig=new io.ontomato.dataengine.config.DataRagConfig();queryConfig.setDslMightTimeFormats(new String[0]);
-    var registry=new DataAdapterRegistry(List.of(new PostgreAdapterProvider(),new GaussDBAdapterProvider()),queryConfig);
+    var registry=new DataAdapterRegistry(List.of(new PostgreAdapterProvider(),new GaussDBAdapterProvider()),queryConfig,new io.ontomato.dataengine.core.db.jdbc.JdbcProps());
     var vectors=new VectorResourceDao();ReflectionTestUtils.setField(vectors,"jdbcTemplate",jdbc);
     var writes=new WriteFunctionOperationServiceImpl();
     ReflectionTestUtils.setField(writes,"dataRagConfig",queryConfig);

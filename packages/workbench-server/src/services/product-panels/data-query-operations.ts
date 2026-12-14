@@ -1,12 +1,13 @@
 import { z } from "zod";
-import { runtimeJsonObjectSchema } from "@ontomato/contracts/agent-runtime-values";
 import { formFieldErrorSchema } from "@ontomato/contracts/form-fields";
+import { panelOwnerReceiptSchema } from "@ontomato/contracts/panel-agent";
 import { DATA_QUERY_GATEWAY } from "@ontomato/contracts/panel-client-requests";
 import { HttpError } from "../../utils/errors";
 import { BackendResponseError } from "../../utils/backend-client";
-import { readyPayload } from "./registered-data-read";
+import { normalizeErrorBody } from "../../utils/error-normalizer";
+import type { PanelOwnerReceipt } from "./owner-operation";
 import type {
-  PanelOperationAvailability, PanelOperationHost, PanelOperationTarget, PanelRecordTarget, SinglePanelOperationOutcome,
+  PanelOperationHost, PanelOperationTarget, SinglePanelOperationOutcome,
 } from "./server-operations";
 
 export const ownerEnvelopeSchema = z.object({
@@ -15,79 +16,147 @@ export const ownerEnvelopeSchema = z.object({
   data: z.unknown().optional(),
 }).passthrough();
 
-export const savedIdSchema = z.object({ id: z.string().min(1) }).passthrough();
-const labelSchema = z.object({ name: z.string() }).passthrough();
 const ownerRefusalCodeSchema = z.string().min(1).max(200).optional();
 /** A refusal of values at form fields names them as a form read does. */
 const ownerFieldErrorsSchema = z.array(formFieldErrorSchema).optional();
 
 export type DataQueryOperationHost = Pick<PanelOperationHost, "request">;
 
-function requestOwnerPost(host: DataQueryOperationHost, path: string, body: unknown) {
-  return host.request(`${DATA_QUERY_GATEWAY}${path}`, {
+export type OwnerAuthErrorPolicy = "preserve" | "forbiddenHttpError";
+
+function responseCorrelationId(response: Response): string | undefined {
+  return response.headers.get("x-correlation-id") ?? response.headers.get("x-request-id") ?? undefined;
+}
+
+export async function requestOwnerPost(host: DataQueryOperationHost, path: string, body: unknown,
+  options?: { headers?: Record<string, string>; authErrors?: OwnerAuthErrorPolicy },
+) {
+  const response = await host.request(`${DATA_QUERY_GATEWAY}${path}`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...options?.headers },
     body: JSON.stringify(body),
   });
+  if (options?.authErrors === "forbiddenHttpError" && response.status === 403)
+    throw new BackendResponseError(response.status, await response.text(), response.headers);
+  if (options?.authErrors === "preserve" && (response.status === 401 || response.status === 403)) {
+    const payload: unknown = await response.json();
+    const problem = normalizeErrorBody(payload, {
+      status: response.status, source: "java", correlationId: responseCorrelationId(response),
+    });
+    throw new HttpError(response.status, problem.message ?? `Owner request failed: ${path}`, problem.code);
+  }
+  return response;
+}
+
+/** Reads a strict PanelOwnerReceipt from an owner HTTP response, preserving non-receipt 403 and transport errors. */
+export async function readOwnerReceipt(response: Response, path: string): Promise<PanelOwnerReceipt> {
+  if (!response.ok) {
+    const jsonContent = response.headers.get("content-type")?.includes("json") ?? false;
+    if (response.status >= 500 && !jsonContent) {
+      throw new HttpError(response.status, `Owner request failed: ${path}`, "OWNER_UNAVAILABLE");
+    }
+    const raw = await response.text();
+    if (raw.trim().startsWith("{")) {
+      try {
+        const body: unknown = JSON.parse(raw);
+        const parsed = panelOwnerReceiptSchema.safeParse(body);
+        if (parsed.success) {
+          if (parsed.data.kind === "success") {
+            throw new HttpError(response.status, "An unsuccessful owner response carried a success receipt", "OWNER_UNAVAILABLE");
+          }
+          return parsed.data;
+        }
+        if (response.status === 403) {
+          const problem = normalizeErrorBody(body, {
+            status: response.status, source: "java", correlationId: responseCorrelationId(response),
+          });
+          if (problem.code === "MANAGEMENT_FORBIDDEN" && problem.message) {
+            return { kind: "refusal", code: problem.code, message: problem.message };
+          }
+        }
+      } catch (error) {
+        if (error instanceof HttpError) throw error;
+        // Fall through to status-specific transport error for malformed bodies.
+      }
+    }
+    if (response.status === 403) throw new BackendResponseError(response.status, raw, response.headers);
+    throw new HttpError(response.status, `Owner request failed: ${path}`, "OWNER_UNAVAILABLE");
+  }
+  return panelOwnerReceiptSchema.parse(await response.json());
+}
+
+const ownerCodeSchema = z.object({ error: z.object({ code: z.string(), message: z.string() }) });
+const ownerReadSuccess = ownerEnvelopeSchema.extend({ success: z.literal(true) });
+
+/** Reads a success envelope from an owner whose non-success HTTP body carries its error code. */
+export function ownerCodeRead(host: DataQueryOperationHost, path: string, body: unknown, authErrors?: OwnerAuthErrorPolicy) {
+  return ownerReadPost(host, path, body, { httpErrors: "ownerCode", authErrors });
 }
 
 export async function ownerGet<Envelope>(
   host: DataQueryOperationHost, path: string, schema: z.ZodType<Envelope>,
 ): Promise<Envelope> {
   const response = await host.request(`${DATA_QUERY_GATEWAY}${path}`, { method: "GET" });
-  if (response.status === 403) throw new BackendResponseError(response.status, await response.text());
+  if (response.status === 403) throw new BackendResponseError(response.status, await response.text(), response.headers);
   if (!response.ok) throw new HttpError(response.status, `Owner request failed: ${path}`, "OWNER_UNAVAILABLE");
   return schema.parse(await response.json());
 }
 
 export async function ownerPost<Envelope>(
   host: DataQueryOperationHost, path: string, body: unknown, schema: z.ZodType<Envelope>,
+  authErrors?: OwnerAuthErrorPolicy, headers?: Record<string, string>,
 ): Promise<Envelope> {
-  const response = await requestOwnerPost(host, path, body);
-  if (response.status === 403) throw new BackendResponseError(response.status, await response.text());
+  const response = await requestOwnerPost(host, path, body, { authErrors, headers });
+  if (response.status === 403)
+    throw new BackendResponseError(response.status, await response.text(), response.headers);
   if (!response.ok) throw new HttpError(response.status, `Owner request failed: ${path}`, "OWNER_UNAVAILABLE");
   return schema.parse(await response.json());
 }
 
-export const deleteRefusalPayloadSchema = z.object({ reason: z.string().min(1).max(500).nullable() }).strict();
+type OwnerReadFailure = { authErrors?: OwnerAuthErrorPolicy } & (
+  | { httpErrors: "ownerCode" }
+  | { httpErrors?: "ownerRead"; code: string; unavailable: string }
+);
 
-/** A refusal its Java owner answers for each target, `{ reason }` or a null reason, read by a per-target read item. */
-export function refusalRead(type: string, name: string): PanelOperationAvailability<undefined, z.infer<typeof deleteRefusalPayloadSchema>> {
-  return {
-    read: targets => ({
-      reads: targets.map(target => ({ call: { type, name, parameters: { primaryKey: target!.primaryKey } } })),
-      facts: results => results.map(result => deleteRefusalPayloadSchema.parse(readyPayload(result).payload)),
-    }),
-    refuse: ({ facts }) => facts.reason === null ? undefined : { reason: facts.reason },
-  };
-}
-
-/** The owner's record for one target; an unreadable target is the owner's error, never an id standing in for a name. */
-export async function ownerRecord(host: DataQueryOperationHost, target: PanelRecordTarget, path: string, code: string): Promise<unknown> {
-  const response = await requestOwnerPost(host, path, { id: target.primaryKey });
-  if (response.status === 403) throw new BackendResponseError(response.status, await response.text());
-  if (!response.ok) {
-    const body = await response.json() as { message?: string; error?: { message?: string } } | null;
-    throw new HttpError(response.status, body?.message ?? body?.error?.message ?? "The owner could not read the target", code);
+export async function ownerReadPost(host: DataQueryOperationHost, path: string, input: unknown,
+  failure: OwnerReadFailure): Promise<unknown> {
+  const response = await requestOwnerPost(host, path, input, { authErrors: failure.authErrors });
+  if (response.status === 403 && failure.httpErrors !== "ownerRead")
+    throw new BackendResponseError(response.status, await response.text(), response.headers);
+  const payload: unknown = await response.json();
+  if (failure.httpErrors === "ownerCode") {
+    if (!response.ok) {
+      const { error } = ownerCodeSchema.parse(payload);
+      throw new HttpError(response.status, error.message, error.code);
+    }
+    return ownerReadSuccess.parse(payload).data;
   }
-  const envelope = ownerEnvelopeSchema.parse(await response.json());
-  if (!envelope.success) throw new HttpError(404, envelope.message ?? "The owner could not read the target", code);
+  if (!response.ok) {
+    const problem = normalizeErrorBody(payload, {
+      status: response.status, source: "java", correlationId: responseCorrelationId(response),
+    });
+    const code = response.status === 403 && problem.code === "MANAGEMENT_FORBIDDEN" ? problem.code : failure.code;
+    const text = problem.message ?? (problem.detail && !problem.detail.startsWith("{") ? problem.detail : undefined);
+    throw new HttpError(response.status, text ?? failure.unavailable, code);
+  }
+  const envelope = ownerEnvelopeSchema.parse(payload);
+  if (!envelope.success) {
+    const code = typeof envelope.code === "string" && envelope.code ? envelope.code : failure.code;
+    throw new HttpError(404, envelope.message ?? failure.unavailable, code);
+  }
   return envelope.data;
 }
 
-export async function targetLabel(host: DataQueryOperationHost, target: PanelRecordTarget, path: string, code: string): Promise<string> {
-  return labelSchema.parse(await ownerRecord(host, target, path, code)).name;
-}
-
 /** A save writes the chosen target: an existing id must match, and a new object carries none. */
-export function valuesForTarget(target: PanelOperationTarget, values: Record<string, unknown>): Record<string, unknown> {
+export function valuesForTarget(target: PanelOperationTarget, values: Record<string, unknown>,
+  messages?: { draft: string; existing: string }): Record<string, unknown> {
   if (target.kind === "draft") {
     if (Object.hasOwn(values, "id"))
-      throw new HttpError(400, "A new object cannot carry an id", "TARGET_ID_MISMATCH");
+      throw new HttpError(400, messages?.draft ?? "A new object cannot carry an id", "TARGET_ID_MISMATCH");
     return values;
   }
   if (Object.hasOwn(values, "id") && values.id !== target.primaryKey)
-    throw new HttpError(400, "The values name another object", "TARGET_ID_MISMATCH");
+    throw new HttpError(400, messages?.existing ?? "The values name another object", "TARGET_ID_MISMATCH");
   return { ...values, id: target.primaryKey };
 }
 
@@ -108,29 +177,4 @@ export function ownerWriteFailure(
   if (code === undefined) return { kind: "failure", code: failureCode, message };
   const errors = ownerFieldErrorsSchema.parse(envelope.errors);
   return { kind: "refusal", code, message, ...(errors && { errors }) };
-}
-
-export async function save(
-  host: DataQueryOperationHost, path: string, target: PanelOperationTarget, values: unknown,
-  failureCode: string, objectType: string, objectTypes: string[],
-): Promise<SinglePanelOperationOutcome> {
-  const envelope = await ownerPost(host, path, values, ownerEnvelopeSchema);
-  if (!envelope.success) return ownerWriteFailure(envelope, failureCode, "The owner could not save the record");
-  const data = runtimeJsonObjectSchema.parse(envelope.data);
-  const primaryKey = savedIdSchema.parse(data).id;
-  return {
-    kind: "success", data,
-    ...(target.kind === "draft" && { created: { objectType, primaryKey } }),
-    affected: affected(objectType, primaryKey, objectTypes),
-  };
-}
-
-export async function remove(
-  host: DataQueryOperationHost, path: string, target: PanelRecordTarget, failureCode: string,
-  objectTypes: string[] = [target.objectType],
-): Promise<SinglePanelOperationOutcome> {
-  const envelope = await ownerPost(host, path, { id: target.primaryKey }, ownerEnvelopeSchema);
-  return envelope.success
-    ? { kind: "success", data: {}, affected: { ...affected(target.objectType, target.primaryKey, objectTypes), removed: [{ objectType: target.objectType, primaryKey: target.primaryKey }] } }
-    : ownerWriteFailure(envelope, failureCode, "The owner could not delete the record");
 }

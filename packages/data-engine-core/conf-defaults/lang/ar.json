@@ -505,7 +505,7 @@
   },
   {
     "key": "panels.objectDetail.classTableNotFound",
-    "value": "الجدول أو العرض المقابل لنوع الكائن هذا غير موجود في مصدر البيانات."
+    "value": "الجدول الفعلي أو العرض المقابل لنوع الكائن هذا غير موجود في مصدر البيانات بعد. يرجى إنشاء الجدول الفعلي في مصدر البيانات، أو ربط نوع الكائن هذا بجدول أو عرض موجود."
   },
   {
     "key": "panels.objectDetail.classColumnNotFound",
@@ -525,7 +525,7 @@
   },
   {
     "key": "panels.objectDetail.classForbidden",
-    "value": "ليس لديك إذن لقراءة نوع الكائن هذا."
+    "value": "ليس لديك صلاحية بيانات الأعمال لنوع الكائن هذا. يرجى التواصل مع المسؤول لمنح الإذن في سياسة بيانات الأعمال."
   },
   {
     "key": "panels.objectDetail.classReadFailed",
@@ -713,7 +713,7 @@
   },
   {
     "key": "Data.dataPermission.noPermission",
-    "value": "ليس لديك صلاحية الوصول إلى البيانات"
+    "value": "ليس لديك صلاحية بيانات الأعمال لنوع الكائن هذا. يرجى التواصل مع المسؤول لمنح الإذن في سياسة بيانات الأعمال."
   },
   {
     "key": "Data.object.notExist",
@@ -854,6 +854,14 @@
   {
     "key": "Admin.attr.typeError",
     "value": "نوع السمة غير صالح"
+  },
+  {
+    "key": "Admin.model.duplicateAttribute",
+    "value": "تحتوي الفئة «%s» (%s) على السمة «%s» أكثر من مرة."
+  },
+  {
+    "key": "Admin.model.emptyAttributeName",
+    "value": "تحتوي الفئة «%s» (%s) على سمة بلا اسم."
   },
   {
     "key": "Admin.attr.exist",
@@ -1142,10 +1150,6 @@
   {
     "key": "Action.explanationMissing",
     "value": "لم يُنشأ الشرح"
-  },
-  {
-    "key": "Action.explanationRequired",
-    "value": "أنشئ شرحًا للشفرة الحالية للإجراء قبل النشر."
   },
   {
     "key": "Action.explanationRunning",
@@ -1596,6 +1600,50 @@
     "value": "غير مستخدم"
   },
   {
+    "key": "PanelForm.publicationAccess",
+    "value": "نطاق الاستخدام"
+  },
+  {
+    "key": "PanelForm.publicationAccess.help",
+    "value": "اختر من يمكنه استخدام هذا المؤشر عند النشر الأول"
+  },
+  {
+    "key": "PanelForm.publicationAccess.domain",
+    "value": "جميع أعضاء النطاق"
+  },
+  {
+    "key": "PanelForm.publicationAccess.policy",
+    "value": "سياسة كائن محددة"
+  },
+  {
+    "key": "PanelForm.publicationAccess.policyId",
+    "value": "سياسة الكائن"
+  },
+  {
+    "key": "PanelForm.publicationAccess.noPolicies",
+    "value": "لا توجد سياسات كائن متاحة في هذا النطاق"
+  },
+  {
+    "key": "PanelForm.publicationAccess.required",
+    "value": "اختر نطاق الاستخدام للنشر الأول"
+  },
+  {
+    "key": "PanelForm.publicationAccess.invalidKind",
+    "value": "يجب أن يكون نطاق الوصول self أو domain أو policy"
+  },
+  {
+    "key": "PanelForm.publicationAccess.policyForbidden",
+    "value": "فقط الأعضاء الذين لديهم صلاحية إدارة السياسات يمكنهم اختيار سياسة محددة"
+  },
+  {
+    "key": "PanelForm.publicationAccess.policyRequired",
+    "value": "اختر سياسة كائن"
+  },
+  {
+    "key": "PanelForm.publicationAccess.invalidPolicy",
+    "value": "سياسة الكائن المحددة غير موجودة أو ليست سياسة كائن"
+  },
+  {
     "key": "PanelForm.matchQuestions",
     "value": "أسئلة المطابقة"
   },
@@ -1913,7 +1961,7 @@
   },
   {
     "key": "Admin.form.fromclass",
-    "value": "نوع المصدر"
+    "value": "الكائن المصدر"
   },
   {
     "key": "Admin.form.fromField",
@@ -1921,7 +1969,7 @@
   },
   {
     "key": "Admin.form.toclass",
-    "value": "نوع الهدف"
+    "value": "الكائن المستهدف"
   },
   {
     "key": "Admin.form.toField",
@@ -2086,6 +2134,14 @@
   {
     "key": "Admin.class.formatError",
     "value": "يبدأ اسم فئة الكائن بحرف أو شرطة سفلية ولا يحتوي إلا على حروف وأرقام وشرطات سفلية"
+  },
+  {
+    "key": "Admin.class.m3PathError",
+    "value": "بيانات هذا النطاق موجودة في M3: اكتب اسم فئة الكائن بالشكل /مساحة-الأسماء/الاسم، مثل /plant/Pump"
+  },
+  {
+    "key": "Admin.class.m3NamespaceError",
+    "value": "بيانات هذا النطاق موجودة في M3: اكتب اسم فئة الكائن بالشكل /مساحة-الأسماء/الاسم، ضمن مساحة أسماء الفئات الموجودة: %s"
   },
   {
     "key": "PanelForm.trigger.namePlaceholder",
@@ -2348,42 +2404,6 @@
     "value": "{name} · {endpoint}"
   },
   {
-    "key": "panels.productCatalog.grantView",
-    "value": "عرض"
-  },
-  {
-    "key": "panels.productCatalog.application.grantDomain",
-    "value": "أعضاء النطاق"
-  },
-  {
-    "key": "panels.productCatalog.application.grantVerb",
-    "value": "الصلاحية"
-  },
-  {
-    "key": "panels.productCatalog.application.grantUse",
-    "value": "استخدام"
-  },
-  {
-    "key": "panels.productCatalog.application.grantEdit",
-    "value": "إدارة"
-  },
-  {
-    "key": "panels.productCatalog.projection.grantDomain",
-    "value": "أعضاء النطاق"
-  },
-  {
-    "key": "panels.productCatalog.projection.grantVerb",
-    "value": "الإذن"
-  },
-  {
-    "key": "panels.productCatalog.projection.grantUse",
-    "value": "استخدام"
-  },
-  {
-    "key": "panels.productCatalog.projection.grantEdit",
-    "value": "تعديل"
-  },
-  {
     "key": "panels.workflow.fields.name",
     "value": "اسم سير العمل"
   },
@@ -2513,15 +2533,15 @@
   },
   {
     "key": "panels.workflow.scope.self_organization",
-    "value": "مؤسستي"
+    "value": "المؤسسة الخاصة فقط"
   },
   {
     "key": "panels.workflow.scope.self_subtree",
-    "value": "مؤسستي ووحداتها الفرعية"
+    "value": "المؤسسة الخاصة والتابعة لها"
   },
   {
     "key": "panels.workflow.scope.self_descendants",
-    "value": "الوحدات التابعة لمؤسستي"
+    "value": "المؤسسات التابعة فقط"
   },
   {
     "key": "panels.workflow.scope.initiated_by_self",
@@ -2744,16 +2764,28 @@
     "value": "مجدول"
   },
   {
+    "key": "platformSchedules.trigger.http",
+    "value": "حدث HTTP"
+  },
+  {
+    "key": "platformSchedules.trigger.kafka",
+    "value": "حدث Kafka"
+  },
+  {
+    "key": "platformSchedules.trigger.rabbitmq",
+    "value": "حدث RabbitMQ"
+  },
+  {
+    "key": "platformSchedules.trigger.activemq",
+    "value": "حدث ActiveMQ"
+  },
+  {
+    "key": "platformSchedules.trigger.platform",
+    "value": "حدث المنصة"
+  },
+  {
     "key": "platformSchedules.trigger.unknown",
     "value": "مشغّل غير معروف"
-  },
-  {
-    "key": "Action.trialWaitExplanation",
-    "value": "يرجى انتظار اكتمال شرح الشيفرة قبل تشغيل تجربة بيئة الاختبار."
-  },
-  {
-    "key": "Action.trialExplanationRequired",
-    "value": "شرح الشيفرة غير جاهز للملفات الحالية. أعد الشرح قبل التجربة."
   },
   {
     "key": "Action.writeClassNotInExplanation",
@@ -2782,5 +2814,117 @@
   {
     "key": "panels.action.trial.writeScopePending",
     "value": "بانتظار شرح الشيفرة"
+  },
+  {
+    "key": "Episteme.errors.EPISTEME_FILE_TOO_LARGE",
+    "value": "يتجاوز حجم الملف الحد الأقصى البالغ 48 ميجابايت"
+  },
+  {
+    "key": "Episteme.errors.EPISTEME_INVALID_DATE_RANGE",
+    "value": "يجب أن يكون وقت الانتهاء بعد وقت بدء السريان"
+  },
+  {
+    "key": "Episteme.errors.EPISTEME_VERSION_NOT_READY",
+    "value": "لم تكتمل معالجة هذا الإصدار بعد ولا يمكن نشره حاليًا"
+  },
+  {
+    "key": "Episteme.errors.EPISTEME_VERSION_FAILED",
+    "value": "فشلت معالجة هذا الإصدار ولا يمكن نشره"
+  },
+  {
+    "key": "Episteme.errors.EPISTEME_DOCUMENT_REVISION_CHANGED",
+    "value": "تم تحديث المستند في مكان آخر. يرجى التحديث والمحاولة مرة أخرى"
+  },
+  {
+    "key": "Episteme.errors.EPISTEME_PROCESSING_FAILED",
+    "value": "فشلت معالجة المستند"
+  },
+  {
+    "key": "CoreAssetReferences.actionDelete",
+    "value": "لا يمكن حذف هذا الإجراء ما دامت هناك مراجع إليه."
+  },
+  {
+    "key": "CoreAssetReferences.actionOffline",
+    "value": "لا يمكن إلغاء نشر هذا الإجراء ما دامت هناك مراجع إليه."
+  },
+  {
+    "key": "CoreAssetReferences.metricViewDelete",
+    "value": "لا يمكن حذف عرض المؤشر هذا ما دامت هناك مراجع إليه."
+  },
+  {
+    "key": "CoreAssetReferences.metricViewOffline",
+    "value": "لا يمكن إلغاء نشر عرض المؤشر هذا ما دامت هناك مراجع إليه."
+  },
+  {
+    "key": "CoreAssetReferences.functionDelete",
+    "value": "لا يمكن حذف هذه الدالة ما دامت هناك مراجع إليها."
+  },
+  {
+    "key": "CoreAssetReferences.objectTypeDelete",
+    "value": "لا يمكن حذف نوع الكائن هذا ما دامت هناك مراجع إليه."
+  },
+  {
+    "key": "CoreAssetReferences.panels",
+    "value": "اللوحات: {names}."
+  },
+  {
+    "key": "CoreAssetReferences.projections",
+    "value": "الإسقاطات: {names}."
+  },
+  {
+    "key": "CoreAssetReferences.objectDetails",
+    "value": "إعدادات تفاصيل الكائن: {names}."
+  },
+  {
+    "key": "CoreAssetReferences.hidden",
+    "value": "هناك مراجع إضافية لا تملك صلاحية عرضها ({count})."
+  },
+  {
+    "key": "CoreAssetReferences.clearProducts",
+    "value": "أزل المراجع أولاً من اللوحات أو الإسقاطات المعنية."
+  },
+  {
+    "key": "CoreAssetReferences.clearObjectDetails",
+    "value": "أزل الربط أولاً من إعدادات تفاصيل الكائن."
+  },
+  {
+    "key": "CoreAssetReferences.objectDetailLabel",
+    "value": "إعداد تفاصيل الكائن · {panel}"
+  },
+  {
+    "key": "PanelForm.error.valueTooLong",
+    "value": "يجب ألا يتجاوز {max} حرفًا."
+  },
+  {
+    "key": "Action.trialMissingSampleData",
+    "value": "تفتقر البيئة المعزولة إلى بيانات عينة لنوع الكائن «{0}». وسّع «بيانات عينة مخصصة (JSON)» في نموذج التجربة لإضافة بضعة سجلات تجريبية ثم أعد المحاولة."
+  },
+  {
+    "key": "Action.trialMissingSampleDataGeneric",
+    "value": "تفتقر البيئة المعزولة إلى بيانات عينة للكائنات التي يصل إليها هذا الإجراء. وسّع «بيانات عينة مخصصة (JSON)» في نموذج التجربة لإضافة سجلات تجريبية ثم أعد المحاولة."
+  },
+  {
+    "key": "panels.action.trial.fields.output",
+    "value": "نتيجة التنفيذ"
+  },
+  {
+    "key": "panels.action.trial.fields.technicalDetail",
+    "value": "التفاصيل التقنية"
+  },
+  {
+    "key": "panels.action.trial.completedNoOutput",
+    "value": "اكتمل تنفيذ الإجراء دون قيمة إرجاع إضافية."
+  },
+  {
+    "key": "panels.action.trial.outputRowCount",
+    "value": "تم إرجاع {0} عنصر (وسّع التفاصيل التقنية لعرض المحتوى الكامل)."
+  },
+  {
+    "key": "panels.action.trial.executionFailed",
+    "value": "فشل تنفيذ التجربة في البيئة المعزولة (الرمز: ACTION_TRIAL_EXECUTION_FAILED). وسّع التفاصيل التقنية أدناه لعرض الخطأ الأصلي."
+  },
+  {
+    "key": "panels.action.trial.technicalDetailToggle",
+    "value": "عرض التفاصيل التقنية الأولية"
   }
 ]

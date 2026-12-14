@@ -8,9 +8,11 @@ import { definePanel } from "@ontomato/contracts/panel-manifest";
 import type { ProductPanelReadRequest } from "@ontomato/contracts/panel-host";
 import { currentPanelRecordSchema, type ProductProjection } from "@ontomato/contracts/product-panels";
 import {
+  ADD_AUTOTEST_CASE,
   AUTOTEST_CASE_ARTIFACT,
   AUTOTEST_RUN,
   BUILD_TURN_EVIDENCE,
+  CREATE_AUTOTEST_CASE_SET,
   DOWNLOAD_AUTOTEST_RUN,
   DOWNLOAD_TURN_EVIDENCE,
   OPS_KNOWLEDGE,
@@ -20,16 +22,17 @@ import {
 import { platformTypeTableEntrySchema } from "@ontomato/contracts/platform-type-table";
 import { components } from "../../../../../packages/apps-sdk/src/catalogue";
 import { useApplicationCatalog } from "../../../../../packages/platform-web/src/catalog";
+import { DETAIL_SELECTIONS, detailSelectionGuard } from "../../../../../packages/platform-web/src/detail-selection";
 import PanelApplicationRoute from "../../../../../packages/platform-web/src/pages/PanelApplicationRoute.vue";
-import knowledgeSource from "../../../../../packages/platform-admin/resources/builtin-panels/ops-knowledge/panel.json";
-import knowledgeHtml from "../../../../../packages/platform-admin/resources/builtin-panels/ops-knowledge/panel.html?raw";
-import knowledgeModule from "../../../../../packages/platform-admin/resources/builtin-panels/ops-knowledge/panel.mjs?raw";
-import turnSource from "../../../../../packages/platform-admin/resources/builtin-panels/ops-turn-evidence/panel.json";
-import turnHtml from "../../../../../packages/platform-admin/resources/builtin-panels/ops-turn-evidence/panel.html?raw";
-import turnModule from "../../../../../packages/platform-admin/resources/builtin-panels/ops-turn-evidence/panel.mjs?raw";
-import resultsSource from "../../../../../packages/platform-admin/resources/builtin-panels/ops-autotest-results/panel.json";
-import resultsHtml from "../../../../../packages/platform-admin/resources/builtin-panels/ops-autotest-results/panel.html?raw";
-import resultsModule from "../../../../../packages/platform-admin/resources/builtin-panels/ops-autotest-results/panel.mjs?raw";
+import knowledgeSource from "../../../../../packages/builtin-panels/ops/ops-knowledge/panel.json";
+import knowledgeHtml from "../../../../../packages/builtin-panels/ops/ops-knowledge/panel.html?raw";
+import knowledgeModule from "../../../../../packages/builtin-panels/ops/ops-knowledge/panel.mjs?raw";
+import turnSource from "../../../../../packages/builtin-panels/ops/ops-turn-evidence/panel.json";
+import turnHtml from "../../../../../packages/builtin-panels/ops/ops-turn-evidence/panel.html?raw";
+import turnModule from "../../../../../packages/builtin-panels/ops/ops-turn-evidence/panel.mjs?raw";
+import resultsSource from "../../../../../packages/builtin-panels/ops/ops-autotest-results/panel.json";
+import resultsHtml from "../../../../../packages/builtin-panels/ops/ops-autotest-results/panel.html?raw";
+import resultsModule from "../../../../../packages/builtin-panels/ops/ops-autotest-results/panel.mjs?raw";
 import {
   humanIntents,
   installPlatform,
@@ -48,7 +51,7 @@ const knowledgeUse = panelUse("ops-knowledge", "ops-knowledge", "builtin-product
 const turnUse = panelUse("ops-turn-evidence", "ops-turn-evidence", "builtin-product-ops-turn-evidence", "/ops/turn");
 const resultsUse = panelUse("ops-autotest-results", "ops-autotest-results", "builtin-product-ops-autotest-results", "/ops/results");
 
-const TARGETLESS_OPS = new Set([BUILD_TURN_EVIDENCE]);
+const TARGETLESS_OPS = new Set([BUILD_TURN_EVIDENCE, CREATE_AUTOTEST_CASE_SET, ADD_AUTOTEST_CASE]);
 const READ_OPS = new Set([DOWNLOAD_TURN_EVIDENCE, DOWNLOAD_AUTOTEST_RUN]);
 
 const objectTypes = Object.fromEntries(
@@ -169,6 +172,7 @@ async function openBuiltPanel(
       },
     ],
   });
+  router.beforeEach(detailSelectionGuard(DETAIL_SELECTIONS));
 
   const readCalls: ProductPanelReadRequest[] = [];
   installPlatform(async (sent: Sent) => {
@@ -186,7 +190,7 @@ async function openBuiltPanel(
           category: "admin",
           sort: 30,
           entry: { path: "/ops/knowledge", renderer: "operations" },
-          names: { en: "Operations diagnosis" },
+          names: { en: "Quality diagnosis" },
           descriptions: {},
           icon: "activity",
           panelUses: [knowledgeUse, turnUse, resultsUse],
@@ -259,7 +263,7 @@ async function openBuiltPanel(
     entry: { path: "/ops/knowledge", renderer: "operations" },
     scheduleAdapter: null,
     releaseId: null,
-    names: { en: "Operations diagnosis" },
+    names: { en: "Quality diagnosis" },
     descriptions: {},
     icon: "activity",
     panelUses: [knowledgeUse, turnUse, resultsUse],
@@ -300,7 +304,7 @@ describe("E3-A Category 2 Pack A built-in panels", () => {
         }
         const requestedPath = String(req.inputs.path ?? "");
         const doc = docs[requestedPath];
-        if (!doc) return Response.json({ status: "error", message: "Not found" });
+        if (!doc) return Response.json({ status: "error", error: { code: "PANEL_READ_FAILED", message: "Not found" } });
         return Response.json({
           status: "ready",
           value: {
@@ -417,6 +421,29 @@ describe("E3-A Category 2 Pack A built-in panels", () => {
             },
           });
         }
+        if (req.dataName === "rows" && req.memberPath[0]?.member === "sessionTurns") {
+          const sid = typeof req.inputs.sessionId === "string" ? req.inputs.sessionId : "";
+          if (sid !== "11111111-1111-4111-8111-111111111111") {
+            return Response.json({ status: "error", message: "Session not found." });
+          }
+          return Response.json({
+            status: "ready",
+            value: [{
+              className: TURN_EVIDENCE,
+              primaryKey: `turn.${sid}.3`,
+              label: "Picked session turn question",
+              subtitle: `turn.${sid}.3`,
+              fields: {
+                turnKey: `turn.${sid}.3`,
+                question: "Picked session turn question",
+                status: "uncollected",
+                statusLabel: "Not collected",
+                collected: false,
+              },
+              tones: { statusLabel: "info" },
+            }],
+          });
+        }
         if (req.dataName === "rows") {
           const search = typeof req.inputs.search === "string" ? req.inputs.search.trim().toLowerCase() : "";
           const list = [...turns.entries()]
@@ -441,7 +468,7 @@ describe("E3-A Category 2 Pack A built-in panels", () => {
           const ref = req.inputs.target as { primaryKey?: string } | undefined;
           const key = ref?.primaryKey ?? "";
           const item = turns.get(key);
-          if (!item) return Response.json({ status: "error", message: "Not found" });
+          if (!item) return Response.json({ status: "error", error: { code: "PANEL_READ_FAILED", message: "Not found" } });
           return Response.json({
             status: "ready",
             value: {
@@ -468,14 +495,14 @@ describe("E3-A Category 2 Pack A built-in panels", () => {
     });
 
     await vi.waitFor(() => {
-      expect(root.querySelector("input.ops-turn-search")).not.toBeNull();
+      expect(root.querySelector(".ops-turn-search input")).not.toBeNull();
       expect(root.textContent).toContain("Existing turn question");
     });
 
     // Temporary buildTurn toolbar has been removed.
     expect(root.querySelector(".ops-turn-toolbar")).toBeNull();
 
-    const searchInput = root.querySelector<HTMLInputElement>("input.ops-turn-search")!;
+    const searchInput = root.querySelector<HTMLInputElement>(".ops-turn-search input")!;
 
     // 1. Existing Turn Key on Enter selects directly without triggering turnEvidence.build.
     searchInput.value = "turn.threadA.1";
@@ -499,6 +526,29 @@ describe("E3-A Category 2 Pack A built-in panels", () => {
       expect(builtCalls).toEqual([{ operationId: "turns.build", turnKey: "turn.threadB.42" }]);
       expect(root.textContent).toContain("Collected turn.threadB.42");
       expect(searchInput.value).toBe("");
+    });
+
+    // 3. Entering a session ID lists session turns; clicking a turn explicitly triggers turnEvidence.build via @choose.
+    const sessionId = "11111111-1111-4111-8111-111111111111";
+    searchInput.value = sessionId;
+    searchInput.dispatchEvent(new Event("input", { bubbles: true }));
+    await nextTick();
+    searchInput.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+
+    const sessionTurnRow = await vi.waitFor(() => {
+      const row = root.querySelector<HTMLElement>("[data-session-turns-picker] [role='option']");
+      if (!row || !row.textContent?.includes("Picked session turn question")) throw new Error("Session turn row not rendered");
+      return row;
+    });
+    expect(builtCalls).toHaveLength(1);
+    sessionTurnRow.click();
+
+    await vi.waitFor(() => {
+      expect(builtCalls).toEqual([
+        { operationId: "turns.build", turnKey: "turn.threadB.42" },
+        { operationId: "turns.build", turnKey: `turn.${sessionId}.3` },
+      ]);
+      expect(root.textContent).toContain(`Collected turn.${sessionId}.3`);
     });
   });
 
@@ -687,5 +737,137 @@ describe("E3-A Category 2 Pack A built-in panels", () => {
     expect(recordReads).toBe(settledRecordReads);
     expect(resultsReads).toBe(settledResultsReads);
     expect(listReads).toBe(settledListReads);
+  });
+
+  it("ops-autotest-results: opening /ops/results?selected=<historical> keeps the historical run selected instead of falling back to the latest run", async () => {
+    const runs = [
+      { runId: "run-latest", caseSetName: "Latest suite", question: "Latest question" },
+      { runId: "run-older", caseSetName: "Historical suite", question: "Historical question" },
+    ];
+    const runById = new Map(runs.map((run) => [run.runId, run]));
+
+    function createReadHandler() {
+      return (req: ProductPanelReadRequest) => {
+        if ("operations" in req) return Response.json({ status: "ready", value: {} });
+        if (req.dataName === "rows" && !req.inputs.target) {
+          return Response.json({
+            status: "ready",
+            value: runs.map((run) => ({
+              className: AUTOTEST_RUN,
+              primaryKey: run.runId,
+              label: run.caseSetName,
+              subtitle: run.runId,
+              fields: {
+                runId: run.runId,
+                caseSetName: run.caseSetName,
+                status: "completed",
+                statusLabel: "Completed",
+                active: false,
+                kept: false,
+                summaryLine: "1/1",
+              },
+              tones: { statusLabel: "success" },
+            })),
+          });
+        }
+        const target = req.inputs.target as { primaryKey?: string } | undefined;
+        const targetId = target?.primaryKey ?? "";
+        const matched = runById.get(targetId);
+        if (!matched) {
+          return Response.json({ status: "error", error: { code: "PANEL_READ_FAILED", message: "Test run not found" } });
+        }
+        if (req.dataName === "record") {
+          return Response.json({
+            status: "ready",
+            value: {
+              className: AUTOTEST_RUN,
+              primaryKey: matched.runId,
+              label: matched.caseSetName,
+              subtitle: matched.runId,
+              fields: {
+                runId: matched.runId,
+                caseSetName: matched.caseSetName,
+                status: "completed",
+                statusLabel: "Completed",
+                active: false,
+                kept: false,
+                total: 1,
+                correct: 1,
+                wrong: 0,
+                abnormal: 0,
+                accuracyRate: "100.0%",
+                avgDuration: "1.0s",
+              },
+              tones: { statusLabel: "success" },
+              outputs: { status: "completed", active: false, kept: false },
+            },
+          });
+        }
+        if (req.dataName === "rows" && target) {
+          return Response.json({
+            status: "ready",
+            value: [{
+              className: AUTOTEST_CASE_ARTIFACT,
+              primaryKey: `${matched.runId}::c1`,
+              label: "c1",
+              fields: {
+                caseId: "c1",
+                question: matched.question,
+                status: "success",
+                statusLabel: "Success",
+                verdict: "correct",
+                verdictLabel: "Correct",
+                reason: "",
+                durationText: "1.0s",
+              },
+              tones: { statusLabel: "success", verdictLabel: "success" },
+            }],
+          });
+        }
+        return Response.json({ status: "empty" });
+      };
+    }
+
+    // 1. Opening canonical ?selected=run-older keeps run-older selected instead of falling back to run-latest.
+    const older = await openBuiltPanel(resultsUse, builtResults, {
+      initialPath: "/ops/results?selected=run-older",
+      read: createReadHandler(),
+    });
+    await vi.waitFor(() => {
+      expect(older.root.querySelector(".ops-results-run-id")?.textContent?.trim()).toBe("run-older");
+      expect(older.root.querySelector(".ops-results-table-wrap")?.textContent).toContain("Historical question");
+    });
+    expect(older.router.currentRoute.value.fullPath).toBe("/ops/results?selected=run-older");
+    expect(older.root.querySelector(".ops-results-aside [aria-selected='true']")?.textContent).toContain("Historical suite");
+
+    const resetMounted = () => {
+      unmount?.();
+      unmount = null;
+    };
+    resetMounted();
+
+    // 2. Bare /ops/results still defaults to the latest run via ObjectList fallbackToFirst.
+    const bare = await openBuiltPanel(resultsUse, builtResults, {
+      initialPath: "/ops/results",
+      read: createReadHandler(),
+    });
+    await vi.waitFor(() => {
+      expect(bare.root.querySelector(".ops-results-run-id")?.textContent?.trim()).toBe("run-latest");
+      expect(bare.root.querySelector(".ops-results-table-wrap")?.textContent).toContain("Latest question");
+    });
+    expect(bare.router.currentRoute.value.fullPath).toBe("/ops/results?selected=run-latest");
+
+    resetMounted();
+
+    // 3. Non-existent ?selected=run-missing stays on run-missing and surfaces the owner error without overwriting with run-latest.
+    const missing = await openBuiltPanel(resultsUse, builtResults, {
+      initialPath: "/ops/results?selected=run-missing",
+      read: createReadHandler(),
+    });
+    await vi.waitFor(() => {
+      expect(missing.root.querySelector(".ops-results-run-id")?.textContent?.trim()).toBe("run-missing");
+      expect(missing.root.querySelector(".ops-results-table-wrap")?.textContent).toContain("Test run not found");
+    });
+    expect(missing.router.currentRoute.value.fullPath).toBe("/ops/results?selected=run-missing");
   });
 });

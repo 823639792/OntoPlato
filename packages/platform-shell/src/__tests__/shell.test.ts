@@ -6,12 +6,12 @@ import type { PlatformAccount, PlatformApp, PlatformPreferences, PlatformShellLa
 const labels: PlatformShellLabels = {
   expandRail: "Expand applications",
   collapseRail: "Collapse applications",
-  back: "Back",
   applications: "Applications",
   brand: "Ontomato",
   account: "Account",
   language: "Language",
   theme: { light: "Light", dark: "Dark" },
+  apiKeys: "API keys",
   signOut: "Sign out",
   opensInNewTab: "Opens in a new tab",
   openStandalone: "Open standalone",
@@ -20,8 +20,6 @@ const labels: PlatformShellLabels = {
   discard: "Discard",
   unsavedChanges: "Unsaved changes",
   more: "More",
-  copyExternalLink: "Copy external link",
-  externalLinkCopied: "External link copied",
 };
 
 /** The product rail in display order: the ontology applications, the business ones, the platform's own settings. */
@@ -29,7 +27,7 @@ const apps: PlatformApp[] = [
   { id: "ontology", label: "Ontology manager", icon: "ontology", rail: "top" },
   { id: "objects", label: "Object browser", icon: "objects", rail: "top" },
   { id: "agents", label: "Agent Platform", icon: "agents" },
-  { id: "diagnosis", label: "Operations diagnosis", icon: "diagnosis" },
+  { id: "diagnosis", label: "Quality diagnosis", icon: "diagnosis" },
   { id: "knowledge", label: "Knowledge governance", icon: "knowledge" },
   { id: "dashboards", label: "Dashboards", icon: "pages" },
   { id: "schedule", label: "Scheduled tasks", icon: "schedule" },
@@ -350,6 +348,149 @@ describe("platform rail", () => {
     expect(rootSixActive.querySelector(".rail-row.active")?.textContent).toContain("App 6");
   });
 
+  it("reorders only built applications via drag-and-drop across folded and expanded lists without affecting built-in rows", async () => {
+    const builtApps: PlatformApp[] = Array.from({ length: 7 }, (_, i) => ({
+      id: `built-${i + 1}`,
+      label: `App ${i + 1}`,
+      icon: "pages",
+      rail: "builders",
+      built: true,
+    }));
+    const railApps: PlatformApp[] = [
+      { id: "home", label: "Home", icon: "home", rail: "top" },
+      { id: "agent-builder", label: "Agent Builder", icon: "agent-builder", rail: "builders" },
+      { id: "app-builder", label: "App Builder", icon: "builder", rail: "builders" },
+      ...builtApps,
+      { id: "ontology", label: "Ontology", icon: "ontology", rail: "apps" },
+      { id: "settings", label: "Settings", icon: "settings", rail: "bottom" },
+    ];
+    const onReorder = vi.fn();
+    const onSelect = vi.fn();
+
+    const root = await mount(PlatformRail, {
+      apps: railApps,
+      activeAppId: "built-6",
+      account,
+      preferences: preferences(),
+      labels: { ...labels, collapse: "Collapse" },
+      collapsed: false,
+      onReorderBuiltApps: onReorder,
+      onSelectApp: onSelect,
+    });
+
+    const itemOf = (id: string) => root.querySelector<HTMLLIElement>(`li[data-app-id="${id}"]`)!;
+    // Only built apps are draggable; platform built-ins are not.
+    expect(itemOf("home").getAttribute("draggable")).toBe("false");
+    expect(itemOf("agent-builder").getAttribute("draggable")).toBe("false");
+    expect(itemOf("app-builder").getAttribute("draggable")).toBe("false");
+    expect(itemOf("ontology").getAttribute("draggable")).toBe("false");
+    expect(itemOf("built-1").getAttribute("draggable")).toBe("true");
+    expect(itemOf("built-6").getAttribute("draggable")).toBe("true");
+
+    // Clicking a built app still selects it.
+    itemOf("built-2").querySelector<HTMLButtonElement>(".rail-row")?.click();
+    expect(onSelect).toHaveBeenCalledWith("built-2");
+
+    // While folded with built-6 active (built-7 hidden in More), dragging built-6 onto built-2 moves it into top 5
+    // and preserves built-7 at the end of the full list.
+    const row2 = itemOf("built-2");
+    const row6 = itemOf("built-6");
+    vi.spyOn(row2, "getBoundingClientRect").mockReturnValue({
+      top: 100, bottom: 136, height: 36, left: 0, right: 200, width: 200, x: 0, y: 100, toJSON: () => ({}),
+    });
+    row6.dispatchEvent(new Event("dragstart", { bubbles: true }));
+    await nextTick();
+    expect(row6.classList.contains("is-dragging")).toBe(true);
+
+    const overTopHalf = new MouseEvent("dragover", { bubbles: true, cancelable: true, clientY: 105 });
+    row2.dispatchEvent(overTopHalf);
+    await nextTick();
+    expect(row2.classList.contains("drop-before")).toBe(true);
+
+    const dropTopHalf = new MouseEvent("drop", { bubbles: true, cancelable: true, clientY: 105 });
+    row2.dispatchEvent(dropTopHalf);
+    await nextTick();
+    expect(onReorder).toHaveBeenCalledTimes(1);
+    expect(onReorder).toHaveBeenLastCalledWith([
+      "built-1",
+      "built-6",
+      "built-2",
+      "built-3",
+      "built-4",
+      "built-5",
+      "built-7",
+    ]);
+    expect(row6.classList.contains("is-dragging")).toBe(false);
+    expect(row2.classList.contains("drop-before")).toBe(false);
+
+    // Expand More and drag built-1 after built-7.
+    root.querySelector<HTMLButtonElement>(".rail-more-toggle")?.click();
+    await nextTick();
+    const row1 = itemOf("built-1");
+    const row7 = itemOf("built-7");
+    vi.spyOn(row7, "getBoundingClientRect").mockReturnValue({
+      top: 300, bottom: 336, height: 36, left: 0, right: 200, width: 200, x: 0, y: 300, toJSON: () => ({}),
+    });
+    row1.dispatchEvent(new Event("dragstart", { bubbles: true }));
+    await nextTick();
+    row7.dispatchEvent(new MouseEvent("dragover", { bubbles: true, cancelable: true, clientY: 330 }));
+    await nextTick();
+    expect(row7.classList.contains("drop-after")).toBe(true);
+    row7.dispatchEvent(new MouseEvent("drop", { bubbles: true, cancelable: true, clientY: 330 }));
+    await nextTick();
+    expect(onReorder).toHaveBeenCalledTimes(2);
+    expect(onReorder).toHaveBeenLastCalledWith([
+      "built-2",
+      "built-3",
+      "built-4",
+      "built-5",
+      "built-6",
+      "built-7",
+      "built-1",
+    ]);
+
+    // No-op drop (dragging built-1 onto upper half of built-2) does not emit.
+    row1.dispatchEvent(new Event("dragstart", { bubbles: true }));
+    await nextTick();
+    row2.dispatchEvent(new MouseEvent("dragover", { bubbles: true, cancelable: true, clientY: 105 }));
+    await nextTick();
+    expect(row2.classList.contains("drop-before")).toBe(false);
+    row2.dispatchEvent(new MouseEvent("drop", { bubbles: true, cancelable: true, clientY: 105 }));
+    await nextTick();
+    expect(onReorder).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps an unpinned floating rail expanded while dragging a built app", async () => {
+    const railApps: PlatformApp[] = [
+      { id: "app-builder", label: "App Builder", icon: "builder", rail: "builders" },
+      { id: "built-1", label: "App 1", icon: "pages", rail: "builders", built: true },
+      { id: "built-2", label: "App 2", icon: "pages", rail: "builders", built: true },
+    ];
+    const root = await mount(PlatformRail, {
+      apps: railApps,
+      activeAppId: "built-1",
+      account,
+      preferences: preferences(),
+      labels,
+      collapsed: true,
+    });
+    const nav = root.querySelector<HTMLElement>(".platform-rail")!;
+    nav.dispatchEvent(new MouseEvent("mouseenter"));
+    await nextTick();
+    expect(nav.classList.contains("floating")).toBe(true);
+
+    const row1 = root.querySelector<HTMLLIElement>('li[data-app-id="built-1"]')!;
+    row1.dispatchEvent(new Event("dragstart", { bubbles: true }));
+    nav.dispatchEvent(new MouseEvent("mouseleave"));
+    await nextTick();
+    expect(nav.classList.contains("floating")).toBe(true);
+
+    row1.dispatchEvent(new Event("dragend", { bubbles: true }));
+    await nextTick();
+    await nextTick();
+    expect(nav.classList.contains("floating")).toBe(false);
+  });
+
   it("expands as a floating overlay on hover when unpinned, stays open while account menu is open, and collapses on leave", async () => {
     const root = await mount(PlatformRail, {
       apps,
@@ -452,6 +593,27 @@ describe("account menu", () => {
     // Exactly one sign-out: the account owns it, the menu does not also report one of its own.
     expect(signOut).toHaveBeenCalledTimes(1);
     expect(onClose).toHaveBeenCalledTimes(2);
+  });
+
+  it("offers the account's API keys only when the host provides them, between the theme and sign out", async () => {
+    const without = await mount(PlatformAccountMenu, { account, preferences: preferences(), labels });
+    expect(without.textContent).not.toContain("API keys");
+    app?.unmount();
+
+    const openApiKeys = vi.fn();
+    const onClose = vi.fn();
+    const root = await mount(PlatformAccountMenu, {
+      account: { userName: "Ada", signOut: vi.fn(), openApiKeys },
+      preferences: preferences(),
+      labels,
+      onClose,
+    });
+    const rows = [...root.querySelectorAll<HTMLButtonElement>('.platform-account-menu > [role="menuitem"]')];
+    expect(rows.map((row) => row.textContent?.trim())).toEqual(["Dark", "API keys", "Sign out"]);
+    rows[1]?.click();
+    // The host opens its own dialog; the menu only closes.
+    expect(openApiKeys).toHaveBeenCalledTimes(1);
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 });
 

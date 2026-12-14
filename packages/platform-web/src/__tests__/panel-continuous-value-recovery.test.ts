@@ -6,9 +6,9 @@ import { panelModuleFor, type DirectPanelMount, type PanelMemberReadRequest } fr
 import { AGENT_SESSION } from "@ontomato/contracts/platform-object-identifiers";
 import type { ProductPanelReadResponse } from "@ontomato/contracts/panel-host";
 import type { ProductProjection } from "@ontomato/contracts/product-panels";
-import type { PanelMemberLiveReadRequest, PanelObserveHandlers } from "../../../apps-sdk/src/panel/direct";
-import en from "../../../workbench-ui/src/locales/en";
-import { loadDomainComponent } from "../domain-component";
+import type { PanelMemberLiveReadRequest, PanelObserveHandlers } from "@ontomato/panel-runtime/core/direct";
+import en from "@ontomato/platform-core/locales/en";
+import { loadDomainComponent } from "@ontomato/panel-runtime";
 
 const first = "22222222-2222-4222-8222-222222222221";
 const second = "22222222-2222-4222-8222-222222222222";
@@ -125,7 +125,7 @@ it("reopens the continuous task value through its own retry after an ordinary te
   try {
     const [observation] = fixture.observations;
     observation!.handlers.value!(ready(first, true));
-    observation!.handlers.end({ status: "error", message: "Task source closed" });
+    observation!.handlers.end({ status: "error", error: { code: "TASK_SOURCE_CLOSED", message: "Task source closed" } });
     await flushPromises();
     expect(fixture.text()).toBe(`error|${first}|1`);
     expect(observation!.stopped).toBe(true);

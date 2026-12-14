@@ -2,13 +2,13 @@ import { afterEach, expect, it, vi } from "vitest";
 import { computed, createApp, defineComponent, h, shallowRef } from "vue";
 import { createI18n } from "vue-i18n";
 import ElementPlus from "element-plus";
-import publicEn from "@ontomato/workbench-ui/locales/en";
-import { englishMessages, managerMessageTree } from "@ontomato/ontology-manager/i18n";
+import publicEn from "@ontomato/platform-core/locales/en";
+import { englishMessages, managerMessageTree } from "@ontomato/platform-core/ontology-i18n";
 import { dashboardChartFileSchema } from "@ontomato/contracts/dashboard";
 import type { DirectProjection } from "@ontomato/contracts/product-panels";
-import { projectionKey } from "../../../../../packages/apps-sdk/src/panel/context";
-import { panelMemberKey, type PanelMemberContext } from "../../../../../packages/apps-sdk/src/panel/member";
-import type { MemberDataState } from "../../../../../packages/apps-sdk/src/panel/direct";
+import { projectionKey } from "@ontomato/panel-runtime/core/context";
+import { panelMemberKey, type PanelMemberContext } from "@ontomato/panel-runtime/core/member";
+import type { MemberDataState } from "@ontomato/panel-runtime/core/direct";
 import MetricChart from "../../../../../packages/apps-sdk/src/base/MetricChart.vue";
 
 /*
@@ -62,6 +62,7 @@ function mounted() {
         throw new Error(`MetricChart reads no datum '${name}'`);
       },
       observe: (name) => { throw new Error(`Unexpected member observation: ${name}`); },
+      follow: () => {},
       read: () => { throw new Error("MetricChart asks for no read of its own"); },
     },
   };
@@ -114,7 +115,7 @@ it("shows the owner's empty answer, a refusal and a reason in the product's one 
   await vi.waitFor(() => expect(element.querySelector('[data-state="empty"]')?.textContent).toBe(englishMessages.ontology.ovNoChartData));
   expect(element.querySelector(".drawn")).toBeNull();
 
-  result.value = { status: "error", message: "Parameter term is required" };
+  result.value = { status: "error", error: { code: "PANEL_READ_FAILED", message: "Parameter term is required" } };
   await vi.waitFor(() => expect(element.querySelector('[role="alert"]')?.textContent).toBe("Parameter term is required"));
 
   // The card itself unreadable: its state stands for the chart, whatever the output is.

@@ -1,9 +1,11 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { builtinPanelDir } from "@ontomato/builtin-panels";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as panelCheck from "@ontomato/contracts/panel-check";
 import {
+  ADD_AUTOTEST_CASE,
   AUTOTEST_CASE_SET,
   CREATE_AUTOTEST_CASE_SET,
   DELETE_AUTOTEST_CASE_SET,
@@ -17,7 +19,9 @@ import {
   type PanelOperationHost,
   type PanelWriteServerOperation,
 } from "../../product-panels/server-operations";
+import { ready, refusalsOf } from "../../product-panels/__tests__/availability-fixture";
 import { createRegisteredAutotestCaseSetReadAdapter } from "../case-sets-panel";
+import { tForLocale as diagnosisOperationText } from "../../../i18n";
 
 
 const mocks = vi.hoisted(() => ({
@@ -182,6 +186,7 @@ describe("AutotestCaseSet panel reads and operations", () => {
 
     const formInvalid = await adapter.form(id, { editMode: "form", values: duplicateDraft, changedField: null });
     expect(formInvalid.errors).toEqual([
+      expect.objectContaining({ field: "/cases/0/caseId", code: "already_exists" }),
       expect.objectContaining({ field: "/cases/1/caseId", code: "already_exists" }),
     ]);
   });
@@ -213,6 +218,11 @@ describe("AutotestCaseSet panel reads and operations", () => {
     };
     expect(jsonData.caseCount).toBe(2);
     expect(jsonData.warnings.length).toBeGreaterThan(0);
+    expect(jsonOutcome).toMatchObject({
+      message: diagnosisOperationText(host.locale, "panels.ops.caseSets.done.importedWithWarnings", {
+        name: "Legacy JSON", count: 2, warnings: jsonData.warnings.length,
+      }),
+    });
     const storedJson = getCaseSet(jsonData.id, "domain-a")!;
     expect(storedJson.cases.map((item) => item.caseId)).toEqual(["q1", "q1-2"]);
     expect(storedJson.cases[0]!.expectedAnswer).toBe("100");
@@ -230,6 +240,9 @@ describe("AutotestCaseSet panel reads and operations", () => {
       "intent-csv",
     );
     expect(csvOutcome.kind).toBe("success");
+    expect(csvOutcome).toMatchObject({
+      message: diagnosisOperationText(host.locale, "panels.ops.caseSets.done.imported", { name: "CSV Cases", count: 2 }),
+    });
     const csvId = (csvOutcome as Extract<typeof csvOutcome, { kind: "success" }>).created!.primaryKey;
     const storedCsv = getCaseSet(csvId, "domain-a")!;
     expect(storedCsv.cases).toEqual([
@@ -255,15 +268,70 @@ describe("AutotestCaseSet panel reads and operations", () => {
       { name: "Bad JSON", format: "auto", content: "[{\"caseId\": \"1\"" },
       "intent-bad-json",
     );
-    expect(badJson.kind).toBe("refusal");
+    expect(badJson).toMatchObject({
+      kind: "refusal",
+      code: "CASE_SET_IMPORT_INVALID_JSON",
+      message: "Import content is not valid JSON.",
+      details: {
+        problem: {
+          code: "CASE_SET_IMPORT_INVALID_JSON",
+          message: "Import content is not valid JSON.",
+          detail: expect.any(String),
+        },
+      },
+    });
 
-    const badCsv = await importOp.execute(
-      host,
+    const badCsvZh = await importOp.execute(
+      makeHost("domain-a", "zh-CN"),
       null,
       { name: "Bad CSV", format: "csv", content: "caseId,answer\n1,42" },
       "intent-bad-csv",
     );
-    expect(badCsv.kind).toBe("refusal");
+    expect(badCsvZh).toMatchObject({
+      kind: "refusal",
+      code: "CASE_SET_IMPORT_CSV_MISSING_QUESTION_COLUMN",
+      message: "CSV 表头必须包含 question 列。",
+      details: {
+        problem: {
+          code: "CASE_SET_IMPORT_CSV_MISSING_QUESTION_COLUMN",
+          message: "CSV 表头必须包含 question 列。",
+        },
+      },
+    });
+
+    // Cover remaining InvalidCaseSetImport reason codes in zh-CN and en (R20).
+    const cases: ReadonlyArray<{ format: "auto" | "json" | "csv"; content: string; code: string; zh: string; en: string }> = [
+      { format: "csv", content: 'question\n"unterminated', code: "CASE_SET_IMPORT_CSV_UNTERMINATED_QUOTE", zh: "未闭合的引号", en: "not closed" },
+      { format: "csv", content: "question\n", code: "CASE_SET_IMPORT_CSV_MISSING_ROWS", zh: "至少一行", en: "at least one case row" },
+      { format: "auto", content: "   ", code: "CASE_SET_IMPORT_EMPTY_CONTENT", zh: "不能为空", en: "empty" },
+      { format: "json", content: '{"notCases": true}', code: "CASE_SET_IMPORT_INVALID_SHAPE", zh: "cases 数组", en: "cases array" },
+      { format: "json", content: JSON.stringify([{ caseId: "c1", question: "   " }]), code: "CASE_SET_IMPORT_NO_VALID_CASES", zh: "未找到有效的测试用例", en: "No valid cases" },
+    ];
+    for (const item of cases) {
+      const zhRefusal = await importOp.execute(makeHost("domain-a", "zh-CN"), null, { name: "Set", format: item.format, content: item.content }, "intent-zh");
+      expect(zhRefusal).toMatchObject({
+        kind: "refusal",
+        code: item.code,
+        message: expect.stringContaining(item.zh),
+        details: { problem: { code: item.code, message: expect.stringContaining(item.zh) } },
+      });
+      const enRefusal = await importOp.execute(makeHost("domain-a", "en"), null, { name: "Set", format: item.format, content: item.content }, "intent-en");
+      expect(enRefusal).toMatchObject({
+        kind: "refusal",
+        code: item.code,
+        message: expect.stringContaining(item.en),
+        details: { problem: { code: item.code, message: expect.stringContaining(item.en) } },
+      });
+    }
+
+    const tooMany = JSON.stringify(Array.from({ length: 10_001 }, (_, i) => ({ caseId: `c${i}`, question: "Q" })));
+    const tooManyZh = await importOp.execute(makeHost("domain-a", "zh-CN"), null, { name: "TooMany", format: "json", content: tooMany }, "intent-many");
+    expect(tooManyZh).toMatchObject({
+      kind: "refusal",
+      code: "CASE_SET_IMPORT_TOO_MANY_CASES",
+      message: expect.stringContaining("10001"),
+      details: { problem: { code: "CASE_SET_IMPORT_TOO_MANY_CASES", params: { count: 10_001, max: 10_000 } } },
+    });
   });
 
   it("validates save rules (non-empty name, unique valid caseId, non-empty question, default judgment) and supports partial save", async () => {
@@ -304,6 +372,7 @@ describe("AutotestCaseSet panel reads and operations", () => {
       expect(invalidCases.errors).toEqual([
         expect.objectContaining({ field: "/cases/0/caseId", code: "required" }),
         expect.objectContaining({ field: "/cases/1/question", code: "required" }),
+        expect.objectContaining({ field: "/cases/1/caseId", code: "already_exists" }),
         expect.objectContaining({ field: "/cases/2/caseId", code: "already_exists" }),
         expect.objectContaining({ field: "/cases/3/caseId", code: "invalid_format" }),
       ]);
@@ -366,6 +435,136 @@ describe("AutotestCaseSet panel reads and operations", () => {
     expect(crossDomain.kind).toBe("refusal");
   });
 
+  it("appends after the cases the set holds when it writes, so a case added meanwhile stays", async () => {
+    const host = makeHost("domain-a");
+    const created = await globalWrite(CREATE_AUTOTEST_CASE_SET).execute(host, null, { name: "Regression" }, "intent-create");
+    const id = (created as Extract<typeof created, { kind: "success" }>).created!.primaryKey;
+    const target = { kind: "object" as const, objectType: AUTOTEST_CASE_SET, primaryKey: id };
+    const existing = [
+      { caseId: "case-1", question: "How many users?", judgment: "Exactly 10" },
+      { caseId: "case-2", question: "Total revenue?", judgment: "Within 1%" },
+    ];
+    await objectWrite(`${AUTOTEST_CASE_SET}.save`).execute(host, target, { values: { name: "Regression", cases: existing } }, "intent-existing");
+    const addCase = globalWrite(ADD_AUTOTEST_CASE);
+
+    // Both readers opened their form while the set held two cases; the other one saves first.
+    const other = await addCase.execute(makeHost("domain-a"), null,
+      { caseSetId: id, question: "Top product?", judgment: "Names one product" }, "intent-other");
+    const mine = await addCase.execute(host, null,
+      { caseSetId: id, question: " Which region grew most? ", judgment: "Names the region", expectedAnswer: "", expectedLogic: "" }, "intent-mine");
+
+    expect(other).toMatchObject({ kind: "success", data: { id, caseId: "case-3", caseCount: 3 } });
+    expect(mine).toEqual({
+      kind: "success", data: { id, name: "Regression", caseId: "case-4", caseCount: 4 },
+      message: diagnosisOperationText(host.locale, "panels.ops.caseSets.done.caseAdded", { name: "Regression" }),
+      affected: { objectTypes: [AUTOTEST_CASE_SET], objects: [{ objectType: AUTOTEST_CASE_SET, primaryKey: id }] },
+    });
+    expect(getCaseSet(id, "domain-a")!.cases).toEqual([
+      ...existing,
+      { caseId: "case-3", question: "Top product?", judgment: "Names one product" },
+      { caseId: "case-4", question: "Which region grew most?", judgment: "Names the region" },
+    ]);
+  });
+
+  it("creates a case set only with both grants and exposes only the original add-case result", async () => {
+    const host = makeHost("domain-a");
+    const input = { newCaseSetName: "New suite", question: "How many rows?", judgment: "Exactly one" };
+    const operation = globalWrite(ADD_AUTOTEST_CASE);
+    mocks.assertManagement.mockImplementation(async permission => {
+      if (permission === workbenchManagement.opsCaseSetsCreate) throw new HttpError(403, "Create denied", "FORBIDDEN");
+    });
+    await expect(operation.execute(host, null, input, "intent-create-denied")).resolves.toMatchObject({
+      kind: "refusal", code: "FORBIDDEN",
+    });
+    const adapter = createRegisteredAutotestCaseSetReadAdapter(host.executor.owner, host.locale, workbenchManagement.opsCaseSetsRead.id);
+    expect(await adapter.list()).toEqual([]);
+
+    mocks.assertManagement.mockReset().mockResolvedValue(undefined);
+    const outcome = await operation.execute(host, null, input, "intent-create");
+    if (outcome.kind !== "success") throw new Error("Expected a newly created case set");
+    const id = outcome.created!.primaryKey;
+    const ref = { objectType: AUTOTEST_CASE_SET, primaryKey: id };
+    expect(outcome.data).toEqual({ id, name: "New suite", caseId: "case-1", caseCount: 1 });
+    expect(outcome.created).toEqual(ref);
+    expect(outcome.affected).toEqual({ objectTypes: [AUTOTEST_CASE_SET], objects: [ref] });
+    expect(mocks.assertManagement).toHaveBeenCalledWith(workbenchManagement.opsCaseSetsChange, host.executor.owner, host.executor.credentials);
+    expect(mocks.assertManagement).toHaveBeenCalledWith(workbenchManagement.opsCaseSetsCreate, host.executor.owner, host.executor.credentials);
+  });
+
+  it("refuses a case without judgment criteria and writes nothing", async () => {
+    const host = makeHost("domain-a");
+    const created = await globalWrite(CREATE_AUTOTEST_CASE_SET).execute(host, null, { name: "Regression" }, "intent-create");
+    const id = (created as Extract<typeof created, { kind: "success" }>).created!.primaryKey;
+
+    const refused = await globalWrite(ADD_AUTOTEST_CASE).execute(host, null,
+      { caseSetId: id, question: "Which region grew most?", judgment: "   " }, "intent-add");
+
+    expect(refused).toMatchObject({
+      kind: "refusal",
+      code: "INVALID_AUTOTEST_CASE",
+      errors: [{ field: "/judgment", code: "required", message: "Judgment criteria are required." }],
+    });
+    expect(getCaseSet(id, "domain-a")!.cases).toEqual([]);
+  });
+
+  it.each([
+    ["en", "Invalid case set id"],
+    ["zh-CN", "测试用例集 ID 无效"],
+  ])("refuses a blank case set ID in %s", async (locale, message) => {
+    const host = makeHost("domain-a", locale);
+    await expect(globalWrite(ADD_AUTOTEST_CASE).execute(host, null,
+      { caseSetId: " ", question: "Count the fixture rows", judgment: "Exactly one" }, "intent-invalid-case-set"))
+      .resolves.toMatchObject({ kind: "refusal", code: "ADD_CASE_REFUSED", message });
+  });
+
+  it("offers only the reader's own domain's case sets, and a new set only to a reader who may create one", async () => {
+    const own = await globalWrite(CREATE_AUTOTEST_CASE_SET).execute(makeHost("domain-a"), null, { name: "Own suite" }, "intent-a");
+    await globalWrite(CREATE_AUTOTEST_CASE_SET).execute(makeHost("domain-b"), null, { name: "Other domain suite" }, "intent-b");
+    const ownId = (own as Extract<typeof own, { kind: "success" }>).created!.primaryKey;
+    const form = globalWrite(ADD_AUTOTEST_CASE).inputForm!;
+    const reader = { owner: { domainId: "domain-a", userId: "user-1" }, credentials: { token: "tok", locale: "en" }, locale: "en" };
+    const schemaFor = (rights: { create: boolean; change: boolean }) =>
+      form.schema(form.reads.map(() => ready(rights)), reader) as { properties: Record<string, { oneOf?: unknown }> };
+
+    const creator = schemaFor({ create: true, change: true });
+    expect(creator.properties.caseSetId!.oneOf).toEqual([{ const: ownId, title: "Own suite" }]);
+    expect(creator.properties).toHaveProperty("newCaseSetName");
+    expect(schemaFor({ create: false, change: true }).properties).not.toHaveProperty("newCaseSetName");
+  });
+
+  it("allows adding a case consistently without querying panelOperationStore for agent-page callers", async () => {
+    const host = makeHost("domain-a");
+    const created = await globalWrite(CREATE_AUTOTEST_CASE_SET).execute(host, null, { name: "Regression" }, "intent-create");
+    const id = (created as Extract<typeof created, { kind: "success" }>).created!.primaryKey;
+
+    const added = await globalWrite(ADD_AUTOTEST_CASE).execute(host, null,
+      { caseSetId: id, question: "Which region grew most?", judgment: "Names the region" }, "intent-agent");
+
+    expect(added).toMatchObject({ kind: "success", data: { id, caseId: "case-1", caseCount: 1 } });
+    expect(getCaseSet(id, "domain-a")!.cases).toHaveLength(1);
+  });
+
+  it("admits creating and editing case sets by the reader's own create and change rights", async () => {
+    const target = { kind: "object" as const, objectType: AUTOTEST_CASE_SET, primaryKey: "set-1" };
+    const writeAccess = { call: { type: AUTOTEST_CASE_SET, name: "writeAccess", parameters: {} } };
+    const refusal = async (operation: string, rights: { create: boolean; change: boolean }) => {
+      const op = panelServerOperation(operation)!;
+      const targetless = operation === CREATE_AUTOTEST_CASE_SET || operation === ADD_AUTOTEST_CASE;
+      const { refusals: [refused], reads } = await refusalsOf(op, [targetless ? null : target], () => ready(rights));
+      expect(reads).toEqual([writeAccess]);
+      return refused;
+    };
+    expect(await refusal(CREATE_AUTOTEST_CASE_SET, { create: true, change: false })).toBeUndefined();
+    expect(await refusal(CREATE_AUTOTEST_CASE_SET, { create: false, change: true }))
+      .toEqual({ reason: "You do not have permission to create test case sets." });
+    expect(await refusal(`${AUTOTEST_CASE_SET}.save`, { create: false, change: true })).toBeUndefined();
+    expect(await refusal(`${AUTOTEST_CASE_SET}.save`, { create: true, change: false }))
+      .toEqual({ reason: "You do not have permission to edit test case sets." });
+    expect(await refusal(ADD_AUTOTEST_CASE, { create: false, change: true })).toBeUndefined();
+    expect(await refusal(ADD_AUTOTEST_CASE, { create: true, change: false }))
+      .toEqual({ reason: "You do not have permission to edit test case sets." });
+  });
+
   it("inspects delete impact and deletes owned case sets while blocking cross-domain deletes", async () => {
     const importOp = globalWrite(IMPORT_AUTOTEST_CASE_SET);
     const deleteOp = objectWrite(DELETE_AUTOTEST_CASE_SET);
@@ -405,12 +604,40 @@ describe("AutotestCaseSet panel reads and operations", () => {
     expect(getCaseSet(id, "domain-a")).toBeNull();
   });
 
+  it("propagates stored case set read errors before delete confirmation and execution", async () => {
+    const id = "case-set-read-error";
+    const dir = path.join(mocks.autotestDataDir, "case-sets");
+    const filename = path.join(dir, id + ".json");
+    const host = makeHost();
+    const target = { kind: "object" as const, objectType: AUTOTEST_CASE_SET, primaryKey: id };
+    const remove = objectWrite(DELETE_AUTOTEST_CASE_SET);
+    if (remove.kind !== "action") throw new Error("Expected a case set delete action");
+    const adapter = createRegisteredAutotestCaseSetReadAdapter(host.initiator.owner, host.locale, workbenchManagement.opsCaseSetsRead.id);
+
+    await expect(adapter.record(id)).rejects.toMatchObject({ status: 404 });
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(filename, "{");
+    await expect(adapter.record(id)).rejects.toBeInstanceOf(SyntaxError);
+    await expect(remove.targetLabel(host, target)).rejects.toBeInstanceOf(SyntaxError);
+    await expect(remove.inspectImpact!.inspect(host, [{ target, input: {} }])).rejects.toBeInstanceOf(SyntaxError);
+    await expect(remove.execute(host, target, {}, "intent-corrupt-case-set")).rejects.toBeInstanceOf(SyntaxError);
+    expect(fs.readFileSync(filename, "utf8")).toBe("{");
+
+    fs.writeFileSync(filename, JSON.stringify({ id, name: "Malformed case set", domainId: host.initiator.owner.domainId, cases: "not an array" }));
+    await expect(remove.inspectImpact!.inspect(host, [{ target, input: {} }])).rejects.toThrow("Invalid stored test case set");
+    await expect(remove.execute(host, target, {}, "intent-invalid-case-set-format")).rejects.toThrow("Invalid stored test case set");
+
+    fs.rmSync(filename);
+    fs.mkdirSync(filename);
+    await expect(adapter.record(id)).rejects.toMatchObject({ code: "EISDIR" });
+  });
+
   it("validates ops-autotest-cases builtin panel source with TestcaseWorkbench, local draft persistence, and 8-locale parity", async () => {
     const repoRoot = path.resolve(__dirname, "../../../../../..");
     const { checkBuiltinPanelSource } = await import(
       path.resolve(repoRoot, "skills/en/ontoplato-app-builder/scripts/panel-check.mjs")
     );
-    const dir = path.resolve(repoRoot, "packages/platform-admin/resources/builtin-panels/ops-autotest-cases");
+    const dir = builtinPanelDir("ops-autotest-cases");
     await checkBuiltinPanelSource(dir, { ...panelCheck, draftReadOperationIds: [] });
 
     const mod = fs.readFileSync(path.resolve(dir, "panel.mjs"), "utf8");
@@ -447,5 +674,59 @@ describe("AutotestCaseSet panel reads and operations", () => {
     for (const locale of locales) {
       expect(Object.keys(messages[locale]!).sort()).toEqual(enKeys);
     }
+  });
+
+  it("enforces server-owned max case set name length with localized field-level refusals (L15)", async () => {
+    const overlong = "x".repeat(201);
+    const zhHost = makeHost("domain-a", "zh-CN");
+    const createOp = globalWrite(CREATE_AUTOTEST_CASE_SET);
+    const created = await createOp.execute(zhHost, null, { name: overlong }, "intent-overlong-create");
+    expect(created).toMatchObject({
+      kind: "refusal",
+      code: "FIELD_VALIDATION_FAILED",
+      errors: [expect.objectContaining({ field: "/name", code: "value_too_long", message: expect.stringContaining("200") })],
+    });
+
+    const importOp = globalWrite(IMPORT_AUTOTEST_CASE_SET);
+    const imported = await importOp.execute(
+      zhHost,
+      null,
+      { name: overlong, format: "json", content: JSON.stringify([{ caseId: "c1", question: "Q1" }]) },
+      "intent-overlong-import",
+    );
+    expect(imported).toMatchObject({
+      kind: "refusal",
+      code: "FIELD_VALIDATION_FAILED",
+      errors: [expect.objectContaining({ field: "/name", code: "value_too_long", message: expect.stringContaining("200") })],
+    });
+
+    const validCreate = await createOp.execute(zhHost, null, { name: "Valid Set" }, "intent-valid-create");
+    expect(validCreate.kind).toBe("success");
+    const id = ((validCreate as Extract<typeof validCreate, { kind: "success" }>).data as { id: string }).id;
+    const saveOp = objectWrite(`${AUTOTEST_CASE_SET}.save`);
+    const saved = await saveOp.execute(
+      zhHost,
+      { kind: "object", objectType: AUTOTEST_CASE_SET, primaryKey: id },
+      { values: { name: overlong, cases: [] } },
+      "intent-overlong-save",
+    );
+    expect(saved).toMatchObject({
+      kind: "refusal",
+      code: "INVALID_AUTOTEST_CASE_SET",
+      errors: [expect.objectContaining({ field: "/name", code: "value_too_long", message: expect.stringContaining("200") })],
+    });
+
+    const addOp = globalWrite(ADD_AUTOTEST_CASE);
+    const added = await addOp.execute(
+      zhHost,
+      null,
+      { newCaseSetName: overlong, question: "Q1", judgment: "Must answer" },
+      "intent-overlong-add",
+    );
+    expect(added).toMatchObject({
+      kind: "refusal",
+      code: "INVALID_AUTOTEST_CASE",
+      errors: [expect.objectContaining({ field: "/newCaseSetName", code: "value_too_long", message: expect.stringContaining("200") })],
+    });
   });
 });

@@ -80,20 +80,20 @@ beforeAll(async () => {
         panelId: "panel-tasks" },
     } });
   });
-  app.get("/platform/triggers/:taskId", (req, res) => {
-    if (req.params.taskId !== task.id || req.header("tk") !== "alice") { res.sendStatus(403); return; }
+  app.post("/platform/triggers/panel-operation/record", (req, res) => {
+    if (req.body?.id !== task.id || req.header("tk") !== "alice") { res.sendStatus(403); return; }
     ownerReads += 1;
-    res.json(task);
+    res.json({ success: true, data: { title: task.title } });
   });
-  app.post("/platform/triggers/:taskId/runs", (req, res) => {
-    if (req.params.taskId !== task.id || req.header("tk") !== "alice") { res.sendStatus(403); return; }
+  app.post("/platform/triggers/panel-operation/run-now", (req, res) => {
+    if (req.body.target.primaryKey !== task.id || req.header("tk") !== "alice") { res.sendStatus(403); return; }
     if (req.header(EXECUTION_CONTEXT_HEADER) !== undefined) {
       previewRuns.push(req.header(EXECUTION_CONTEXT_HEADER));
-      res.status(422).json({ error: { code: "PREVIEW_WRITE_FORBIDDEN", message: PREVIEW_WRITE_MESSAGE }, correlationId: "fixture" });
+      res.status(422).json({ kind: "refusal", code: "PREVIEW_WRITE_FORBIDDEN", message: PREVIEW_WRITE_MESSAGE });
       return;
     }
     ownerWrites.push({ credential: req.header("tk"), idempotencyKey: req.header("Idempotency-Key") });
-    res.json(run);
+    res.status(202).json({ kind: "success", data: run, message: "The run has started." });
   });
   app.use("/api", (req, _res, next) => {
     const userId = req.header("tk");

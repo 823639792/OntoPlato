@@ -2,8 +2,8 @@ import { computed, type ComputedRef } from "vue";
 import { useI18n } from "vue-i18n";
 import type { PanelRecord } from "@ontomato/contracts/panel-projection";
 import type { GraphCanvasEdge, GraphCanvasNode } from "@ontomato/foundation-ui/graph";
-import { valueAt } from "../panel/form-values";
-import { useMember } from "../panel/member";
+import { valueAt } from "@ontomato/panel-runtime/core/form-values";
+import { useMember } from "@ontomato/panel-runtime/core/member";
 import { useCollectionData, type CollectionCoverage } from "./collection-data";
 
 /** JSON Pointers into each edge record's `fields` naming its source and target node keys. */
@@ -103,10 +103,10 @@ export function useGraphRecords(
       return { nodes: [], links: [], loading: false, error: t("platform.dataForbidden"), edgesNotice: null, coverageNotice: null, isPartialGraph: false };
     }
     if (n.status === "error") {
-      return { nodes: [], links: [], loading: false, error: n.message, edgesNotice: null, coverageNotice: null, isPartialGraph: false };
+      return { nodes: [], links: [], loading: false, error: n.error.message || t("platform.errorGenericFallback"), edgesNotice: null, coverageNotice: null, isPartialGraph: false };
     }
     if (e.status === "error") {
-      return { nodes: [], links: [], loading: false, error: e.message, edgesNotice: null, coverageNotice: null, isPartialGraph: false };
+      return { nodes: [], links: [], loading: false, error: e.error.message || t("platform.errorGenericFallback"), edgesNotice: null, coverageNotice: null, isPartialGraph: false };
     }
     const edgesForbidden = e.status === "forbidden";
     const edgesNotice = edgesForbidden ? t("platform.graphEdgesForbidden") : null;

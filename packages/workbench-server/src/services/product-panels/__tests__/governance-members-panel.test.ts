@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { builtinPanelDir } from "@ontomato/builtin-panels";
 import { describe, expect, it, vi } from "vitest";
 import * as panelCheck from "@ontomato/contracts/panel-check";
 import { components } from "../../../../../apps-sdk/src/catalogue";
@@ -22,9 +23,8 @@ vi.mock("../../app-builder/sdk", () => ({
 
 const REQUIRED_LOCALES = ["en", "zh-CN", "zh-TW", "ja", "ar", "fr", "de", "it"] as const;
 const REPO_ROOT = path.resolve(__dirname, "../../../../../..");
-const PANELS_ROOT = path.join(REPO_ROOT, "packages/platform-admin/resources/builtin-panels");
-const CATALOG_DIR = path.join(PANELS_ROOT, "governance-members");
-const DETAIL_DIR = path.join(PANELS_ROOT, "governance-member-detail");
+const CATALOG_DIR = builtinPanelDir("governance-members");
+const DETAIL_DIR = builtinPanelDir("governance-member-detail");
 const PERMISSIONS_APP_FILE = path.join(
   REPO_ROOT,
   "packages/data-engine-core/src/main/resources/applications/permissions.json",
@@ -86,7 +86,6 @@ describe("governance members built-in panels", () => {
       const detailPanel = panels.get("builtin-product-governance-member-detail");
       expect(catalogPanel).toBeDefined();
       expect(detailPanel).toBeDefined();
-      expect(projections.size).toBe(21);
 
       // Verify catalog state & deepLink hygiene.
       expect(catalogPanel!.manifest.state.search?.deepLink).toBe(true);
@@ -102,8 +101,6 @@ describe("governance members built-in panels", () => {
         ? projections.get(listMember.target.projectionId)
         : undefined;
       expect(listProjection?.operations?.resetPassword?.operation).toEqual({ kind: "PlatformOperation", id: "users.resetPassword" });
-      expect(listProjection?.operations?.generateApiKey?.operation).toEqual({ kind: "PlatformOperation", id: "users.generateApiKey" });
-      expect(listProjection?.operations?.regenerateApiKey?.operation).toEqual({ kind: "PlatformOperation", id: "users.regenerateApiKey" });
       expect(listProjection?.operations?.revokeApiKey?.operation).toEqual({ kind: "PlatformOperation", id: "users.revokeApiKey" });
       expect(listProjection?.operations?.remove?.operation).toEqual({ kind: "PlatformOperation", id: "users.remove" });
 
@@ -115,15 +112,17 @@ describe("governance members built-in panels", () => {
       expect(rowActionsCfg.width).toBe(120);
       expect(rowActionsCfg.items.find((entry) => entry.id === "detail")).toBeUndefined();
       expect(rowActionsCfg.items.find((entry) => entry.id === "permissions")).toBeUndefined();
-      expect(rowActionsCfg.items.find((entry) => entry.id === "assignRoles")).toMatchObject({ icon: "user-cog", tone: "primary" });
+      expect(rowActionsCfg.items.find((entry) => entry.id === "assignRoles")).toMatchObject({
+        icon: "user-cog",
+        tone: "primary",
+        availabilityOperation: "assignRolesForm.save",
+      });
       expect(rowActionsCfg.items.filter((entry) => entry.kind === "local")).toHaveLength(1);
       const columns = (listProjection?.config?.columns as Array<{ key: string; wrap?: boolean }>);
       expect(columns.find((col) => col.key === "roles")?.wrap).toBe(true);
       const rowActionItems = rowActionsCfg.items;
-      for (const opName of ["generateApiKey", "regenerateApiKey", "revokeApiKey"]) {
-        const item = rowActionItems.find((entry) => entry.kind === "operation" && entry.operation === opName);
-        expect(item?.hideWhenUnavailable, `catalog row action ${opName} must set hideWhenUnavailable: true`).toBe(true);
-      }
+      const revokeItem = rowActionItems.find((entry) => entry.kind === "operation" && entry.operation === "revokeApiKey");
+      expect(revokeItem?.hideWhenUnavailable, "catalog row action revokeApiKey must set hideWhenUnavailable: true").toBe(true);
 
       const rolePickerMember = catalogPanel!.manifest.members.addRolePicker;
       const rolePickerProjection = rolePickerMember && "target" in rolePickerMember && "projectionId" in rolePickerMember.target
@@ -203,13 +202,11 @@ describe("governance members built-in panels", () => {
         : undefined;
       expect(summaryProjection?.config?.bordered).toBe(true);
 
-      for (const slotName of ["generateApiKeyBtn", "regenerateApiKeyBtn", "revokeApiKeyBtn"] as const) {
-        const member = detailPanel!.manifest.members[slotName];
-        const projection = member && "target" in member && "projectionId" in member.target
-          ? projections.get(member.target.projectionId)
-          : undefined;
-        expect(projection?.config?.hideWhenUnavailable, `detail ${slotName} must set hideWhenUnavailable: true`).toBe(true);
-      }
+      const revokeMember = detailPanel!.manifest.members.revokeApiKeyBtn;
+      const revokeProjection = revokeMember && "target" in revokeMember && "projectionId" in revokeMember.target
+        ? projections.get(revokeMember.target.projectionId)
+        : undefined;
+      expect(revokeProjection?.config?.hideWhenUnavailable, "detail revokeApiKeyBtn must set hideWhenUnavailable: true").toBe(true);
 
       const detailReadNames = new Set(
         Object.values(detailPanel!.manifest.members).flatMap((member) => {
@@ -218,7 +215,7 @@ describe("governance members built-in panels", () => {
           return Object.values(proj?.data ?? {}).map((datum) => datum.read);
         }),
       );
-      for (const expectedRead of ["record", "form", "effectivePermissions", "effectiveAccess", "effectiveAccessCounts", "effectiveOrgShares"]) {
+      for (const expectedRead of ["record", "form", "effectivePermissions", "effectiveGrantSources", "effectiveAccess", "effectiveAccessCounts", "effectiveOrgShares"]) {
         expect(detailReadNames.has(expectedRead), `detail panel missing read '${expectedRead}'`).toBe(true);
       }
 
@@ -300,7 +297,8 @@ describe("governance members built-in panels", () => {
       expect(catalogPanel!.content.html).not.toContain("panel.refresh");
       expect(catalogPanel!.content.module).not.toContain("if (saved?.primaryKey)");
       expect(catalogPanel!.content.module).toContain('usePanelOperation("batchApiKeySubmit", "issueApiKeyBatch"');
-      expect(catalogPanel!.content.html).toContain("batchApiKeyUnavailableReason");
+      expect(catalogPanel!.content.html).toContain('operation="batchApiKeySubmit.issueApiKeyBatch"');
+      expect(catalogPanel!.content.html).not.toContain("localRowActionAvailability");
       expect(detailPanel!.content.html).not.toContain("effectiveMetrics");
       expect(detailPanel!.content.html).not.toContain("columnsDialogOpen");
       expect(detailPanel!.content.html).not.toContain("member-access-table");

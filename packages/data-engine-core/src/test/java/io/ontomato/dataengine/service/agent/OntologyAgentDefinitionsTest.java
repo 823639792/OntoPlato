@@ -11,6 +11,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
@@ -69,6 +70,22 @@ class OntologyAgentDefinitionsTest {
   }
 
   @Test
+  void retrieverDefinitionShowsWhatItsRunsCarry() throws Exception {
+    when(models.selection("domain", OntologyAgentStore.RETRIEVER)).thenReturn(com.alibaba.fastjson2.JSONObject.of("modelId", "chat"));
+    var skills = definitions.publish("zh-CN");
+    var run = definitions.definition("domain", "zh-CN", 60_000, skills);
+    var shown = definitions.retrieverDefinition("zh-CN");
+
+    assertEquals(run.getString("systemPrompt"), shown.getString("systemPrompt"));
+    assertEquals(names(skills), OntologyAgentDefinitions.RETRIEVER_SKILLS.stream().map(skill -> skill.get("name")).toList());
+    // The page shows each skill as the run loads it: at the start.
+    var runSkills = (List<?>) run.get("skills");
+    assertTrue(runSkills.stream().allMatch(skill -> ((SkillVersion) skill).preload()));
+    for (var skill : (List<?>) shown.get("skills")) assertEquals(true, ((Map<?, ?>) skill).get("preload"));
+    assertEquals(List.of(), shown.get("delegationTargets"));
+  }
+
+  @Test
   void retrievalPublishesPlatformQueryAndDataRetrievalForRequestedLanguage() throws Exception {
     var skills = definitions.publish("zh-CN");
 
@@ -78,7 +95,9 @@ class OntologyAgentDefinitionsTest {
     assertEquals(
         List.of("SKILL.md", "scripts/dataset.mjs"),
         publishedFiles.getFirst().stream().map(file -> file.get("path")).toList());
-    assertEquals("# 取数交付 ZH\n", publishedFiles.getFirst().getFirst().get("content"));
+    assertEquals(
+        Base64.getEncoder().encodeToString("# 取数交付 ZH\n".getBytes(StandardCharsets.UTF_8)),
+        publishedFiles.getFirst().getFirst().get("content"));
   }
 
   @Test
@@ -103,7 +122,9 @@ class OntologyAgentDefinitionsTest {
     assertEquals(
         List.of("SKILL.md", "scripts/generation.mjs"),
         publishedFiles.get(1).stream().map(file -> file.get("path")).toList());
-    assertEquals("# 能力构建 ZH\n", publishedFiles.get(1).getFirst().get("content"));
+    assertEquals(
+        Base64.getEncoder().encodeToString("# 能力构建 ZH\n".getBytes(StandardCharsets.UTF_8)),
+        publishedFiles.get(1).getFirst().get("content"));
   }
 
   @Test

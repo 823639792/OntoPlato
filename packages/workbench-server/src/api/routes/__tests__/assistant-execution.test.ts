@@ -2,12 +2,13 @@ import express from 'express';
 import type {Server} from 'node:http';
 import type {AddressInfo} from 'node:net';
 import {afterAll,afterEach,beforeAll,beforeEach,expect,it,vi} from 'vitest';
-const mocks=vi.hoisted(()=>({restore:vi.fn(),run:vi.fn(),ownedRun:vi.fn(),authoring:vi.fn(),adopt:vi.fn(),session:vi.fn(),agent:vi.fn(),runtimeRun:vi.fn()}));
+const mocks=vi.hoisted(()=>({restore:vi.fn(),run:vi.fn(),ownedRun:vi.fn(),authoring:vi.fn(),adopt:vi.fn(),session:vi.fn(),agent:vi.fn(),runtimeRun:vi.fn(),knowledge:vi.fn()}));
+vi.mock('../../../services/episteme/agent-tools',()=>({agentKnowledgeTools:mocks.knowledge}));
 vi.mock('../../../services/assistant/store',()=>({
  assistantStore:{session:mocks.session,agent:mocks.agent},
 }));
 vi.mock('../../../services/assistant/authoring',()=>({executeAuthoring:mocks.authoring,adoptAppBuilderDefinition:mocks.adopt}));
-vi.mock('../../../core/skills/registry/manager',()=>({skillRegistryManager:{}}));
+vi.mock('../../../services/skills/registry-manager',()=>({skillRegistryManager:{}}));
 vi.mock('../../../services/assistant/execution',()=>({credentialsForRun:mocks.restore,runForOwner:mocks.run,ownedRun:mocks.ownedRun}));
 vi.mock('../../../infrastructure/agent-runtime/client',()=>({RuntimeClient:class {run=mocks.runtimeRun;}}));
 vi.mock('../../../config/environment',()=>({environment:{agentRuntime:()=>({token:'test-callback-secret',callbackUrl:'http://workbench.test',queryServiceToken:'host-service'}),queryBase:()=>'http://ontology.test',queryTimeout:()=>30000,queryKey:()=>''}}));
@@ -540,8 +541,65 @@ it("carries the verified execution marker to the credential owner and returns it
      ? Response.json({ code: "FORBIDDEN" }, { status: 403 })
      : Response.json({ data: "fixture-generated-key" }));
  vi.stubGlobal("fetch", upstream);
- const response = await call("ontology/user/generateApiKey");
- expect(upstream).toHaveBeenCalledWith("http://ontology.test/user/generateApiKey", expect.anything());
+ const response = await call("ontology/user/apiKeys/create");
+ expect(upstream).toHaveBeenCalledWith("http://ontology.test/user/apiKeys/create", expect.anything());
  expect(response.status).toBe(403);
  expect(await response.json()).toEqual({ code: "FORBIDDEN" });
+});
+
+it("discovers knowledge tools using the active run's scoped execution identity", async () => {
+ mocks.knowledge.mockResolvedValue([]);
+ const response=await nativeFetch(base+`/api/assistant/executions/${run}/knowledge`,{method:'POST',headers:{'content-type':'application/json',accept:'application/json, text/event-stream','X-Ontomato-Callback-Credential':credential('knowledge'),'X-Ontomato-Run-Id':run},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/list',params:{}})});
+ expect(response.status).toBe(200);
+ expect(await response.text()).toContain('"tools":[]');
+ expect(mocks.knowledge).toHaveBeenCalledWith({domainId:'domain',userId:'V',credentials:{apiKey:'selected-user-key',locale:'en',headers:{'X-Ontomato-Retrieval-Caller-Id':run}}});
+});
+it("rejects a completed run before knowledge discovery", async () => {
+ mocks.runtimeRun.mockResolvedValue({run:{id:run,status:'stopped'}});
+ expect((await call('knowledge')).status).toBe(409);
+ expect(mocks.knowledge).not.toHaveBeenCalled();
+});
+
+it("forwards workbench Praxis inbox GET and work-item decide POST with body and execution credentials", async () => {
+ const upstream = vi.fn(async (_url: string, _init?: Parameters<typeof fetch>[1]) =>
+   Response.json({ ok: true }));
+ vi.stubGlobal("fetch", upstream);
+ const inboxRes = await call("workbench/api/praxis/inbox?assignee=alice", {}, "GET");
+ expect(inboxRes.status).toBe(200);
+ expect(upstream).toHaveBeenNthCalledWith(
+   1,
+   "http://workbench.test/api/praxis/inbox?assignee=alice",
+   expect.objectContaining({
+     method: "GET",
+     headers: expect.objectContaining({
+       "X-API-Key": "selected-user-key",
+       "X-Ontomato-Agent-Execution": run,
+     }),
+   }),
+ );
+
+ const payload = JSON.stringify({ verdict: "approve", decider: "alice", comment: "approved" });
+ const decideRes = await nativeFetch(base + `/api/assistant/executions/${run}/workbench/api/praxis/runs/r-1/work-items/wi-1/decide`, {
+   method: "POST",
+   headers: {
+     "Content-Type": "application/json",
+     "X-Ontomato-Callback-Credential": credential("workbench"),
+     "X-Ontomato-Run-Id": run,
+   },
+   body: payload,
+ });
+ expect(decideRes.status).toBe(200);
+ expect(upstream).toHaveBeenNthCalledWith(
+   2,
+   "http://workbench.test/api/praxis/runs/r-1/work-items/wi-1/decide",
+   expect.objectContaining({
+     method: "POST",
+     body: Buffer.from(payload),
+     headers: expect.objectContaining({
+       "Content-Type": "application/json",
+       "X-API-Key": "selected-user-key",
+       "X-Ontomato-Agent-Execution": run,
+     }),
+   }),
+ );
 });

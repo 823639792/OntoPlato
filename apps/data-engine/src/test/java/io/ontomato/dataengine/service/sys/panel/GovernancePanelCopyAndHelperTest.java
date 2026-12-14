@@ -16,7 +16,6 @@ import static org.mockito.Mockito.when;
 import com.alibaba.fastjson2.JSONArray;
 import com.alibaba.fastjson2.JSONObject;
 import io.ontomato.dataengine.controller.sys.GovernancePanelController;
-import io.ontomato.dataengine.core.bean.User;
 import io.ontomato.dataengine.core.utils.UserEncryptUtil;
 import io.ontomato.dataengine.dao.sys.SysDomain;
 import io.ontomato.dataengine.dao.sys.SysDomainDao;
@@ -32,10 +31,7 @@ import io.ontomato.dataengine.dao.sys.SysUserDao;
 import io.ontomato.dataengine.service.authorization.AuthorizationPolicies;
 import io.ontomato.dataengine.service.authorization.ManagementEndpoint;
 import io.ontomato.dataengine.service.authorization.ManagementOperations;
-import io.ontomato.dataengine.service.sys.ApplicationRegistry;
 import io.ontomato.dataengine.service.sys.OrganizationSvc;
-import io.ontomato.dataengine.service.sys.OrganizationSvc.UserOrganizationAuthorization;
-import io.ontomato.dataengine.service.sys.RoleResolution;
 import io.ontomato.dataengine.service.sys.RoleSvc;
 import io.ontomato.dataengine.service.sys.UserPermissionSvc;
 import io.ontomato.dataengine.service.sys.UserSvc;
@@ -99,7 +95,7 @@ class GovernancePanelCopyAndHelperTest {
     }
 
     @Test
-    void effectiveManagementOperationRowsResolveTheirFieldLabelsInEveryLocale() {
+    void effectiveManagementGroupRowsResolveTheirFieldLabelsInEveryLocale() {
         var users = mock(SysUserDao.class);
         var memberships = mock(SysDomainMembershipDao.class);
         var policies = mock(AuthorizationPolicies.class);
@@ -112,23 +108,35 @@ class GovernancePanelCopyAndHelperTest {
         user.setActive(1);
         when(users.getById("u1")).thenReturn(user);
         when(memberships.queryList(any())).thenReturn(List.of(new SysDomainMembership()));
-        var operation = new ManagementOperations.Operation(
-                AuthorizationPolicies.READ, "Read policies", ManagementOperations.Access.READ);
-        when(policies.subjectPolicyGrants("d1", "u1"))
-                .thenReturn(new AuthorizationPolicies.SubjectPolicyGrants(List.of(operation), List.of()));
+        var group = new ManagementOperations.Group(
+                "authorization",
+                List.of(ManagementOperations.Access.READ, ManagementOperations.Access.CHANGE),
+                List.of(
+                        new ManagementOperations.Operation(AuthorizationPolicies.READ, "Read policies", ManagementOperations.Access.READ),
+                        new ManagementOperations.Operation(AuthorizationPolicies.CHANGE, "Change policies", ManagementOperations.Access.CHANGE)));
+        when(policies.managementGroups()).thenReturn(List.of(group));
+        when(policies.subjectPolicyGrants("d1", "u1")).thenReturn(new AuthorizationPolicies.SubjectPolicyGrants(
+                List.of(new io.ontomato.dataengine.service.authorization.AuthorizationTypes.ManagementGroupGrant(
+                        "authorization", ManagementOperations.Access.READ)),
+                List.of()));
 
         for (String tag : SUPPORTED_LOCALES) {
             var copy = GovernancePanelCopy.of(tag);
-            var rows = service.effectiveManagementOperations("d1", "u1", copy);
+            var rows = service.effectiveManagementGroups("d1", "u1", copy);
             assertEquals(1, rows.size(), tag);
             var row = rows.getFirst();
-            assertEquals(operation.id(), row.getString("primaryKey"), tag);
-            assertEquals(JSONObject.of("id", operation.id(), "name", operation.name(), "access", operation.access().name()),
+            assertEquals("authorization", row.getString("primaryKey"), tag);
+            assertEquals(JSONObject.of(
+                    "id", "authorization",
+                    "name", copy.get("policy.opGroup.authorization"),
+                    "access", copy.get("policy.access.read"),
+                    "operationCount", 2),
                     row.getJSONObject("fields"), tag);
             assertEquals(Map.of(
                     "id", copy.get("user.effective.field.id"),
                     "name", copy.get("user.effective.field.name"),
-                    "access", copy.get("user.effective.field.access")),
+                    "access", copy.get("user.effective.field.access"),
+                    "operationCount", copy.get("user.effective.field.operationCount")),
                     row.get("fieldLabels"), tag);
         }
     }
@@ -220,7 +228,7 @@ class GovernancePanelCopyAndHelperTest {
         String entered = "FixturePassword!";
         JSONObject draft = JSONObject.of("loginPasswd", entered);
 
-        JSONObject create = svc.form("d1", null, draft, copy);
+        JSONObject create = svc.form("d1", null, draft, null, copy);
         JSONObject passwordField = create.getJSONArray("fields").stream()
                 .map(JSONObject.class::cast)
                 .filter(field -> "/loginPasswd".equals(field.getString("path")))
@@ -231,7 +239,7 @@ class GovernancePanelCopyAndHelperTest {
         assertEquals("password", schema.getString("format"));
         assertTrue(schema.getBooleanValue("x-secret"));
         assertFalse(create.toJSONString().contains(entered));
-        String edit = svc.form("d1", "u1", draft, copy).toJSONString();
+        String edit = svc.form("d1", "u1", draft, null, copy).toJSONString();
         assertFalse(edit.contains("loginPasswd"));
         assertFalse(edit.contains(entered));
         assertFalse(edit.contains("stored-password-hash"));
@@ -250,7 +258,6 @@ class GovernancePanelCopyAndHelperTest {
         UserSvc userSvc = mock(UserSvc.class);
         RoleSvc roleSvc = mock(RoleSvc.class);
         UserPermissionSvc userPermissionSvc = mock(UserPermissionSvc.class);
-        ApplicationRegistry appRegistry = mock(ApplicationRegistry.class);
         SysUserDao userDao = mock(SysUserDao.class);
         SysRoleDao roleDao = mock(SysRoleDao.class);
         SysDomainDao domainDao = mock(SysDomainDao.class);
@@ -270,7 +277,6 @@ class GovernancePanelCopyAndHelperTest {
         m2.setDomainId("d1");
         m2.setUserId("u2");
         m2.setIsAdmin(0);
-        m2.setApiKeyHash("existing-hash");
         when(membershipDao.queryList(any())).thenReturn(List.of(m1, m2));
 
         SysUser u1 = new SysUser();
@@ -297,13 +303,7 @@ class GovernancePanelCopyAndHelperTest {
                         new ApiKeyBatchResult("u1", "alice_ops", true, "otm_new"),
                         new ApiKeyBatchResult("u2", "bob_dev", false, null)));
 
-        User administrator = mock(User.class);
-        when(administrator.getId()).thenReturn("org-admin");
-        var organization = new UserOrganizationAuthorization(List.of(), List::of, Set.of(), Map.of());
-        when(userPermissionSvc.resolveRoles("org-admin", "d1"))
-                .thenReturn(new RoleResolution(Set.of("admin-role"), Set.of(), organization, true));
-
-        JSONObject batch = svc.issueApiKeyBatch("d1", "all", null, false, administrator, GovernancePanelCopy.of("en"));
+        JSONObject batch = svc.issueApiKeyBatch("d1", "all", null, false, GovernancePanelCopy.of("en"));
         assertEquals(1, batch.getIntValue("issuedCount"));
         assertEquals(1, batch.getIntValue("skippedCount"));
         assertEquals(List.of("u1"), batch.getList("issuedUserIds", String.class));
@@ -418,7 +418,7 @@ class GovernancePanelCopyAndHelperTest {
                 mock(UserSvc.class), mock(RoleSvc.class), mock(UserPermissionSvc.class), mock(io.ontomato.dataengine.service.authorization.AuthorizationPolicies.class),
                 mock(RoleGovernancePanelSvc.class), mock(SysUserDao.class), mock(SysRoleDao.class),
                 mock(SysDomainDao.class), mock(SysDomainMembershipDao.class), mock(TransactionTemplate.class));
-        JSONObject create = svc.form("d1", null, null, GovernancePanelCopy.of("zh-CN"));
+        JSONObject create = svc.form("d1", null, null, null, GovernancePanelCopy.of("zh-CN"));
         JSONObject accountSection = create.getJSONArray("sections").getJSONObject(0);
         assertEquals("account", accountSection.getString("key"));
         assertNull(accountSection.getString("hint"));

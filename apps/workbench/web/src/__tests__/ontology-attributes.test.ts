@@ -15,9 +15,9 @@ import type { DisplayPageController } from "../../../../../packages/agent-shell-
 import { components } from "../../../../../packages/apps-sdk/src/catalogue";
 import { useApplicationCatalog } from "../../../../../packages/platform-web/src/catalog";
 import PanelApplicationRoute from "../../../../../packages/platform-web/src/pages/PanelApplicationRoute.vue";
-import source from "../../../../../packages/ontology-manager/resources/builtin-panels/ontology-attributes/panel.json";
-import html from "../../../../../packages/ontology-manager/resources/builtin-panels/ontology-attributes/panel.html?raw";
-import module from "../../../../../packages/ontology-manager/resources/builtin-panels/ontology-attributes/panel.mjs?raw";
+import source from "../../../../../packages/builtin-panels/ontology/ontology-attributes/panel.json";
+import html from "../../../../../packages/builtin-panels/ontology/ontology-attributes/panel.html?raw";
+import module from "../../../../../packages/builtin-panels/ontology/ontology-attributes/panel.mjs?raw";
 import {
   sentPanelReadItems,
   humanIntents,
@@ -1031,7 +1031,7 @@ describe("ontology-attributes builtin panel", () => {
       attributes: [
         { primaryKey: "Order.amount", className: "Order", classNameLabel: "Sales Order", name: "amount", label: "Amount", type: "number", primaryKeyFlag: false, businessKey: false, enable: true },
       ],
-      onFormRead: () => Response.json({ status: "error", message: "Ontology service timed out" }),
+      onFormRead: () => Response.json({ status: "error", error: { code: "PANEL_READ_FAILED", message: "Ontology service timed out" } }),
     });
     const firstFailMounted = await firstFailRoute.open();
     try {
@@ -1065,7 +1065,7 @@ describe("ontology-attributes builtin panel", () => {
       attributes: fixture,
       onFormRead: (_key, defaultResponse) => {
         if (failNextFormRead) {
-          return Response.json({ status: "error", message: "Temporary gateway 502" });
+          return Response.json({ status: "error", error: { code: "PANEL_READ_FAILED", message: "Temporary gateway 502" } });
         }
         return defaultResponse();
       },

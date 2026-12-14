@@ -2,6 +2,7 @@ import { agentFileSchema } from "./agent-task-results";
 import { z } from "zod";
 import { agentQuestionOptionsSchema, runtimeIdSchema as id, runtimeKeySchema as key, runtimeJsonObjectSchema, runtimeTimestampSchema } from "./agent-runtime-values";
 import { presentationBindingSchema } from "./agent-presentation";
+import { userAttachmentsSchema } from "./user-attachments";
 
 export const agentRefSchema = z.object({ providerId: key, agentId: key }).strict();
 export const agentSessionRefSchema = z.object({ providerId: key, sessionId: id }).strict();
@@ -28,7 +29,7 @@ export const agentInputDeliverySchema = z.object({ messageId: id, sessionRef: ag
 export const agentDeliveredFileSchema = z.object({ id, name: z.string().min(1), path: z.string().min(1) }).strict();
 export const agentNotificationSchema = z.object({
   role: z.literal("notification"),
-  kind: z.enum(["agent-message", "agent-result", "agent-question", "agent-answer"]),
+  kind: z.enum(["agent-message", "agent-result", "agent-question", "agent-answer", "session-notice"]),
   source: agentMessageSourceSchema,
   replyTo: id.optional(),
   /** Explicit human delivery; ordinary agent questions keep their existing route. */
@@ -43,7 +44,7 @@ export const agentNotificationSchema = z.object({
   content: z.string(), timestamp: z.number().int().nonnegative(),
 }).strict();
 export const agentInputSchema = z.discriminatedUnion("role", [
-  z.object({ role: z.literal("user"), content: z.string().min(1), timestamp: z.number().int().nonnegative() }).strict(),
+  z.object({ role: z.literal("user"), content: z.string().min(1), attachments: userAttachmentsSchema.optional(), timestamp: z.number().int().nonnegative() }).strict(),
   agentNotificationSchema,
 ]);
 export const agentDelegationGrantSchema = z.literal("target-list");

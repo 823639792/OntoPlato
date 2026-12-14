@@ -22,6 +22,23 @@ This repository is the unified OntoPlato monorepo.
 | `.github/` & `scripts/` | Public GitHub Actions workflows, Maven CI settings, GHCR image build/smoke/publish script (`scripts/registry.sh`), dev/build tooling, script/workflow tests, and the requirement ledger skill (`scripts/feishu-requirement-ledger/`). |
 | `CONTRIBUTING.md` & `SECURITY.md` | Contribution guidelines (including test writing rules and contributor license terms) and private security disclosure policy. |
 
+### Frontend & Product-Layer Package Architecture
+
+Frontend and product-layer packages follow a strict unidirectional dependency hierarchy enforced by `no-restricted-imports` rules in root [`eslint.config.js`](eslint.config.js) (verified by `scripts/eslint-layer-guards.node-test.mjs`):
+
+| Layer | Packages | Responsibility |
+| --- | --- | --- |
+| **Layer 0** | `contracts`, `design-tokens`, `markdown`, `service-logging`, `model-directory` | Pure contracts, design tokens, Markdown parser wrapper, logging, and model directory; no upward dependencies. |
+| **Layer 1A** | `platform-auth`, `platform-core` | Frontend runtime core: authentication state, HTTP client (`nodeApiRequest`/`ApiRequestError`), i18n and base locales, theme, time formatting, and `assistant-host` client. |
+| **Layer 1B** | `foundation-ui`, `agent-shell-ui` | Pure reusable UI components and the shared agent conversation shell; zero host/router/store dependencies. |
+| **Layer 2A** | `panel-runtime` | Single product-layer panel host and direct rendering core (`PanelHost.vue`, definition cache, live reads, preview, static assets, local drafts); routing and navigation are injected via ports. |
+| **Layer 2B** | `apps-sdk` | Official SDK UI component catalogue and versioned SDK release build (`dist/apps-sdk`); depends downward on Layer 0–2A only, never on Layer 3–4 or `workbench-server`. |
+| **Layer 3** | `platform-shell`, `platform-web` | Thin platform shell (rail, account area, page header/tabs) and platform assembly (startup, route guards, conversation shell, and native fallback page assembly). |
+| **Layer 4A** | `builtin-panels` | All built-in product panel definitions grouped by domain (`ontology/`, `governance/`, `settings/`, `ops/`, `workspace/`, `agents/`, `schedules/`); scripts import only `vue` and public `@ontomato/sdk/*` contracts. |
+| **Layer 4B** | `platform-admin`, `apps/workbench/web` | Retained domainless ops/login native pages (`SuperAdminConsole`, `SystemMonitorPage`, login/callback, site appearance) and the unified browser entrypoint (including `episteme`). |
+
+Server packages (`workbench-server`, `agent-runtime`) depend only on Layer 0 shared packages and never import frontend packages.
+
 ## Engineering Conventions
 
 - Write commit messages (`type: description`) and new or changed source-code comments in English.
@@ -29,6 +46,8 @@ This repository is the unified OntoPlato monorepo.
 - Follow the testing principles in [`CONTRIBUTING.md`](CONTRIBUTING.md#tests); do not run unfiltered database/model Java tests locally.
 - Repository layout and admission rules for fused content: [`docs/architecture/2026-12-08-repository-layout-and-admission-rules.md`](docs/architecture/2026-12-08-repository-layout-and-admission-rules.md). `scripts/repo-layout.node-test.mjs` enforces it as part of `pnpm test:scripts`: new top-level directories, undocumented services, generated artifacts and private addresses fail the check.
 - Spring's Jackson converter binds nested JSON request objects/arrays as `Map` and `List` (never fastjson `JSONObject`/`JSONArray`); HTTP boundary tests must exercise the real message converter.
+
+- After changing service code, rebuild the affected Docker images, recreate the local services with those images, and verify their UI/API behavior before reporting completion. Source changes or a successful image build alone do not satisfy local deployment verification.
 
 ## Public Repository Hygiene
 

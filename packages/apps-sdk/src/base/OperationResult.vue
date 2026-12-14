@@ -12,10 +12,10 @@ import type {
   PanelReadOperationResult,
   PanelReadOperationSectionDeclaration,
 } from "@ontomato/contracts/panel-operations";
-import { panelContextKey } from "../panel/context";
-import { panelMemberKey } from "../panel/member";
-import { admittedOperations } from "../panel/member-operations";
-import type { PanelProjectionRegistration } from "../panel/ports";
+import { panelContextKey } from "@ontomato/panel-runtime/core/context";
+import { panelMemberKey } from "@ontomato/panel-runtime/core/member";
+import { admittedOperations } from "@ontomato/panel-runtime/core/member-operations";
+import type { PanelProjectionRegistration } from "@ontomato/panel-runtime/core/ports";
 import {
   defaultOperationSectionId,
   formatOperationJson,
@@ -131,7 +131,7 @@ function cellText(row: Record<string, PanelReadOperationRecordCell>, key: string
 </script>
 
 <template>
-  <div class="sdk-operation-result" role="status">
+  <div v-if="result?.kind !== 'file'" class="sdk-operation-result" role="status">
     <div v-if="!result && declaredSections.length > 0" class="sdk-operation-sections-wrap sdk-operation-sections-placeholder">
       <el-tabs v-model="activeSectionId" class="sdk-operation-sections">
         <el-tab-pane
@@ -149,7 +149,6 @@ function cellText(row: Record<string, PanelReadOperationRecordCell>, key: string
     <div v-else-if="!result" class="sdk-operation-empty-wrap">
       <el-empty :description="resolvedEmptyText"></el-empty>
     </div>
-    <p v-else-if="result.kind === 'file'" class="sdk-operation-file">{{ t("platform.operationDownloaded", { name: result.name }) }}</p>
     <div v-else-if="result.kind === 'markdown'" class="sdk-operation-markdown">
       <template v-if="hasMarkdown">
         <el-radio-group v-model="markdownMode" size="small" class="sdk-operation-markdown-toggle">

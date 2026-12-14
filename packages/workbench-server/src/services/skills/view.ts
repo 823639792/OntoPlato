@@ -1,4 +1,4 @@
-import { skillRegistryManager } from "../../core/skills/registry/manager";
+import { skillRegistryManager } from "./registry-manager";
 import type { AssistantCredentials } from "../../platform/agent-runtime/runtime";
 import { HttpError } from "../../utils/errors";
 

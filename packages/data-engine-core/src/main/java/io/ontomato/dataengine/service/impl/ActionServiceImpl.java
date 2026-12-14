@@ -1,5 +1,7 @@
 package io.ontomato.dataengine.service.impl;
 
+import io.ontomato.dataengine.productstorage.CoreAssetProductReferences;
+import io.ontomato.dataengine.productstorage.CoreAssetProductReferences.Asset;
 import io.ontomato.dataengine.service.authorization.ActionAuthorization;
 import io.ontomato.dataengine.service.authorization.AuthorizationService.ActionPath;
 import io.ontomato.dataengine.service.authorization.AuthorizationService.Standalone;
@@ -100,13 +102,15 @@ public class ActionServiceImpl implements ActionService, ActionRuntimeGrant.Owne
 
   @Autowired(required = false) private FunctionReExplainJobService reExplainJobService;
 
-  @Autowired(required = false) private FunctionExplanationStatus explanationStatus;
+  @Autowired private FunctionExplanations explanations;
 
   @Autowired private KnowledgeDao knowledgeDao;
 
   @Autowired private ABCProgramService abcProgramService;
 
   @Autowired private LangService langService;
+
+  @Autowired private CoreAssetProductReferences productReferences;
 
   @Autowired private ActionTrialStore actionTrials;
 
@@ -125,6 +129,9 @@ public class ActionServiceImpl implements ActionService, ActionRuntimeGrant.Owne
   @Autowired private UserPermissionSvc dataPermissions;
 
   @Autowired private MemberIdentitySnapshotLookup identitySnapshots;
+
+  @Autowired(required = false)
+  private List<io.ontomato.dataengine.service.NativeActionExecutor> nativeExecutors = List.of();
 
   @Autowired private WorkflowRunResolver workflowRuns;
 
@@ -317,6 +324,7 @@ public class ActionServiceImpl implements ActionService, ActionRuntimeGrant.Owne
   @Override
   public Action save(Action action, String explanationRef, Owner owner, String lang) throws Exception {
     ActionForm.requireDraftStatus(action.getStatus());
+    ActionForm.requireValidLengths(action, lang, langService);
     requireActionFunction(action.getFunction(), lang);
     var subject = authorization.subject(owner.domainId(), owner.userId());
     if (action.getId() == null) authorization.requireCreate(subject);
@@ -413,7 +421,7 @@ public class ActionServiceImpl implements ActionService, ActionRuntimeGrant.Owne
       action.setStatus(previous == null ? Action.STATUS_PENDING_REVIEW : previous.getStatus());
       return persistDraft(action, lang);
     });
-    completeDraftInBackground(saved, owner, lang);
+    completeDraftInBackground(saved, lang);
     return saved;
   }
 
@@ -439,7 +447,7 @@ public class ActionServiceImpl implements ActionService, ActionRuntimeGrant.Owne
     return actionDao.saveDraft(action, lang);
   }
 
-  void completeDraftInBackground(Action action, Owner owner, String lang) {
+  void completeDraftInBackground(Action action, String lang) {
     String id = action.getId();
     String domain = action.getDomainId();
     String name = action.getName();
@@ -451,26 +459,7 @@ public class ActionServiceImpl implements ActionService, ActionRuntimeGrant.Owne
         log.warn("Could not index action {}", id, error);
       }
     });
-    if (explanationService == null || FunctionPackage.isExplanationReady(action.getFunction())) return;
-    Function function = action.getFunction();
-    String functionId = function == null ? null : function.getId();
-    String codeHash = FunctionPackage.hash(function.getFiles());
-    if (explanationStatus != null && functionId != null) {
-      explanationStatus.markRunning(domain, functionId, codeHash);
-    }
-    Thread.startVirtualThread(() -> {
-      try {
-        var explained = explanationService.explainFunction(function, lang);
-        writeExplanation(id, domain, codeHash, explained.codeSegments(), explained.businessMeaning(), explained.sourceAnalysis());
-      } catch (Exception error) {
-        log.warn("Could not explain action {}", id, error);
-        recordExplanationFailure(id, domain, codeHash, FunctionExplanationStatus.summarizeError(error));
-      } finally {
-        if (explanationStatus != null && functionId != null) {
-          explanationStatus.clearRunning(domain, functionId, codeHash);
-        }
-      }
-    });
+    explanations.schedule(action.getFunction(), lang);
   }
 
   private void recordExplanationFailure(String id, String domain, String codeHash, String errorMessage) {
@@ -578,11 +567,14 @@ public class ActionServiceImpl implements ActionService, ActionRuntimeGrant.Owne
       String functionId = (String) row[1];
       action.setFunction(functionId == null ? null : functionDao.queryById(functionId));
       action.setDefinition(ActionDefinitionProjector.project(action));
-      authorization.requireEdit(authorization.subject(user), action);
+      var subject = authorization.subject(user);
+      authorization.requireEdit(subject, action);
       if (scheduledReferences.referencesAction(id))
         throw new OwnerRefusal("ACTION_REFERENCED", "Action is referenced by a scheduled task");
       OwnerRefusal refusal = systemDeletionRefusal(action, lang);
       if (refusal != null) throw refusal;
+      String productRefusal = productReferences.refusal(subject, Asset.ACTION, id, lang, false);
+      if (productRefusal != null) throw new OwnerRefusal("ACTION_REFERENCED", productRefusal);
       deleteActionAndUnreferencedFunction(id, domainId, functionId);
       return null;
     });
@@ -604,6 +596,10 @@ public class ActionServiceImpl implements ActionService, ActionRuntimeGrant.Owne
           || (scheduledReferences != null && scheduledReferences.referencesAction(id))) {
         return null;
       }
+      if (productReferences.isReferenced(domainId, Asset.ACTION, id)) {
+        log.info("Skipping cleanup of Action {} in domain {} because products reference it", id, domainId);
+        return null;
+      }
       deleteActionAndUnreferencedFunction(id, domainId, (String) row[1]);
       return null;
     });
@@ -611,7 +607,7 @@ public class ActionServiceImpl implements ActionService, ActionRuntimeGrant.Owne
 
   /**
    * Deletes the Action and, within the same transaction, removes its backing write Function
-   * only when no other Action, MetricView, or scheduled trigger references it.
+   * only when no other Action, MetricView, scheduled trigger, or product panel or projection references it.
    * Lock order matches {@link #save}: action (locked by caller) -> function.
    */
   private void deleteActionAndUnreferencedFunction(String id, String domainId, String functionId) {
@@ -627,11 +623,15 @@ public class ActionServiceImpl implements ActionService, ActionRuntimeGrant.Owne
         || !Function.OPERATION_WRITE.equals(storedFunction.getOperation())) {
       return;
     }
-    if (isFunctionReferenced(functionId)) return;
+    if (isFunctionReferenced(domainId, functionId)) return;
     functionDao.delete(functionId);
   }
 
-  private boolean isFunctionReferenced(String functionId) {
+  private boolean isFunctionReferenced(String domainId, String functionId) {
+    if (productReferences.isReferenced(domainId, Asset.FUNCTION, functionId)) {
+      log.info("Skipping cleanup of Function {} in domain {} because products reference it", functionId, domainId);
+      return true;
+    }
     if (actionDao.referencesFunction(functionId)) return true;
     if (metricViewDao != null && metricViewDao.referencesFunction(functionId)) return true;
     return scheduledReferences != null && scheduledReferences.references(functionId);
@@ -1029,6 +1029,15 @@ public class ActionServiceImpl implements ActionService, ActionRuntimeGrant.Owne
     checkExecutionTarget(action, param, lang, user, permission, target, admission, path);
     var grant = ActionRuntimeGrant.capture(action, user, param, path);
     List<String> affectedTypes = ABCProgramServiceImpl.writeClassScope(action);
+    for (var executor : nativeExecutors) {
+      if (executor.supports(action)) {
+        Object output = executor.executeAdmitted(action, param, lang, user, target, path);
+        var result = new PythonExecuteResult();
+        result.setResult(JSON.toJSONString(JSONObject.of("answer", output), Feature.WriteMapNullValue));
+        result.setAffects(affectedTypes == null ? List.of() : affectedTypes);
+        return new Object[] {output, result};
+      }
+    }
     Object[] execution = abcProgramService.execute((runId == null ? UUID.randomUUID() : runId).toString(), function, user.getId(), permission, target.testing() ? target.sandboxId() : ServiceConst.NOT_SANDBOX, lang, timeoutMinutes, user.getDomainId(),
         new ABCProgramService.ExecutionContext(runId, identitySnapshot(user, path), target, grant, callerToken, uploadedFiles));
     PythonExecuteResult result = (PythonExecuteResult) execution[1];
@@ -1213,7 +1222,7 @@ public class ActionServiceImpl implements ActionService, ActionRuntimeGrant.Owne
     // A stored Action and a refresh carry no verdict; an incoming draft is checked and its errors returned with it.
     List<ObjectNode> errors = List.of();
     if (values == null) values = PanelFormFields.definitionValues(action, !existing);
-    else if (request.get("changedField") == null) errors = ActionForm.fieldErrors(values);
+    else if (request.get("changedField") == null) errors = ActionForm.fieldErrors(values, lang, langService);
     if (existing) values.remove("status");
     String readOnlyReason = null;
     if (Action.ORIGIN_SYSTEM.equals(action.getOrigin()))
@@ -1237,12 +1246,25 @@ public class ActionServiceImpl implements ActionService, ActionRuntimeGrant.Owne
     List<StatusResult> results = new ArrayList<>();
     for (String id : new LinkedHashSet<>(ids)) {
       try {
+        if (Action.STATUS_PUBLISHED.equals(status)) {
+          // Explaining can take minutes, so it happens before the transaction; inside, readiness is only checked.
+          Action current = requireOwnedAction(id, domainId, lang);
+          authorization.requireEdit(subject, current);
+          requireActionFunction(current.getFunction(), lang);
+          explanations.ensure(current.getFunction(), lang);
+        }
         Action saved = store.transaction(() -> {
           actionDao.lock(id, domainId);
           Action action = requireOwnedAction(id, domainId, lang);
           authorization.requireEdit(subject, action);
+          if (Action.STATUS_UNUSED.equals(status)
+              || (Action.STATUS_PUBLISHED.equals(action.getStatus()) && !Action.STATUS_PUBLISHED.equals(status))) {
+            String productRefusal = productReferences.refusal(subject, Asset.ACTION, id, lang, true);
+            if (productRefusal != null) throw new OwnerRefusal("ACTION_REFERENCED", productRefusal);
+          }
           if (Action.STATUS_PUBLISHED.equals(status)) {
             requireActionFunction(action.getFunction(), lang);
+            FunctionPackage.requireExplanationReady(action.getFunction(), null);
             actionTrials.requirePublishable(action, lang);
             action.setReviewedBy(userId);
             if (!Action.STATUS_PUBLISHED.equals(action.getStatus())) {

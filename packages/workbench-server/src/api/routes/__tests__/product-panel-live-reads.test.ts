@@ -15,6 +15,7 @@ import { readSseData } from "@ontomato/contracts/sse";
 import { workbenchManagement } from "@ontomato/contracts/workbench-management";
 import { objectDecisions } from "../../../__tests__/fixtures/agent-object-decisions";
 import { RuntimeClient } from "../../../infrastructure/agent-runtime/client";
+import { clearProductStorageCache } from "../../../infrastructure/product-storage-client";
 import type { JavaPanelRead } from "../../../services/product-panels/java-panel-reads";
 import { HttpError } from "../../../utils/errors";
 
@@ -138,6 +139,7 @@ const tails = new Map<ParsedLogSource, {
 
 beforeEach(() => {
   vi.resetAllMocks();
+  clearProductStorageCache();
   vi.useFakeTimers();
   vi.stubEnv("ONTOMATO_QUERY_SERVICE_TOKEN", "reader-fixture");
   deniedProjection = undefined;
@@ -154,7 +156,44 @@ beforeEach(() => {
   permissionChecks.length = 0;
   tails.clear();
 
+  const time = new Date("2026-11-29T00:00:00Z");
+  const base = { name: "Logs", description: "", visibility: "domain", revision: 1, createdAt: time, updatedAt: time };
   mocks.post.mockImplementation(async (_endpoint, url: string, body, options) => {
+    if (url.endsWith("/internal/product-storage/get")) {
+      const { domainId, kind, ids } = body as { domainId: string; kind: "PANEL" | "PROJECTION"; ids: string[] };
+      if (kind === "PANEL" && ids.includes(panelId)) {
+        return { text: JSON.stringify({
+          items: [{
+            domainId, kind, id: panelId, ownerId: "author", name: base.name, status: "ACTIVE",
+            revision: 1, storageVersion: "1", createdAt: time.toISOString(), updatedAt: time.toISOString(),
+            definition: {
+              ...base, content: { html: "<div></div>" },
+              manifest: { state: {}, members: Object.fromEntries(Object.entries(projections).map(([member, { id }]) =>
+                [member, { target: { projectionId: id } }])) },
+            },
+          }],
+          unchangedIds: [],
+        }) };
+      }
+      const items = kind === "PROJECTION"
+        ? Object.values(projections).filter(projection => ids.includes(projection.id)).map(projection => ({
+          domainId, kind, id: projection.id, ownerId: "author", name: base.name, status: "ACTIVE",
+          revision: 1, storageVersion: "1", createdAt: time.toISOString(), updatedAt: time.toISOString(),
+          definition: {
+            ...base, componentId: "@ontomato/sdk:ServiceLogColumn", config: {}, inputs: {}, outputs: {},
+            data: { lines: projection === projections.append ? {
+              source: { type: { kind: "PlatformObjectType", id: appendType } },
+              read: "tail", params: { term: { literal: "backend" } },
+            } : {
+              source: { type: { kind: "PlatformObjectType", id: SERVICE_LOG } },
+              read: projection === projections.workbench ? "workbenchLines" : "backendLines",
+              params: { source: { literal: projection === projections.workbench ? workbenchSource : projection.source } },
+            } },
+          },
+        }))
+        : [];
+      return { text: JSON.stringify({ items, unchangedIds: [] }) };
+    }
     expect(options.headers.tk).toBe("reader-token");
     if (url.endsWith("/authorization/objects/decide-batch")) {
       return { text: JSON.stringify(objectDecisions(body, request =>
@@ -197,30 +236,8 @@ beforeEach(() => {
     return { text: JSON.stringify({ viewer: reader, results }) };
   });
 
-  const time = new Date("2026-11-29T00:00:00Z");
-  const base = { name: "Logs", description: "", visibility: "domain", revision: 1, createdAt: time, updatedAt: time };
-  mocks.query.mockImplementation(async (_sql, [domainId, selected]: [string, string | string[]]) => {
-    const ids = typeof selected === "string" ? [selected] : selected;
-    if (ids.includes(panelId)) return { rows: [{
-      ...base, id: panelId, domainId, ownerId: "author", definition: {
-        ...base, content: { html: "<div></div>" },
-        manifest: { state: {}, members: Object.fromEntries(Object.entries(projections).map(([member, { id }]) =>
-          [member, { target: { projectionId: id } }])) },
-      },
-    }] };
-    return { rows: Object.values(projections).filter(projection => ids.includes(projection.id)).map(projection => ({
-      ...base, id: projection.id, domainId, ownerId: "author", definition: {
-        ...base, componentId: "@ontomato/sdk:ServiceLogColumn", config: {}, inputs: {}, outputs: {},
-        data: { lines: projection === projections.append ? {
-          source: { type: { kind: "PlatformObjectType", id: appendType } },
-          read: "tail", params: { term: { literal: "backend" } },
-        } : {
-          source: { type: { kind: "PlatformObjectType", id: SERVICE_LOG } },
-          read: projection === projections.workbench ? "workbenchLines" : "backendLines",
-          params: { source: { literal: projection === projections.workbench ? workbenchSource : projection.source } },
-        } },
-      },
-    })) };
+  mocks.query.mockImplementation(async (sql: string) => {
+    throw new Error(`Unexpected Postgres query: ${sql}`);
   });
   mocks.subscribe.mockImplementation((_id, filter, emit) => {
     const close = vi.fn();
@@ -440,7 +457,7 @@ it("reports an ordinary Java append failure as an error rather than permission l
   const stream = postReads([appendMember]);
   await vi.advanceTimersByTimeAsync(0);
   expect(stream.frames()).toEqual([
-    { kind: "status", index: 0, response: { status: "error", message: "owner store down" } },
+    { kind: "status", index: 0, response: { status: "error", error: { code: "INTERNAL_ERROR", detail: "owner store down" } } },
   ]);
 });
 
@@ -563,7 +580,7 @@ it("ends all affected sources with the batch admission error and sends no succes
   await vi.advanceTimersByTimeAsync(0);
   workbench.emit(22, { source: "data-agent", message: "Late workbench callback" });
 
-  const response = { status: "error", message: "Panel admission service unavailable" };
+  const response = { status: "error", error: { code: "UPSTREAM_UNAVAILABLE", detail: "Panel admission service unavailable" } };
   expect({
     whileRenewalPending,
     finalFrames: stream.frames(),
@@ -588,7 +605,7 @@ it("returns placement refusal and owner append failure at their indices without 
 
   const statuses = [
     { kind: "status", index: 0, response: { status: "forbidden", reason: "Projection access denied" } },
-    { kind: "status", index: 1, response: { status: "error", message: "Backend log source unavailable" } },
+    { kind: "status", index: 1, response: { status: "error", error: { code: "INTERNAL_ERROR", detail: "Backend log source unavailable" } } },
   ];
   expect(stream.frames()).toEqual(statuses);
   expect(mocks.subscribe).not.toHaveBeenCalled();

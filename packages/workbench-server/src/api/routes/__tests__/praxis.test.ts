@@ -113,12 +113,15 @@ describe("product Praxis route", () => {
     });
 
     await send("runs", "POST", previewExecutionContextHeader);
+    await send("runs/r-1/work-items/w-1/answer", "POST", previewExecutionContextHeader);
     await send("steps/s-1/decide", "POST", previewExecutionContextHeader);
     await send("runs", "POST", '{"kind":"live"}');
     await send("runs", "GET", previewExecutionContextHeader);
     await send("runs/r-1/case", "GET", previewExecutionContextHeader);
     expect(seen).toEqual([
-      `POST /runs ${previewExecutionContextHeader}`, `POST /steps/s-1/decide ${previewExecutionContextHeader}`,
+      `POST /runs ${previewExecutionContextHeader}`,
+      `POST /runs/r-1/work-items/w-1/answer ${previewExecutionContextHeader}`,
+      `POST /steps/s-1/decide ${previewExecutionContextHeader}`,
       "POST /runs -", `GET /runs ${previewExecutionContextHeader}`, `GET /runs/r-1/case ${previewExecutionContextHeader}`,
     ]);
   });
@@ -167,6 +170,38 @@ describe("product Praxis route", () => {
       { method: "GET", path: "/inbox", apiKey: "ak-live-123", tk: undefined, domain: "domain-a" },
       { method: "POST", path: "/runs", apiKey: "ak-live-123", tk: undefined, domain: "domain-a" },
     ]);
+  });
+
+  it("normalizes non-2xx Praxis error responses into the unified error body contract", async () => {
+    const upstream = express();
+    upstream.get("/runs/missing", (_request, response) => {
+      response.status(502).json({ error: "ECONNREFUSED 127.0.0.1:18600" });
+    });
+    const upstreamBase = await listen(upstream);
+    const app = express();
+    app.use((request: Request, _response: Response, next: NextFunction) => {
+      Object.assign(request, {
+        userId: "user-a",
+        domainId: "domain-a",
+        roles: ["user"],
+        token: "token-a",
+        apiKey: "",
+        locale: "zh-CN",
+      });
+      next();
+    });
+    app.use("/api/praxis", createPraxisRouter(upstreamBase));
+    const base = await listen(app);
+
+    const res = await fetch(`${base}/api/praxis/runs/missing`, { headers: { tk: "token-a" } });
+    expect(res.status).toBe(502);
+    const body = await res.json();
+    expect(body.success).toBe(false);
+    expect(body.error).toEqual({
+      code: "PRAXIS_UNAVAILABLE",
+      detail: "ECONNREFUSED 127.0.0.1:18600",
+    });
+    expect(body.error.message).toBeUndefined();
   });
 });
 

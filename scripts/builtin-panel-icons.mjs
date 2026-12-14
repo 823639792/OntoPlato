@@ -1,5 +1,6 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
+import { listBuiltinPanels } from "../packages/builtin-panels/index.mjs";
 
 function fieldPath(base, key) {
   if (typeof key === "number") return `${base}[${key}]`;
@@ -33,24 +34,17 @@ export function staticPanelIconReferences(config) {
 export function builtinPanelIconReport({ root, hasAppIcon }) {
   const violations = [];
   let panels = 0;
-  const packages = join(root, "packages");
-  if (!existsSync(packages)) return { panels, violations };
-  for (const owner of readdirSync(packages, { withFileTypes: true })) {
-    if (!owner.isDirectory()) continue;
-    const absoluteRoot = join(packages, owner.name, "resources/builtin-panels");
-    if (!existsSync(absoluteRoot)) continue;
-    for (const entry of readdirSync(absoluteRoot, { withFileTypes: true })) {
-      if (!entry.isDirectory()) continue;
-      const file = join(absoluteRoot, entry.name, "panel.json");
-      if (!existsSync(file)) continue;
-      panels += 1;
-      const document = JSON.parse(readFileSync(file, "utf8"));
-      for (const [member, declaration] of Object.entries(document.manifest?.members ?? {})) {
-        if (declaration.config === undefined) continue;
-        for (const { path, icon } of staticPanelIconReferences(declaration.config)) {
-          if (!hasAppIcon(icon)) {
-            violations.push(`${relative(root, file)}: member ${member} ${path} '${icon}' is not in the platform icon set`);
-          }
+  const builtinRoot = join(root, "packages/builtin-panels");
+  for (const { dir } of listBuiltinPanels(builtinRoot)) {
+    const file = join(dir, "panel.json");
+    if (!existsSync(file)) continue;
+    panels += 1;
+    const document = JSON.parse(readFileSync(file, "utf8"));
+    for (const [member, declaration] of Object.entries(document.manifest?.members ?? {})) {
+      if (declaration.config === undefined) continue;
+      for (const { path, icon } of staticPanelIconReferences(declaration.config)) {
+        if (!hasAppIcon(icon)) {
+          violations.push(`${relative(root, file)}: member ${member} ${path} '${icon}' is not in the platform icon set`);
         }
       }
     }

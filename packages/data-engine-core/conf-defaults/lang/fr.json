@@ -505,7 +505,7 @@
   },
   {
     "key": "panels.objectDetail.classTableNotFound",
-    "value": "La table ou la vue associée à ce type d'objet n'existe pas dans la source de données."
+    "value": "La table physique ou la vue correspondant à ce type d'objet n'existe pas encore dans la source de données. Créez la table physique dans la source de données ou associez ce type d'objet à une table ou une vue existante."
   },
   {
     "key": "panels.objectDetail.classColumnNotFound",
@@ -525,7 +525,7 @@
   },
   {
     "key": "panels.objectDetail.classForbidden",
-    "value": "Vous n'avez pas l'autorisation de lire ce type d'objet."
+    "value": "Vous n'avez pas l'autorisation d'accès aux données métier pour ce type d'objet. Veuillez contacter un administrateur pour accorder l'accès dans une stratégie de données métier."
   },
   {
     "key": "panels.objectDetail.classReadFailed",
@@ -713,7 +713,7 @@
   },
   {
     "key": "Data.dataPermission.noPermission",
-    "value": "Vous n'avez pas la permission d'accéder aux données"
+    "value": "Vous n'avez pas l'autorisation d'accès aux données métier pour ce type d'objet. Veuillez contacter un administrateur pour accorder l'accès dans une stratégie de données métier."
   },
   {
     "key": "Data.object.notExist",
@@ -854,6 +854,14 @@
   {
     "key": "Admin.attr.typeError",
     "value": "Type d'attribut invalide"
+  },
+  {
+    "key": "Admin.model.duplicateAttribute",
+    "value": "La classe « %s » (%s) contient plusieurs attributs nommés « %s »."
+  },
+  {
+    "key": "Admin.model.emptyAttributeName",
+    "value": "La classe « %s » (%s) contient un attribut sans nom."
   },
   {
     "key": "Admin.attr.exist",
@@ -1142,10 +1150,6 @@
   {
     "key": "Action.explanationMissing",
     "value": "Explication non générée"
-  },
-  {
-    "key": "Action.explanationRequired",
-    "value": "Générez une explication pour le code actuel de l’action avant de la publier."
   },
   {
     "key": "Action.explanationRunning",
@@ -1596,6 +1600,50 @@
     "value": "Inutilisé"
   },
   {
+    "key": "PanelForm.publicationAccess",
+    "value": "Portée d'accès"
+  },
+  {
+    "key": "PanelForm.publicationAccess.help",
+    "value": "Choisissez qui peut utiliser cette mesure lors de sa première publication"
+  },
+  {
+    "key": "PanelForm.publicationAccess.domain",
+    "value": "Tous les membres du domaine"
+  },
+  {
+    "key": "PanelForm.publicationAccess.policy",
+    "value": "Stratégie d'objet spécifique"
+  },
+  {
+    "key": "PanelForm.publicationAccess.policyId",
+    "value": "Stratégie d'objet"
+  },
+  {
+    "key": "PanelForm.publicationAccess.noPolicies",
+    "value": "Aucune stratégie d'objet disponible dans ce domaine"
+  },
+  {
+    "key": "PanelForm.publicationAccess.required",
+    "value": "Choisissez une portée d'accès pour la première publication"
+  },
+  {
+    "key": "PanelForm.publicationAccess.invalidKind",
+    "value": "La portée d’accès doit être self, domain ou policy"
+  },
+  {
+    "key": "PanelForm.publicationAccess.policyForbidden",
+    "value": "Seuls les membres disposant de l’autorisation de gestion des stratégies peuvent choisir une stratégie spécifique"
+  },
+  {
+    "key": "PanelForm.publicationAccess.policyRequired",
+    "value": "Sélectionnez une stratégie d'objet"
+  },
+  {
+    "key": "PanelForm.publicationAccess.invalidPolicy",
+    "value": "La stratégie d'objet sélectionnée n'existe pas ou n'est pas une stratégie d'objet"
+  },
+  {
     "key": "PanelForm.matchQuestions",
     "value": "Questions de correspondance"
   },
@@ -1913,7 +1961,7 @@
   },
   {
     "key": "Admin.form.fromclass",
-    "value": "Type source"
+    "value": "Objet source"
   },
   {
     "key": "Admin.form.fromField",
@@ -1921,7 +1969,7 @@
   },
   {
     "key": "Admin.form.toclass",
-    "value": "Type cible"
+    "value": "Objet cible"
   },
   {
     "key": "Admin.form.toField",
@@ -2086,6 +2134,14 @@
   {
     "key": "Admin.class.formatError",
     "value": "Un nom de classe d'objet commence par une lettre ou un souligné et ne contient que des lettres, des chiffres et des soulignés"
+  },
+  {
+    "key": "Admin.class.m3PathError",
+    "value": "Les données de ce domaine sont dans M3 : écrivez le nom de classe d'objet sous la forme /espace-de-noms/nom, par exemple /plant/Pump"
+  },
+  {
+    "key": "Admin.class.m3NamespaceError",
+    "value": "Les données de ce domaine sont dans M3 : écrivez le nom de classe d'objet sous la forme /espace-de-noms/nom, dans l'espace de noms des classes existantes : %s"
   },
   {
     "key": "PanelForm.trigger.namePlaceholder",
@@ -2348,42 +2404,6 @@
     "value": "{name} · {endpoint}"
   },
   {
-    "key": "panels.productCatalog.grantView",
-    "value": "Consulter"
-  },
-  {
-    "key": "panels.productCatalog.application.grantDomain",
-    "value": "Membres du domaine"
-  },
-  {
-    "key": "panels.productCatalog.application.grantVerb",
-    "value": "Permission"
-  },
-  {
-    "key": "panels.productCatalog.application.grantUse",
-    "value": "Utiliser"
-  },
-  {
-    "key": "panels.productCatalog.application.grantEdit",
-    "value": "Administrer"
-  },
-  {
-    "key": "panels.productCatalog.projection.grantDomain",
-    "value": "Membres du domaine"
-  },
-  {
-    "key": "panels.productCatalog.projection.grantVerb",
-    "value": "Autorisation"
-  },
-  {
-    "key": "panels.productCatalog.projection.grantUse",
-    "value": "Utiliser"
-  },
-  {
-    "key": "panels.productCatalog.projection.grantEdit",
-    "value": "Modifier"
-  },
-  {
     "key": "panels.workflow.fields.name",
     "value": "Nom du processus"
   },
@@ -2513,15 +2533,15 @@
   },
   {
     "key": "panels.workflow.scope.self_organization",
-    "value": "Mon organisation"
+    "value": "Sa propre organisation uniquement"
   },
   {
     "key": "panels.workflow.scope.self_subtree",
-    "value": "Mon organisation et ses unités subordonnées"
+    "value": "Sa propre organisation et ses sous-organisations"
   },
   {
     "key": "panels.workflow.scope.self_descendants",
-    "value": "Unités subordonnées de mon organisation"
+    "value": "Sous-organisations uniquement"
   },
   {
     "key": "panels.workflow.scope.initiated_by_self",
@@ -2744,16 +2764,28 @@
     "value": "Planifié"
   },
   {
+    "key": "platformSchedules.trigger.http",
+    "value": "Événement HTTP"
+  },
+  {
+    "key": "platformSchedules.trigger.kafka",
+    "value": "Événement Kafka"
+  },
+  {
+    "key": "platformSchedules.trigger.rabbitmq",
+    "value": "Événement RabbitMQ"
+  },
+  {
+    "key": "platformSchedules.trigger.activemq",
+    "value": "Événement ActiveMQ"
+  },
+  {
+    "key": "platformSchedules.trigger.platform",
+    "value": "Événement de plateforme"
+  },
+  {
     "key": "platformSchedules.trigger.unknown",
     "value": "Déclencheur inconnu"
-  },
-  {
-    "key": "Action.trialWaitExplanation",
-    "value": "Attendez la fin de l’explication du code avant de lancer un essai en bac à sable."
-  },
-  {
-    "key": "Action.trialExplanationRequired",
-    "value": "L’explication du code n’est pas prête pour les fichiers actuels. Relancez l’explication avant d’essayer."
   },
   {
     "key": "Action.writeClassNotInExplanation",
@@ -2782,5 +2814,117 @@
   {
     "key": "panels.action.trial.writeScopePending",
     "value": "En attente d’explication"
+  },
+  {
+    "key": "Episteme.errors.EPISTEME_FILE_TOO_LARGE",
+    "value": "La taille du fichier dépasse la limite de 48 Mio"
+  },
+  {
+    "key": "Episteme.errors.EPISTEME_INVALID_DATE_RANGE",
+    "value": "La date de fin de validité doit être postérieure à la date de début"
+  },
+  {
+    "key": "Episteme.errors.EPISTEME_VERSION_NOT_READY",
+    "value": "Cette version n'a pas terminé son traitement et ne peut pas encore être publiée"
+  },
+  {
+    "key": "Episteme.errors.EPISTEME_VERSION_FAILED",
+    "value": "Le traitement de cette version a échoué et elle ne peut pas être publiée"
+  },
+  {
+    "key": "Episteme.errors.EPISTEME_DOCUMENT_REVISION_CHANGED",
+    "value": "Ce document a été mis à jour ailleurs. Actualisez et réessayez"
+  },
+  {
+    "key": "Episteme.errors.EPISTEME_PROCESSING_FAILED",
+    "value": "Le traitement du document a échoué"
+  },
+  {
+    "key": "CoreAssetReferences.actionDelete",
+    "value": "Impossible de supprimer cette action tant qu’elle est référencée."
+  },
+  {
+    "key": "CoreAssetReferences.actionOffline",
+    "value": "Impossible de désactiver cette action tant qu’elle est référencée."
+  },
+  {
+    "key": "CoreAssetReferences.metricViewDelete",
+    "value": "Impossible de supprimer cette vue de métrique tant qu’elle est référencée."
+  },
+  {
+    "key": "CoreAssetReferences.metricViewOffline",
+    "value": "Impossible de désactiver cette vue de métrique tant qu’elle est référencée."
+  },
+  {
+    "key": "CoreAssetReferences.functionDelete",
+    "value": "Impossible de supprimer cette fonction tant qu’elle est référencée."
+  },
+  {
+    "key": "CoreAssetReferences.objectTypeDelete",
+    "value": "Impossible de supprimer ce type d’objet tant qu’il est référencé."
+  },
+  {
+    "key": "CoreAssetReferences.panels",
+    "value": "Panneaux : {names}."
+  },
+  {
+    "key": "CoreAssetReferences.projections",
+    "value": "Projections : {names}."
+  },
+  {
+    "key": "CoreAssetReferences.objectDetails",
+    "value": "Configurations des détails d’objet : {names}."
+  },
+  {
+    "key": "CoreAssetReferences.hidden",
+    "value": "Vous n’avez pas accès à {count} autres références."
+  },
+  {
+    "key": "CoreAssetReferences.clearProducts",
+    "value": "Supprimez d’abord les références dans les panneaux ou les projections concernés."
+  },
+  {
+    "key": "CoreAssetReferences.clearObjectDetails",
+    "value": "Supprimez d’abord l’association dans la configuration des détails d’objet."
+  },
+  {
+    "key": "CoreAssetReferences.objectDetailLabel",
+    "value": "Configuration des détails d’objet · {panel}"
+  },
+  {
+    "key": "PanelForm.error.valueTooLong",
+    "value": "Doit contenir au maximum {max} caractères."
+  },
+  {
+    "key": "Action.trialMissingSampleData",
+    "value": "Le bac à sable ne contient aucune donnée d’exemple pour le type d’objet « {0} ». Dépliez « Données d’exemple personnalisées (JSON) » dans le formulaire d’essai pour ajouter quelques exemples puis réessayez."
+  },
+  {
+    "key": "Action.trialMissingSampleDataGeneric",
+    "value": "Le bac à sable ne contient pas de données d’exemple pour les objets utilisés par cette action. Dépliez « Données d’exemple personnalisées (JSON) » dans le formulaire d’essai pour fournir des exemples puis réessayez."
+  },
+  {
+    "key": "panels.action.trial.fields.output",
+    "value": "Résultat renvoyé"
+  },
+  {
+    "key": "panels.action.trial.fields.technicalDetail",
+    "value": "Détails techniques"
+  },
+  {
+    "key": "panels.action.trial.completedNoOutput",
+    "value": "Action exécutée sans valeur de retour supplémentaire."
+  },
+  {
+    "key": "panels.action.trial.outputRowCount",
+    "value": "{0} éléments renvoyés (dépliez les détails techniques pour consulter le contenu complet)."
+  },
+  {
+    "key": "panels.action.trial.executionFailed",
+    "value": "L’exécution de l’essai en bac à sable a échoué (code : ACTION_TRIAL_EXECUTION_FAILED). Dépliez les détails techniques ci-dessous pour consulter l’erreur brute."
+  },
+  {
+    "key": "panels.action.trial.technicalDetailToggle",
+    "value": "Afficher les détails techniques bruts"
   }
 ]

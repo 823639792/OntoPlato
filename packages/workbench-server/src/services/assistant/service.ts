@@ -25,6 +25,7 @@ import {
   type AssistantFeedbackWrite,
 } from "@ontomato/contracts/assistant-chat";
 import { agentHostSessionSchema } from "@ontomato/contracts/agent-host";
+import { userAttachmentSchema } from "@ontomato/contracts/user-attachments";
 import { listAssistantAgents } from "./agents";
 import {
   runtimeArtifactSchema,
@@ -58,7 +59,7 @@ const db = () => getPostgresPool(),
   ADMISSION_GRACE_MS = 10 * 60_000,
   RECONCILE_PAGE = 200;
 export { publicSnapshot } from "../../platform/agent-runtime/projection";
-import { publicHistoryRuns, publicMessages, publicSnapshot, publicRun, runStatusView } from "../../platform/agent-runtime/projection";
+import { publicMessages, publicSnapshot, publicRun, runStatusView } from "../../platform/agent-runtime/projection";
 type LatestRun = Parameters<typeof runStatusView>[0];
 const sessionView = (s: SessionRow, latestRun: LatestRun | null) =>
   agentHostSessionSchema.parse({
@@ -171,7 +172,6 @@ export const assistantService = {
     const page = await new RuntimeClient(owner.domainId, undefined, owner.userId).history(id, query);
     return {
       ...page,
-      runs: publicHistoryRuns(page.runs),
       session: sessionView(await assistantStore.session(id, owner), page.session.latestRun),
     };
   },
@@ -221,8 +221,12 @@ export const assistantService = {
     releasePresentationRun("workbench", owner, id);
     await closeAuthoringRun(id, sessionId, owner, "terminal");
     await closeGovernanceWindow(id,owner);
-    await this.adoptCited(id, owner, sessionId).catch((error: unknown) => logger.error("Answer quality admission failed", {
-      runId: id, error: error instanceof Error ? error.message : String(error) }));
+    await this.adoptCited(id, owner, sessionId).catch((error: unknown) =>
+      logger.error(
+        `Answer quality admission failed runId=${id}`,
+        error instanceof Error ? error : new Error(String(error)),
+      ),
+    );
     await assistantStore.settled(id);
   },
   /**
@@ -275,12 +279,9 @@ export const assistantService = {
     const { sessionId, runId: id, input, authority } = body;
     const skipUseCheck = body.delegationGrant === "target-list";
     if (skipUseCheck) {
-      logger.info("Delegated workbench agent admitted via target-list grant", {
-        domainId: owner.domainId,
-        initiator: owner.userId,
-        parent: body.requestedBy,
-        target: body.agent,
-      });
+      logger.info(
+        `Delegated workbench agent admitted via target-list grant domainId=${owner.domainId} initiator=${owner.userId} parentRunId=${body.requestedBy?.runId ?? "none"} targetAgentId=${body.agent.agentId}`,
+      );
     }
     const { agent: a } = await this.admitAgent(body.agent.agentId,owner,credentials,authority,{ skipUseCheck });
     // With a logged-in user present the run reads and writes as that user, and `execution_user_id` is only for unattended
@@ -328,11 +329,12 @@ export const assistantService = {
     if (!options?.skipUseCheck) await requireAgent(a, "USE", credentials);
     return { agent: a };
   },
-  async send(sessionId: string, id: string, input: AgentHostSendRequest, owner: AssistantOwner, credentials: AssistantCredentials, entry: "human" | "background" | "external") {
+  /** The owner's session whose agent the caller may use, and a runtime client on that session's workspace slot. */
+  async usableSession(sessionId: string, owner: AssistantOwner, credentials: AssistantCredentials) {
     const session = await assistantStore.session(sessionId, owner);
-    const { agent: a } = await this.admitAgent(session.agent_id, owner, credentials);
+    const { agent } = await this.admitAgent(session.agent_id, owner, credentials);
     let appId: string | undefined;
-    if (isAppBuilderKind(a.kind)) {
+    if (isAppBuilderKind(agent.kind)) {
       const project = session.workspace_id
         ? await appBuilderProjectStore.findByWorkspaceId(owner.domainId, session.workspace_id)
         : null;
@@ -341,6 +343,22 @@ export const assistantService = {
       appId = project.appId;
     }
     const client = new RuntimeClient(owner.domainId, undefined, owner.userId, appId ? appWorkspaceSlot(appId) : owner.userId);
+    return { session, agent, appId, client };
+  },
+  /** Writes a file the user attaches to this conversation into its workspace's `inputs/`. */
+  async upload(sessionId: string, name: string, bytes: Buffer, owner: AssistantOwner, credentials: AssistantCredentials) {
+    const { client } = await this.usableSession(sessionId, owner, credentials);
+    return userAttachmentSchema.parse(await client.request(
+      `/v1/sessions/${sessionId}/inputs`, "POST", { name, bytes: bytes.toString("base64") }));
+  },
+  /** An attached file of this conversation, readable by whoever may read the conversation. */
+  async input(sessionId: string, path: string, owner: AssistantOwner) {
+    await assistantStore.session(sessionId, owner);
+    return new RuntimeClient(owner.domainId, undefined, owner.userId).file(
+      `/v1/sessions/${sessionId}/inputs/content?${new URLSearchParams({ path })}`);
+  },
+  async send(sessionId: string, id: string, input: AgentHostSendRequest, owner: AssistantOwner, credentials: AssistantCredentials, entry: "human" | "background" | "external") {
+    const { session, agent: a, appId, client } = await this.usableSession(sessionId, owner, credentials);
     const actor = await openAgentCaller(owner, credentials), agent = { providerId: "workbench", agentId: session.agent_id };
     await client.request(`/v1/channel/sessions/${sessionId}/bind`, "POST", { agent, actor });
     // The host reports only whether this request itself came from a preview; the runtime owns the conversation identity.
@@ -352,14 +370,26 @@ export const assistantService = {
       ...(entry === "human" && input.pageSkillContext
         ? { pageSkillContext: input.pageSkillContext } : {}),
     };
-    const accepted = agentHostSendResultSchema.omit({snapshot:true}).parse(await client.request(
-      `/v1/channel/sessions/${sessionId}/runs`, "POST", {
-        channel, credential: { token: credentials.token ?? null, apiKey: credentials.apiKey ?? null },
-        language: resolveLocale(credentials.locale), input: { role: "user", content: input.message, timestamp: Date.now() },
-        replyTo: input.replyTo, selectedOption: input.selectedOption,
-        ...(Object.keys(context).length ? { context } : {}),
-        presentationBinding: entry === "human" ? input.presentationBinding : undefined,
-      }, id));
+    let accepted;
+    try {
+      accepted = agentHostSendResultSchema.omit({snapshot:true}).parse(await client.request(
+        `/v1/channel/sessions/${sessionId}/runs`, "POST", {
+          channel, credential: { token: credentials.token ?? null, apiKey: credentials.apiKey ?? null },
+          language: resolveLocale(credentials.locale), input: { role: "user", content: input.message, ...(input.attachments && { attachments: input.attachments }), timestamp: Date.now() },
+          replyTo: input.replyTo, selectedOption: input.selectedOption,
+          ...(Object.keys(context).length ? { context } : {}),
+          presentationBinding: entry === "human" ? input.presentationBinding : undefined,
+        }, id));
+    } catch (error) {
+      if (input.replyTo && error instanceof HttpError && error.code === "INVALID_REPLY") {
+        const { findSettledAgentPageQuestionMessage } = await import("../product-panels/operations");
+        const settled = await findSettledAgentPageQuestionMessage(owner, credentials.locale, input.replyTo);
+        if (settled) {
+          throw new HttpError(409, settled.message, "CONFIRMATION_ALREADY_SETTLED");
+        }
+      }
+      throw error;
+    }
     return agentHostSendResultSchema.parse({ ...accepted, snapshot: accepted.delivery.delivery === "run" && accepted.delivery.status === "running" ? publicSnapshot(await client.run(accepted.delivery.runId)) : null });
 
   },
@@ -397,10 +427,10 @@ export const assistantService = {
       }
       await assistantStore.clearQualityPending(turn.id);
     } catch (e) {
-      logger.warn("Assistant quality reconciliation failed", {
-        runId: turn.id,
-        error: e instanceof Error ? e.message : String(e),
-      });
+      logger.warn(
+        `Assistant quality reconciliation failed runId=${turn.id}`,
+        e instanceof Error ? e : new Error(String(e)),
+      );
     }
   },
   async reconcileTurn(turn: TurnRow & AssistantOwner, now: number) {
@@ -432,10 +462,10 @@ export const assistantService = {
       }
       if (!view || view.status === "stopped") await this.settleTurn(turn.id,owner,turn.session_id);
     } catch (e) {
-      logger.warn("Assistant turn reconciliation failed", {
-        runId: turn.id,
-        error: e instanceof Error ? e.message : String(e),
-      });
+      logger.warn(
+        `Assistant turn reconciliation failed runId=${turn.id}`,
+        e instanceof Error ? e : new Error(String(e)),
+      );
     }
   },
   async cancel(
@@ -693,7 +723,10 @@ export function startAssistantReconciliation() {
     try {
       await assistantService.reconcile();
     } catch (error) {
-      logger.error("Assistant reconciliation failed", { error: error instanceof Error ? error.message : String(error) });
+      logger.error(
+        "Assistant reconciliation failed",
+        error instanceof Error ? error : new Error(String(error)),
+      );
     } finally {
       reconciling = false;
     }

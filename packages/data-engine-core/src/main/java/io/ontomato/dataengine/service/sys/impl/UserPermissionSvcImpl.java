@@ -51,6 +51,7 @@ import io.ontomato.dataengine.service.sys.bean.OrganizationShareView;
 import io.ontomato.dataengine.service.sys.bean.EffectivePermissionView;
 import io.ontomato.dataengine.service.sys.bean.permission.FieldPermission;
 import io.ontomato.dataengine.service.sys.bean.permission.UserDataPermission;
+import io.ontomato.dataengine.service.sys.panel.GovernanceRefusals;
 import io.ontomato.dataengine.util.ApiKeyRequest;
 import io.ontomato.dataengine.util.SystemUtils;
 
@@ -108,7 +109,7 @@ public class UserPermissionSvcImpl implements UserPermissionSvc {
     @Override
     public EffectivePermissionView getEffectivePermissionView(String userId, String domainId) {
         AuthorizationContext context = authorizationContext(userId, domainId);
-        SystemUtils.assertTrue(Objects.equals(domainId, context.domainId()), "Viewing the permissions of users in other domains is forbidden!");
+        if (!Objects.equals(domainId, context.domainId())) throw GovernanceRefusals.userCrossDomainPermissionForbidden();
         DataPermissionResolution data = resolveDataPermissions(context);
         List<OrganizationRoleGrantView> grants = context.roles().organizationAuthorization().grants();
         Set<String> orgIds = new LinkedHashSet<>();
@@ -203,7 +204,7 @@ public class UserPermissionSvcImpl implements UserPermissionSvc {
     private AuthorizationContext authorizationContext(String userId, String domainId) {
         SystemUtils.assertParamNotEmpty(userId, "userId");
         var context = findAuthorizationContext(userId, domainId);
-        SystemUtils.assertNotEmpty(context, "User does not exist or does not belong to the current domain!");
+        if (context == null) throw GovernanceRefusals.memberNotInDomain();
         return context;
     }
 
@@ -293,9 +294,11 @@ public class UserPermissionSvcImpl implements UserPermissionSvc {
 
     private DataPermissionResolution resolveDataPermissions(AuthorizationContext context) {
         Set<String> classNames = parameterizedRowPermissionSvc.classNames(context.domainId());
+        // One computation reads each derived attribute once per batch of members, however many rules reference it.
+        DerivedAttributeReads reads = new DerivedAttributeReads();
         List<String> dataPostIds = postIds(context.roles().effectiveRoleIds(), PolicyTypes.BUSINESS_DATA, context.domainId());
         UserDataPermission subject = assembleDataPermission(
-                dataPostIds, ignored -> Set.of(context.user().getId()), context.domainId(), classNames, true);
+                dataPostIds, ignored -> Set.of(context.user().getId()), context.domainId(), classNames, true, reads);
 
         // The shared rows are the union of what each role of each share adds with that share's contributors; the
         // effective permission view shows these same parts.
@@ -310,7 +313,7 @@ public class UserPermissionSvcImpl implements UserPermissionSvc {
             Map<String, UserDataPermission> rowsByRole = new LinkedHashMap<>();
             coverage.contributorsByRole().forEach((roleId, contributors) -> {
                 UserDataPermission rows = assembleDataPermission(postIdsByRole.getOrDefault(roleId, Set.of()),
-                        ignored -> contributors, context.domainId(), classNames, false);
+                        ignored -> contributors, context.domainId(), classNames, false, reads);
                 managed.mergeRows(rows);
                 rowsByRole.put(roleId, rows);
             });
@@ -327,7 +330,8 @@ public class UserPermissionSvcImpl implements UserPermissionSvc {
             Function<String, Collection<String>> subjectUserIds,
             String domainId,
             Set<String> classNames,
-            boolean includeFields) {
+            boolean includeFields,
+            DerivedAttributeReads reads) {
         UserDataPermission result = new UserDataPermission();
         if (SystemUtils.isEmpty(postIds)) return result;
         boolean allData = postDao.getByIds(postIds).stream().anyMatch(post ->
@@ -347,7 +351,7 @@ public class UserPermissionSvcImpl implements UserPermissionSvc {
             result.addRowPermission(permission.getPostId(), permission.getClassName(),
                     parameterizedRowPermissionSvc.resolve(
                             permission.getPostId(), permission.getClassName(), permission.getPermission(),
-                            subjectUserIds.apply(permission.getPostId()), domainId));
+                            subjectUserIds.apply(permission.getPostId()), domainId, reads));
             rowPostsByClass.computeIfAbsent(permission.getClassName(), ignored -> new HashSet<>())
                     .add(permission.getPostId());
         }

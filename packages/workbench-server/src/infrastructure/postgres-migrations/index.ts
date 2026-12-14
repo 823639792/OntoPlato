@@ -1,7 +1,5 @@
-import { ensureDomainComponentsSchema } from "./20261122-domain-components/schema";
 import { ensurePanelOperationsSchema } from "./20261118-panel-operations/schema";
 import { ensurePanelOperationUploadsSchema } from "./20261122-panel-operation-uploads/schema";
-import { ensureAgentExecutionSchema } from "./20261117-agent-execution/schema";
 import { ensureBusinessDefinitionsSchema } from "./20261119-business-definitions/schema";
 import { ensureProductPanelsSchema } from "./20261118-product-panels/schema";
 import { ensureAppBuilderProjectsSchema } from "./20261125-app-builder-projects/schema";
@@ -18,26 +16,6 @@ import {
 } from "./20261125-platform-home-favorites/migration";
 import { ensurePlatformEventCursorSchema } from "./20261103-platform-events/schema";
 import { ensureAssistantSchema } from "./20261028-assistant/schema";
-import { ensureAssistantDefaultPromptSchema } from "./20261105-assistant-default-prompts/schema";
-import { ASSISTANT_CHART_SKILLS_NAME, ASSISTANT_CHART_SKILLS_VERSION, migrateAssistantChartSkills } from "./20261118-assistant-chart-skills/migration";
-import { PAGE_OPERATOR_SKILL_NAME, PAGE_OPERATOR_SKILL_VERSION, migratePageOperatorSkill } from "./20261127-page-operator-skill-backfill/migration";
-import { SKILL_PRELOAD_NAME, SKILL_PRELOAD_VERSION, migrateSkillPreload } from "./20261127-skill-preload-backfill/migration";
-import { ONTOLOGY_QUERY_SKILL_NAME, ONTOLOGY_QUERY_SKILL_VERSION, migrateOntologyQuerySkill } from "./20261127-ontology-query-skill-backfill/migration";
-import { KNOWLEDGE_SUBMIT_SKILL_NAME, KNOWLEDGE_SUBMIT_SKILL_VERSION, migrateKnowledgeSubmitSkill } from "./20261127-knowledge-submit-skill-backfill/migration";
-import { GOVERNANCE_REPORT_SKILL_NAME, GOVERNANCE_REPORT_SKILL_VERSION, migrateGovernanceReportSkill } from "./20261121-governance-report-skill/migration";
-import {
-  ASSISTANT_DEFAULT_PROMPTS_NAME,
-  ASSISTANT_DEFAULT_PROMPTS_VERSION,
-  migrateAssistantDefaultPrompts,
-} from "./20261105-assistant-default-prompts/migration";
-import {
-  SKILL_ENABLE_RETIREMENT_NAME,
-  SKILL_ENABLE_RETIREMENT_VERSION,
-  migrateSkillEnableRetirement,
-  removeRetiredSkillStates,
-} from "./20261112-skill-enable-retirement/migration";
-import { domainSkillsRoot } from "../../content/layout";
-import { REPORT_PPT_SKILL_NAME, REPORT_PPT_SKILL_VERSION, migrateReportPptSkill } from "./20261112-report-ppt-skill/migration";
 const MIGRATION_LOCK_KEY = "data-agent:postgres-business-migrations";
 import { ensureAnalysisHarnessLinks } from "./20260923-analysis-harness-links/schema";
 import {
@@ -114,7 +92,6 @@ type MigrationRegistration = {
 
 export const POSTGRES_MIGRATION_REGISTRY: MigrationRegistration[] = [
   { directory: "20261118-panel-operations", ensureSchema: ensurePanelOperationsSchema },
-  { directory: "20261122-domain-components", ensureSchema: ensureDomainComponentsSchema },
   { directory: "20261122-panel-operation-uploads", ensureSchema: ensurePanelOperationUploadsSchema },
   { directory: "20261119-business-definitions", ensureSchema: ensureBusinessDefinitionsSchema },
   {
@@ -132,78 +109,9 @@ export const POSTGRES_MIGRATION_REGISTRY: MigrationRegistration[] = [
       },
     },
   },
-  {
-    directory: "20261127-page-operator-skill-backfill",
-    ensureSchema: () => Promise.resolve(),
-    migration: {
-      version: PAGE_OPERATOR_SKILL_VERSION,
-      name: PAGE_OPERATOR_SKILL_NAME,
-      run: async (client, migration) => {
-        if (await isMigrationApplied(client, migration.version)) return;
-        const result = await inMigrationTransaction(client, async () => {
-          const migrated = await migratePageOperatorSkill(client);
-          await recordMigration(client, migration.version, migration.name);
-          return migrated;
-        });
-        logger.info("Page operator skill presets migrated", { version: migration.version, ...result });
-      },
-    },
-  },
-  {
-    directory: "20261127-skill-preload-backfill",
-    ensureSchema: () => Promise.resolve(),
-    migration: {
-      version: SKILL_PRELOAD_VERSION,
-      name: SKILL_PRELOAD_NAME,
-      run: async (client, migration) => {
-        if (await isMigrationApplied(client, migration.version)) return;
-        const result = await inMigrationTransaction(client, async () => {
-          const migrated = await migrateSkillPreload(client);
-          await recordMigration(client, migration.version, migration.name);
-          return migrated;
-        });
-        logger.info("Assistant skill preload migrated", { version: migration.version, ...result });
-      },
-    },
-  },
-  {
-    directory: "20261127-ontology-query-skill-backfill",
-    ensureSchema: () => Promise.resolve(),
-    migration: {
-      version: ONTOLOGY_QUERY_SKILL_VERSION,
-      name: ONTOLOGY_QUERY_SKILL_NAME,
-      run: async (client, migration) => {
-        if (await isMigrationApplied(client, migration.version)) return;
-        const result = await inMigrationTransaction(client, async () => {
-          const migrated = await migrateOntologyQuerySkill(client);
-          await recordMigration(client, migration.version, migration.name);
-          return migrated;
-        });
-        logger.info("Ontology query skill backfill migrated", { version: migration.version, ...result });
-      },
-    },
-  },
-  {
-    directory: "20261127-knowledge-submit-skill-backfill",
-    ensureSchema: () => Promise.resolve(),
-    migration: {
-      version: KNOWLEDGE_SUBMIT_SKILL_VERSION,
-      name: KNOWLEDGE_SUBMIT_SKILL_NAME,
-      run: async (client, migration) => {
-        if (await isMigrationApplied(client, migration.version)) return;
-        const result = await inMigrationTransaction(client, async () => {
-          const migrated = await migrateKnowledgeSubmitSkill(client);
-          await recordMigration(client, migration.version, migration.name);
-          return migrated;
-        });
-        logger.info("Knowledge submit skill backfill migrated", { version: migration.version, ...result });
-      },
-    },
-  },
   { directory: "20261118-product-panels", ensureSchema: ensureProductPanelsSchema },
   { directory: "20261103-platform-events", ensureSchema: ensurePlatformEventCursorSchema },
   { directory: "20261028-assistant", ensureSchema: ensureAssistantSchema },
-  { directory: "20261117-agent-execution", ensureSchema: ensureAgentExecutionSchema },
   { directory: "20261109-workspaces", ensureSchema: ensureWorkspacesSchema },
   { directory: "20261125-app-builder-projects", ensureSchema: ensureAppBuilderProjectsSchema },
   { directory: "20261130-application-assets", ensureSchema: ensureApplicationAssetsSchema },
@@ -221,7 +129,7 @@ export const POSTGRES_MIGRATION_REGISTRY: MigrationRegistration[] = [
           await recordMigration(client, migration.version, migration.name);
           return migrated;
         });
-        logger.info("Platform home favorites migrated", { version: migration.version, migrated: result.migrated });
+        logger.info(`Platform home favorites migrated version=${migration.version} migrated=${result.migrated}`);
       },
     },
   },
@@ -238,76 +146,7 @@ export const POSTGRES_MIGRATION_REGISTRY: MigrationRegistration[] = [
           await recordMigration(client, migration.version, migration.name);
           return migrated;
         });
-        logger.info("Platform home workspace favorites V2 migrated", { version: migration.version, migrated: result.migrated });
-      },
-    },
-  },
-  {
-    directory: "20261105-assistant-default-prompts",
-    ensureSchema: ensureAssistantDefaultPromptSchema,
-    migration: {
-      version: ASSISTANT_DEFAULT_PROMPTS_VERSION,
-      name: ASSISTANT_DEFAULT_PROMPTS_NAME,
-      run: runAssistantDefaultPrompts,
-    },
-  },
-  {
-    directory: "20261112-skill-enable-retirement",
-    ensureSchema: () => Promise.resolve(),
-    migration: {
-      version: SKILL_ENABLE_RETIREMENT_VERSION,
-      name: SKILL_ENABLE_RETIREMENT_NAME,
-      run: runSkillEnableRetirement,
-    },
-  },
-  {
-    directory: "20261112-report-ppt-skill",
-    ensureSchema: () => Promise.resolve(),
-    migration: {
-      version: REPORT_PPT_SKILL_VERSION,
-      name: REPORT_PPT_SKILL_NAME,
-      run: async (client, migration) => {
-        if (await isMigrationApplied(client, migration.version)) return;
-        const result = await inMigrationTransaction(client, async () => {
-          const migrated = await migrateReportPptSkill(client);
-          await recordMigration(client, migration.version, migration.name);
-          return migrated;
-        });
-        logger.info("Report presentation skills replaced", { version: migration.version, agents: result.agents });
-      },
-    },
-  },
-  {
-    directory: "20261118-assistant-chart-skills",
-    ensureSchema: () => Promise.resolve(),
-    migration: {
-      version: ASSISTANT_CHART_SKILLS_VERSION,
-      name: ASSISTANT_CHART_SKILLS_NAME,
-      run: async (client, migration) => {
-        if (await isMigrationApplied(client, migration.version)) return;
-        const result = await inMigrationTransaction(client, async () => {
-          const migrated = await migrateAssistantChartSkills(client);
-          await recordMigration(client, migration.version, migration.name);
-          return migrated;
-        });
-        logger.info("Assistant chart defaults migrated", { version: migration.version, ...result });
-      },
-    },
-  },
-  {
-    directory: "20261121-governance-report-skill",
-    ensureSchema: () => Promise.resolve(),
-    migration: {
-      version: GOVERNANCE_REPORT_SKILL_VERSION,
-      name: GOVERNANCE_REPORT_SKILL_NAME,
-      run: async (client, migration) => {
-        if (await isMigrationApplied(client, migration.version)) return;
-        const result = await inMigrationTransaction(client, async () => {
-          const migrated = await migrateGovernanceReportSkill(client);
-          await recordMigration(client, migration.version, migration.name);
-          return migrated;
-        });
-        logger.info("Governance report skill migrated", { version: migration.version, ...result });
+        logger.info(`Platform home workspace favorites V2 migrated version=${migration.version} migrated=${result.migrated}`);
       },
     },
   },
@@ -435,9 +274,7 @@ async function runBusiness(
     migration.version,
   );
   if (businessStorageApplied) {
-    logger.debug(tApp("foundation.log.migrate.businessSkip"), {
-      version: migration.version,
-    });
+    logger.debug(`${tApp("foundation.log.migrate.businessSkip")} version=${migration.version}`);
   } else {
     const copied = await inMigrationTransaction(client, async () => {
       const result = await migrateBusinessStorageV1(client);
@@ -449,10 +286,9 @@ async function runBusiness(
       );
       return result;
     });
-    logger.info(tApp("foundation.log.migrate.businessDone"), {
-      version: migration.version,
-      ...copied,
-    });
+    logger.info(
+      `${tApp("foundation.log.migrate.businessDone")} ${formatMigrationStats(migration.version, copied)}`,
+    );
   }
 
   if (
@@ -469,14 +305,13 @@ async function runBusiness(
       );
       return { syncedThreadSequences, analysisTaskArtifacts };
     });
-    logger.info(tApp("foundation.log.migrate.artifactSyncDone"), {
-      version: BUSINESS_STORAGE_ARTIFACT_SYNC_VERSION,
-      ...synced,
-    });
+    logger.info(
+      `${tApp("foundation.log.migrate.artifactSyncDone")} ${formatMigrationStats(BUSINESS_STORAGE_ARTIFACT_SYNC_VERSION, synced)}`,
+    );
   } else {
-    logger.debug(tApp("foundation.log.migrate.artifactSyncSkip"), {
-      version: BUSINESS_STORAGE_ARTIFACT_SYNC_VERSION,
-    });
+    logger.debug(
+      `${tApp("foundation.log.migrate.artifactSyncSkip")} version=${BUSINESS_STORAGE_ARTIFACT_SYNC_VERSION}`,
+    );
   }
 }
 
@@ -491,9 +326,13 @@ async function runAbc(
     return result;
   });
   if (migrated.terminalSkips.length > 0) {
-    logger.warn(tApp("foundation.log.migrate.abcTerminalSkip"), migrated);
+    logger.warn(
+      `${tApp("foundation.log.migrate.abcTerminalSkip")} ${formatMigrationStats(migration.version, migrated)}`,
+    );
   } else {
-    logger.info(tApp("foundation.log.migrate.abcDone"), migrated);
+    logger.info(
+      `${tApp("foundation.log.migrate.abcDone")} ${formatMigrationStats(migration.version, migrated)}`,
+    );
   }
 }
 
@@ -507,10 +346,9 @@ async function runReportSplit(
     await recordMigration(client, migration.version, migration.name);
     return result;
   });
-  logger.info(tApp("foundation.log.migrate.reportSplitDone"), {
-    version: migration.version,
-    ...split,
-  });
+  logger.info(
+    `${tApp("foundation.log.migrate.reportSplitDone")} ${formatMigrationStats(migration.version, split)}`,
+  );
 }
 
 async function runQueryFact(
@@ -523,10 +361,9 @@ async function runQueryFact(
     await recordMigration(client, migration.version, migration.name);
     return result;
   });
-  logger.info(tApp("foundation.log.migrate.queryFactDone"), {
-    version: migration.version,
-    ...template,
-  });
+  logger.info(
+    `${tApp("foundation.log.migrate.queryFactDone")} ${formatMigrationStats(migration.version, template)}`,
+  );
 }
 
 async function runChatRetirement(
@@ -540,15 +377,13 @@ async function runChatRetirement(
     return result;
   });
   if (retired.unrecoverableSnapshots.length > 0) {
-    logger.warn(tApp("foundation.log.migrate.chatRetireDegraded"), {
-      version: migration.version,
-      ...retired,
-    });
+    logger.warn(
+      `${tApp("foundation.log.migrate.chatRetireDegraded")} ${formatMigrationStats(migration.version, retired)}`,
+    );
   } else {
-    logger.info(tApp("foundation.log.migrate.chatRetireDone"), {
-      version: migration.version,
-      ...retired,
-    });
+    logger.info(
+      `${tApp("foundation.log.migrate.chatRetireDone")} ${formatMigrationStats(migration.version, retired)}`,
+    );
   }
 }
 
@@ -563,38 +398,13 @@ async function runPresentation(
     return migrated;
   });
   if (result.terminalSkips.length)
-    logger.warn(tApp("foundation.log.migrate.presentationDegraded"), result);
-  else logger.info(tApp("foundation.log.migrate.presentationDone"), result);
-}
-
-async function runAssistantDefaultPrompts(
-  client: QueryableClient,
-  migration: MigrationIdentity,
-): Promise<void> {
-  if (await isMigrationApplied(client, migration.version)) return;
-  const result = await inMigrationTransaction(client, async () => {
-    const migrated = await migrateAssistantDefaultPrompts(client);
-    await recordMigration(client, migration.version, migration.name);
-    return migrated;
-  });
-  logger.info("Assistant default prompts migrated", {
-    version: migration.version,
-    cleared: result.cleared,
-  });
-}
-
-async function runSkillEnableRetirement(
-  client: QueryableClient,
-  migration: MigrationIdentity,
-): Promise<void> {
-  if (await isMigrationApplied(client, migration.version)) return;
-  const result = await inMigrationTransaction(client, async () => {
-    const migrated = await migrateSkillEnableRetirement(client, domainSkillsRoot());
-    await recordMigration(client, migration.version, migration.name);
-    return migrated;
-  });
-  removeRetiredSkillStates(domainSkillsRoot());
-  logger.info("Skill enablement retired", { version: migration.version, agents: result.agents });
+    logger.warn(
+      `${tApp("foundation.log.migrate.presentationDegraded")} ${formatMigrationStats(migration.version, result)}`,
+    );
+  else
+    logger.info(
+      `${tApp("foundation.log.migrate.presentationDone")} ${formatMigrationStats(migration.version, result)}`,
+    );
 }
 
 async function runAnalysisConversationTurns(
@@ -618,10 +428,21 @@ async function runQueryRunBackendSessions(
     await recordMigration(client, migration.version, migration.name);
     return result;
   });
-  logger.info(tApp("foundation.log.migrate.backendSessionsDone"), {
-    version: migration.version,
-    ...migrated,
-  });
+  logger.info(
+    `${tApp("foundation.log.migrate.backendSessionsDone")} ${formatMigrationStats(migration.version, migrated)}`,
+  );
+}
+
+function formatMigrationStats(version: string, stats: object): string {
+  const parts = [`version=${version}`];
+  for (const [key, value] of Object.entries(stats as Record<string, unknown>)) {
+    if (typeof value === "number" || typeof value === "boolean") {
+      parts.push(`${key}=${value}`);
+    } else if (Array.isArray(value)) {
+      parts.push(`${key}Count=${value.length}`);
+    }
+  }
+  return parts.join(" ");
 }
 
 async function ensureMigrationTable(client: QueryableClient): Promise<void> {

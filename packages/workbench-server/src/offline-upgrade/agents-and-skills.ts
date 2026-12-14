@@ -5,6 +5,7 @@ import { stringify as stringifyYaml } from "yaml";
 import { v5 as uuidv5 } from "uuid";
 import { z } from "zod";
 import {
+  SKILL_PACKAGE_MAX_BYTES,
   platformSkillRef,
   runtimeSkillKey,
   runtimeSkillRefSchema,
@@ -24,7 +25,10 @@ import { parseSkillPackage, readSkillPackage } from "../core/skills/package";
 import { resolveLocale } from "../i18n";
 import { qualifiedTable as table } from "../infrastructure/postgres";
 import type { QueryableClient } from "../infrastructure/postgres-migrations/helpers";
-import { ensureAssistantSchema } from "../infrastructure/postgres-migrations/20261028-assistant/schema";
+import {
+  ensureAssistantSchema,
+  ensureLegacyAssistantAgentsSchemaForOfflineUpgrade,
+} from "../infrastructure/postgres-migrations/20261028-assistant/schema";
 import { ensureAssistantDefaultPromptSchema } from "../infrastructure/postgres-migrations/20261105-assistant-default-prompts/schema";
 import {
   REPORT_PPT_SKILL_NAME,
@@ -608,13 +612,16 @@ function inspectLegacySkillPackage(
   return { ok: false, nameGuess: pkg.dirName, reason: "Missing valid SKILL.md frontmatter" };
 }
 
-function collectUtf8PackageFiles(
+function collectPackageFiles(
   packageDir: string,
   rewrittenSkillMd: string,
 ): { ok: true; files: { path: string; content: string }[] } | { ok: false; reason: string } {
-  const decode = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
-  const files: { path: string; content: string }[] = [{ path: "SKILL.md", content: rewrittenSkillMd }];
+  const skillMdBytes = Buffer.from(rewrittenSkillMd, "utf8");
+  const files: { path: string; content: string }[] = [
+    { path: "SKILL.md", content: skillMdBytes.toString("base64") },
+  ];
   const seen = new Set<string>(["SKILL.md"]);
+  let totalBytes = skillMdBytes.byteLength;
 
   const walk = (currentDir: string, prefix = ""): string | null => {
     for (const entry of fs.readdirSync(currentDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
@@ -632,14 +639,13 @@ function collectUtf8PackageFiles(
       const normalized = runtimeRelativePathSchema.safeParse(relative);
       if (!normalized.success) return `Invalid relative path for 5.0 package: ${relative}`;
       if (seen.has(normalized.data)) return `Duplicate relative path in package: ${normalized.data}`;
-      let content: string;
-      try {
-        content = decode.decode(fs.readFileSync(fullPath));
-      } catch {
-        return `Non-UTF-8 or binary file in package: ${relative}`;
+      const raw = fs.readFileSync(fullPath);
+      totalBytes += raw.byteLength;
+      if (totalBytes > SKILL_PACKAGE_MAX_BYTES) {
+        return `Skill package exceeds maximum size of ${SKILL_PACKAGE_MAX_BYTES} bytes`;
       }
       seen.add(normalized.data);
-      files.push({ path: normalized.data, content });
+      files.push({ path: normalized.data, content: raw.toString("base64") });
     }
     return null;
   };
@@ -935,7 +941,7 @@ async function migrateCustomerSkillsPhase(
       const rewrittenSkillMd = info.alreadyStandardV5
         ? fs.readFileSync(item.pkg.skillMdPath!, "utf8")
         : renderStandardSkillMarkdown(info);
-      const collected = collectUtf8PackageFiles(item.pkg.directory, rewrittenSkillMd);
+      const collected = collectPackageFiles(item.pkg.directory, rewrittenSkillMd);
       if (!collected.ok) {
         fs.rmSync(item.pkg.directory, { recursive: true, force: true });
         results.push({
@@ -976,7 +982,7 @@ async function migrateCustomerSkillsPhase(
         for (const file of collected.files) {
           const dest = path.join(tempDir, file.path);
           fs.mkdirSync(path.dirname(dest), { recursive: true });
-          fs.writeFileSync(dest, file.content, "utf8");
+          fs.writeFileSync(dest, Buffer.from(file.content, "base64"));
         }
         await readSkillPackage(tempDir, skillRef);
         fs.rmSync(item.pkg.directory, { recursive: true, force: true });
@@ -1462,6 +1468,7 @@ export async function runOfflineAgentsAndSkillsUpgrade(
   // Ensure target 5.0 tables/columns exist using the owner DDL helpers.
   await ensureSchemaMigrationsTable(client);
   await ensureAssistantSchema(client);
+  await ensureLegacyAssistantAgentsSchemaForOfflineUpgrade(client);
   await ensureAgentExecutionSchema(client);
   await ensureAssistantDefaultPromptSchema(client);
 

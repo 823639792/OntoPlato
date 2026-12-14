@@ -4,15 +4,15 @@ import { useI18n } from "vue-i18n";
 import { ElButton } from "element-plus/es/components/button/index";
 import { ElOption, ElSelect } from "element-plus/es/components/select/index";
 import type { RuntimeJsonValue } from "@ontomato/contracts/agent-runtime-values";
-import { formFieldAt, usePanelContext, useProjectionSlot } from "../panel/context";
-import { useLocalDraftStore } from "../panel/local-drafts";
-import type { PlatformObjectOption } from "../panel/platform-objects";
+import { formFieldAt, usePanelContext, useProjectionSlot } from "@ontomato/panel-runtime/core/context";
+import { useLocalDraftStore } from "@ontomato/panel-runtime/core/local-drafts";
+import type { PlatformObjectOption } from "@ontomato/panel-runtime/core/platform-objects";
 import type { PanelOptionList } from "@ontomato/contracts/panel-projection";
-import type { MemberDataState } from "../panel/direct";
-import { jsonValuesEqual } from "../panel/form-values";
-import { useMember, useParameterizedMemberData } from "../panel/member";
-import { appIcon } from "@ontomato/platform-shell";
-import { projectionElement } from "../panel/projection-element";
+import type { MemberDataState } from "@ontomato/panel-runtime/core/direct";
+import { jsonValuesEqual } from "@ontomato/panel-runtime/core/form-values";
+import { useMember, useParameterizedMemberData } from "@ontomato/panel-runtime/core/member";
+import { appIcon } from "@ontomato/foundation-ui/icons";
+import { projectionElement } from "@ontomato/panel-runtime/core/projection-element";
 import FormFieldFrame from "./FormFieldFrame.vue";
 
 /**
@@ -266,7 +266,7 @@ function choose(keys: string | string[] | undefined) {
     </div>
     <template #after>
       <div v-if="failures.length" class="sdk-reference-picker-error" role="alert">
-        <span>{{ [...new Set(failures.map((failure) => failure.message || t('platform.dataUnreachable')))].join(' ') }}</span>
+        <span>{{ [...new Set(failures.map((failure) => failure.error.message || t('platform.dataUnreachable')))].join(' ') }}</span>
         <el-button text size="small" :disabled="busy" @click="retryChoices">{{ t('common.retry') }}</el-button>
       </div>
       <ul v-if="notes.length" class="sdk-reference-picker-notes" role="status">
@@ -277,6 +277,10 @@ function choose(keys: string | string[] | undefined) {
 </template>
 
 <style scoped>
+.sdk-reference-picker {
+  align-self: stretch;
+  width: 100%;
+}
 .sdk-reference-picker-controls {
   display: flex;
   align-items: stretch;

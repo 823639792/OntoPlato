@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { agentChannelCommandSchema, agentDeliverySchema, agentProviderAcknowledgementSchema, agentSteerPreparationSchema, agentDirectorySchema, type AgentDelegationGrant, type AgentRunIntent, type AgentRunContext, type AgentExecutionRef, type AgentSessionRef, type AgentInput, type AgentNotification, type AgentPrepareRequest, type AgentActorRef, type AgentCredential , type AgentInputDelivery, type AgentRef } from "@ontomato/contracts/agent-channel";
-import type { AgentUserQuestionRequest } from "@ontomato/contracts/agent-user-questions";
+import type { AgentSessionNoticeRequest, AgentUserQuestionRequest } from "@ontomato/contracts/agent-user-questions";
 import { isDirectUserRun, MID_ROUND_RESULT_NOTIFICATION_FACT } from "@ontomato/contracts/agent-visibility";
 import type { PresentationBinding } from "@ontomato/contracts/agent-presentation";
 import { runtimeStartRunRequestSchema, type RuntimeRun } from "@ontomato/contracts/agent-runtime";
@@ -364,15 +364,88 @@ export class AgentChannel {
     this.emitChange(targetScope,recipient.session.sessionId);
     return {questionId,source:body.source,recipient};
   }
-  /** Store once in the human conversation, then deliver only to the questioning conversation. */
+  /** Persist a display-only platform notice in session history and model context without waking a run. */
+  async sessionNotice(scope: Scope, sessionId: string, noticeId: string, body: AgentSessionNoticeRequest) {
+    let replayed = false;
+    const notice = await this.runtime.locked(scope, sessionId, async () => {
+      await this.runtime.store.session(scope, sessionId);
+      const previous = await this.facts.receipt(scope, noticeId);
+      if (previous) {
+        const message = previous.message as AgentNotification;
+        if (
+          previous.sessionId !== sessionId
+          || message.role !== "notification"
+          || message.kind !== "session-notice"
+          || message.content !== body.content
+          || message.replyTo !== body.replyTo
+        ) {
+          throw new RuntimeError(409, "IDEMPOTENCY_CONFLICT", "Session notice changed");
+        }
+        replayed = true;
+        return previous;
+      }
+      if (body.replyTo) {
+        const question = await this.facts.receipt(scope, body.replyTo);
+        if (
+          !question
+          || question.sessionId !== sessionId
+          || question.message.role !== "notification"
+          || question.message.kind !== "agent-question"
+        ) {
+          throw new RuntimeError(400, "INVALID_REPLY", "replyTo must identify a question in this conversation");
+        }
+      }
+      const message: AgentNotification = {
+        role: "notification",
+        kind: "session-notice",
+        source: { kind: "external" },
+        ...(body.replyTo ? { replyTo: body.replyTo } : {}),
+        content: body.content,
+        timestamp: Date.now(),
+      };
+      const row = await this.facts.recordNotice(scope, sessionId, message, noticeId);
+      await this.runtime.sessionContextChanged(scope, sessionId);
+      return row;
+    });
+    if (!replayed) {
+      await this.runtime.questionsChanged(scope, sessionId);
+      this.emitChange(scope, sessionId);
+    }
+    return { notice, replayed, pendingQuestions: await this.facts.pendingQuestions(scope, sessionId) };
+  }
+  /** Store once in the human conversation, then deliver to the questioning conversation (reusing the one row when they are the same session). */
   private async answerUserQuestion(scope: Scope, sessionId: string, inputId: string, channel: AgentRunContext, input: AgentNotification, credential: AgentCredential, presentationBinding?: PresentationBinding) {
     const question = await this.facts.userQuestion(scope.domainId,input.replyTo!);
     if (question.scope.hostId !== scope.hostId || question.sessionId !== sessionId)
       throw new RuntimeError(400,"INVALID_REPLY","Question was addressed to another human conversation");
     const source = question.record.message.source as AgentExecutionRef;
     const origin = await this.facts.intent(this.scope(source.session,scope.domainId),source.runId);
-    let replayed = false;
     const humanSession: AgentSessionRef = { providerId: channel.agent.providerId, sessionId };
+    if (this.sameSession(source.session, humanSession)) {
+      const answer: AgentNotification = { ...input, source: { kind: "user" }, respondent: channel.actor, answerId: inputId };
+      const presentationInitialPage = presentationBinding?.initialPage && isDirectUserRun(channel, sessionId)
+        ? { viewId: presentationBinding.viewId, initialPage: presentationBinding.initialPage }
+        : undefined;
+      const accepted = await this.accept(humanSession, channel.actor, answer, {
+        resultRecipientRunId: source.runId,
+        steer: true,
+        ...(presentationInitialPage ? { presentationInitialPage } : {}),
+        userAnswer: { inputId, question: question.record, channel, originChannel: origin.channel, credential, presentationBinding },
+      });
+      return {
+        input: accepted.input,
+        replayed: accepted.replayed,
+        pendingQuestions: accepted.pendingQuestions,
+        delivery: accepted.delivery ?? {
+          messageId: accepted.input.id,
+          sessionRef: humanSession,
+          runId: question.record.runId,
+          delivery: "receipt" as const,
+          status: "completed" as const,
+        },
+      };
+    }
+    let replayed = false;
     const received = await this.runtime.locked(scope,sessionId,async () => {
       const previous = await this.facts.receipt(scope,inputId);
       if (previous) {
@@ -396,13 +469,9 @@ export class AgentChannel {
     this.emitChange(scope,sessionId);
     // Existing transport credentials are scoped to this live delivery; no executor key or new credential store.
     this.remember(origin.channel,credential);
-    const sameSession = this.sameSession(source.session, humanSession);
-    const presentationInitialPage = !replayed && sameSession && presentationBinding?.initialPage && isDirectUserRun(channel, sessionId)
-      ? { viewId: presentationBinding.viewId, initialPage: presentationBinding.initialPage }
-      : undefined;
     await this.deliver(source.session,channel.actor,{...received.message as AgentNotification,answerId:received.id},{
+      resultRecipientRunId: source.runId,
       steer:true,
-      ...(presentationInitialPage ? { presentationInitialPage } : {}),
     });
     return {input:received,replayed,pendingQuestions:await this.facts.pendingQuestions(scope,sessionId),
       delivery:{messageId:received.id,sessionRef:humanSession,runId:question.record.runId,delivery:"receipt" as const,status:"completed" as const}};
@@ -504,8 +573,9 @@ export class AgentChannel {
     requestedBy?: AgentExecutionRef; resultRecipientRunId?: string; steer?: boolean; external?: ExternalAgentCaller; signal?: AbortSignal;
     presentationInitialPage?: RunInitialPage;
     web?: {runId:string;channel:AgentRunContext;language:string;context:AgentRunIntent["context"];credential:AgentCredential;executionUserId?:string|null;presentationBinding?:PresentationBinding};
+    userAnswer?: {inputId:string;question:{id:string;runId:string;message:AgentNotification};channel:AgentRunContext;originChannel:AgentRunContext;credential:AgentCredential;presentationBinding?:PresentationBinding};
   } = {}) {
-    const {requestedBy,resultRecipientRunId,steer=false,external,presentationInitialPage,web}=options, scope=this.scope(target,actor.domainId);
+    const {requestedBy,resultRecipientRunId,steer=false,external,presentationInitialPage,web,userAnswer}=options, scope=this.scope(target,actor.domainId);
     let launch: AgentRunIntent | undefined;
     type Accepted = { delivery: AgentInputDelivery | null; input: MessageRow; replayed: boolean };
     type PendingName = { lookup: AgentNameLookup; credential: AgentCredential };
@@ -528,6 +598,39 @@ export class AgentChannel {
             throw new RuntimeError(409, "RUN_CLOSED", intent.error ?? "Execution intent is closed");
           return {input:original,replayed:true,delivery:{messageId:original.id,sessionRef:target,runId:intent.id,delivery:intent.inputId===original.id?"run":"steer",status:intent.status==="starting"?"starting":"running"}};
         }
+      }
+      if (userAnswer && input.role === "notification") {
+        const previous = await this.facts.receipt(scope, userAnswer.inputId);
+        if (previous) {
+          const message = previous.message as AgentNotification;
+          if (
+            previous.sessionId !== target.sessionId
+            || message.role !== "notification"
+            || message.kind !== "agent-answer"
+            || !("kind" in message.source)
+            || message.source.kind !== "user"
+            || message.replyTo !== input.replyTo
+            || message.content !== input.content
+            || message.selectedOption !== input.selectedOption
+          ) {
+            throw new RuntimeError(409, "IDEMPOTENCY_CONFLICT", "Human answer changed");
+          }
+          return {
+            input: previous,
+            replayed: true,
+            delivery: {
+              messageId: previous.id,
+              sessionRef: target,
+              runId: previous.runId ?? previous.intentId ?? userAnswer.question.runId,
+              delivery: "receipt",
+              status: "completed",
+            },
+          };
+        }
+        if (!(await this.facts.pendingQuestions(scope, target.sessionId)).some(q => q.requestId === input.replyTo))
+          throw new RuntimeError(400, "INVALID_REPLY", "Question already has a human answer");
+        if (input.selectedOption !== undefined && !userAnswer.question.message.options?.[input.selectedOption])
+          throw new RuntimeError(400, "INVALID_REPLY", "Selected option is outside the question");
       }
       if(external) await this.refusePreviewWrite(scope,target.sessionId,external.authority);
       const binding=await this.facts.binding(scope,target.sessionId);
@@ -558,11 +661,13 @@ export class AgentChannel {
           break;
         }
       }
-      const receive = () => this.facts.receive(scope,target.sessionId,input,{mode:steer || (input.role==="notification" && input.replyTo)?"steer":"followup",...(web?{id:web.runId}:{}),intentId:existingRun ?? undefined});
+      const messageId = web?.runId ?? userAnswer?.inputId;
+      const receive = () => this.facts.receive(scope,target.sessionId,input,{mode:steer || (input.role==="notification" && input.replyTo)?"steer":"followup",...(messageId?{id:messageId}:{}),intentId:existingRun ?? undefined});
       if(existingRun) {
         const received = await receive();
-        if (web && isHumanPageActionInput(input)) {
-          this.refreshPresentationView(scope.domainId, target, web.channel, web.presentationBinding);
+        const presentationSource = web ?? userAnswer;
+        if (presentationSource && isHumanPageActionInput(input)) {
+          this.refreshPresentationView(scope.domainId, target, presentationSource.channel, presentationSource.presentationBinding);
         }
         const running = existingRun === openRun;
         if(running) await this.runtime.inputReceived(scope,existingRun,received);
@@ -573,7 +678,13 @@ export class AgentChannel {
         ? await this.facts.intent(scope,resultRecipientRunId)
         : latest;
       const sendingRun=input.role === "notification" && "session" in input.source ? await this.facts.intent(this.scope(input.source.session,scope.domainId),input.source.runId) : null;
-      if(sendingRun?.cancelled || (previous?.cancelled && !requestedBy && !external)) return {input:await receive(),delivery:null,replayed:false};
+      if(sendingRun?.cancelled || (previous?.cancelled && !requestedBy && !external)) {
+        const received = await receive();
+        if (userAnswer && isHumanPageActionInput(input)) {
+          this.refreshPresentationView(scope.domainId, target, userAnswer.channel, userAnswer.presentationBinding);
+        }
+        return {input:received,delivery:null,replayed:false};
+      }
       const runId=web?.runId ?? randomUUID();
       const requesterRun=requestedBy ? (await this.runtime.store.run(this.scope(requestedBy.session,actor.domainId),requestedBy.runId)).run : null;
       const requester=requesterRun?.channel;
@@ -606,8 +717,13 @@ export class AgentChannel {
       if (web && isHumanPageActionInput(input)) {
         this.refreshPresentationView(scope.domainId, target, web.channel, web.presentationBinding);
         this.rememberRunInitialPage(scope.domainId, target, runId, web.channel, web.presentationBinding);
-      } else if (presentationInitialPage && isDirectUserRun(channel, target.sessionId)) {
-        this.runInitialPages.set(this.presentationRunKey(scope.domainId, target, runId), presentationInitialPage);
+      } else {
+        if (userAnswer && isHumanPageActionInput(input)) {
+          this.refreshPresentationView(scope.domainId, target, userAnswer.channel, userAnswer.presentationBinding);
+        }
+        if (presentationInitialPage && isDirectUserRun(channel, target.sessionId)) {
+          this.runInitialPages.set(this.presentationRunKey(scope.domainId, target, runId), presentationInitialPage);
+        }
       }
       this.retain(intent);
       if(!queued) launch=intent;
@@ -619,6 +735,10 @@ export class AgentChannel {
       ? await acceptLocked({ lookup: initial.lookup, value: await this.directoryAgentName(initial.lookup, initial.credential, options.signal) })
       : initial;
     if ("lookup" in accepted) throw new RuntimeError(409, "AGENT_CHANGED", "The delegated agent changed while reading its directory");
+    if (userAnswer && !accepted.replayed) {
+      // Existing transport credentials are scoped to this live delivery; no executor key or new credential store.
+      this.remember(userAnswer.originChannel, userAnswer.credential);
+    }
     this.emitChange(scope,target.sessionId);
     if(launch) {
       if(web) { await this.prepare(launch);accepted.delivery!.status="running";accepted.input=(await this.facts.receipt(scope,accepted.input.id))!; }
@@ -779,9 +899,10 @@ export class AgentChannel {
   async modelMessage(domainId: string, message: RuntimeMessage, midRound = false): Promise<RuntimeMessage> {
     if (message.role !== "notification") return message;
     let content = message.content;
-    if (message.kind === "agent-answer" && message.replyTo) {
+    if ((message.kind === "agent-answer" || message.kind === "session-notice") && message.replyTo) {
       const question = await this.facts.question(domainId,message.replyTo);
-      content = `Question:\n${question.content}\n${question.defaultAssumption ? `Default assumption:\n${question.defaultAssumption}\n` : ""}Answer:\n${message.content}`;
+      const label = message.kind === "session-notice" ? "Notice" : "Answer";
+      content = `Question:\n${question.content}\n${question.defaultAssumption ? `Default assumption:\n${question.defaultAssumption}\n` : ""}${label}:\n${message.content}`;
     }
     const fact = midRound && message.kind === "agent-result" ? `\n${MID_ROUND_RESULT_NOTIFICATION_FACT}` : "";
     return { role:"user", timestamp:message.timestamp,

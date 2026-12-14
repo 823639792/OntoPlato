@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { builtinPanelDir } from "@ontomato/builtin-panels";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { defineComponent, h } from "vue";
+import { defineComponent, h, nextTick } from "vue";
 import { createMemoryHistory, createRouter, RouterView } from "vue-router";
 import { panelAuthoringManifestSchema } from "@ontomato/contracts/panel-authoring";
 import { definePanel, type PanelManifest } from "@ontomato/contracts/panel-manifest";
@@ -17,7 +18,7 @@ import type {
 import { provideUnsavedChanges } from "@ontomato/platform-shell";
 import { useApplicationCatalog } from "../../../../../packages/platform-web/src/catalog";
 import PanelApplicationRoute from "../../../../../packages/platform-web/src/pages/PanelApplicationRoute.vue";
-import { useTemplateCompiler } from "../../../../../packages/platform-web/src/panel-module";
+import { useTemplateCompiler } from "@ontomato/panel-runtime";
 import { baseComponents } from "../../../../../packages/apps-sdk/src/base-components";
 import AppMenu from "../../../../../packages/apps-sdk/src/base/AppMenu.vue";
 import {
@@ -49,7 +50,7 @@ const graphCanvasState = {
 };
 const savedFiles: Array<{ mime: string; suggestedName: string; size: number }> = [];
 
-vi.mock("../../../../../packages/apps-sdk/src/panel/save-file", () => ({
+vi.mock("@ontomato/panel-runtime/core/save-file", () => ({
   savePanelFile: (file: { bytes: Uint8Array; mime: string; suggestedName: string }) => {
     savedFiles.push({ mime: file.mime, suggestedName: file.suggestedName, size: file.bytes.byteLength });
   },
@@ -100,7 +101,7 @@ const use = panelUse(
   "/ontology/playground",
 );
 
-const dir = resolve(import.meta.dirname, "../../../../../packages/ontology-manager/resources/builtin-panels/ontology-graph");
+const dir = builtinPanelDir("ontology-graph");
 const source = JSON.parse(readFileSync(resolve(dir, "panel.json"), "utf8"));
 const html = readFileSync(resolve(dir, "panel.html"), "utf8");
 const module = readFileSync(resolve(dir, "panel.mjs"), "utf8");
@@ -196,7 +197,7 @@ type PageControllerHandle = {
 
 function mountOntologyGraph(options: {
   initialState?: Record<string, unknown>;
-  onRead?: (body: DataReadRequest) => Response | undefined;
+  onRead?: (body: DataReadRequest) => Response | Promise<Response> | undefined;
   fromSidebar?: boolean;
 } = {}) {
   graphCanvasState.nodes = [];
@@ -315,6 +316,7 @@ function mountOntologyGraph(options: {
           entry: { path: "/ontology", renderer: "panels" },
           scheduleAdapter: null,
           releaseId: null,
+          entryPaths: [use.path, "/browser/data"],
           panelUses: [use],
         },
       ];
@@ -358,6 +360,54 @@ afterEach(() => {
 });
 
 describe("ontology-graph builtin panel (OG-08 / OG-10 / OG-11)", () => {
+  it("toggles full screen without replacing the graph and follows browser exit", async () => {
+    const harness = mountOntologyGraph();
+    const { app, element } = await harness.open();
+    const fullscreenDescriptor = Object.getOwnPropertyDescriptor(document, "fullscreenElement");
+    const exitDescriptor = Object.getOwnPropertyDescriptor(document, "exitFullscreen");
+    let fullscreenElement: Element | null = null;
+    Object.defineProperty(document, "fullscreenElement", { configurable: true, get: () => fullscreenElement });
+    const changeFullscreen = (next: Element | null) => {
+      fullscreenElement = next;
+      document.dispatchEvent(new Event("fullscreenchange"));
+    };
+    Object.defineProperty(document, "exitFullscreen", {
+      configurable: true,
+      value: vi.fn(async () => changeFullscreen(null)),
+    });
+    try {
+      await waitFor(() => expect(graphCanvasState.nodes).toHaveLength(2));
+      const frame = element.querySelector<HTMLElement>(".sdk-ontology-type-graph")!;
+      const canvas = frame.querySelector(".mock-g6-canvas");
+      const toggle = frame.querySelector<HTMLButtonElement>("[data-graph-action='fullscreen']")!;
+      frame.requestFullscreen = vi.fn(async () => changeFullscreen(frame));
+      toggle.click();
+      await waitFor(() => expect(toggle.getAttribute("aria-pressed")).toBe("true"));
+      expect(fullscreenElement).toBe(frame);
+      expect(frame.querySelector(".mock-g6-canvas")).toBe(canvas);
+      toggle.click();
+      await waitFor(() => expect(toggle.getAttribute("aria-pressed")).toBe("false"));
+      expect(fullscreenElement).toBeNull();
+      toggle.click();
+      await waitFor(() => expect(fullscreenElement).toBe(frame));
+      // Escape and the browser's own exit control report the same fullscreenchange event.
+      changeFullscreen(null);
+      await waitFor(() => expect(toggle.getAttribute("aria-pressed")).toBe("false"));
+      frame.requestFullscreen = vi.fn(async () => { throw new Error("Fullscreen denied"); });
+      toggle.click();
+      await waitFor(() => expect(toggle.getAttribute("aria-pressed")).toBe("true"));
+      expect(frame.querySelector(".mock-g6-canvas")).toBe(canvas);
+      toggle.click();
+      await waitFor(() => expect(toggle.getAttribute("aria-pressed")).toBe("false"));
+    } finally {
+      app.unmount();
+      if (fullscreenDescriptor) Object.defineProperty(document, "fullscreenElement", fullscreenDescriptor);
+      else Reflect.deleteProperty(document, "fullscreenElement");
+      if (exitDescriptor) Object.defineProperty(document, "exitFullscreen", exitDescriptor);
+      else Reflect.deleteProperty(document, "exitFullscreen");
+    }
+  });
+
   it("OG-08 / OG-10: wires OntologyTypeGraph styling overrides and solid-background dated PNG export", async () => {
     expect(businessProjections.find(({ id }) => id === "builtin-product-b24e84c6-ca27-4ed9-8479-79b076b0f378")?.input.componentId)
       .toBe("@ontomato/sdk:OntologyTypeGraph");
@@ -411,7 +461,10 @@ describe("ontology-graph builtin panel (OG-08 / OG-10 / OG-11)", () => {
         if (body.memberPath[0]?.member === "graph" && body.dataName === "nodes" && failGraph) {
           return Response.json({
             status: "error",
-            message: "Error: ECONNREFUSED 192.0.2.12:8080\n    at fetch (http://internal-service:8080/api)",
+            error: {
+              code: "UPSTREAM_UNAVAILABLE",
+              detail: "Error: ECONNREFUSED 10.0.0.12:8080\n    at fetch (http://internal-service:8080/api)",
+            },
           });
         }
         return undefined;
@@ -501,6 +554,64 @@ describe("ontology-graph builtin panel (OG-08 / OG-10 / OG-11)", () => {
         expect(current.query.viewMode).toBe("table");
         expect(current.query.selectedClass).toBe(`${OBJECT_TYPE}~Order`);
       });
+    } finally {
+      app.unmount();
+    }
+  });
+
+  it("OG-14: shows loading instead of flashing a stale object read error when switching selection to another node", async () => {
+    let resolveSecondHeader: ((res: Response) => void) | null = null;
+    const harness = mountOntologyGraph({
+      onRead: (body) => {
+        if (body.memberPath[0]?.member === "objectHeader" && body.dataName === "record") {
+          const target = body.inputs.target as { primaryKey?: string } | undefined;
+          if (target?.primaryKey === "Order") {
+            return Response.json({ status: "error", error: { code: "PANEL_READ_FAILED", message: "Temporary failure" } });
+          }
+          if (target?.primaryKey === "Customer") {
+            return new Promise<Response>((resolve) => {
+              resolveSecondHeader = resolve;
+            });
+          }
+        }
+        return undefined;
+      },
+    });
+    const { app, element } = await harness.open();
+    try {
+      await waitFor(() => {
+        expect(element.querySelectorAll("[data-member='objectList'] .sdk-object-list-item-btn").length).toBe(2);
+      });
+      const buttons = [...element.querySelectorAll<HTMLButtonElement>("[data-member='objectList'] .sdk-object-list-item-btn")];
+      // Select first node (Order) which fails -> error state box appears.
+      buttons[0]!.click();
+      await waitFor(() => {
+        expect(element.querySelector("[data-graph-error-selection]")).not.toBeNull();
+      });
+
+      // Switch to second node (Customer) while its header read is still pending -> error disappears immediately and loading skeleton shows.
+      buttons[1]!.click();
+      await nextTick();
+      expect(element.querySelector("[data-graph-error-selection]")).toBeNull();
+      await waitFor(() => {
+        expect(element.querySelector(".og-detail [aria-busy='true']")).not.toBeNull();
+      });
+      expect(element.querySelector("[data-graph-error-selection]")).toBeNull();
+
+      // Once Customer's header resolves, detail content renders cleanly.
+      resolveSecondHeader!(Response.json({
+        status: "ready",
+        value: {
+          className: OBJECT_TYPE,
+          primaryKey: "Customer",
+          label: "Customer",
+          fields: { className: "Customer" },
+        },
+      }));
+      await waitFor(() => {
+        expect(element.querySelector(".og-detail-header")?.textContent).toContain("Customer");
+      });
+      expect(element.querySelector("[data-graph-error-selection]")).toBeNull();
     } finally {
       app.unmount();
     }

@@ -5,14 +5,14 @@ import { definePanel } from "@ontomato/contracts/panel-manifest";
 import { TRIGGER as SCHEDULED_TASK } from "@ontomato/contracts/platform-object-types";
 import type { DirectProjection } from "@ontomato/contracts/product-panels";
 import type { PanelOwnerOperationDescriptor } from "@ontomato/contracts/panel-operations";
-import publicEn from "@ontomato/workbench-ui/locales/en";
+import publicEn from "@ontomato/platform-core/locales/en";
 import SegmentedControl from "../../../../../packages/apps-sdk/src/base/SegmentedControl.vue";
 import ScheduledTaskSummaryList from "../../../../../packages/apps-sdk/src/base/ScheduledTaskSummaryList.vue";
-import type { MemberDataState } from "../../../../../packages/apps-sdk/src/panel/direct";
-import type { MemberOperationsState } from "../../../../../packages/apps-sdk/src/panel/member-operations";
-import { panelContextKey } from "../../../../../packages/apps-sdk/src/panel/context";
-import { panelMemberKey, type PanelMemberContext } from "../../../../../packages/apps-sdk/src/panel/member";
-import { createPanelInstance, type PanelInstanceOptions } from "../../../../../packages/apps-sdk/src/panel/instance";
+import type { MemberDataState } from "@ontomato/panel-runtime/core/direct";
+import type { MemberOperationsState } from "@ontomato/panel-runtime/core/member-operations";
+import { panelContextKey } from "@ontomato/panel-runtime/core/context";
+import { panelMemberKey, type PanelMemberContext } from "@ontomato/panel-runtime/core/member";
+import { createPanelInstance, type PanelInstanceOptions } from "@ontomato/panel-runtime/core/instance";
 import { noOperations } from "./panel-frame";
 
 const disposers: (() => void)[] = [];
@@ -133,6 +133,7 @@ function panelFixture(options: {
     data: {
       use: () => computed(() => data.value),
       observe: (name) => { throw new Error(`Unexpected member observation: ${name}`); },
+      follow: () => {},
       read: async () => data.value,
     },
     inputs: computed(() => ({})),
@@ -407,7 +408,7 @@ it("keeps previous cards during a retry, shows the new answer, and clears cards 
   await nextTick();
   const originalCard = child(view, "article");
   const retry = () => { data.value = { status: "loading", previous }; };
-  data.value = { status: "error", message: "Owner reread failed", previous, retry };
+  data.value = { status: "error", error: { code: "PANEL_READ_FAILED", message: "Owner reread failed" }, previous, retry };
   await nextTick();
   expect(child(view, "article")).toBe(originalCard);
   expect(child(view, '[role="alert"]').textContent).toBe("Owner reread failed");

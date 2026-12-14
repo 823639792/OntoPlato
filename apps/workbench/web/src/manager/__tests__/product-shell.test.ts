@@ -28,7 +28,7 @@ vi.mock("../../../../../../packages/foundation-ui/src/graph/G6GraphCanvas.vue", 
 
 // 平台页面各有自己的用例；这里只核对它们挂在哪个外壳里。
 vi.mock("../../../../../../packages/platform-admin/src/pages/SystemMonitorPage.vue", async () => {
-  const { useManagerClient } = await import("../../../../../../packages/ontology-manager/src/context");
+  const { useManagerClient } = await import("@ontomato/platform-web");
   return {
     __esModule: true,
     default: defineComponent({
@@ -41,10 +41,6 @@ vi.mock("../../../../../../packages/platform-admin/src/pages/SystemMonitorPage.v
     }),
   };
 });
-vi.mock("../../../../../../packages/platform-admin/src/pages/DataAdaptersPage.vue", () => ({
-  __esModule: true,
-  default: defineComponent({ name: "DataAdaptersPageDouble", setup: () => () => h("p", { class: "page-double" }, "DataAdaptersPage") }),
-}));
 // 会话监视另有用例；这里只核对哪些页面启动它。
 const watcher = vi.hoisted(() => ({ start: vi.fn() }));
 vi.mock("@ontomato/platform-auth", async (importOriginal) => ({
@@ -117,7 +113,7 @@ function stubFetch() {
     const node = parsedUrl.pathname.endsWith("/wenshu/api/assistant/agents") ? { agents: [] }
       : parsedUrl.pathname.includes("/wenshu/api/assistant/sessions") ? { sessions: [], nextCursor: null }
       : url.endsWith("/wenshu/api/platform/home")
-        ? { favorites: favoriteApps.map((id) => ({ kind: "application", id })), dashboardIds: [], recentApplications: [], recentConversations: [] }
+        ? { favorites: favoriteApps.map((id) => ({ kind: "application", id })), dashboardIds: [], builtAppOrder: [], recentApplications: [], recentConversations: [] }
         : null;
     const body = node ?? (url.includes("/data-governance/sso-url") ? data : { success: true, data });
     return new Response(JSON.stringify(body), { status: statusFor(url), headers: { "Content-Type": "application/json" } });
@@ -396,7 +392,8 @@ describe("本体服务的一条侧栏", () => {
 
   it.each([
     [["ontology-modeling", "audit-logs"], "/wenshu/ontology-manager/", "#/ontology/playground"],
-    [["data-browser", "audit-logs"], "/wenshu/ontology-manager/", "#/browser/data"],
+    // The object browser sits on the top rail with the business applications, so the ontology landing passes it by.
+    [["data-browser", "audit-logs"], "/wenshu/ontology-manager/", "#/settings/records/audit-log"],
     [["ontology-modeling", "system-monitoring"], "/wenshu/ontology-manager/#/admin", "#/settings/records/system-monitor"],
     [["audit-logs"], "/wenshu/ontology-manager/#/objects/Order", "#/settings/records/audit-log"],
     [["audit-logs"], "/wenshu/ontology-manager/", "#/settings/records/audit-log"],
