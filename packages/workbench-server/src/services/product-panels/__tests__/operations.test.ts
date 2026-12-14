@@ -458,6 +458,7 @@ it.each([false, true])("protects generated secrets at dispatch and in the receip
   openPresentationView("workbench", owner, uuid(95), send, view.signal);
   openPresentationView("workbench", { ...owner, userId: "other" }, uuid(96), unrelated, view.signal);
   try {
+    automatic = agentCallback;
     const prepared = await prepareLiveAction({
       intentId: uuid(93), applicationId: "A", useId: "tasks", operationId: "form.save",
       secretFields: ["/settings/password"],
