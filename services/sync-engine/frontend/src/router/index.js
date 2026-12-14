@@ -29,7 +29,7 @@ const routes = [
         path: '',
         // 显式路径而不是路由名：旧构建里名字可能对不上，表现为只有顶部标签、内容空白。
         redirect: to => ({
-          path: import.meta.env.VITE_DATAGOV_SHELL === 'ontoplato' ? '/runs' : '/start',
+          path: '/start',
           query: to.query,
         }),
       },
@@ -91,7 +91,7 @@ const routes = [
   {
     path: '/:pathMatch(.*)*',
     redirect: to => ({
-      path: import.meta.env.VITE_DATAGOV_SHELL === 'ontoplato' ? '/runs' : '/start',
+      path: '/start',
       query: to.query,
     }),
   },

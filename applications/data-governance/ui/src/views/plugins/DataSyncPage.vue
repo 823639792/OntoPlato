@@ -114,7 +114,7 @@ const iframeUrl = computed(() => {
   try {
     if (fusionSync && isDataSyncPluginRoute()) {
       // 直接落在「同步任务」：根路径重定向依赖构建开关，旧构建会落成空白。
-      const syncUrl = new URL(syncAppPath + 'runs', window.location.origin)
+      const syncUrl = new URL(syncAppPath + 'start', window.location.origin)
       syncUrl.searchParams.set('projectId', projectId.value || '')
       // 不再启用只读桥接模式：子应用用平台 token 换治理会话后，读写都走治理 API。
       // 同源，tk 仅供 /api/datagov-session 换票使用。
