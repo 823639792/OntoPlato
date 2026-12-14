@@ -180,6 +180,73 @@ test("offline panel check supports --domain-component-package alongside --compon
     runCheck(["--component-package", platformPkgDir, "--domain-component-package", domainPkgDir]),
     error => error.stderr.includes("unconfirmed imported reference"),
   );
+
+  // Legitimate platform packages named "unconfirmed" (`unconfirmed:Pie`) and "domain-package" (`domain-package:Pie`) pass without false positives.
+  const unconfirmedNamedPkg = join(root, "unconfirmed-pkg");
+  const domainNamedPkg = join(root, "domain-named-pkg");
+  const edgeAppDir = join(root, "edge-app");
+  await Promise.all([
+    mkdir(unconfirmedNamedPkg, { recursive: true }),
+    mkdir(domainNamedPkg, { recursive: true }),
+    mkdir(join(edgeAppDir, "panels/report"), { recursive: true }),
+    mkdir(join(edgeAppDir, "projections"), { recursive: true }),
+  ]);
+  await Promise.all([
+    json(unconfirmedNamedPkg, "package.json", {
+      name: "unconfirmed", version: "1.0.0", author: "Platform",
+      ontomato: { components: "components.json", entries: { "unconfirmed/pie": "pie.js" } },
+    }),
+    json(unconfirmedNamedPkg, "components.json", [{
+      componentId: "unconfirmed:Pie", module: "unconfirmed/pie", exportName: "Pie",
+      role: "presentation", meaning: "Platform pie from package named unconfirmed",
+      data: { rows: { results: ["panelRecordQuery"], required: true } },
+      ports: { props: [], events: [], slots: [] },
+    }]),
+    json(domainNamedPkg, "package.json", {
+      name: "domain-package", version: "1.0.0", author: "Platform",
+      ontomato: { components: "components.json", entries: { "domain-package/pie": "pie.js" } },
+    }),
+    json(domainNamedPkg, "components.json", [{
+      componentId: "domain-package:Pie", module: "domain-package/pie", exportName: "Pie",
+      role: "presentation", meaning: "Platform pie from package named domain-package",
+      data: { rows: { results: ["panelRecordQuery"], required: true } },
+      ports: { props: [], events: [], slots: [] },
+    }]),
+    json(edgeAppDir, "application.json", {
+      declaration: { names: { en: "Edge" }, descriptions: {}, icon: "app-window", groups: [] },
+      entry: { path: "/applications/app-edge", renderer: "panels" },
+      initialOpenEntryIds: ["main"],
+      panelUses: [{ id: "main", pageKey: "app-edge:main", path: "/applications/app-edge/main", names: { en: "Edge" }, panelId: "report" }],
+      delivery: { panels: ["report"], projections: ["p1", "p2"], packages: ["unconfirmed", "domain-package"], agents: [], skills: [] },
+    }),
+    json(edgeAppDir, "panels/report/panel.json", {
+      name: "Report", description: "", visibility: "domain",
+      manifest: {
+        components: {},
+        state: {},
+        members: { p1: { target: { projectionId: "p1" } }, p2: { target: { projectionId: "p2" } } },
+      },
+    }),
+    writeFile(join(edgeAppDir, "panels/report/panel.html"), `<projection slot="p1"></projection><projection slot="p2"></projection>\n`),
+    json(edgeAppDir, "projections/p1.json", {
+      name: "P1", description: "", visibility: "domain",
+      componentId: "unconfirmed:Pie", inputs: {}, outputs: {}, config: {}, operations: {},
+      data: { rows: { source: { type: { kind: "ObjectType", id: "Order" } }, read: "query", params: {} } },
+    }),
+    json(edgeAppDir, "projections/p2.json", {
+      name: "P2", description: "", visibility: "domain",
+      componentId: "domain-package:Pie", inputs: {}, outputs: {}, config: {}, operations: {},
+      data: { rows: { source: { type: { kind: "ObjectType", id: "Order" } }, read: "query", params: {} } },
+    }),
+  ]);
+  const edgeRes = JSON.parse((await run(process.execPath, [
+    "--import", "./packages/contracts/node_modules/tsx/dist/loader.mjs",
+    "skills/en/ontoplato-panel-builder/scripts/ontomato.mjs",
+    "panel", "check", edgeAppDir, "--sdk-dir", sdk, "--type-table", join(root, "types.json"),
+    "--component-package", unconfirmedNamedPkg,
+    "--component-package", domainNamedPkg,
+  ], { cwd: repo, env: { ...process.env, ONTOMATO_WORKBENCH_URL: "http://127.0.0.1:1" } })).stdout);
+  assert.deepEqual(edgeRes, { status: "valid", version, typeTableChecked: true, unchecked: [] });
 });
 
 test("component list queries GET /api/component-catalogue with search and pagination parameters", async t => {

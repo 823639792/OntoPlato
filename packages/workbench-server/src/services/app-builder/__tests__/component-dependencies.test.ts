@@ -249,7 +249,7 @@ describe("component dependency verification (preview & publish)", () => {
     expect(slotDataErr.status).toBe(400);
     expect(slotDataErr.code).toBe("COMPONENT_DEPENDENCY_INCOMPATIBLE");
     expect(slotDataErr.localized).toBe(true);
-    expect(slotDataErr.problem?.detail).toContain("manifest.components");
+    expect(slotDataErr.problem?.detail).toContain("must be placed via a projection");
   });
 
   it("passes when operator explicitly confirmed compatible authorized platform and domain package entries", async () => {

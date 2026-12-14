@@ -4,6 +4,8 @@ import { z } from "zod";
 import type { ApplicationRelocationPlan } from "@ontomato/contracts/application-catalogue";
 import {
   componentPackageRefSchema,
+  componentReferenceIdSchema,
+  isDomainOwnedComponent,
   parseComponentPackageRef,
   parseComponentReference,
 } from "@ontomato/contracts/component-reference";
@@ -66,18 +68,27 @@ const digest = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex
 const managed = (name: string) => isManagedApplicationSourcePath(name) || isApplicationAssetSourcePath(name);
 
 export function toUnconfirmedImportRef(originalId: string): string {
-  return originalId.startsWith(UNCONFIRMED_IMPORT_PREFIX) ? originalId : `${UNCONFIRMED_IMPORT_PREFIX}${originalId}`;
+  if (parseUnconfirmedImportRef(originalId, "component") || parseUnconfirmedImportRef(originalId, "package")) {
+    return originalId;
+  }
+  return `${UNCONFIRMED_IMPORT_PREFIX}${originalId}`;
 }
 
-export function parseUnconfirmedImportRef(value: string): string | null {
+export function parseUnconfirmedImportRef(value: string, kind: "component" | "package"): string | null {
   if (!value.startsWith(UNCONFIRMED_IMPORT_PREFIX)) return null;
-  const original = value.slice(UNCONFIRMED_IMPORT_PREFIX.length).trim();
-  return original.length > 0 ? original : null;
+  const original = value.slice(UNCONFIRMED_IMPORT_PREFIX.length);
+  if (kind === "package") {
+    return componentPackageRefSchema.safeParse(original).success && parseComponentPackageRef(original).scope === "domain"
+      ? original
+      : null;
+  }
+  return componentReferenceIdSchema.safeParse(original).success && isDomainOwnedComponent(original)
+    ? original
+    : null;
 }
 
 export function isDomainRelativeComponentRef(componentId: string): boolean {
-  const ref = parseComponentReference(componentId);
-  return ref.source === "domain-package" || ref.source === "domain-component";
+  return isDomainOwnedComponent(componentId);
 }
 
 export function isDomainRelativePackageRef(packageRef: string): boolean {
@@ -105,15 +116,14 @@ export function findUnconfirmedImportReferences(files: readonly WorkspaceFile[])
       if (Array.isArray(packages)) {
         for (const item of packages) {
           if (typeof item !== "string") continue;
-          const originalId = parseUnconfirmedImportRef(item);
+          const originalId = parseUnconfirmedImportRef(item, "package");
           if (!originalId) continue;
-          const scope = parseComponentPackageRef(originalId).scope;
           found.push({
             kind: "package",
             location: `${APPLICATION_SOURCE_FILE}#delivery.packages`,
             raw: item,
             originalId,
-            source: scope === "domain" ? "domain-package" : "platform-package",
+            source: "domain-package",
           });
         }
       }
@@ -122,7 +132,7 @@ export function findUnconfirmedImportReferences(files: readonly WorkspaceFile[])
     if (/^projections\/[^/]+\.json$/.test(file.path)) {
       const doc = parseJson(file);
       if (typeof doc?.componentId === "string") {
-        const originalId = parseUnconfirmedImportRef(doc.componentId);
+        const originalId = parseUnconfirmedImportRef(doc.componentId, "component");
         if (originalId) {
           found.push({
             kind: "component",
@@ -144,7 +154,7 @@ export function findUnconfirmedImportReferences(files: readonly WorkspaceFile[])
       if (components && typeof components === "object" && !Array.isArray(components)) {
         for (const [tag, value] of Object.entries(components)) {
           if (typeof value !== "string") continue;
-          const originalId = parseUnconfirmedImportRef(value);
+          const originalId = parseUnconfirmedImportRef(value, "component");
           if (!originalId) continue;
           found.push({
             kind: "component",

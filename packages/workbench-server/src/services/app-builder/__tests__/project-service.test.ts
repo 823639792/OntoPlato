@@ -35,32 +35,34 @@ import {
 } from "../project-service";
 import { decodeFileText, parseApplicationSource, serializeApplicationSource, type ApplicationSourceManifest } from "../source-codec";
 
-vi.mock("../../product-panels/component-catalogue", async original => ({
-  ...(await original<typeof import("../../product-panels/component-catalogue")>()),
-  readReleasedAuthorComponents: async () => new Map(),
-  readPanelComponentCatalogue: async () => ({
+vi.mock("../sdk", async original => ({
+  ...(await original<typeof import("../sdk")>()),
+  readCurrentAppSdkComponents: async () => ({
     version: "1.0.0",
     digest: "d".repeat(64),
-    components: new Map([
-      ["@ontomato/sdk:ObjectSummary", {
-        componentId: "ObjectSummary",
-        module: "@ontomato/sdk/base",
-        exportName: "ObjectSummary",
-        role: "presentation" as const,
-        meaning: "Summary",
-        data: {},
-        ports: { props: [], events: [], slots: [] },
-      }],
-      ["@ontomato/sdk:ObjectList", {
-        componentId: "ObjectList",
-        module: "@ontomato/sdk/base",
-        exportName: "ObjectList",
-        role: "control" as const,
-        meaning: "List",
-        data: { rows: { results: ["panelRecordQuery", "panelRecordList"], required: false } },
-        ports: { props: [], events: [], slots: [] },
-      }],
-    ]),
+    catalogue: {
+      version: "1.0.0",
+      components: [
+        {
+          componentId: "ObjectSummary",
+          module: "@ontomato/sdk/base",
+          exportName: "ObjectSummary",
+          role: "presentation" as const,
+          meaning: "Summary",
+          data: {},
+          ports: { props: [], events: [], slots: [] },
+        },
+        {
+          componentId: "ObjectList",
+          module: "@ontomato/sdk/base",
+          exportName: "ObjectList",
+          role: "control" as const,
+          meaning: "List",
+          data: { rows: { results: ["panelRecordQuery", "panelRecordList"], required: false } },
+          ports: { props: [], events: [], slots: [] },
+        },
+      ],
+    },
   }),
 }));
 vi.mock("../../skills/registry-manager", () => ({ skillRegistryManager: {} }));
