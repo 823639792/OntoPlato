@@ -2,8 +2,10 @@
 export default {
   conversationResults: {
     "dashboard": "Crea dashboard",
+    "ppt": "Crea PPT",
     "pdf": "Scarica PDF",
     "dashboardName": "Dashboard di analisi",
+    "pptRequest": "Rileggi la skill attuale ontoplato-report e rigenera il PowerPoint di questo rapporto, anche se esiste già. Mantieni prove e ambito e restituisci il link al nuovo file .pptx. Rapporto: {source}",
     "dashboardSaved": "Salvato nelle tue dashboard.",
     "dashboardSavedWithoutSomeCharts": "Dashboard salvata. I grafici senza origine dati sono stati omessi.",
     "openDashboardFailed": "Dashboard salvata, ma impossibile aprirla. Visita la pagina delle dashboard.",

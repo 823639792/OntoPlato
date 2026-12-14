@@ -7,6 +7,7 @@ import io.ontomato.dataengine.service.authorization.CapabilityDefinitions;
 import io.ontomato.dataengine.service.authorization.AuthorizationService.SubjectContext;
 import io.ontomato.dataengine.service.authorization.AuthorizationPolicies;
 import io.ontomato.dataengine.service.authorization.AuthorizationPolicies.Selection;
+import io.ontomato.dataengine.service.authorization.AuthorizationTypes.ObjectTarget;
 import io.ontomato.dataengine.service.authorization.AuthorizationTypes.Verb;
 import static io.ontomato.dataengine.service.authorization.CapabilityDefinitions.access;
 import static io.ontomato.dataengine.service.authorization.CapabilityDefinitions.functionKind;
@@ -146,6 +147,7 @@ public class FunctionServiceImpl implements FunctionService {
       return;
     }
     functionDao.delete(function.getId());
+    retireFunction(function);
   }
 
   @Override
@@ -387,6 +389,14 @@ public class FunctionServiceImpl implements FunctionService {
 		String productRefusal = productReferences.refusal(definitions.current(), Asset.FUNCTION, id, lang, false);
 		if (productRefusal != null) throw new OwnerRefusal("FUNCTION_REFERENCED", productRefusal);
 		functionDao.delete(id);
+		retireFunction(function);
+	}
+
+	private void retireFunction(Function function) {
+		if (firstPublication == null || function == null || Function.OPERATION_PRODUCT.equals(function.getOperation())) return;
+		if (function.getDomainId() == null || function.getDomainId().isBlank() || function.getId() == null || function.getId().isBlank()) return;
+		firstPublication.retireObject(new ObjectTarget(
+				function.getDomainId(), CapabilityDefinitions.functionKind(function.getOperation()), function.getId()));
 	}
 
   @Override

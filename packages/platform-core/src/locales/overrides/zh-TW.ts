@@ -2,8 +2,10 @@
 export default {
   conversationResults: {
     "dashboard": "建立儀表板",
+    "ppt": "製作 PPT",
     "pdf": "下載 PDF",
     "dashboardName": "分析儀表板",
+    "pptRequest": "請先重新讀取目前 ontoplato-report 技能，依最新流程重新產生這份報告的 PowerPoint。即使已有 PPT 也請重新產生，保留原有證據與分析範圍，回傳新產生的 .pptx 連結。報告：{source}",
     "dashboardSaved": "已儲存至儀表板，可在儀表板頁面查看。",
     "dashboardSavedWithoutSomeCharts": "儀表板已儲存。未綁定資料來源的圖表未加入。",
     "openDashboardFailed": "儀表板已儲存，但無法開啟，請前往儀表板頁面查看。",

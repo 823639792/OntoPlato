@@ -145,6 +145,78 @@ describe("AgentArtifactPreview projection member", () => {
     expect(stateOutputs.get("artifact")).toBeNull();
     wrapper.unmount();
   });
+
+  it("shows Create PPT in AgentArtifactPreview only for reports when createPpt is supplied", async () => {
+    const artifacts = makeArtifactPort();
+    const createPpt = vi.fn(async () => undefined);
+    const projection: ProductProjection = {
+      ...makeProjection({ kind: "id", id: DEPT_AGENT.id }),
+      componentId: "@ontomato/sdk:AgentArtifactPreview",
+      inputs: { artifact: { kind: "json" } },
+      outputs: { artifact: { kind: "json" } },
+      conversationEntry: undefined,
+    };
+    const member = {
+      key: "preview",
+      scoped: false,
+      projection,
+      data: { get: () => ({ status: "ready", value: {} }) },
+      inputs: { get: () => undefined },
+      operations: {},
+    } as unknown as PanelMemberContext;
+    const panelContext = {
+      t: (key: string) => key,
+      notify: vi.fn(),
+      instance: { output: vi.fn() },
+    } as unknown as PanelContext;
+    const provide = {
+      [panelContextKey as symbol]: panelContext,
+      [projectionKey as symbol]: { slot: "preview", projection },
+      [panelMemberKey as symbol]: () => member,
+      [panelChatHostKey as symbol]: { artifacts },
+    };
+
+    const nonReport = mount(AgentArtifactPreview, {
+      props: {
+        artifact: { sessionId: "sess-1", runId: "run-1", path: "outputs/summary.md", title: "Summary" },
+        inline: true,
+        createPpt,
+      },
+      global: { plugins: [i18n], provide },
+    });
+    await flushPromises();
+    await vi.waitFor(() => expect(nonReport.find(".panel-title").text()).toBe("Summary"));
+    expect(nonReport.find(".sdk-report-actions").exists()).toBe(false);
+    nonReport.unmount();
+
+    const reportWithoutPpt = mount(AgentArtifactPreview, {
+      props: {
+        artifact: { sessionId: "sess-1", runId: "run-1", path: "outputs/reports/q4/report.md", title: "Q4 Report" },
+        inline: true,
+      },
+      global: { plugins: [i18n], provide },
+    });
+    await flushPromises();
+    await vi.waitFor(() => expect(reportWithoutPpt.find(".panel-title").text()).toBe("Q4 Report"));
+    expect(reportWithoutPpt.find(".sdk-report-actions").exists()).toBe(false);
+    reportWithoutPpt.unmount();
+
+    const reportWithPpt = mount(AgentArtifactPreview, {
+      props: {
+        artifact: { sessionId: "sess-1", runId: "run-1", path: "outputs/reports/q4/report.md", title: "Q4 Report" },
+        inline: true,
+        createPpt,
+      },
+      global: { plugins: [i18n], provide },
+    });
+    await flushPromises();
+    await vi.waitFor(() => expect(reportWithPpt.find(".sdk-report-actions button").exists()).toBe(true));
+    const pptButton = reportWithPpt.get(".sdk-report-actions button");
+    expect(pptButton.text()).toBe("Create PPT");
+    await pptButton.trigger("click");
+    expect(createPpt).toHaveBeenCalledWith(expect.stringContaining("outputs/reports/q4/report.md"));
+    reportWithPpt.unmount();
+  });
 });
 
 const chatId = (value: number) => `aaaaaaaa-aaaa-4aaa-8aaa-${String(value).padStart(12, "0")}`;
@@ -315,11 +387,14 @@ async function mountRegisteredChat(options: {
       switch (request.dataName) {
         case "candidates": return { status: "ready", value: (options.agents ?? [DEPT_AGENT]).map(agent => ({
           className: AGENT_DEFINITION, primaryKey: agent.id, label: agent.name, subtitle: agent.description,
-          fields: {
-            ...(agent.shortcuts?.length ? { shortcuts: { kind: "json" as const, value: agent.shortcuts } } : {}),
-            ...(agent.starterPrompts?.length ? { starterPrompts: agent.starterPrompts } : {}),
+          fields: agent.starterPrompts?.length ? { starterPrompts: agent.starterPrompts } : {},
+          outputs: {
+            applicationId: "agents",
+            attachmentFiles: agent.attachments.files,
+            attachmentImages: agent.attachments.images,
+            ...(agent.reportSkill ? { reportSkill: true } : {}),
+            ...(agent.kind && { kind: agent.kind }),
           },
-          outputs: { applicationId: "agents", attachmentFiles: agent.attachments.files, attachmentImages: agent.attachments.images, ...(agent.kind && { kind: agent.kind }) },
         })) };
         case "history": {
           if (!sid) return absent();
@@ -346,8 +421,10 @@ async function mountRegisteredChat(options: {
     expandPageComposer: absent, navigate: absent, nested: absent,
     use: { applicationId: "fixture-chat", useId: "fixture-chat-use" }, messages: {}, locale: ref("en"), defaultLocale: "en",
   });
+  let reportSkill!: ReturnType<typeof sdk.usePanelOutput>;
   await sdk.mountPanel({ setup() {
     if (options.noticePort) useSessionRunFeed({ port: options.noticePort, sessions: () => [], onError: errors });
+    reportSkill = sdk.usePanelOutput("chat", "reportSkill");
     return { complete, errors, sessionChanged, agentChanged, artifactChanged, viewProps, projectionRef, expanded, entryTriggered };
   } });
   const member = (name = "chat") => element.querySelector<HTMLElement>(`[data-member="${name}"]`)!;
@@ -365,7 +442,7 @@ async function mountRegisteredChat(options: {
   }
   const trigger = (request: Parameters<PageComposerExpand>[0]) => expandComposer(request);
   return { reads, calls, observed, complete, errors, sessionChanged, agentChanged, artifactChanged, claimComposer, member, composer, send,
-    directMount, artifactPort, projectionRef, trigger, viewProps, expanded, entryTriggered, cleanup };
+    directMount, artifactPort, projectionRef, trigger, viewProps, expanded, entryTriggered, reportSkill, cleanup };
 }
 
 function appendReply(observation: ChatObserve, seq: number, event: AgentSessionPublicEvent, sessionId = registeredSession, runId = liveRun) {
@@ -385,41 +462,32 @@ function deferred<T>() {
 }
 
 describe("AgentChat registered member", () => {
-  it("does not render reply-footer result actions and shows skill shortcuts in the composer only for agents that declare them", async () => {
-    const chatWithShortcut = await mountRegisteredChat({
+  it("does not render reply-footer result actions or composer shortcut menus and publishes reportSkill output", async () => {
+    const chatWithReportSkill = await mountRegisteredChat({
       sessionId: registeredSession,
       messageActions: false,
       agents: [{
         ...DEPT_AGENT,
-        shortcuts: [{
-          id: "report:create-ppt",
-          label: "Create PPT",
-          prompt: "Generate a PPT.",
-        }],
+        reportSkill: true,
       }],
       history: () => tail(registeredSession, {
         runs: [makeRun(oldRun, "stopped", oldMessage)],
         messages: [assistantMessage(oldMessage, oldRun, 1, "[Report](outputs/reports/sales/report.md)")],
       }),
     });
-    await vi.waitFor(() => expect(chatWithShortcut.member().querySelector(".composer-shortcuts-trigger")).not.toBeNull());
-    expect(chatWithShortcut.member().querySelector(".sdk-result-actions")).toBeNull();
-    (chatWithShortcut.member().querySelector(".composer-shortcuts-trigger") as HTMLButtonElement).click();
-    await vi.waitFor(() => expect(chatWithShortcut.member().querySelector(".composer-shortcut-item")).not.toBeNull());
-    (chatWithShortcut.member().querySelector(".composer-shortcut-item") as HTMLButtonElement).click();
-    await vi.waitFor(() => {
-      const textarea = chatWithShortcut.member().querySelector("textarea") as HTMLTextAreaElement;
-      expect(textarea.value).toBe("Generate a PPT.");
-    });
-    expect(chatWithShortcut.calls).toHaveLength(0);
+    await vi.waitFor(() => expect(chatWithReportSkill.member().querySelector("textarea")).not.toBeNull());
+    expect(chatWithReportSkill.member().querySelector(".sdk-result-actions")).toBeNull();
+    expect(chatWithReportSkill.member().querySelector(".composer-shortcuts-trigger")).toBeNull();
+    expect(chatWithReportSkill.reportSkill.value).toBe(true);
 
-    const chatWithoutShortcut = await mountRegisteredChat({
+    const chatWithoutReportSkill = await mountRegisteredChat({
       sessionId: registeredSession,
       messageActions: false,
       agents: [DEPT_AGENT],
     });
-    await vi.waitFor(() => expect(chatWithoutShortcut.member().querySelector("textarea")).not.toBeNull());
-    expect(chatWithoutShortcut.member().querySelector(".composer-shortcuts-trigger")).toBeNull();
+    await vi.waitFor(() => expect(chatWithoutReportSkill.member().querySelector("textarea")).not.toBeNull());
+    expect(chatWithoutReportSkill.member().querySelector(".composer-shortcuts-trigger")).toBeNull();
+    expect(chatWithoutReportSkill.reportSkill.value).toBe(false);
   });
   it("carries the host's artifact actions on a dataset card rendered by the panel member", async () => {
     const HostActions = defineComponent({
@@ -738,6 +806,8 @@ describe("AgentChat registered member", () => {
     expect(chat.member().querySelector(".conversation")).toBe(view);
     await chat.projectionRef.value!.component!.requestArtifactAction("Generate PPT from outputs/summary.md");
     expect(chat.calls).toMatchObject([{ name: "send", call: { target: { primaryKey: registeredPeer }, input: { message: "Generate PPT from outputs/summary.md" } } }]);
+    await chat.projectionRef.value!.component!.reset();
+    expect(chat.artifactChanged).toHaveBeenLastCalledWith(null);
   });
 
   it("rejects an artifact action without a session or without admission of a new run", async () => {

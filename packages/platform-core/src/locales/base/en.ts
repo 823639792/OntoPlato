@@ -5,8 +5,10 @@ import platformSchedules from "./platform-schedules-en";
 export default {
   conversationResults: {
     "dashboard": "Create dashboard",
+    "ppt": "Create PPT",
     "pdf": "Download PDF",
     "dashboardName": "Analysis dashboard",
+    "pptRequest": "Read the current ontoplato-report skill and regenerate this report as a downloadable PowerPoint, even if a PPT already exists. Preserve evidence and scope; return the newly generated .pptx link. Report: {source}",
     "dashboardSaved": "Saved to your dashboards.",
     "dashboardSavedWithoutSomeCharts": "Dashboard saved. Charts without a data source were left out.",
     "openDashboardFailed": "The dashboard was saved, but could not be opened. Open it from the dashboard page.",
@@ -912,7 +914,6 @@ export default {
     "placeholder": "Ask anything about your data…",
     "send": "Send",
     "stop": "Stop",
-    "shortcuts": "Shortcuts",
     "greeting": "What would you like to know?",
     "steps": "{n} step | {n} steps",
     "thinking": "Thinking",

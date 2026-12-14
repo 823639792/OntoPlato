@@ -22,7 +22,7 @@ import { createAttachmentTray } from "../composer-attachments";
 const props = defineProps<{
   /** The page's address, as the counter opens it beside the message. */
   page: string;
-  labels: Pick<ShellLabels, "placeholder" | "send" | "stop" | "agent" | "pageAgentUnavailable" | "collapseComposer" | "expandComposer" | "attachments" | "shortcuts">;
+  labels: Pick<ShellLabels, "placeholder" | "send" | "stop" | "agent" | "pageAgentUnavailable" | "collapseComposer" | "expandComposer" | "attachments">;
   /** The page's own skill declaration, when it has one; it is the one the page hands its conversation too. */
   pageSkill?: PageSkillContext;
 }>();
@@ -182,7 +182,7 @@ onBeforeUnmount(() => withdraw?.());
 <template>
   <div v-if="agents.length || candidatesError !== null" class="page-ask">
     <p v-if="candidatesError" class="page-ask-error" role="alert">{{ candidatesError }}</p>
-    <ShellComposer floating :busy="false" :sending="asking" :disabled="!agentId" :labels="labels" :tray="tray" :shortcuts="selectedAgent?.shortcuts" :entry="entry" @send="ask">
+    <ShellComposer floating :busy="false" :sending="asking" :disabled="!agentId" :labels="labels" :tray="tray" :entry="entry" @send="ask">
       <template v-if="agents.length" #agent>
         <AgentPicker variant="pill" :agents="agents" :agent-id="agentId" :label="labels.agent" @select="chosen = $event" />
       </template>

@@ -2,8 +2,10 @@
 export default {
   conversationResults: {
     "dashboard": "ダッシュボードを作成",
+    "ppt": "PPT を作成",
     "pdf": "PDF をダウンロード",
     "dashboardName": "分析ダッシュボード",
+    "pptRequest": "現在の ontoplato-report スキルを読み直し、このレポートの PowerPoint を最新の手順で再生成してください。既存の PPT があっても再生成し、根拠と分析範囲を保ち、新しい .pptx へのリンクを返してください。レポート：{source}",
     "dashboardSaved": "ダッシュボードに保存しました。ダッシュボードページから確認できます。",
     "dashboardSavedWithoutSomeCharts": "ダッシュボードを保存しました。データソースがないチャートは追加されませんでした。",
     "openDashboardFailed": "保存しましたが開けませんでした。ダッシュボードページから確認してください。",

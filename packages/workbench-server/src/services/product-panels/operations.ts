@@ -1094,6 +1094,10 @@ export async function dispatchHumanPanelOperation(
     throw new HttpError(404, "Operation intent not found for this panel candidate", "NOT_FOUND");
   }
   if (intent.dispatched || intent.invalidated) return replay(record, owner, credentials);
+  if (intent.source.kind === "agent-page" && !intent.source.autoMode &&
+      credentials.headers?.[AGENT_EXECUTION_HEADER] !== undefined) {
+    throw new HttpError(403, "An agent run cannot confirm a pending page operation", "FORBIDDEN");
+  }
   const claimedIntent: PanelHumanOperationIntent =
     intent.source.kind === "agent-page" && !intent.source.autoMode
       ? { ...intent, source: { ...intent.source, confirmedBy: owner.userId } }

@@ -187,7 +187,7 @@ function candidateFacts() {
   const deniedId = "55555555-5555-4555-8555-555555555555";
   const otherDomainId = "66666666-6666-4666-8666-666666666666";
   mocks.channelAgents.mockResolvedValue([
-    preset,
+    { ...preset, skills: [platformSkillRef("ontoplato-report")] },
     { ...custom, enabled: true, description: "Explore accounts" },
     { ...custom, id: disabledId },
     { ...preset, id: deniedId },
@@ -221,10 +221,11 @@ it("offers the same complete set as available at the agents platform entrance", 
   expect(new Set(offered.map(row => row.primaryKey))).toEqual(new Set([presetId, customId]));
   expect(offered.find(row => row.primaryKey === presetId)).toMatchObject({
     className: AGENT_DEFINITION, label: preset.name, fields: { icon: preset.icon },
-    outputs: { applicationId: "agents", kind: "regular" },
+    outputs: { applicationId: "agents", kind: "regular", reportSkill: true },
   });
   expect(offered.find(row => row.primaryKey === customId)?.outputs).not.toHaveProperty("kind");
   expect(offered.find(row => row.primaryKey === presetId)?.fields).not.toHaveProperty("starterPrompts");
+  expect(offered.find(row => row.primaryKey === customId)?.outputs).not.toHaveProperty("reportSkill");
   expect(nonStorageOwnerCalls()).toEqual([]);
 });
 

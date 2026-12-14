@@ -57,12 +57,15 @@ const WorkbenchArtifactActions = defineComponent({
       const operations = sameSession ? conversationPanelHost.value?.operations ?? [] : [];
       const hasPdf = operations.some((operation) => operation.id === "chat.downloadReportPdf");
       const hasDashboard = operations.some((operation) => operation.id === "chat.createReportDashboard");
+      const hasSend = operations.some((operation) => operation.id === "chat.send");
+      const canCreatePpt = sameSession && hasSend && conversationPanelState.value.reportSkill === true;
       return [
         h(ReportArtifactActions, {
           artifact: props.artifact,
           title: props.title,
           downloadPdf: hasPdf ? downloadReportPdf : undefined,
           createDashboard: hasDashboard ? createReportDashboard : undefined,
+          createPpt: canCreatePpt ? continueInConversation : undefined,
           onOpenDashboard: openDashboardPage,
         }),
         h(DatasetActions, { artifact: props.artifact, title: props.title, onOpenDashboard: openDashboardPage }),

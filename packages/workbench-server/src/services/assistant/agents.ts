@@ -10,7 +10,7 @@ import { assistantStore, type AgentRow, type AssistantOwner } from "./store";
 import { isPresetAgentKind } from "./preset-definitions";
 import { assistantDescription, assistantName } from "./labels";
 import { skillRegistryManager } from "../skills/registry-manager";
-import { collectSkillShortcuts, effectiveAssistantSkills, hasDeclaredSkillCallback } from "./skills";
+import { effectiveAssistantSkills, hasDeclaredSkillCallback, hasReportSkill } from "./skills";
 import { requirePanelEntry } from "../product-panels/application-use";
 import { locateViaJava } from "../product-panels/java-panel-reads";
 import { HttpError } from "../../utils/errors";
@@ -67,7 +67,7 @@ async function readAssistantAgents(
   ]);
   const vision = new Set(options.models.flatMap(model => model.type === "chat" && model.vision ? [model.name] : []));
   const summary = (agent: AgentRow) => {
-    const shortcuts = collectSkillShortcuts(effectiveAssistantSkills(agent), registry, credentials.locale);
+    const reportSkill = hasReportSkill(agent, registry);
     return {
       id: agent.id, name: assistantName(agent, credentials.locale), description: assistantDescription(agent, credentials.locale),
       icon: agent.icon, enabled: agent.enabled, applicationId: agent.application_id,
@@ -75,7 +75,7 @@ async function readAssistantAgents(
       ...(isAppBuilderKind(agent.kind) && { workspaceBound: true }),
       // Every workbench agent runs in a runtime session sandbox, so each has a workspace to receive files in.
       attachments: { files: true, images: vision.has(agent.model_selection.modelId ?? options.defaultModel ?? "") },
-      ...(shortcuts.length ? { shortcuts } : {}),
+      ...(reportSkill ? { reportSkill: true } : {}),
       ...(agent.starter_prompts?.length ? { starterPrompts: agent.starter_prompts } : {}),
     };
   };
