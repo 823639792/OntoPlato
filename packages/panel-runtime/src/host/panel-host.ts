@@ -23,6 +23,7 @@ import {
   type ProductPanelReadRequest, type ProductPanelReadResponse,
 } from "@ontomato/contracts/panel-host";
 import { panelModuleSpecifiers } from "@ontomato/contracts/panel-module";
+import type { PageSkillContext } from "@ontomato/contracts/page-context";
 import {
   EXECUTION_CONTEXT_HEADER, previewExecutionContextHeader,
 } from "@ontomato/contracts/execution-context";
@@ -299,6 +300,11 @@ export function platformPanelHost(
     pageLinks: chat?.pageLinks, artifactRenderers: chat?.artifactRenderers, artifactActions: chat?.artifactActions,
   }, undefined, chat?.feedback);
   const shown: PanelUseRef = { applicationId, useId: use.id };
+  // The page this use relation is, exactly as the entry resolution reports it: every field is the relation's own, so a
+  // composer inside the panel hands the counter the same placement the page's foot composer is given.
+  const pageSkill: PageSkillContext = {
+    applicationId, entryKey: use.id, pageKey: use.pageKey, useId: use.id, panelId: use.panelId, path: use.path, memberPath: [],
+  };
   const personalSource = { kind: "registered", ...shown } as const;
   const query = new URLSearchParams({ includeProjections: "1" });
   if (mode.kind === "view") query.set("view", "1");
@@ -438,6 +444,7 @@ export function platformPanelHost(
       const mount = (opened: DirectPanelRun) => mountCoded(
         withNested({
           ...directOptions(source, opened, shown, changed, beside, undefined, undefined, mountBundle),
+          pageSkill,
           ...(panelDomainComponents ? { panelDomainComponents } : {}),
         }, personalSource, pageCounter, panelChatHost, feed, nestedSnapshots),
         target, source.panel.content.module, pageCounter, panelChatHost, feed, serveComposer,

@@ -5,6 +5,7 @@ import type { PageSkillContext } from "@ontomato/contracts/page-context";
 import type { ShellLabels } from "../types";
 import { usePageCounter } from "../page-counter";
 import { entryAgent, servePageComposerKey, type ComposerEntry, type PageComposerExpand, type PageComposerRequest } from "../page-composer-entry";
+import { composerCandidatesForbidden, composerInitialAgent, readPageComposerCandidates } from "../page-composer-candidates";
 import AgentPicker from "./AgentPicker.vue";
 import ShellComposer from "./ShellComposer.vue";
 import { createAttachmentTray } from "../composer-attachments";
@@ -64,20 +65,14 @@ watch(
     preview = false;
     candidatesError.value = null;
     candidatesState.value = "loading";
-    const candidates = skill
-      ? counter.pageAgents(skill)
-      : counter.agents().then((list) => ({ agents: list, defaultAgentId: undefined as string | undefined, presetAgentIds: undefined }));
-    void candidates
-      .then(({ agents: list, defaultAgentId, presetAgentIds }) => {
+    void readPageComposerCandidates(counter, skill)
+      .then((candidates) => {
         if (seq !== load) return;
-        agents.value = list.filter((agent) => agent.enabled);
-        const offered = (id: string | null | undefined) => agents.value.some((agent) => agent.id === id);
-        const remembered = skill ? null : counter.preferredAgentId.value;
+        agents.value = candidates.agents;
         // The page's registered default (the platform's own agent when it registered none), else the remembered one, else the first.
-        const initial = offered(defaultAgentId) ? defaultAgentId : offered(remembered) ? remembered : agents.value[0]?.id;
-        chosen.value = initial ?? null;
-        pageDefault.value = defaultAgentId ?? null;
-        presets.value = presetAgentIds;
+        chosen.value = composerInitialAgent(candidates, counter.preferredAgentId.value);
+        pageDefault.value = candidates.defaultAgentId;
+        presets.value = candidates.presetAgentIds;
         candidatesState.value = "ready";
         const asked = waiting;
         waiting = null;
@@ -88,7 +83,7 @@ watch(
       .catch((reason: unknown) => {
         if (seq !== load) return;
         waiting = null;
-        if (isForbiddenError(reason)) {
+        if (composerCandidatesForbidden(reason)) {
           candidatesState.value = "ready";
           return;
         }
@@ -107,12 +102,6 @@ const tray = createAttachmentTray(() => selectedAgent.value?.attachments ?? null
 watch(agentId, () => tray.clear());
 /** A message carrying files is on its way while they upload; the box holds the next one back. */
 const asking = ref(false);
-
-/** Whether a candidate read refusal is a permission denial (403 / FORBIDDEN) rather than a load or config failure. */
-function isForbiddenError(reason: unknown): boolean {
-  const error = reason as { code?: unknown; status?: unknown } | null;
-  return error?.status === 403 || error?.code === "FORBIDDEN";
-}
 
 /**
  * Why the page offered no agent. A page whose mapping or registered default is gone is the page's configuration — the

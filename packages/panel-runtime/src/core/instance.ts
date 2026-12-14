@@ -4,7 +4,7 @@ import type { PanelUploadOptions } from "./operation-uploads";
 import type { PanelObjectIdentity } from "@ontomato/contracts/panel-manifest";
 import { computed, reactive, readonly, ref, shallowReactive, shallowRef, type ComputedRef, type DeepReadonly, type Ref } from "vue";
 import { confirmDanger, confirmUnsavedSwitch } from "@ontomato/foundation-ui/overlay";
-import type { PageContext, PageFormSnapshot, PageHighlight } from "@ontomato/contracts/page-context";
+import type { PageContext, PageFormSnapshot, PageHighlight, PageSkillContext } from "@ontomato/contracts/page-context";
 import {
   panelOpenRequestSchema, panelOperationId, type PanelDeepLinkStateValue, type PanelManifest, type PanelMemberPath, type PanelOperationCall,
   type PanelStateValue,
@@ -72,6 +72,12 @@ import {
 export interface PanelInstanceOptions {
   /** The page's registration key: the application use's pageKey. */
   pageKey: string;
+  /**
+   * The placement of the registered page this instance is shown as, as its use relation declares it — what the page's
+   * composers hand the counter so this page's agents answer. Absent where the panel is no registered page (a frame, an
+   * author's preview): such a placement offers no candidates of its own.
+   */
+  pageSkill?: PageSkillContext;
   url: () => string;
   label: () => string;
   initial?: PanelInitialState;
@@ -420,6 +426,8 @@ export interface PanelInstance {
   // A computed context, read only at its top: a deep read-only type of it recurses through the member paths' JSON values
   // (a nested panel's selection) without end.
   readonly pageContext: ComputedRef<PageContext>;
+  /** The placement of the registered page this instance is shown as; null where the panel is no registered page. */
+  readonly pageSkill: PageSkillContext | null;
   /** Computed afresh from the registered projections; a reader never changes it. */
   readonly operations: Readonly<Ref<readonly PanelOperationBinding[]>>;
   /**
@@ -1775,6 +1783,7 @@ export function createPanelInstance(manifest: PanelManifest, options: PanelInsta
     manifest,
     state,
     pageContext,
+    pageSkill: options.pageSkill ?? null,
     operations,
     forms,
     projections: readonly(registrations),
