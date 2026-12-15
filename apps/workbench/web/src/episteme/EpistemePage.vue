@@ -11,7 +11,7 @@ import { ElMessage, ElMessageBox } from "element-plus";
 import { Search, Upload, RefreshCw, Download, Pencil, Plus, X, FileText, ArrowUpRight, ChevronRight, PanelLeft, ListChecks, Trash2, RotateCcw, Database, Network, FolderInput, Scissors, Sparkles, FilePlus2, CircleMinus } from "lucide-vue-next";
 import { ObjectKnowledge, ObjectBacklinks, KnowledgeEvidence } from "./knowledge";
 import type { BusinessDefinition } from "@ontomato/contracts/business-definitions";
-import { knowledgeAnswerSchema, knowledgeChunkingSchema, knowledgeRetrievalSchema, type KnowledgeCitation, type KnowledgeBacklink } from "@ontomato/contracts/episteme";
+import { KNOWLEDGE_FILE_MAX_BYTES, KNOWLEDGE_UPLOAD_MAX_BYTES, knowledgeAnswerSchema, knowledgeChunkingSchema, knowledgeRetrievalSchema, type KnowledgeCitation, type KnowledgeBacklink } from "@ontomato/contracts/episteme";
 import KnowledgeSpaceFields, { type KnowledgeSpaceDraft } from "./KnowledgeSpaceFields.vue";
 import DocumentLinks from "./DocumentLinks.vue";
 import DocumentReviewList from "./DocumentReviewList.vue";
@@ -92,6 +92,7 @@ async function deleteDocument() {
   });
 }
 const selected = ref<Row | null>(null), version = ref(""), selectedPassage = ref("");
+const dialogError = ref("");
 const busy = ref(false), error = ref(""), ready = ref(false);
 const view = computed<View>(() => ["documents", "graph", "search", "terms", "objects", "governance"].includes(String(route.value.query.view)) ? route.value.query.view as View : "assistant");
 const graphRevision = ref(0);
@@ -188,6 +189,9 @@ const termQuery = ref("");
 const visibleTerms = computed(() => terms.value.filter(row => `${row.text} ${row.target_class} ${row.target_id}`.toLocaleLowerCase().includes(termQuery.value.toLocaleLowerCase())));
 const reviewedAnswers = ref<Row[]>([]);
 const query = ref(""), results = ref<Row[]>([]), searched = ref(false), advanced = ref(false);
+let searchGeneration = 0;
+let searchController: AbortController | undefined;
+function resetSearch() { searchGeneration++; searchController?.abort(); results.value = []; reviewedAnswers.value = []; searched.value = false; }
 const answerCitation = shallowRef<KnowledgeCitation>(), citationOpen = ref(false), factLoading = ref(false), factError = ref("");
 const factData = ref<{ columns: { key: string; label?: string }[]; rows: Row[] }>();
 function showPassageCitation(documentId: string, passageId: string, title?: string, versionId?: string) {
@@ -342,7 +346,12 @@ function selectAgentScope(id: string) {
 async function openAgentScope() {
   await run(async () => {
     agentOptions.value = await request("/agent-options");
-    agentScopeId.value = ""; agentScopeIds.value = space.value ? [space.value] : [];
+    const assigned = agentOptions.value.filter(agent => agent.spaceIds.includes(space.value));
+    const selectedId = agentOptions.value.some(agent => agent.id === agentScopeId.value) ? agentScopeId.value
+      : assigned.length === 1 ? assigned[0].id : agentOptions.value.length === 1 ? agentOptions.value[0].id : "";
+    agentScopeId.value = selectedId;
+    if (selectedId) selectAgentScope(selectedId);
+    else agentScopeIds.value = space.value ? [space.value] : [];
     agentScopeOpen.value = true;
   });
 }
@@ -435,6 +444,13 @@ function openReprocess() {
   const corrections = chunking.value.corrections;
   void nextTick(() => { chunking.value.corrections = corrections; baseline.value = formSnapshot(); });
 }
+async function retryProcessing() {
+  await request(`/documents/${encodeURIComponent(selected.value!.document.id)}/retry-processing`, { version_id: version.value });
+  await loadDocument(selected.value!.document.id);
+  openTaskPanel();
+  if (taskTimer) clearTimeout(taskTimer);
+  await pollTasks();
+}
 async function retryEnhancement() {
   const documentId = String(selected.value?.document.id), versionId = version.value;
   await request(`/versions/${encodeURIComponent(versionId)}/retry-enhancement`, {});
@@ -476,7 +492,7 @@ async function discardDialog() {
 }
 useUnsavedChanges({ dirty, paths: () => [route.value.path], guardSamePath: async () => !dialog.value && !linkReview.value || await discardDialog() });
 function beforeDialogClose(done: () => void) { void discardDialog().then(ok => { if (ok) done(); }); }
-function showDialog(kind: "upload" | "metadata" | "term" | "space") { dialog.value = kind; baseline.value = formSnapshot(); }
+function showDialog(kind: "upload" | "metadata" | "term" | "space") { dialogError.value = ""; dialog.value = kind; baseline.value = formSnapshot(); }
 function openSpace(row?: Row) {
   editingSpace.value = row;
   const list = (value: unknown) => typeof value === "string" ? JSON.parse(value) : value ?? [];
@@ -504,6 +520,7 @@ async function deleteSpace() {
   });
 }
 function openUpload(target = "") {
+  if (target && selected.value?.document.state === "offline") return;
   if (!canUpload.value) { ElMessage.info(text("请在可维护的来源知识空间中上传文档。", "Upload documents in a source knowledge space where you can contribute.")); return; }
   chunking.value = knowledgeChunkingSchema.parse({});
   chunkPreset.value = "";
@@ -531,8 +548,9 @@ const currentVersionError = computed(() =>
 const canPublishCurrentVersion = computed(() =>
   !!selected.value
   && !!currentVersion.value
+  && selected.value!.document.state !== "offline"
   && currentVersionState.value === "indexed"
-  && !(version.value === selected.value.document.current_version_id && selected.value.document.state === "active"),
+  && !(version.value === selected.value.document.current_version_id && selected.value!.document.state === "active"),
 );
 function headers(): Record<string, string> {
   const token = getToken(), key = getApiKey();
@@ -547,7 +565,7 @@ async function request(path: string, body?: unknown, signal?: AbortSignal) {
   if (!response.ok || data.success === false) throw new Error(data.error?.message ?? data.message ?? t("requestFailed"));
   return data;
 }
-async function run(operation: () => Promise<unknown>) { if (busy.value) return; busy.value = true; error.value = ""; try { await operation(); } catch (reason) { error.value = reason instanceof Error ? reason.message : String(reason); } finally { busy.value = false; } }
+async function run(operation: () => Promise<unknown>) { if (busy.value) return; busy.value = true; error.value = ""; if (dialog.value) dialogError.value = ""; try { await operation(); } catch (reason) { const message = reason instanceof Error ? reason.message : String(reason); if (dialog.value) dialogError.value = message; else error.value = message; } finally { busy.value = false; } }
 async function refresh() {
   graphRevision.value++;
   spaces.value = await request("/spaces");
@@ -562,8 +580,8 @@ async function refresh() {
   if (space.value) [documents.value, terms.value] = await Promise.all([request(`/documents?space_id=${encodeURIComponent(space.value)}`), request(`/terms?space_id=${encodeURIComponent(space.value)}`)]);
   else { documents.value = []; terms.value = []; }
 }
-async function changeSpace(id: string) { if (governancePanel.value && !await governancePanel.value.beforeLeave()) return; space.value = id; results.value = []; reviewedAnswers.value = []; searched.value = false; objectTarget.value = null; await router.replace({ query: { ...route.value.query, documentId: undefined, passageId: undefined, versionId: undefined, spaceId: id } }); selectedInquiry.value = ""; inquiryHistory.value = []; inlineCitation.value = false; citationOpen.value = false; await run(refresh); void loadInquiryHistory(); }
-async function navigate(id: string) { if ((dialog.value || linkReview.value) && !await discardDialog()) return false; if (governancePanel.value && !await governancePanel.value.beforeLeave()) return false; await router.push({ path: route.value.path, query: { ...(id === "assistant" ? {} : { view: id }), ...(space.value ? { spaceId: space.value } : {}) } }); inlineCitation.value = false; citationOpen.value = false; navOpen.value = false; conversation.value?.collapse(); return true; }
+async function changeSpace(id: string) { if (governancePanel.value && !await governancePanel.value.beforeLeave()) return; space.value = id; resetSearch(); objectTarget.value = null; await router.replace({ query: { ...route.value.query, documentId: undefined, passageId: undefined, versionId: undefined, spaceId: id } }); selectedInquiry.value = ""; inquiryHistory.value = []; inlineCitation.value = false; citationOpen.value = false; await run(refresh); void loadInquiryHistory(); }
+async function navigate(id: string) { if ((dialog.value || linkReview.value) && !await discardDialog()) return false; if (governancePanel.value && !await governancePanel.value.beforeLeave()) return false; error.value = ""; if (id !== "search") resetSearch(); await router.push({ path: route.value.path, query: { ...(id === "assistant" ? {} : { view: id }), ...(space.value ? { spaceId: space.value } : {}) } }); inlineCitation.value = false; citationOpen.value = false; navOpen.value = false; conversation.value?.collapse(); return true; }
 function setSelected(data: Row) {
   selected.value = data;
   pending.value = [...data.mentions.map((row: Row) => ({ ...row, kind: "mention" })), ...data.assertions.map((row: Row) => ({ ...row, kind: "assertion" }))].filter(row => ["proposed", "needs_recheck", "evidence_lost", "conflict"].includes(row.state));
@@ -593,7 +611,7 @@ watch(version, () => { if (!visiblePassages.value.some(row => row.id === selecte
 async function install() { await request("/install", {}); await refresh(); if (!spaces.value.length) { const initial = await request("/actions/save-space", { title: t("space") }); space.value = initial.id; await refresh(); } }
 function addFiles(incoming: File[]) {
   const next = [...files.value, ...incoming].filter((file, index, all) => all.findIndex(other => other.name === file.name && other.size === file.size && other.lastModified === file.lastModified) === index);
-  if (next.length > (uploadTarget.value ? 1 : 10) || next.some(file => file.size > 48 * 1024 * 1024 || !/\.(pdf|docx?|pptx?|xlsx?|md|markdown|txt|html?|png|jpe?g|tiff?|bmp|webp)$/i.test(file.name)) || next.reduce((sum, file) => sum + file.size, 0) > 64 * 1024 * 1024) { ElMessage.warning(t("invalidFiles")); return; }
+  if (next.length > (uploadTarget.value ? 1 : 10) || next.some(file => file.size > KNOWLEDGE_FILE_MAX_BYTES || !/\.(pdf|docx?|pptx?|xlsx?|md|markdown|txt|html?|png|jpe?g|tiff?|bmp|webp)$/i.test(file.name)) || next.reduce((sum, file) => sum + file.size, 0) > KNOWLEDGE_UPLOAD_MAX_BYTES) { ElMessage.warning(t("invalidFiles")); return; }
   files.value = next;
 }
 function pick(event: Event) { const input = event.target as HTMLInputElement; addFiles(Array.from(input.files ?? [])); input.value = ""; }
@@ -637,11 +655,17 @@ async function saveDialog() {
 function dates(data: DocumentFieldsValue) { return Object.fromEntries(["effective_from", "effective_to", "review_at"].filter(key => data[key as keyof DocumentFieldsValue]).map(key => [key, new Date(String(data[key as keyof DocumentFieldsValue])).toISOString()])); }
 async function search() {
   if (!query.value.trim() || !validDefinitionParameters.value) return;
-  const searchRequest = request("/search", { query: query.value.trim(), space_id: space.value, mode: retrieval.value.mode, limit: retrieval.value.topK, candidate_limit: retrieval.value.candidateLimit, rerank: retrieval.value.rerank, min_relevance: retrieval.value.minRelevance, version_scope: searchVersionScope.value, neighborhood: !!searchObjectId.value && !!searchType.value && searchNeighborhood.value, state: searchState.value, ...(searchObjectId.value ? { object_ids: [searchObjectId.value] } : {}), ...(searchDocumentType.value ? { document_type: searchDocumentType.value } : {}), ...(searchFrom.value ? { from: new Date(searchFrom.value).toISOString() } : {}), ...(searchTo.value ? { to: new Date(searchTo.value).toISOString() } : {}), ...(searchType.value ? { object_type: searchType.value } : {}), ...(searchPredicate.value ? { predicate: searchPredicate.value } : {}), ...(definition.value ? { definitionId: definition.value, parameters: definitionParameters.value } : {}) });
+  resetSearch();
+  const generation = searchGeneration;
+  const controller = new AbortController(); searchController = controller;
+  const searchRequest = request("/search", { query: query.value.trim(), space_id: space.value, mode: retrieval.value.mode, limit: retrieval.value.topK, candidate_limit: retrieval.value.candidateLimit, rerank: retrieval.value.rerank, min_relevance: retrieval.value.minRelevance, version_scope: searchVersionScope.value, neighborhood: !!searchObjectId.value && !!searchType.value && searchNeighborhood.value, state: searchState.value, ...(searchObjectId.value ? { object_ids: [searchObjectId.value] } : {}), ...(searchDocumentType.value ? { document_type: searchDocumentType.value } : {}), ...(searchFrom.value ? { from: new Date(searchFrom.value).toISOString() } : {}), ...(searchTo.value ? { to: new Date(searchTo.value).toISOString() } : {}), ...(searchType.value ? { object_type: searchType.value } : {}), ...(searchPredicate.value ? { predicate: searchPredicate.value } : {}), ...(definition.value ? { definitionId: definition.value, parameters: definitionParameters.value } : {}) }, controller.signal);
   const reviewedRequest = !searchObjectId.value && !searchType.value && !searchPredicate.value && !definition.value && !searchDocumentType.value && !searchFrom.value && !searchTo.value && searchVersionScope.value === "current" && searchState.value === "active"
-    ? request("/reviewed-answers", { space_id: space.value, query: query.value.trim() }) : [];
-  [results.value, reviewedAnswers.value] = await Promise.all([searchRequest, reviewedRequest]);
-  searched.value = true;
+    ? request("/reviewed-answers", { space_id: space.value, query: query.value.trim() }, controller.signal) : [];
+  try {
+    const [hits, answers] = await Promise.all([searchRequest, reviewedRequest]);
+    if (generation !== searchGeneration) return;
+    results.value = hits; reviewedAnswers.value = answers; searched.value = true;
+  } catch (error) { if (generation === searchGeneration) throw error; }
 }
 function reviewedCitations(row: Row): KnowledgeCitation[] {
   try {
@@ -669,8 +693,9 @@ async function feedbackResult(result: Row, helpful: boolean) {
 }
 async function review(row: Row, state: string) { await request("/actions/review", { kind: row.kind, id: row.id, document_id: selected.value!.document.id, state, ...(row.kind === "mention" ? { target_class: row.target_class, target_id: row.target_id, property_name: row.property_name || undefined } : {}) }); setSelected(await request(`/documents/${selected.value!.document.id}`)); }
 async function lifecycle(operation: string) {
+  if (operation === "reactivate" && !await confirmDanger(text("确认重新上线此文档？重新上线后，当前版本将恢复用于知识检索。", "Put this document online again? Its selected version will become available to knowledge retrieval."), text("重新上线文档", "Put document online"), { confirmButtonText: text("重新上线", "Put online"), cancelButtonText: t("cancel") })) return;
   if (operation === "offline" && !await confirmDanger(t("offlineHint"), t("offlineTitle"), { confirmButtonText: t("takeOffline"), cancelButtonText: t("cancel") })) return;
-  await request(`/actions/${operation}`, { document_id: selected.value!.document.id, version_id: version.value, revision: selected.value!.document.revision }); await refresh(); await loadDocument(selected.value!.document.id);
+  await request(`/actions/${operation === "reactivate" ? "publish" : operation}`, { document_id: selected.value!.document.id, version_id: version.value, revision: selected.value!.document.revision, ...(operation === "reactivate" ? { reactivate: true } : {}) }); await refresh(); await loadDocument(selected.value!.document.id);
 }
 async function compareVersions() { differences.value = await request(`/documents/${selected.value!.document.id}/diff?from=${encodeURIComponent(diffFrom.value)}&to=${encodeURIComponent(version.value)}`); compared.value = true; }
 async function downloadSource() { const response = await fetch(`${api}/episteme/versions/${encodeURIComponent(version.value)}/source`, { headers: headers() }); if (!response.ok) throw new Error(t("requestFailed")); const url = URL.createObjectURL(await response.blob()), link = document.createElement("a"); link.href = url; link.download = currentVersion.value?.filename ?? "document"; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000); }
@@ -687,7 +712,7 @@ watch([version, () => location.value.page, () => !props.embedded || citationTab.
   catch (reason) { if (generation === previewGeneration) sourceError.value = String(reason); }
   finally { if (generation === previewGeneration) sourceLoading.value = false; }
 });
-onBeforeUnmount(() => { historyController?.abort(); stopped = true; if (taskTimer) clearTimeout(taskTimer); previewGeneration++; if (sourceUrl.value) URL.revokeObjectURL(sourceUrl.value); });
+onBeforeUnmount(() => { searchController?.abort(); historyController?.abort(); stopped = true; if (taskTimer) clearTimeout(taskTimer); previewGeneration++; if (sourceUrl.value) URL.revokeObjectURL(sourceUrl.value); });
 function typeLabel(value: string) { if (!value) return "—"; return ["manual", "policy", "report", "contract", "other"].includes(value) ? t(value as EpistemeTextKey) : value; }
 function stateLabel(value: string) { return ["active", "draft", "offline", "superseded"].includes(value) ? t(value as EpistemeTextKey) : value; }
 function owner(row: Row) {
@@ -713,9 +738,12 @@ const actions = computed<PlatformPageAction[]>(() => isReader.value ? [
   ...(space.value && view.value === "terms" ? [{ id: "term", label: t("addTerm"), icon: Plus, primary: true, onClick: () => openTerm() }] : []),
 ]);
 const more = computed<PlatformPageAction[]>(() => isReader.value ? [
-  { id: "version", icon: FilePlus2, label: t("newVersion"), onClick: () => openUpload(selected.value!.document.id) },
-  ...(canUpload.value ? [{ id: "reprocess", icon: Scissors, label: text("重新分段", "Reprocess chunks"), onClick: openReprocess }] : []),
-  ...(canUpload.value && ["failed", "restricted"].includes(currentVersion.value?.enhancement_state) && currentVersionState.value === "indexed"
+  ...(selected.value!.document.state === "offline" ? [{ id: "reactivate", icon: RotateCcw, label: text("重新上线", "Put online"), disabled: busy.value || currentVersionState.value !== "indexed", onClick: () => run(() => lifecycle("reactivate")) }] : []),
+  ...(canUpload.value && selected.value!.document.state !== "offline" && currentVersionState.value === "failed" ? [{ id: "retry-processing", icon: RefreshCw, label: text("重新处理", "Retry processing"), onClick: () => run(retryProcessing) }] : []),
+  { id: "version", icon: FilePlus2, label: t("newVersion"), disabled: selected.value!.document.state === "offline", onClick: () => openUpload(selected.value!.document.id) },
+  ...(canUpload.value && selected.value!.document.state !== "offline" ? [{ id: "reprocess", icon: Scissors, label: text("重新分段", "Reprocess chunks"), onClick: openReprocess }] : []),
+  ...(canUpload.value && ["failed", "restricted"].includes(currentVersion.value?.enhancement_state) && selected.value!.document.state !== "offline"
+  && currentVersionState.value === "indexed"
     ? [{ id: "retry-enhancement", icon: Sparkles, label: text("重试本体增强", "Retry ontology enrichment"), onClick: () => run(retryEnhancement) }] : []),
   { id: "move", icon: FolderInput, label: text("移动到知识空间", "Move to knowledge space"), onClick: () => { moveTarget.value = ""; moveOpen.value = true; } },
   { id: "offline", icon: CircleMinus, label: t("takeOffline"), danger: true, disabled: busy.value || selected.value!.document.state !== "active", onClick: () => run(() => lifecycle("offline")) },
@@ -923,7 +951,7 @@ watch(citationTab, async () => { await nextTick(); scrollToPassage(); });
         <el-table v-loading="recycleLoading" :data="recycleRows" :empty-text="text('回收站为空', 'The recycle bin is empty')">
           <el-table-column prop="title" :label="t('title')" min-width="180" />
           <el-table-column :label="text('删除时间', 'Deleted at')" min-width="150"><template #default="{ row }">{{ row.deleted_at ? new Date(row.deleted_at).toLocaleString() : '—' }}</template></el-table-column>
-          <el-table-column width="90"><template #default="{ row }"><el-button text type="primary" :icon="RotateCcw" :disabled="busy" @click="restoreDocument(row)">{{ text('恢复', 'Restore') }}</el-button></template></el-table-column>
+          <el-table-column width="116" fixed="right"><template #default="{ row }"><el-button text type="primary" :icon="RotateCcw" :disabled="busy" @click="restoreDocument(row)">{{ text('恢复', 'Restore') }}</el-button></template></el-table-column>
         </el-table>
       </div>
       <template #footer><el-button :disabled="recycleLoading || busy" @click="loadRecycleBin">{{ t('refresh') }}</el-button><el-button @click="recycleOpen = false">{{ text('关闭', 'Close') }}</el-button></template>
@@ -942,7 +970,7 @@ watch(citationTab, async () => { await nextTick(); scrollToPassage(); });
       <template #footer><el-button :disabled="busy" autofocus @click="deletionTarget = undefined">{{ t('cancel') }}</el-button><el-button type="danger" :icon="Trash2" :loading="busy" :disabled="deletionLoading || !deletionPreview || !!deletionPreview.pending_tasks" @click="deleteDocument">{{ text('移入回收站', 'Move to recycle bin') }}</el-button></template>
     </el-dialog>
     <el-dialog v-if="!embedded" :model-value="!!dialog" :title="dialog === 'space' ? (editingSpace ? text('知识空间权限与范围', 'Knowledge space access and scope') : text('新建知识空间', 'New knowledge space')) : dialog === 'upload' ? reprocessVersion ? text('重新分段', 'Reprocess chunks') : t(uploadTarget ? 'newVersion' : 'upload') : dialog === 'metadata' ? t('edit') : t(editingTermId ? 'editTerm' : 'addTerm')" width="640px" align-center class="episteme-dialog episteme-overlay" :close-on-click-modal="false" :close-on-press-escape="!busy" :show-close="!busy" :before-close="beforeDialogClose" destroy-on-close>
-      <el-alert v-if="error" :title="error" type="error" :closable="false" class="dialog-error" />
+      <el-alert v-if="dialogError" :title="dialogError" type="error" :closable="false" class="dialog-error" />
       <el-form label-position="top" :disabled="busy" class="dialog-stack" @submit.prevent="run(saveDialog)">
         <KnowledgeSpaceFields v-if="dialog === 'space'" v-model="spaceDraft" :request="request" :existing="!!editingSpace" />
         <template v-else-if="dialog === 'upload'"><el-form-item v-if="!reprocessVersion" :label="t('files')" required><label class="file-drop" :class="{ dragging }" @dragover.prevent="dragging = true" @dragleave.prevent="dragging = false" @drop.prevent="drop"><input type="file" :multiple="!uploadTarget" accept=".pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.md,.markdown,.txt,.htm,.html,.png,.jpg,.jpeg,.tif,.tiff,.bmp,.webp" :disabled="busy" @change="pick" /><Upload :size="24" /><strong>{{ t('dropFiles') }}</strong><span>{{ t('formats') }}</span><small>{{ t('fileLimits') }}</small></label><ul v-if="files.length" class="file-list"><li v-for="(file, index) in files" :key="`${file.name}-${file.size}`"><FileText :size="16" /><span>{{ file.name }}</span><small>{{ (file.size / 1024).toFixed(1) }} KB</small><el-button text :aria-label="`${t('removeFile')} ${file.name}`" @click="files.splice(index, 1)"><X :size="14" /></el-button></li></ul></el-form-item><DocumentFields v-if="!reprocessVersion" v-model="metadata" upload /><KnowledgeDisclosure :title="text('切片设置', 'Chunk settings')"><ChunkSettings v-model="chunking" /></KnowledgeDisclosure>

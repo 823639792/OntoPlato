@@ -17,7 +17,8 @@ from html.parser import HTMLParser
 from zipfile import ZipFile
 
 VERSION = "episteme-parser/5"
-MAX_BYTES = 64 * 1024 * 1024
+MAX_BYTES = 256 * 1024 * 1024
+MAX_ARCHIVE_BYTES = 1024 * 1024 * 1024
 MAX_PAGES = 1000
 MAX_EMBEDDED_IMAGE_OCR = 64
 
@@ -312,10 +313,12 @@ class HTMLBlocks(HTMLParser):
 def office(path, extension):
     with ZipFile(path) as archive:
         entries = archive.infolist()
-        if len(entries) > 10000 or sum(entry.file_size for entry in entries) > MAX_BYTES:
+        if len(entries) > 10000 or sum(entry.file_size for entry in entries) > MAX_ARCHIVE_BYTES:
             raise ValueError("PARSER_ARCHIVE_LIMIT")
 
         def xml(name):
+            if archive.getinfo(name).file_size > 64 * 1024 * 1024:
+                raise ValueError("PARSER_XML_LIMIT")
             data = archive.read(name)
             if b"<!DOCTYPE" in data or b"<!ENTITY" in data:
                 raise ValueError("PARSER_XML_ENTITY")

@@ -2847,7 +2847,7 @@
   },
   {
     "key": "Episteme.errors.EPISTEME_FILE_TOO_LARGE",
-    "value": "文件大小超过 48 MB 限制"
+    "value": "文件大小超过 256 MB 限制"
   },
   {
     "key": "Episteme.errors.EPISTEME_INVALID_DATE_RANGE",
@@ -3000,5 +3000,6 @@
   {
     "key": "panels.action.trial.technicalDetailToggle",
     "value": "查看原始技术细节"
-  }
+  },
+  {"key": "Episteme.errors.EPISTEME_DOCUMENT_OFFLINE", "value": "文档已下线，请先确认重新上线，再发布或上传新版本。"}
 ]
