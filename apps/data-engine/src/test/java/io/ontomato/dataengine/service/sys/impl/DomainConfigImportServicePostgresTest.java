@@ -222,7 +222,7 @@ class DomainConfigImportServicePostgresTest {
         imports = new DomainConfigImportService(jdbc, transactions, json, users, functions, metrics, vectors,
                 mock(OntologyScheduleReferences.class), registrations, authorization, admin, actions, knowledge, organizations,
                 new PostSvcImpl(postDao, dataPermissions, rolePosts, domainPolicy), roles, dataPermissions,
-                products, episteme);
+                products, episteme, null);
     }
 
     @AfterEach
