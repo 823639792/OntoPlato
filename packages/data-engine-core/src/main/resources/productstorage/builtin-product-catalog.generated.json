@@ -6283,7 +6283,7 @@
               },
               "personal": false,
               "deepLink": true,
-              "external": true
+              "external": false
             },
             "preferredModelLayer": {
               "type": {

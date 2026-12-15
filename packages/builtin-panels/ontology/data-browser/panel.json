@@ -214,8 +214,7 @@
           "kind": "scalar",
           "type": "string"
         },
-        "deepLink": true,
-        "external": true
+        "deepLink": true
       },
       "preferredModelLayer": {
         "type": {
