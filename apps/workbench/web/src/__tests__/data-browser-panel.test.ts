@@ -141,6 +141,7 @@ const { panel: browserPanel, projections } = expandDataBrowserPanel();
 interface HarnessOptions {
   emptyBusinessCatalogue?: boolean;
   canConfigure?: boolean;
+  savedModelLayer?: string;
   savedPositions?: Record<string, { x: number; y: number }>;
   overviewNodeCount?: number;
   overviewTruncated?: boolean;
@@ -157,7 +158,7 @@ function mountBrowserRoute(options: HarnessOptions = {}) {
   const canConfigure = options.canConfigure ?? true;
   let boundPanelId = "panel-order-custom";
   let panelStatus = "configured";
-  let personalState: Record<string, unknown> = options.savedPositions ? { positions: options.savedPositions } : {};
+  let personalState: Record<string, unknown> = { ...(options.savedPositions ? { positions: options.savedPositions } : {}), ...(options.savedModelLayer ? { preferredModelLayer: options.savedModelLayer } : {}) };
   const personalStateSaves: Array<Record<string, unknown>> = [];
   const readLog: Array<{ member: string; dataName: string; inputs: Record<string, unknown>; runtimeParams?: Record<string, unknown> }> = [];
   const intentCalls: Array<{ operationId: string; input: unknown }> = [];
@@ -361,6 +362,11 @@ function mountBrowserRoute(options: HarnessOptions = {}) {
           }),
         },
       };
+    }
+    if (member === "selectedClassType") {
+      const className = request.inputs.className as string;
+      return { status: "ready", value: { primaryKey: className, label: className, fields: {},
+        outputs: { className, modelLayer: className === "/episteme_document" ? "knowledge" : "business" } } };
     }
     if (member === "graphSearchClassPicker") {
       return {
@@ -596,6 +602,46 @@ describe("builtin-product-data-browser panel", () => {
     vi.restoreAllMocks();
     localStorage.clear();
     sessionStorage.clear();
+  });
+
+  it("scopes discovery reads and remembers the chosen layer while clearing the previous selection", async () => {
+    const route = mountBrowserRoute();
+    const { app, element } = await route.open(dataBrowserUse.path);
+    try {
+      await vi.waitFor(() => expect(route.readLog.some(read => read.member === "instanceGraph" && read.dataName === "overview" && read.inputs.modelLayer === "business")).toBe(true));
+      canvasRecorder.emitSelect?.([encodeGraphNodeId({ className: "Order", primaryKey: "ord-1" })]);
+      const knowledge = Array.from(element.querySelectorAll<HTMLButtonElement>(".db-model-scope button")).find(button => button.textContent?.trim() === "Knowledge objects")!;
+      knowledge.click();
+      await vi.waitFor(() => {
+        expect(route.router.currentRoute.value.query.modelLayer).toBe("knowledge");
+        expect(route.personalStateSaves.some(value => value.preferredModelLayer === "knowledge")).toBe(true);
+        expect(element.querySelector("[data-node-inspector]")).toBeNull();
+        for (const [member, dataName] of [["instanceGraph", "overview"], ["graphSearchClassPicker", "rows"]]) {
+          expect(route.readLog.some(read => read.member === member && read.dataName === dataName && read.inputs.modelLayer === "knowledge"), `${member}.${dataName}`).toBe(true);
+        }
+      });
+      Array.from(element.querySelectorAll<HTMLButtonElement>(".db-model-scope button")).find(button => button.textContent?.trim() === "All")!.click();
+      await vi.waitFor(() => expect(route.router.currentRoute.value.query.modelLayer).toBe("all"));
+      await route.router.push("/browser/data");
+      await vi.waitFor(() => expect(route.router.currentRoute.value.query.modelLayer).toBe("all"));
+    } finally { app.unmount(); }
+  });
+
+  it("restores the saved scope and follows an old knowledge type link to its owning layer", async () => {
+    const route = mountBrowserRoute({ savedModelLayer: "knowledge" });
+    let mounted = await route.open(dataBrowserUse.path);
+    try {
+      await vi.waitFor(() => expect(route.readLog.some(read => read.member === "instanceGraph" && read.inputs.modelLayer === "knowledge")).toBe(true));
+    } finally { mounted.app.unmount(); }
+    const linked = mountBrowserRoute({ savedModelLayer: "business" });
+    mounted = await linked.open("/browser/data?viewMode=table&selectedClass=platform%3AObjectType~%2Fepisteme_document");
+    try {
+      await vi.waitFor(() => {
+        expect(linked.router.currentRoute.value.query.modelLayer).toBe("knowledge");
+        expect(linked.router.currentRoute.value.query.selectedClass).toBe("platform:ObjectType~/episteme_document");
+        expect(linked.readLog.some(read => read.member === "classPicker" && read.inputs.modelLayer === "knowledge")).toBe(true);
+      });
+    } finally { mounted.app.unmount(); }
   });
 
   it("loads instance graph overview & connections by default, inspects selected node with ObjectSummary, navigates to /browser/views, and saves per-person positions without localStorage", async () => {

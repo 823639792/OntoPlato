@@ -7,6 +7,12 @@
 
 四层本体没有统一的可筛属性表，也没有「配置呈现」这套读法：在 `"platform"` 下 `classAttributesProbe` 与 `detailBinding` 不挂载，「筛选与排序」按钮因此不出现（只剩搜索、列显隐、CSV 与分页），呈现配置入口也自动关闭。四层的实例搜索与实例表格没有快照版本，不发 `version`；表格的行只有在所属类型真有详情页时才带 `detailPath`。
 
+## 业务对象与知识对象
+
+业务实例来源下提供「业务对象 / 知识对象 / 全部」切换；默认业务对象，使用面板按人状态记住选择，并支持 `modelLayer=business|knowledge|all` 深链接。分类复用 `OntologyModelLayer` 的已登记知识类型定义，不按名称前缀或适配器猜测。
+
+范围同时作用于类型目录、全局实例搜索、采样总览和统计。图谱邻域不受此展示范围限制，仍按当前身份和调用范围读取跨模型关系。带 `selectedClass` 的旧链接通过 `instanceType` 读取类型所属层，自动定位到对应范围；全部视图保留全部范围。切换范围清除旧类型、搜索、筛选和已展开邻域。
+
 ## 公开状态
 - `viewMode`（深链，默认 `"graph"`）：`"graph"`（实例图谱）或 `"table"`（表格）。
 - `selectedClass`（深链，`platform:ObjectType` / `platform:OntologyType`）：表格模式当前选中的类型；地址里写作 `<类名>~<主键>`（如 `platform:ObjectType~Order`），旧深链 `/browser/data/<className>` 会重定向至 `/browser/data?selectedClass=platform:ObjectType~<className>&viewMode=table`。
