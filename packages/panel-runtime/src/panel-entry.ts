@@ -73,3 +73,4 @@ export type { PanelStateStore } from "./core/state";
  * fallback): a panel shows an application by `<component :is="appIcon(key)">`, never by the key's text.
  */
 export { appIcon } from "@ontomato/foundation-ui/icons";
+export { useApplicationFiles } from "./core/application-files";

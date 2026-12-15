@@ -1,5 +1,9 @@
 # Shared by production and development; credentials and query strings are never logged.
-log_format gateway '$remote_addr $request_method $uri $status $body_bytes_sent';
+map $uri $logged_uri {
+  default $uri;
+  ~^(?<file_access_prefix>.*/api/application-file-resources/)[^/]+(?<file_access_tail>/.*)$ $file_access_prefix[redacted]$file_access_tail;
+}
+log_format gateway '$remote_addr $request_method $logged_uri $status $body_bytes_sent';
 geo $trusted_proxy {
   default 0;
   ${TRUSTED_PROXY_CIDR} 1;
