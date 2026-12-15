@@ -205,6 +205,69 @@ class PlatformScheduleTest extends PostgresTestDatabase {
         "frequency", object("kind", "event"), "notifyEmail", null);
   }
 
+  private static ObjectNode publicEventInput(int maxPerMinute) {
+    return object("title", "Collect feedback",
+        "content", object(
+            "source", object("kind", "event",
+                "ingress", object("kind", "http", "access", "public", "maxPerMinute", maxPerMinute,
+                    "eventTypes", List.of("feedback.submitted"))),
+            "activation", object(
+                "kind", "agentMailbox",
+                "id", "agent-duty",
+                "instruction", "Register the feedback.")),
+        "frequency", object("kind", "event"), "notifyEmail", null);
+  }
+
+  private static String cloudEvent(UUID id, String type, String text) {
+    return object("specversion", "1.0", "id", id.toString(), "source", "report-skill", "type", type,
+        "data", object("text", text)).toString();
+  }
+
+  @Test
+  void publicHttpIngressAdmitsAnonymousEventsAsItsExecutorWithinItsLimitAndAnswersOnlyTheRun() throws Exception {
+    // Opening a trigger to anyone is publishing it beyond its author: it needs the trigger change operation.
+    var key = UUID.randomUUID();
+    assertThrows(ResponseStatusException.class, () -> tasks.create(key, publicEventInput(1), "en", true));
+    when(policy.managementOperations(anyString(), eq(Set.of("schedule-management"))))
+        .thenReturn(Set.of(io.ontomato.dataengine.service.authorization.ObjectSave.TRIGGER, PlatformTasks.CHANGE));
+    assertEquals("alice", tasks.create(key, publicEventInput(1), "en", true).task().path("reviewedBy").asText());
+    String member = tasks.create(UUID.randomUUID(), eventInput(), "en", true).task().path("id").asText();
+    var language = mock(LangService.class);
+    when(language.get(anyString(), anyString())).thenReturn("at most {limit}");
+    var anonymous = MockMvcBuilders.standaloneSetup(new PlatformTaskController(tasks, language)).build();
+    auth(null);
+
+    UUID first = UUID.randomUUID();
+    for (int attempt = 0; attempt < 2; attempt++) {
+      // The same event sent again replays its run and does not use up the limit.
+      anonymous.perform(post("/platform/triggers/{id}/events", key).contentType(MediaType.APPLICATION_JSON)
+              .content(cloudEvent(first, "feedback.submitted", "Export is slow")))
+          .andExpect(status().isAccepted())
+          .andExpect(content().json("{\"id\":\"" + first + "\",\"status\":\"queued\"}", true));
+    }
+    assertEquals("alice", store.run(first).snapshot().executorId());
+    anonymous.perform(post("/platform/triggers/{id}/events", key).contentType(MediaType.APPLICATION_JSON)
+            .content(cloudEvent(UUID.randomUUID(), "feedback.submitted", "Charts are blank")))
+        .andExpect(status().isTooManyRequests())
+        .andExpect(jsonPath("$.error.code").value("RATE_LIMITED"))
+        .andExpect(jsonPath("$.error.message").value("at most 1"));
+    anonymous.perform(post("/platform/triggers/{id}/events", key).contentType(MediaType.APPLICATION_JSON)
+            .content(cloudEvent(UUID.randomUUID(), "feedback.submitted", "x".repeat(PlatformTasks.PUBLIC_EVENT_MAX_BYTES))))
+        .andExpect(status().isPayloadTooLarge())
+        .andExpect(jsonPath("$.error.code").value("EVENT_TOO_LARGE"));
+    // A trigger that keeps its ingress for members still needs a signed-in caller.
+    anonymous.perform(post("/platform/triggers/{id}/events", member).contentType(MediaType.APPLICATION_JSON)
+            .content(cloudEvent(UUID.randomUUID(), "work.item.queued", "Queued")))
+        .andExpect(status().isUnauthorized());
+    auth(alice);
+    UUID signedIn = UUID.randomUUID();
+    http.perform(post("/platform/triggers/{id}/events", member).contentType(MediaType.APPLICATION_JSON)
+            .content(cloudEvent(signedIn, "work.item.queued", "Queued")))
+        .andExpect(status().isAccepted())
+        .andExpect(jsonPath("$.snapshot.executorId").value("alice"));
+    assertEquals(2, jdbc.queryForObject("SELECT count(*) FROM trigger_run", Integer.class));
+  }
+
   @Test
   void enabledEventTriggerDoesNotScheduleAWallClockRun() {
     var key = UUID.randomUUID();

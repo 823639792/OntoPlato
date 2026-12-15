@@ -406,6 +406,13 @@ public class TaskStore {
     return rows == 1 ? run(id) : null;
   }
 
+  /** Runs this trigger admitted during the last minute, whatever became of them. */
+  public int admittedInLastMinute(String taskId) {
+    return db.queryForObject(
+        "SELECT count(*)::integer FROM trigger_run WHERE task_id=? AND started_at > now() - interval '1 minute'",
+        Integer.class, taskId);
+  }
+
   public Run admitEvent(Trigger task, String executor, UUID id, String trigger,
       TaskDefinition definition, String orderingKey) {
     int rows = db.update("""
