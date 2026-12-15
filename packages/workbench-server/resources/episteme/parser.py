@@ -16,7 +16,7 @@ import xml.etree.ElementTree as ET
 from html.parser import HTMLParser
 from zipfile import ZipFile
 
-VERSION = "episteme-parser/4"
+VERSION = "episteme-parser/5"
 MAX_BYTES = 64 * 1024 * 1024
 MAX_PAGES = 1000
 MAX_EMBEDDED_IMAGE_OCR = 64
@@ -59,7 +59,8 @@ def ocr(path, page=1, kind="image"):
     language = os.environ.get("EPISTEME_OCR_LANGUAGES", "chi_sim+eng")
     result = run(["tesseract", str(Path(path).resolve()), "stdout", "-l", language, "--psm", "11", "-c", "tessedit_create_tsv=1"]).decode("utf-8")
     groups = {}
-    for row in csv.DictReader(io.StringIO(result), delimiter="\t"):
+    # Tesseract TSV contains literal quotes, not CSV-escaped text fields.
+    for row in csv.DictReader(io.StringIO(result), delimiter="\t", quoting=csv.QUOTE_NONE):
         if row["level"] != "5" or not row.get("text", "").strip():
             continue
         key = (row["block_num"], row["par_num"])

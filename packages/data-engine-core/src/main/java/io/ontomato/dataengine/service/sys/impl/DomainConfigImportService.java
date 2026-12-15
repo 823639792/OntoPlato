@@ -12,6 +12,7 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.ontomato.dataengine.productstorage.GovernedEntryDependencies;
 import io.ontomato.dataengine.productstorage.GovernedProductStorageService;
+import io.ontomato.dataengine.productstorage.RailDefaults;
 import io.ontomato.dataengine.productstorage.ProductStorageTypes;
 import io.ontomato.dataengine.bean.function.Function;
 import io.ontomato.dataengine.bean.metricView.MetricView;
@@ -48,9 +49,11 @@ import io.ontomato.dataengine.dao.KnowledgeEntity;
 import io.ontomato.dataengine.dao.sys.*;
 import io.ontomato.dataengine.service.ActionService;
 import io.ontomato.dataengine.service.AdminService;
+import io.ontomato.dataengine.service.ComponentReferences;
 import io.ontomato.dataengine.service.KnowledgeService;
 import io.ontomato.dataengine.service.MetricViewService.DomainConfigBinding;
 import io.ontomato.dataengine.service.OwnerFieldRefusal;
+import io.ontomato.dataengine.service.authorization.ApplicationEntryPolicies;
 import io.ontomato.dataengine.service.authorization.AuthorizationPolicies;
 import io.ontomato.dataengine.service.authorization.AuthorizationTypes.ObjectGrant;
 import io.ontomato.dataengine.service.authorization.AuthorizationTypes.ObjectTarget;
@@ -67,6 +70,7 @@ import java.util.LinkedHashMap;
 import java.util.UUID;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -77,7 +81,7 @@ import org.springframework.web.server.ResponseStatusException;
 public class DomainConfigImportService {
     private static final String EXTERNAL_REFERENCE =
             "Target Actions or Functions are referenced by platform schedules outside the package. Resolve those task references before replacing configuration.";
-    private static final Set<Kind> JAVA_KINDS = Set.of(Kind.ENTRY, Kind.APPLICATION, Kind.WORKFLOW, Kind.TRIGGER, Kind.AGENT);
+    private static final Set<Kind> JAVA_KINDS = Set.of(Kind.ENTRY, Kind.APPLICATION, Kind.WORKFLOW, Kind.TRIGGER);
     private static final Set<Kind> PRODUCT_STORAGE_KINDS = Set.of(Kind.PANEL, Kind.PROJECTION, Kind.COMPONENT, Kind.AGENT, Kind.SKILL);
 
     private static final List<DomainDataTable> TABLES = DomainDataTable.CONFIG_PACKAGE_TABLES;
@@ -144,6 +148,8 @@ public class DomainConfigImportService {
                     Function.OPERATION_PRODUCT,
                     Function.OPERATION_PRODUCT,
                     Function.ORIGIN_SYSTEM);
+    private static final String BUILTIN_APPLICATIONS =
+            "SELECT id FROM sys_application WHERE domain_id IS NULL AND kind IN ('native', 'link')";
     private static final String REASON_NON_MIGRATED_OBJECT_TYPE = "non_migrated_object_type";
     private static final String REASON_RETAINED_ASSET = "retained_asset";
     private static final String REASON_UNPUBLISHED_METRIC = "unpublished_metric";
@@ -247,6 +253,11 @@ public class DomainConfigImportService {
                         + String.join(", ", table.keys()) + "), '[]'::jsonb) FROM release_object_grants t WHERE t.excluded_reason IS NULL)";
             }
             String row = switch (table) {
+                case DOMAIN_RAIL_DEFAULT -> release ? """
+                        to_jsonb(t) || jsonb_build_object('builtin_applications', (SELECT coalesce(jsonb_agg(id ORDER BY id), '[]'::jsonb)
+                            FROM (%s) builtins WHERE EXISTS (SELECT FROM jsonb_array_elements(t.items) item
+                                WHERE item ->> 'kind' = 'application' AND item ->> 'id' = builtins.id)))
+                        """.formatted(BUILTIN_APPLICATIONS) : "to_jsonb(t)";
                 case OBJECT_POLICY_GRANT -> "CASE WHEN " + RETAINED
                         + " THEN to_jsonb(t) || '{\"retained_asset_target\":true}'::jsonb ELSE to_jsonb(t) END";
                 default -> "to_jsonb(t)";
@@ -285,6 +296,8 @@ public class DomainConfigImportService {
     private final PostPermissionSvc permissions;
     private final GovernedProductStorageService products;
     private final EpistemeStartupReconciler episteme;
+    @Autowired
+    private RailDefaults railDefaults;
 
     public DomainConfigImportService(JdbcTemplate jdbc, TransactionTemplate transactions, ObjectMapper json, UserSvc users,
             FunctionService functions, MetricViewService metrics, VectorRebuildService vectors,
@@ -322,7 +335,9 @@ public class DomainConfigImportService {
     public record GrantImpact(long removedGrants, long removedWorkflowGrants, long removedProductGrants,
             List<AffectedAsset> workflowMetrics, List<AffectedAsset> productFunctions,
             long preservedGrants, long restoredGrants, List<SkippedGrant> skippedGrants) {}
-    public record ImportResult(Map<String, Integer> counts, Map<String, List<IdMapping>> idMap, GrantImpact authorizationChanges) {}
+    public record SkippedRailDefault(String kind, String id, String reason) {}
+    public record ImportResult(Map<String, Integer> counts, Map<String, List<IdMapping>> idMap,
+            GrantImpact authorizationChanges, List<SkippedRailDefault> skippedRailDefaults) {}
 
     public JsonNode snapshot(String domain, String kind) throws JsonProcessingException {
         return snapshot(domain, kind, Locale.SIMPLIFIED_CHINESE);
@@ -356,6 +371,19 @@ public class DomainConfigImportService {
         if (release && hasVectorRows(result.path("tables"))
                 && vectors.status(domain).getState() != VectorRebuildStatus.State.READY)
             throw invalid("Source vectors are not ready; finish the vector rebuild before exporting a release");
+        if (release) {
+            for (var row : result.path("tables").path(DOMAIN_RAIL_DEFAULT.key())) {
+                var refs = RailDefaults.parseItems(row.path("items"));
+                var agents = ((ObjectNode) row).putObject("preset_agents");
+                var agentIds = refs.stream().filter(item -> RailDefaults.AGENT.equals(item.kind()))
+                        .map(RailDefaults.Item::id).collect(Collectors.toSet());
+                if (!agentIds.isEmpty()) {
+                    railDefaults.presetKinds(domain).forEach((id, preset) -> {
+                        if (agentIds.contains(id)) agents.put(id, preset);
+                    });
+                }
+            }
+        }
         enrichExcludedReasons(result, release, locale);
         return result;
     }
@@ -571,7 +599,6 @@ public class DomainConfigImportService {
 
     void requireExternalTargets(String domain, Map<RegistrationTarget, Row> external) {
         var javaTargets = external.keySet().stream().filter(target -> JAVA_KINDS.contains(target.kind()))
-                .filter(target -> target.kind() != Kind.AGENT || OntologyAgentStore.RETRIEVER.equals(target.key()))
                 .filter(target -> !isObjectDetailEntry(target))
                 .toList();
         Map<RegistrationTarget, Integer> matches = new HashMap<>();
@@ -580,7 +607,6 @@ public class DomainConfigImportService {
                     .forEach(target -> matches.merge(target, 1, Integer::sum));
         }
         external.keySet().stream().filter(target -> PRODUCT_STORAGE_KINDS.contains(target.kind()))
-                .filter(target -> target.kind() != Kind.AGENT || !OntologyAgentStore.RETRIEVER.equals(target.key()))
                 .filter(target -> products.registered(domain, ProductStorageTypes.Kind.valueOf(target.kind().name()), target.key()))
                 .forEach(target -> matches.put(target, 1));
         external.keySet().stream().filter(DomainConfigImportService::isObjectDetailEntry)
@@ -615,6 +641,9 @@ public class DomainConfigImportService {
         if (!dryRun && episteme != null) {
             episteme.acquireReconciliationLock();
         }
+        if (!dryRun) {
+            jdbc.execute("SELECT pg_advisory_xact_lock(" + ApplicationEntryPolicies.PLATFORM_COMPONENT_LOCK_KEY + ")");
+        }
         String lockMode = dryRun ? "ROW EXCLUSIVE" : "SHARE ROW EXCLUSIVE";
         jdbc.execute("LOCK TABLE " + TABLES.stream().map(DomainDataTable::sql).collect(Collectors.joining(", "))
                 + " IN " + lockMode + " MODE");
@@ -625,6 +654,16 @@ public class DomainConfigImportService {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "TARGET_CHANGED");
         requireTargetVectors(request.bundle(), domain);
         requireNoScheduleReferences(request.expectedTables());
+        if (!dryRun) {
+            for (var item : prepared.grants()) {
+                var target = item.grant().target();
+                if (target.kind() == Kind.COMPONENT
+                        && ComponentReferences.isPlatformComponent(target.id())
+                        && !products.registered(domain, ProductStorageTypes.Kind.COMPONENT, target.id())) {
+                    throw item.row().invalid("no owner registration for " + target.kind() + ", key " + target.id());
+                }
+            }
+        }
 
         String previousGrants = dryRun ? null : jdbc.queryForObject(OBJECT_ROWS, String.class, domain);
         var ids = mapIds(bundle, domain);
@@ -632,6 +671,7 @@ public class DomainConfigImportService {
         remapRows(bundle, domain, ids, memberIds);
         deleteReplacedRows(bundle, domain);
         var counts = restoreRows(bundle, domain, ids, memberIds, locale);
+        var skippedRailDefaults = restoreRailDefaults(bundle, domain, counts);
         EpistemeStartupReconciler.ReconcileStep epistemeStep =
                 !dryRun && episteme != null ? episteme.reconcileSchemaAndActionsIfInstalled(domain) : null;
         List<SkippedGrant> skipped = restoreGrants(prepared.grants(), domain, ids, bundle);
@@ -650,7 +690,7 @@ public class DomainConfigImportService {
         Map<String, List<IdMapping>> report = new LinkedHashMap<>();
         ids.forEach((table, pairs) -> report.put(table.key(), pairs.entrySet().stream()
                 .map(entry -> new IdMapping(entry.getKey(), entry.getValue())).toList()));
-        return new ImportResult(counts, report, impact);
+        return new ImportResult(counts, report, impact, skippedRailDefaults);
     }
 
     private void requireNoScheduleReferences(JsonNode snapshot) {
@@ -664,7 +704,7 @@ public class DomainConfigImportService {
     private Map<DomainDataTable, Map<String, String>> mapIds(DomainConfigPackage bundle, String domain) {
         Map<DomainDataTable, Map<String, String>> ids = new EnumMap<>(DomainDataTable.class);
         bundle.tables().forEach((table, rows) -> {
-            if (table.keys().size() != 1) return;
+            if (table == DOMAIN_RAIL_DEFAULT || table.keys().size() != 1) return;
             Map<String, String> mapping = new LinkedHashMap<>();
             for (Row row : rows) {
                 String id = row.text(table.id());
@@ -731,8 +771,10 @@ public class DomainConfigImportService {
     }
 
     private void deleteReplacedRows(DomainConfigPackage bundle, String domain) {
-        for (DomainDataTable table : DELETES)
-            jdbc.update(SCOPE + "DELETE FROM " + table.sql() + " WHERE " + table.packageWhere(), domain);
+        for (DomainDataTable table : DELETES) {
+            if (bundle.tables().containsKey(table))
+                jdbc.update(SCOPE + "DELETE FROM " + table.sql() + " WHERE " + table.packageWhere(), domain);
+        }
 
         for (DomainDataTable table : List.of(SYS_ROLE, SYS_POST)) {
             var ids = bundle.tables().get(table).stream().map(row -> row.text("id")).toArray();
@@ -748,6 +790,29 @@ public class DomainConfigImportService {
             if (Objects.equals(type, PolicyTypes.OBJECT)) policies.restoreObjectGrants(domain, policy, List.of());
             if (Objects.equals(type, PolicyTypes.MANAGEMENT)) policies.restoreManagementOperations(domain, policy, List.of());
         }
+    }
+
+    private List<SkippedRailDefault> restoreRailDefaults(DomainConfigPackage bundle, String domain,
+            Map<String, Integer> counts) {
+        if (!bundle.tables().containsKey(DOMAIN_RAIL_DEFAULT)) return List.of();
+        var skipped = new ArrayList<SkippedRailDefault>();
+        saveRows(DOMAIN_RAIL_DEFAULT, bundle.tables(), counts, row -> {
+            List<RailDefaults.Item> items = row.payload("items");
+            if (bundle.sourceDomain().equals(domain)) {
+                railDefaults.save(domain, items);
+                return;
+            }
+            var sourceApps = row.node("builtin_applications").valueStream().map(JsonNode::textValue).collect(Collectors.toSet());
+            var targetApps = sourceApps.isEmpty() ? Set.<String>of() : Set.copyOf(jdbc.queryForList(BUILTIN_APPLICATIONS, String.class));
+            var sourcePresets = new LinkedHashMap<String, String>();
+            row.node("preset_agents").properties().forEach(entry -> sourcePresets.put(entry.getKey(), entry.getValue().textValue()));
+            var targetPresets = sourcePresets.isEmpty() ? Map.<String, String>of() : railDefaults.presetIds(domain);
+            var release = RailDefaults.release(items, sourceApps, sourcePresets, targetApps, targetPresets);
+            release.skipped().forEach(item -> skipped.add(new SkippedRailDefault(item.item().kind(), item.item().id(),
+                    item.builtin() ? "missing_target" : REASON_NON_MIGRATED_OBJECT_TYPE)));
+            railDefaults.save(domain, release.items());
+        });
+        return List.copyOf(skipped);
     }
 
     private Map<String, Integer> restoreRows(DomainConfigPackage bundle, String domain, Map<DomainDataTable, Map<String, String>> ids,

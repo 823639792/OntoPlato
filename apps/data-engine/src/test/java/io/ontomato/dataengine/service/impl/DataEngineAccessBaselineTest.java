@@ -96,7 +96,8 @@ class DataEngineAccessBaselineTest {
             "IdentityPluginAdminController");
     private static final Set<String> SERVICE_CONTROLLERS = Set.of(
             "EntryDependencyController",
-            "KnowledgeSubmissionController", "MetricSettlementController", "ProductSourceFunctionController",
+            "KnowledgeSubmissionController", "MetricSettlementController",
+            "PlatformComponentPackageController", "ProductSourceFunctionController",
             "WorkbenchPanelReadsController");
     private static final Map<String, Set<String>> SERVICE_METHODS = Map.of(
             "AgentExecutionController", Set.of("validate", "prepare", "resolve"),
@@ -318,6 +319,9 @@ class DataEngineAccessBaselineTest {
         }
         if ("PraxisStepCredentialController".equals(controller)) {
             return "register".equals(method) ? "praxis-service-token-and-user" : "praxis-service-token";
+        }
+        if ("PraxisWorkflowController".equals(controller)) {
+            return "praxis-service-token";
         }
         if ("InternalDomainController".equals(controller)) {
             return "service-token-or-praxis-service-token";

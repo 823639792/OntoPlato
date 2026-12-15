@@ -1,5 +1,25 @@
 [
   {
+    "key": "Episteme.errors.EPISTEME_DOCUMENT_DELETED",
+    "value": "文档已删除，请先从回收站恢复"
+  },
+  {
+    "key": "Episteme.errors.EPISTEME_DOCUMENT_PROCESSING",
+    "value": "文档仍有处理任务，请等待结束或取消任务后重试"
+  },
+  {
+    "key": "Episteme.errors.EPISTEME_TASK_STATUS_UNAVAILABLE",
+    "value": "无法确认文档处理任务状态，暂不能删除，请稍后重试"
+  },
+  {
+    "key": "Episteme.errors.EPISTEME_DEFAULT_SPACE_PROTECTED",
+    "value": "默认“我的知识空间”不能删除"
+  },
+  {
+    "key": "Episteme.errors.EPISTEME_SPACE_REVISION_CHANGED",
+    "value": "知识空间已被其他操作更新，请刷新后重试"
+  },
+  {
     "key": "panels.modelSettings.modelCount",
     "value": "{count} 个模型"
   },
@@ -2254,6 +2274,14 @@
   {
     "key": "platformSchedules.frequency.belowMinimum",
     "value": "数字必须大于或等于 {limit}"
+  },
+  {
+    "key": "platformSchedules.publicEvent.rateLimited",
+    "value": "该任务触发每分钟最多接收 {limit} 个事件，请稍后再试。"
+  },
+  {
+    "key": "platformSchedules.publicEvent.tooLarge",
+    "value": "事件过大：免登录发送的事件不能超过 {limit} KB。"
   },
   {
     "key": "Trigger.effect.unsupported",

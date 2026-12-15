@@ -6,7 +6,6 @@ import {
   panelAddress,
   usePanelContext,
   usePanelFormDraft,
-  usePanelOperation,
   usePanelOutput,
   valueAt,
 } from "@ontomato/sdk/panel";
@@ -220,11 +219,7 @@ await mountPanel({
       label: t(`section.${key}`),
     })));
     const activeSectionLabel = computed(() => t(`section.${activeSection.value}`));
-    const activeSectionHint = computed(() =>
-      activeSection.value === "sharing" && agentCategory.value === "system"
-        ? t("sectionHint.sharingSystem")
-        : t(`sectionHint.${activeSection.value}`),
-    );
+    const activeSectionHint = computed(() => t(`sectionHint.${activeSection.value}`));
     const enabledStatusOptions = computed(() => [
       { value: "enabled", label: t("form.statusEnabled") },
       { value: "disabled", label: t("form.statusDisabled") },
@@ -543,16 +538,19 @@ await mountPanel({
           label: option?.label || skill.name || key,
           description: option?.description || "",
           unavailable: option?.unavailable ?? null,
+          locked: option?.locked ?? null,
           preload: skill.preload === true,
         }];
       });
     }
 
     function removeSkill(currentValue, key, set) {
+      if (skillOptionsByKey.value.get(key)?.locked) return;
       set((Array.isArray(currentValue) ? currentValue : []).filter((skill) => runtimeSkillKey(skill) !== key));
     }
 
     function setSkillPreload(currentValue, key, preload, set) {
+      if (skillOptionsByKey.value.get(key)?.locked) return;
       set((Array.isArray(currentValue) ? currentValue : []).map((skill) => {
         if (runtimeSkillKey(skill) !== key) return skill;
         const next = { ...skill };
@@ -573,10 +571,26 @@ await mountPanel({
       const handle = formHandle.value;
       if (!handle) return;
       const byKey = skillOptionsByKey.value;
+      const existingByKey = new Map(
+        (Array.isArray(handle.values.value?.skills) ? handle.values.value.skills : [])
+          .flatMap((skill) => {
+            const key = runtimeSkillKey(skill);
+            return key ? [[key, skill]] : [];
+          }),
+      );
       const next = [];
+      const seen = new Set();
+      for (const [key, skill] of existingByKey.entries()) {
+        if (!byKey.get(key)?.locked) continue;
+        seen.add(key);
+        next.push(skill);
+      }
       for (const key of Array.isArray(keys) ? keys : []) {
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const existing = existingByKey.get(key);
         const option = byKey.get(key);
-        const value = option?.value ?? runtimeSkillFromKey(key);
+        const value = existing ?? option?.value ?? runtimeSkillFromKey(key);
         if (value) next.push(value);
       }
       handle.set("/skills", next);
@@ -753,41 +767,6 @@ await mountPanel({
       }));
     }
 
-    function settledOutcome(receipt) {
-      if (!receipt || receipt.decision !== "confirm") return null;
-      return receipt.response?.kind === "dispatched" ? receipt.response.outcome ?? null : null;
-    }
-
-    async function onRemoveSettled(receipt) {
-      const outcome = settledOutcome(receipt);
-      if (!outcome) return;
-      if (outcome.kind !== "success") {
-        if (outcome.message) {
-          notify({ kind: "error", text: outcome.message });
-        }
-        return;
-      }
-      notify({ kind: "success", text: outcome.message || t("detail.deleted") });
-      if (selectedKey.value) state.set("selected", null);
-      await nextTick();
-      void navigate(catalogPath.value).catch(() => undefined);
-    }
-
-    const removeOp = usePanelOperation("remove", "delete", {
-      available: () => detailReady.value && !creating.value,
-      onSettled: onRemoveSettled,
-    });
-    const deleteDescriptor = computed(() =>
-      removeOp.state.value.status === "ready" ? removeOp.state.value.value?.delete ?? null : null,
-    );
-    const canRunDelete = computed(() =>
-      !creating.value && detailReady.value && Boolean(deleteDescriptor.value) && !deleteDescriptor.value.unavailable,
-    );
-
-    function onMoreCommand(command) {
-      if (command === "delete") void removeOp.run().catch(() => undefined);
-    }
-
     async function openChat() {
       if (!selectedKey.value) return;
       if (detailDraft.value?.dirty) {
@@ -874,10 +853,8 @@ await mountPanel({
       removeDelegationTarget,
       openDelegationPicker,
       onDelegationPickerConfirm,
-      canRunDelete,
       goBack,
       openChat,
-      onMoreCommand,
       retry,
       onSaved,
     };

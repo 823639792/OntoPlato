@@ -38,6 +38,7 @@ public class EpistemeController {
         }
     }
     @org.springframework.beans.factory.annotation.Autowired private EpistemeSpaceAccess spaceAccess;
+    @org.springframework.beans.factory.annotation.Autowired private EpistemeDocumentLifecycle documentLifecycle;
     private final EpistemeSchema schema;
     private final EpistemeActions actions;
     private final SaTokenIdentityService identity;
@@ -129,7 +130,16 @@ public class EpistemeController {
             var user = queryAccess.access(request).user();
             for (Object value : rows) {
                 var row = (JSONObject) value;
-                row.put("access_role", switch (spaceAccess.role(user, row)) { case 3 -> "manager"; case 2 -> "contributor"; default -> "reader"; });
+                int role = spaceAccess.role(user, row);
+                row.put("access_role", switch (role) { case 3 -> "manager"; case 2 -> "contributor"; default -> "reader"; });
+                row.put("can_delete", role == 3 && !EpistemeSpaceAccess.isDefaultPersonalSpace(user.getDomainId(), row));
+            }
+        }
+        if ("document".equals(kind) && documentLifecycle != null) {
+            var user = queryAccess.access(request).user();
+            for (Object value : rows) {
+                var row = (JSONObject) value;
+                row.put("can_delete", documentLifecycle.canManage(user, row));
             }
         }
         if ("version".equals(kind)) {
@@ -142,6 +152,16 @@ public class EpistemeController {
             }
         }
         return rows;
+    }
+
+    @PostMapping("/episteme/recycle-bin")
+    public Object recycleBin(@RequestBody Map<String, Object> input, HttpServletRequest request) {
+        return reads.deletedDocuments(queryAccess.access(request), EpistemeReadService.eq("space_id", JSONObject.from(input).getString("space_id")), true);
+    }
+
+    @PostMapping("/episteme/document-deletion-preview")
+    public Object documentDeletionPreview(@RequestBody Map<String, Object> input, HttpServletRequest request) {
+        return documentLifecycle.preview(queryAccess.access(request), JSONObject.from(input).getString("document_id"), request.getHeader(ControllerConst.LANG_HEADER_KEY));
     }
 
     @PostMapping("/episteme/search")
