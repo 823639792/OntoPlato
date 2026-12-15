@@ -389,7 +389,7 @@ html:root .product-branded-shell .account-avatar {
 }
 .platform-shell .personal-home-page.app-page > .app-page-body {
   background: var(--home-canvas);
-  padding-block: var(--spacing-lg) calc(var(--spacing-xl) + var(--pane-dock-space, 0px));
+  padding-block: var(--spacing-lg) var(--spacing-xl);
 }
 .platform-shell .personal-home-page .personal-workspace-intro h1 {
   color: var(--el-text-color-primary);
@@ -570,4 +570,77 @@ html:root .ontology-manager .data-browser-table .el-table .el-table__body tr.cur
     --transition-base: 0ms;
     --transition-slow: 0ms;
   }
+}
+
+/* Keep the initial conversation welcome and composer together at the center. */
+.product-branded-shell .business-conversation-shell .empty:has(.empty-agent-name) {
+  align-items: safe center;
+  overflow-y: auto;
+  min-height: 0;
+}
+.product-branded-shell .business-conversation-shell .empty-inner:has(.empty-agent-name) {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xl);
+}
+.product-branded-shell .business-conversation-shell .empty-welcome:has(.empty-agent-name) {
+  margin: 0;
+  padding: 0;
+}
+.product-branded-shell .business-conversation-shell .empty-agent:has(.empty-agent-name) {
+  justify-content: center;
+  gap: var(--spacing-md);
+  margin-bottom: var(--spacing-xl);
+}
+.product-branded-shell .business-conversation-shell .empty-agent:has(.empty-agent-name) > .agent-avatar {
+  border-radius: var(--radius-md);
+}
+.product-branded-shell .business-conversation-shell .empty-agent-name {
+  color: var(--el-text-color-primary);
+  font-size: var(--text-3xl);
+  line-height: var(--leading-tight);
+  font-weight: var(--font-semibold);
+  letter-spacing: -0.02em;
+}
+.product-branded-shell .business-conversation-shell .empty-welcome:has(.empty-agent-name) .greeting {
+  text-align: center;
+  font-size: var(--text-xl);
+  line-height: var(--leading-xl);
+  font-weight: var(--font-medium);
+  margin-bottom: var(--spacing-md);
+}
+.product-branded-shell .business-conversation-shell .empty-welcome:has(.empty-agent-name) .agent-description {
+  text-align: center;
+  margin: 0 auto;
+  font-size: var(--text-sm);
+  line-height: var(--leading-reading);
+}
+
+/* Match the app builder welcome hierarchy to the knowledge inquiry welcome. */
+.product-branded-shell .empty-welcome:has([data-application="app-builder"].welcome-heading) .empty-agent {
+  gap: var(--spacing-md);
+  margin-bottom: var(--spacing-xl);
+}
+.product-branded-shell .empty-welcome:has([data-application="app-builder"].welcome-heading) .empty-agent-copy {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--spacing-xs);
+}
+.product-branded-shell .empty-welcome:has([data-application="app-builder"].welcome-heading) .empty-agent-name {
+  font-size: var(--text-xs);
+  line-height: var(--leading-xs);
+  color: var(--el-text-color-secondary);
+  font-weight: var(--font-normal);
+}
+.product-branded-shell .empty-welcome:has([data-application="app-builder"].welcome-heading) .greeting {
+  font-size: var(--text-xl);
+  line-height: var(--leading-xl);
+  font-weight: var(--font-medium);
+  margin-bottom: var(--spacing-md);
+  letter-spacing: 0;
+}
+.product-branded-shell .empty-welcome:has([data-application="app-builder"].welcome-heading) .agent-description {
+  font-size: var(--text-sm);
+  line-height: var(--leading-reading);
 }

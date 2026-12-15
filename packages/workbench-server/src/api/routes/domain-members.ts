@@ -1,5 +1,5 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
-import pg from "pg";
+import { getDataEnginePool } from "../../infrastructure/data-engine-postgres.js";
 import { Router } from "express";
 import { HttpError } from "../../utils/errors";
 import { wrap } from "../utils/agent-host";
@@ -18,15 +18,12 @@ import { wrap } from "../utils/agent-host";
 const SKEW_SECONDS = 120;
 const MAX_MEMBERS = 5_000;
 
-let pool: pg.Pool | null = null;
-
-function enginePool(): pg.Pool {
-  if (!pool) {
-    const connectionString = (process.env.DATA_ENGINE_DATABASE_URL || "").trim();
-    if (!connectionString) throw new HttpError(503, "Domain membership store is not configured", "MEMBERSHIP_UNCONFIGURED");
-    pool = new pg.Pool({ connectionString, max: 4, idleTimeoutMillis: 30_000 });
+function enginePool() {
+  try {
+    return getDataEnginePool();
+  } catch {
+    throw new HttpError(503, "Domain membership store is not configured", "MEMBERSHIP_UNCONFIGURED");
   }
-  return pool;
 }
 
 function assertionSecret(): string {

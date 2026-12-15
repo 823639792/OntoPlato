@@ -28,15 +28,14 @@ import {
   type PanelRecordReferenceFieldValue,
   type PanelRecordTagFieldValue,
 } from "@ontomato/contracts/panel-projection";
-import { DataState, type DataStateResult } from "@ontomato/foundation-ui/data-state";
+import { DataState, ErrorDisplay, type DataStateResult } from "@ontomato/foundation-ui/data-state";
 import { ElOption, ElSelect } from "element-plus/es/components/select/index";
-import { confirmDanger } from "@ontomato/platform-shell";
-import { appIcon, curatedIcon } from "@ontomato/platform-shell/icons";
-import { formatListTime } from "@ontomato/workbench-ui/utils/relative-time";
-import { slotOutputState, usePanelContext, useProjectionSlot } from "../panel/context";
-import type { PanelFormAdapters } from "../panel/forms";
-import { useLocalDraftStore } from "../panel/local-drafts";
-import { paramValues, type MemberReadyData } from "../panel/direct";
+import { confirmDanger } from "@ontomato/foundation-ui/overlay";
+import { appIcon, curatedIcon } from "@ontomato/foundation-ui/icons";
+import { slotOutputState, usePanelContext, useProjectionSlot } from "@ontomato/panel-runtime/core/context";
+import type { PanelFormAdapters } from "@ontomato/panel-runtime/core/forms";
+import { useLocalDraftStore } from "@ontomato/panel-runtime/core/local-drafts";
+import { paramValues, type MemberReadyData } from "@ontomato/panel-runtime/core/direct";
 import {
   classifyDispatchResponseForAction,
   classifyDispatchResponseForConfirmation,
@@ -44,25 +43,25 @@ import {
   PanelOperationDeferred,
   type PanelAgentActionContext,
   type PanelWriteResult,
-} from "../panel/instance";
+} from "@ontomato/panel-runtime/core/instance";
 import {
   createDeferredConfirmation,
   matchesExpectedTarget,
   PanelSubmissionStaleError,
   type SubmissionEvaluator,
-} from "../panel/operation-binding";
-import { useMember, useMemberData, useMemberOperations, useMemberOutput, useMemberParam, useMemberRefresh } from "../panel/member";
-import { admittedOperations, missingOperationDescriptorResult } from "../panel/member-operations";
-import { stageOperationUploads } from "../panel/operation-uploads";
+} from "@ontomato/panel-runtime/core/operation-binding";
+import { useMember, useMemberData, useMemberOperations, useMemberOutput, useMemberParam, useMemberRead, useMemberRefresh } from "@ontomato/panel-runtime/core/member";
+import { admittedOperations, missingOperationDescriptorResult } from "@ontomato/panel-runtime/core/member-operations";
+import { stageOperationUploads } from "@ontomato/panel-runtime/core/operation-uploads";
 import type {
   PlatformChildFieldReference,
   PlatformFieldReference,
   PlatformObjectRecord,
   TextHighlightRange,
-} from "../panel/platform-objects";
-import { projectionElement } from "../panel/projection-element";
-import { savePanelFile } from "../panel/save-file";
-import type { ListRowSlotOperation } from "../panel/slot-context";
+} from "@ontomato/panel-runtime/core/platform-objects";
+import { projectionElement } from "@ontomato/panel-runtime/core/projection-element";
+import { savePanelFile } from "@ontomato/panel-runtime/core/save-file";
+import type { ListRowSlotOperation } from "@ontomato/panel-runtime/core/slot-context";
 import {
   stateChildObject,
   stateObject,
@@ -70,8 +69,8 @@ import {
   type PanelFieldValue,
   type PanelStateChangeSource,
   type PanelStateWriteResult,
-} from "../panel/state";
-import { resolveValueMapEntry, type ResolvedValueMapEntry } from "./display-value";
+} from "@ontomato/panel-runtime/core/state";
+import { formatTypedTime, resolveValueMapEntry, type ResolvedValueMapEntry } from "./display-value";
 import { useContainerWidth } from "./container-width";
 import ListRowSlotHost from "./ListRowSlotHost.vue";
 import ObjectListBatchActions from "./ObjectListBatchActions.vue";
@@ -83,20 +82,24 @@ import OperationResult from "./OperationResult.vue";
 import RowDetailFormScope, { type RowDetailFormRegistration } from "./RowDetailFormScope";
 import TypedValue from "./TypedValue.vue";
 import {
+  extractOperationInputFieldErrors,
   formatOperationOutcome,
+  isTopLevelRefusal,
   resolveOperationInputFields,
   type OperationBatchReceipt as BatchReceipt,
   type OperationOutcome,
   type SingleOperationOutcome,
   agentOperationSecretRefusal,
   agentOperationUploadRefusal,
-} from "./operation-dispatch";
+} from "@ontomato/panel-runtime/core/operation-dispatch";
+import { useOperationAvailabilityMap } from "@ontomato/panel-runtime/core/panel-operation";
 import {
   isActionValuesEnvelope,
   hasAgentOperationSecretInput,
+  operationInputDescription,
   wrapActionOperationInput,
   type OperationInputField,
-} from "./operation-input-schema";
+} from "@ontomato/panel-runtime/core/operation-input-schema";
 import {
   allowedRowOperationInputKeys,
   filterAllowedRowOperationInput,
@@ -150,7 +153,7 @@ import type {
   ObjectListRowTone,
   ObjectListStateSnapshot,
   ObjectListTabsVariant,
-} from "./object-list-types";
+} from "@ontomato/panel-runtime/core/object-list-types";
 import {
   buildVirtualGridBands,
   computeScrollTopForIndex,
@@ -173,7 +176,9 @@ import {
   toFieldReference,
 } from "./record-field";
 import { textHighlightSegments } from "./text-highlight";
-import { useDataStateLabels } from "./data-state-labels";
+import { useDataStateLabels } from "@ontomato/panel-runtime/core/data-state-labels";
+import EntryLink from "./EntryLink.vue";
+import { childReferenceTarget, useEntryOpenable } from "./entry-navigation";
 import StatusDot from "./StatusDot.vue";
 
 type ObjectListSelection = ObjectListRef | PanelChildObjectIdentity;
@@ -257,6 +262,7 @@ const RESERVED_MEMBER_INPUTS = new Set([
   "checkDisabledWhen",
   "rowActionIconVariant",
   "metaField",
+  "rowOpenEntryPath",
 ]);
 
 interface ParsedListData {
@@ -453,6 +459,8 @@ const props = withDefaults(
     rowActionIconVariant?: "ghost" | "bordered";
     /** Optional field key rendered right-aligned on the second line beside the subtitle in compact `"list"` layout. */
     metaField?: string;
+    /** Optional target platform entry path opened by the panel's `@choose` handler; disables row activation and pointer styling when unopenable. */
+    rowOpenEntryPath?: string | null;
   }>(),
   {
     layout: "auto",
@@ -507,6 +515,7 @@ const props = withDefaults(
     checkDisabledWhen: undefined,
     rowActionIconVariant: undefined,
     metaField: undefined,
+    rowOpenEntryPath: undefined,
   },
 );
 
@@ -621,6 +630,7 @@ const { t, te, locale } = useI18n();
 const slot = useProjectionSlot();
 const panel = usePanelContext();
 const member = useMember();
+const { canOpen } = useEntryOpenable();
 const objectType = projectionElement(slot.projection).id;
 
 const datum = member.projection.data.rows;
@@ -780,8 +790,12 @@ const hasChooseListener = Boolean(
 const hasUpdateSelectedListener = Boolean(
   vnodeProps && (typeof vnodeProps["onUpdate:selected"] === "function" || Array.isArray(vnodeProps["onUpdate:selected"])),
 );
-const rowSelectable = hasSelectedBinding || hasChooseListener || hasUpdateSelectedListener;
-const rowActivatable = computed(() => rowSelectable || Boolean(props.openOutput));
+const rowChooseAllowed = computed(() =>
+  props.rowOpenEntryPath === undefined ? true : canOpen(props.rowOpenEntryPath),
+);
+const rowSelectable = computed(
+  () => hasSelectedBinding || hasUpdateSelectedListener || (hasChooseListener && rowChooseAllowed.value),
+);
 const cardHeaderActions = computed(() => isCards.value && props.rowActions?.placement === "header");
 const usesCursorPages = computed(() => pageMode === "cursor" && props.pagination === "pages");
 const activePageSize = ref(props.pageSize > 0 ? props.pageSize : 20);
@@ -907,8 +921,13 @@ function columnCellSlot(columnKey: string): Slot | null {
 function columnStyle(column: ObjectListColumn): Record<string, string | undefined> {
   return {
     width: formatColumnLength(column.width),
-    minWidth: formatColumnLength(column.minWidth),
+    minWidth: formatColumnLength(column.minWidth ?? column.width),
     textAlign: column.align,
+  };
+}
+function columnContentStyle(column: ObjectListColumn): Record<string, string | undefined> {
+  return {
+    justifyContent: column.align,
   };
 }
 const actionColumnHeader = computed(() => {
@@ -1315,7 +1334,7 @@ const supplementLoading = computed(() => Boolean(supplementState && supplementSt
 const supplementError = computed<string | null>(() => {
   if (!supplementState) return null;
   const state = supplementState.value;
-  if (state.status === "error") return state.message || t("platform.dataUnreachable");
+  if (state.status === "error") return state.error.message || t("platform.dataUnreachable");
   if (state.status === "forbidden") return state.reason || t("platform.dataForbidden");
   return null;
 });
@@ -1406,14 +1425,38 @@ const mergedRowOperations = computed<PanelRowOperationsMap>(() => {
 });
 
 // Keep accumulated cursor batches synced synchronously with datumState so `rows`, `listResult`, and `listed` stay consistent.
+// Also step back automatically when deleting items empties the current page (> 1) or leaves the page past totalPages.
 watch(
   datumState,
   (state) => {
     if (state.status === "loading" || (state.status === "ready" && state.refreshing)) return;
     if (state.status === "empty") {
-      cursorBatches.value = [];
       loadingMore.value = false;
       pendingAppendCursor = null;
+      if (pageMode === "page" && pageParam && isWritableParam("page") && currentPage.value > 1) {
+        const targetPage = currentPage.value - 1;
+        currentPage.value = targetPage;
+        pendingScrollToTop = true;
+        pageParam.set({ number: targetPage, size: effectivePageSize.value });
+        return;
+      }
+      if (usesCursorPages.value && cursorParam && isWritableParam("cursor")) {
+        const activeCursor = typeof currentParams.value.cursor === "string" ? currentParams.value.cursor : null;
+        if (activeCursor !== null) {
+          const idx = cursorStack.value.indexOf(activeCursor);
+          const nextStack = idx > 0
+            ? cursorStack.value.slice(0, idx)
+            : cursorStack.value.length > 1
+              ? cursorStack.value.slice(0, -1)
+              : [null];
+          cursorStack.value = nextStack;
+          currentPage.value = nextStack.length;
+          pendingScrollToTop = true;
+          cursorParam.set(nextStack[nextStack.length - 1] ?? null);
+          return;
+        }
+      }
+      cursorBatches.value = [];
       return;
     }
     if (state.status !== "ready") {
@@ -1430,10 +1473,41 @@ watch(
     }
     lastKnownTotal.value = parsedData.value.total;
     lastKnownHasTotal.value = parsedData.value.hasTotal;
+    if (pageMode === "page" && pageParam && isWritableParam("page") && currentPage.value > 1) {
+      const incomingRows = parsedData.value.rows;
+      const incomingTotal = parsedData.value.total;
+      const maxPage = parsedData.value.hasTotal && incomingTotal !== null
+        ? Math.max(1, Math.ceil(incomingTotal / effectivePageSize.value))
+        : null;
+      if (incomingRows.length === 0 || (maxPage !== null && currentPage.value > maxPage)) {
+        const targetPage = Math.max(1, maxPage !== null ? Math.min(currentPage.value - 1, maxPage) : currentPage.value - 1);
+        if (targetPage !== currentPage.value) {
+          currentPage.value = targetPage;
+          pendingScrollToTop = true;
+          pageParam.set({ number: targetPage, size: effectivePageSize.value });
+          return;
+        }
+      }
+    }
     if (pageMode === "cursor") {
       const activeCursor = typeof currentParams.value.cursor === "string" ? currentParams.value.cursor : null;
       const incoming = parsedData.value.rows;
       const incomingRowOps = state.rowOperations;
+      if (usesCursorPages.value && cursorParam && isWritableParam("cursor") && activeCursor !== null && incoming.length === 0) {
+        loadingMore.value = false;
+        pendingAppendCursor = null;
+        const idx = cursorStack.value.indexOf(activeCursor);
+        const nextStack = idx > 0
+          ? cursorStack.value.slice(0, idx)
+          : cursorStack.value.length > 1
+            ? cursorStack.value.slice(0, -1)
+            : [null];
+        cursorStack.value = nextStack;
+        currentPage.value = nextStack.length;
+        pendingScrollToTop = true;
+        cursorParam.set(nextStack[nextStack.length - 1] ?? null);
+        return;
+      }
       if (activeCursor === null) {
         cursorBatches.value = [{ cursor: null, rows: incoming, rowOperations: incomingRowOps }];
       } else if (pendingAppendCursor === activeCursor) {
@@ -1449,10 +1523,34 @@ watch(
       }
       loadingMore.value = false;
       pendingAppendCursor = null;
+      // The page number follows the cursor the answer was read at, never the number of clicks.
+      if (usesCursorPages.value) {
+        const index = cursorStack.value.indexOf(activeCursor);
+        cursorStack.value = index >= 0 ? cursorStack.value.slice(0, index + 1) : [...cursorStack.value, activeCursor];
+        currentPage.value = cursorStack.value.length;
+      }
     }
   },
   { immediate: true, flush: "sync" },
 );
+
+// The datum is read again at the page it reads now (the last one loaded); a load-more list also holds the pages before
+// it. When the page is refreshed or a write concerns the list, each of those is read again at its cursor too, so a row
+// the write removed from an earlier page leaves and the rows after it move up.
+if (pageMode === "cursor") {
+  const readRows = useMemberRead("rows");
+  member.data.follow(["rows"], () => {
+    const activeCursor = typeof currentParams.value.cursor === "string" ? currentParams.value.cursor : null;
+    return Promise.all(cursorBatches.value.filter((batch) => batch.cursor !== activeCursor).map(async ({ cursor }) => {
+      const answer = await readRows({ cursor });
+      if (answer.status === "error") throw new Error(answer.error.message ?? answer.error.code);
+      const ready = answer.status === "ready" ? answer : undefined;
+      const { rows: incoming } = parseReadyDatum(ready);
+      cursorBatches.value = cursorBatches.value.map((batch) =>
+        (batch.cursor === cursor ? { cursor, rows: incoming, rowOperations: ready?.rowOperations } : batch));
+    }));
+  });
+}
 
 const supplementLookup = computed<{
   readonly byIdentity: ReadonlyMap<string, PlatformObjectRecord>;
@@ -1506,6 +1604,7 @@ const mergedRows = computed<readonly PlatformObjectRecord[]>(() => {
       ...(fieldLabels ? { fieldLabels } : {}),
       ...(tones ? { tones } : {}),
       ...(tags ? { tags } : {}),
+      ...(row.error === undefined && sup.error !== undefined ? { error: sup.error } : {}),
     };
   });
 });
@@ -1940,7 +2039,7 @@ function scrollTabsBy(direction: -1 | 1) {
 function onTabKeydown(row: PlatformObjectRecord, index: number, event: KeyboardEvent) {
   if (isTabRenaming(row)) return;
   if (event.key === "Enter" || event.key === " ") {
-    if (rowActivatable.value) {
+    if (isRowActivatable(row)) {
       event.preventDefault();
       choose(row);
     }
@@ -1991,8 +2090,6 @@ onBeforeUnmount(() => {
   }
 });
 
-/** From this many characters a text column shrinks to the table's room and ends in an ellipsis rather than set its width. */
-const LONG_TEXT = 24;
 /** A column's text in a row, as the cell shows it. */
 function columnText(row: PlatformObjectRecord, column: ObjectListColumn): string {
   const derived = resolveResultFromCell(row, column);
@@ -2011,42 +2108,26 @@ function columnSubtitleText(row: PlatformObjectRecord, column: ObjectListColumn)
   return column.subtitleEmptyKey ? panel.t(column.subtitleEmptyKey) : "";
 }
 /**
- * How a column is laid out, with no width of its own: one line at its own width by default, so a short value never
- * breaks; a text column whose values (including its optional `subtitleKey` line) run long shrinks to the room left and
- * ends in an ellipsis; a column the panel marks `wrap` runs onto several lines. A table wider than its frame scrolls
- * inside it.
+ * How a column is laid out, with no width of its own: values stay on one line by default; text and reference columns
+ * shrink to the table's room and end in an ellipsis, with the full text in the cell title. A column the panel marks
+ * `wrap` runs onto several lines. A table wider than its frame scrolls inside it.
  */
 const columnFit = computed(() => new Map(visibleColumns.value.map((column) => [column.key,
-  columnCellSlot(column.key) ? (column.wrap ? "sdk-object-list-col-wrap" : "")
-    : column.wrap ? "sdk-object-list-col-wrap"
-      : (column.kind === undefined || column.kind === "text" || column.kind === "reference")
-        && rows.value.some((row) => columnText(row, column).length > LONG_TEXT || columnSubtitleText(row, column).length > LONG_TEXT)
-        ? "sdk-object-list-col-shrink" : ""])));
+  column.wrap ? "sdk-object-list-col-wrap"
+    : column.kind === undefined || column.kind === "text" || column.kind === "reference"
+      ? "sdk-object-list-col-shrink" : ""])));
 /**
- * Format a time column's ISO value in the reader's locale and time zone: relative by default (`formatListTime`), or
- * full local date-time (`datetime`) / local date (`date`). A value that is no time is shown as it is.
+ * Format a declared time column through the shared typed-time implementation. `relative` is ObjectList's
+ * column-contract spelling of the typed-value `relative-time` kind.
  */
-function timeText(value: string, timeFormat?: ObjectListColumn["timeFormat"]): string {
-  const parsed = new Date(value);
-  if (Number.isNaN(parsed.getTime())) return value;
-  if (timeFormat === "datetime") {
-    return parsed.toLocaleString(locale.value, {
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-      hour: "2-digit",
-      minute: "2-digit",
-      second: "2-digit",
-    });
-  }
-  if (timeFormat === "date") {
-    return parsed.toLocaleDateString(locale.value, {
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-    });
-  }
-  return formatListTime(value) || value;
+function timeColumnDisplay(row: PlatformObjectRecord, column: ObjectListColumn): { readonly text: string; readonly title?: string } {
+  const kind = column.timeFormat === "date" ? "date" : column.timeFormat === "datetime" ? "datetime" : "relative-time";
+  return formatTypedTime(fieldValue(row, column.key), kind, locale.value);
+}
+
+/** A configured time column's rendered text, or empty when the owner gave no scalar value. */
+function timeColumnText(row: PlatformObjectRecord, column: ObjectListColumn): string {
+  return timeColumnDisplay(row, column).text;
 }
 /** The text a cell's title gives in full: a supplement error for an unpopulated column, a long text column's whole text, or a time column's whole local time. */
 function cellTitle(row: PlatformObjectRecord, column: ObjectListColumn): string | undefined {
@@ -2060,8 +2141,7 @@ function cellTitle(row: PlatformObjectRecord, column: ObjectListColumn): string 
     return supplementError.value;
   }
   if (column.kind === "time") {
-    const value = fieldValue(row, column.key);
-    return value && !Number.isNaN(Date.parse(value)) ? new Date(value).toLocaleString(locale.value) : undefined;
+    return timeColumnDisplay(row, column).title;
   }
   if (props.dynamicColumns || columnFit.value.get(column.key) === "sdk-object-list-col-shrink") {
     const main = columnText(row, column);
@@ -2298,7 +2378,7 @@ const listResult = computed<DataStateResult<readonly PlatformObjectRecord[]>>(()
 const currentErrorMessage = computed<string | null>(() => {
   const state = datumState.value;
   if (state.status !== "error") return null;
-  return state.message || t("platform.dataUnreachable");
+  return state.error.message || t("platform.dataUnreachable");
 });
 
 function retryLoad() {
@@ -2334,6 +2414,10 @@ const dataStateLabels = useDataStateLabels(
   () => resolvedEmptyHint.value || undefined,
   () => (props.noMatchText ? panel.t(props.noMatchText) : t("platform.dataNoMatch")),
 );
+const rowErrorLabels = computed(() => ({
+  ...dataStateLabels.value.error,
+  retry: dataStateLabels.value.retry,
+}));
 const isStickyCheckBar = computed(() => !isTable.value && !isCards.value && !canSearch.value && canCheck);
 
 const ownerFieldLabels = computed<Readonly<Record<string, string>>>(() => {
@@ -2365,8 +2449,7 @@ function csvCellText(row: PlatformObjectRecord, column: ObjectListColumn): strin
   const mappedLabel = columnMapped(row, column)?.label;
   if (mappedLabel) return mappedLabel;
   if (column.kind === "time") {
-    const value = fieldValue(row, column.key);
-    return value !== "" ? timeText(value, column.timeFormat) : "";
+    return timeColumnText(row, column);
   }
   if (column.kind === "tags") {
     const items = recordFieldArrayItems(row, column.key);
@@ -2444,7 +2527,8 @@ function selectInitially(listed: readonly PlatformObjectRecord[]) {
   if (initialLoadDone) return;
   initialLoadDone = true;
   if (hasSelectedBinding && props.fallbackToFirst && chosenIdentity.value === null && listed.length > 0) {
-    void setSelected(rowSelectionValue(listed[0]!), "auto");
+    const firstValid = listed.find((row) => !row.error);
+    if (firstValid) void setSelected(rowSelectionValue(firstValid), "auto");
   }
 }
 
@@ -2464,6 +2548,7 @@ watch(
     } else {
       const byType = new Map<string, { primaryKey: string; label: string }[]>();
       for (const item of allLoaded) {
+        if (item.error) continue;
         const itemType = rowClassName(item);
         let bucket = byType.get(itemType);
         if (!bucket) {
@@ -2516,6 +2601,7 @@ function onSearchInput(event: Event) {
 }
 
 function goPage(nextPage: number) {
+  if (isRefreshingWithPrevious.value || datumState.value.status === "loading") return;
   if (nextPage < 1 || nextPage === currentPage.value) return;
   if (pageMode === "page" && pageParam) {
     if (effectiveHasTotal.value && nextPage > totalPages.value) return;
@@ -2536,6 +2622,7 @@ const tableDataResult = computed<DataStateResult<readonly PlatformObjectRecord[]
 );
 
 function loadMore() {
+  if (isRefreshingWithPrevious.value || datumState.value.status === "loading") return;
   if (pageMode !== "cursor" || !cursorParam || nextCursor.value === undefined || loadingMore.value) return;
   const targetCursor = nextCursor.value;
   pendingAppendCursor = targetCursor;
@@ -2545,21 +2632,17 @@ function loadMore() {
 }
 
 function goCursorNext() {
+  if (isRefreshingWithPrevious.value || datumState.value.status === "loading") return;
   if (!usesCursorPages.value || !cursorParam || nextCursor.value === undefined) return;
-  const targetCursor = nextCursor.value;
   pendingScrollToTop = true;
-  cursorStack.value = [...cursorStack.value, targetCursor];
-  currentPage.value = cursorStack.value.length;
-  cursorParam.set(targetCursor);
+  cursorParam.set(nextCursor.value);
 }
 
 function goCursorPrev() {
+  if (isRefreshingWithPrevious.value || datumState.value.status === "loading") return;
   if (!usesCursorPages.value || !cursorParam || cursorStack.value.length <= 1) return;
-  const nextStack = cursorStack.value.slice(0, -1);
   pendingScrollToTop = true;
-  cursorStack.value = nextStack;
-  currentPage.value = nextStack.length;
-  cursorParam.set(nextStack[nextStack.length - 1] ?? null);
+  cursorParam.set(cursorStack.value[cursorStack.value.length - 2]!);
 }
 
 function onPageSizeChange(nextValue: number | string) {
@@ -2890,6 +2973,16 @@ function rowOpenPath(row: PlatformObjectRecord): string | null {
   return typeof value === "string" && value.trim() !== "" ? value : null;
 }
 
+function rowOpenablePath(row: PlatformObjectRecord): string | null {
+  const path = rowOpenPath(row);
+  return path && canOpen(path) ? path : null;
+}
+
+function isRowActivatable(row: PlatformObjectRecord): boolean {
+  if (row.error) return false;
+  return rowSelectable.value || Boolean(rowOpenablePath(row));
+}
+
 const showLeadingIcon = computed(() => Boolean(props.leadingIconField));
 
 function rowLeadingIcon(row: PlatformObjectRecord): string | null {
@@ -3000,14 +3093,14 @@ function accordionBodyFields(row: PlatformObjectRecord): readonly AccordionBodyF
 }
 
 function choose(row: PlatformObjectRecord) {
-  const openTarget = rowOpenPath(row);
+  if (row.error) return;
+  const openTarget = rowOpenablePath(row);
   if (openTarget) {
     highlightedIdentity.value = rowIdentityKey(row);
     void panel.navigate(openTarget);
     return;
   }
-  if (!rowSelectable) {
-    highlightedIdentity.value = rowIdentityKey(row);
+  if (!rowSelectable.value) {
     return;
   }
   const identity = rowIdentityKey(row);
@@ -3016,7 +3109,7 @@ function choose(row: PlatformObjectRecord) {
     : rowSelectionValue(row);
   const finish = () => {
     highlightedIdentity.value = identity;
-    if (hasChooseListener) {
+    if (hasChooseListener && rowChooseAllowed.value) {
       activeRowLabel.value = next ? (row.label || row.primaryKey) : null;
       emit("choose", next);
     }
@@ -3046,12 +3139,12 @@ function onTableRowClick(row: PlatformObjectRecord, event?: MouseEvent) {
     highlightedIdentity.value = rowIdentityKey(row);
     return;
   }
-  if (rowActivatable.value) choose(row);
+  if (isRowActivatable(row)) choose(row);
 }
 
 function onTableRowDblclick(row: PlatformObjectRecord) {
   if (props.rowActivation !== "dblclick") return;
-  if (rowActivatable.value) choose(row);
+  if (isRowActivatable(row)) choose(row);
 }
 
 function onCardClick(row: PlatformObjectRecord, event: MouseEvent) {
@@ -3060,7 +3153,7 @@ function onCardClick(row: PlatformObjectRecord, event: MouseEvent) {
     toggleRowExpanded(row);
     return;
   }
-  if (rowActivatable.value) choose(row);
+  if (isRowActivatable(row)) choose(row);
 }
 
 function onListItemClick(row: PlatformObjectRecord, event: MouseEvent) {
@@ -3069,7 +3162,7 @@ function onListItemClick(row: PlatformObjectRecord, event: MouseEvent) {
     toggleRowExpanded(row);
     return;
   }
-  if (rowActivatable.value) choose(row);
+  if (isRowActivatable(row)) choose(row);
 }
 
 function focusRowByIdentity(identity: string, mode: "table" | "cards" | "list") {
@@ -3130,7 +3223,7 @@ function onRowKeydown(row: PlatformObjectRecord, event: KeyboardEvent) {
       toggleRowExpanded(row);
       return;
     }
-    if (!rowSelectable) return;
+    if (!rowSelectable.value) return;
     event.preventDefault();
     choose(row);
     return;
@@ -3148,7 +3241,7 @@ function onCardKeydown(row: PlatformObjectRecord, event: KeyboardEvent) {
       toggleRowExpanded(row);
       return;
     }
-    if (!rowActivatable.value) return;
+    if (!isRowActivatable(row)) return;
     event.preventDefault();
     choose(row);
     return;
@@ -3424,7 +3517,7 @@ function resolveResultFromCell(row: PlatformObjectRecord, column: ObjectListColu
 
 const resultFromOperations = computed<ReadonlySet<string>>(() => {
   const names = new Set<string>();
-  for (const col of allColumns.value) {
+  for (const col of visibleColumns.value) {
     if (col.resultFrom?.operation) names.add(col.resultFrom.operation);
   }
   return names;
@@ -3735,6 +3828,12 @@ function markRowActionBusy(busyKey: string, busy: boolean, isWrite = false) {
   }
 }
 
+const localRowActionAvailabilityReasons = useOperationAvailabilityMap(() =>
+  (props.rowActions?.items ?? []).flatMap((item) =>
+    item.kind === "local" && item.availabilityOperation ? [item.availabilityOperation] : [],
+  ),
+);
+
 function resolvedRowActionsFor(row: PlatformObjectRecord): readonly ResolvedRowActionItem[] {
   const config = props.rowActions;
   if (!config || config.items.length === 0) return [];
@@ -3786,6 +3885,10 @@ function resolvedRowActionsFor(row: PlatformObjectRecord): readonly ResolvedRowA
       });
       return;
     }
+    if (item.openEntryPath && !canOpen(item.openEntryPath)) return;
+    const localReason = item.availabilityOperation
+      ? localRowActionAvailabilityReasons.value[item.availabilityOperation]
+      : undefined;
     const label = item.labelKey ? panel.t(item.labelKey) : item.label ?? item.id;
     resolved.push({
       key: `local:${item.id}:${index}`,
@@ -3798,13 +3901,15 @@ function resolvedRowActionsFor(row: PlatformObjectRecord): readonly ResolvedRowA
       active: item.active,
       busy: isRowActionBusy(row, item.id),
       tone: item.tone ?? "default",
-      disabled: disabledByCondition,
+      disabled: disabledByCondition || Boolean(localReason),
+      reason: localReason,
     });
   });
   return resolved;
 }
 
 const rowOpInputDialogOpen = ref(false);
+const rowOpInputFieldErrors = ref<Readonly<Record<string, string>>>({});
 const rowOpPendingRow = shallowRef<PlatformObjectRecord | null>(null);
 const rowOpPendingName = ref<string | null>(null);
 const rowOpPendingDescriptor = shallowRef<PanelOwnerOperationDescriptor | null>(null);
@@ -3826,6 +3931,7 @@ const saidRowOp = (single: SingleOperationOutcome) => formatOperationOutcome(sin
 
 const topRowActionErrorMessage = computed<string | null>(() => {
   if (props.actionErrorPlacement !== "top") return null;
+  if (lastNoneModeFeedbackConsumedByColumn.value) return null;
   const feedback = noneModeFeedbackState.value;
   if (!feedback) return null;
   if (feedback.error) return feedback.error;
@@ -4004,6 +4110,7 @@ interface RowOperationExecutionOutcome {
   readonly receipt?: PanelHumanOperationDispatchResponse;
   readonly outcome?: OperationOutcome;
   readonly error?: string;
+  readonly errorObject?: unknown;
 }
 
 async function executeRowOperation(
@@ -4092,7 +4199,13 @@ async function executeRowOperation(
       t,
     });
     if (descriptor.effect === "read") {
-      const readResult = await panel.instance.readOperation(operationId, { target, input }, agentContext?.agentRun);
+      const resultDisplayedInRow = resultFromOperations.value.has(operationName) || effectiveRowResultDisplay.value === "expand";
+      const readResult = await panel.instance.readOperation(
+        operationId,
+        { target, input },
+        agentContext?.agentRun,
+        resultDisplayedInRow ? { notifySuccess: false } : undefined,
+      );
       setRowOpState(rowIdKey, operationName, { running: false, result: readResult });
       if (effectiveRowResultDisplay.value === "expand") {
         expandRowKey(rowIdKey);
@@ -4106,13 +4219,19 @@ async function executeRowOperation(
     ) => {
       if (answer.decision === "cancel" || !answer.response) return undefined;
       const answered = answer.response.kind === "dispatched" ? answer.response.outcome : undefined;
+      if (isTopLevelRefusal(answered)) {
+        setRowOpState(rowIdKey, operationName, { running: false });
+        panel.notify({ kind: "error", text: saidRowOp(answered) });
+        emit("operation-done", operationName, answered, ref);
+        return answered;
+      }
       setRowOpState(rowIdKey, operationName, {
         running: false,
         receipt: answer.response,
         named: answer.named,
       });
       if (answered?.kind === "success") {
-        panel.notify({ kind: "success", text: saidRowOp(answered) });
+        panel.notify({ kind: answered.tone ?? "success", text: saidRowOp(answered) });
       } else {
         if (effectiveRowResultDisplay.value === "expand") {
           expandRowKey(rowIdKey);
@@ -4148,6 +4267,8 @@ async function executeRowOperation(
           label: preparation.label,
           staleCode: "ROW_ACTION_CONFIRMATION_STALE",
           isStillValid: deferred.isStillValid,
+          isEntryMounted: deferred.isEntryMounted,
+          hasLiveValueChanged: deferred.hasLiveValueChanged,
           cancel: deferred.cancelNow,
           async dispatchVerified(): Promise<PageActionConfirmedDispatchResult> {
             if (writeRowOpRunning.value || isSharedWriteBusy()) {
@@ -4220,7 +4341,7 @@ async function executeRowOperation(
     } else if (effectiveRowResultDisplay.value === "none") {
       lastNoneModeFeedback.value = { rowKey: rowIdKey, operationName };
     }
-    return { status: "executed", error: message };
+    return { status: "executed", error: message, errorObject: reason };
   } finally {
     markRowActionBusy(busyKey, false, isWriteOp);
     const current = rowOperationResults.value[rowIdKey]?.[operationName];
@@ -4264,6 +4385,7 @@ async function runRowOperation(
   const missingFields = allFields.filter((field) => allowedKeys.has(field.name) && !suppliedKeys.has(field.name));
   if (missingFields.length > 0) {
     const effectivePrefill = prefillOverride !== undefined ? prefillOverride : configuredRowActionPrefill(operationName);
+    rowOpInputFieldErrors.value = {};
     rowOpPendingRow.value = row;
     rowOpPendingName.value = operationName;
     rowOpPendingDescriptor.value = descriptor;
@@ -4292,8 +4414,24 @@ async function confirmRowOpInput(providedInput: Record<string, unknown>) {
     ...filteredProvided,
     ...rowOpPendingExtraInput.value,
   };
+  rowOpInputFieldErrors.value = {};
+  const dialogFields = rowOpPendingInputFields.value;
+  const result = await executeRowOperation(row, operationName, descriptor, boundInput, provided);
+  const fieldErrors = extractOperationInputFieldErrors(
+    result?.receipt ?? null,
+    result?.errorObject ?? null,
+    dialogFields,
+  );
+  if (Object.keys(fieldErrors).length > 0) {
+    rowOpInputFieldErrors.value = fieldErrors;
+    setRowOpState(rowIdentityKey(row), operationName, { running: false });
+    if (lastNoneModeFeedback.value?.rowKey === rowIdentityKey(row) && lastNoneModeFeedback.value?.operationName === operationName) {
+      lastNoneModeFeedback.value = null;
+    }
+    rowOpInputDialogOpen.value = true;
+    return;
+  }
   rowOpInputDialogOpen.value = false;
-  await executeRowOperation(row, operationName, descriptor, boundInput, provided);
 }
 
 const mountedRowActionOperations = computed<readonly string[]>(() => {
@@ -4532,6 +4670,7 @@ function triggerRowAction(row: PlatformObjectRecord, index: number, item: Resolv
     return;
   }
   if (item.kind === "local" && item.id) {
+    if (item.disabled) return;
     const ref = rowObjectRef(row);
     if (item.to) {
       const address = resolveRowActionAddress(item.to, row, rowObjectType);
@@ -4913,27 +5052,30 @@ defineExpose({
               <template v-else>
                 <tr
                   :ref="(el) => setRowElement(entry.key, el)"
-                  :tabindex="rowSelectable || isRowExpandActivation ? 0 : undefined"
+                  :tabindex="!entry.row.error && (rowSelectable || isRowExpandActivation) ? 0 : undefined"
                   data-row-item="true"
+                  :data-row-error="entry.row.error ? entry.row.error.code : undefined"
                   :data-expanded="isRowExpanded(entry.row) ? 'true' : undefined"
                   :data-highlighted="rowActivation === 'dblclick' && entry.key === highlightedIdentity ? 'true' : undefined"
-                  :aria-selected="rowSelectable ? entry.key === chosenIdentity : undefined"
-                  :aria-expanded="isRowExpandActivation ? isRowExpanded(entry.row) : undefined"
+                  :aria-selected="!entry.row.error && rowSelectable ? entry.key === chosenIdentity : undefined"
+                  :aria-expanded="!entry.row.error && isRowExpandActivation ? isRowExpanded(entry.row) : undefined"
                   :class="[
                     {
-                      chosen: entry.key === chosenIdentity,
+                      chosen: !entry.row.error && entry.key === chosenIdentity,
                       expanded: isRowExpandActivation && isRowExpanded(entry.row),
                       highlighted: rowActivation === 'dblclick' && entry.key === highlightedIdentity,
-                      'is-non-selectable': (!rowActivatable && !isRowExpandActivation) || rowActivation === 'dblclick',
+                      'is-row-error': Boolean(entry.row.error),
+                      'is-non-selectable': Boolean(entry.row.error) || (!isRowActivatable(entry.row) && !isRowExpandActivation) || rowActivation === 'dblclick',
                     },
                     rowToneClass(entry.row),
                   ]"
-                  @click="onTableRowClick(entry.row, $event)"
-                  @dblclick="onTableRowDblclick(entry.row)"
-                  @keydown="(rowSelectable || isRowExpandActivation) ? onRowKeydown(entry.row, $event) : undefined"
+                  @click="!entry.row.error ? onTableRowClick(entry.row, $event) : undefined"
+                  @dblclick="!entry.row.error ? onTableRowDblclick(entry.row) : undefined"
+                  @keydown="!entry.row.error && (rowSelectable || isRowExpandActivation) ? onRowKeydown(entry.row, $event) : undefined"
                 >
                   <td v-if="showLeadingExpandColumn" class="sdk-object-list-expand-col" @click.stop>
                     <button
+                      v-if="!entry.row.error"
                       type="button"
                       class="sdk-object-list-expand-btn"
                       :aria-expanded="isRowExpanded(entry.row)"
@@ -4946,21 +5088,34 @@ defineExpose({
                   <td v-if="canCheck" class="sdk-object-list-check-col" @click.stop>
                     <input
                       type="checkbox"
-                      :aria-label="entry.row.label"
+                      :aria-label="entry.row.label || entry.row.primaryKey"
                       :checked="checkedIdentityKeys.has(rowCheckKey(entry.row))"
-                      :disabled="isRowCheckDisabled(entry.row)"
+                      :disabled="Boolean(entry.row.error) || isRowCheckDisabled(entry.row)"
                       @change="toggleChecked(entry.row, ($event.target as HTMLInputElement).checked)"
                     />
                   </td>
                   <td v-if="showRowIndexColumn" class="sdk-object-list-index-col">{{ rowDisplayIndex(entry.rowIndex) }}</td>
                   <td
+                    v-if="entry.row.error"
+                    :colspan="visibleColumns.length"
+                    class="sdk-object-list-table-error-cell"
+                    @click.stop
+                  >
+                    <ErrorDisplay
+                      :error="entry.row.error"
+                      :labels="rowErrorLabels"
+                      :retry="retryLoad"
+                    />
+                  </td>
+                  <template v-else>
+                  <td
                     v-for="(column, colIndex) in visibleColumns"
                     :key="column.key"
                     :class="[columnFit.get(column.key), { 'sdk-object-list-col-pinned-left': isPinnedPrimaryColumn(colIndex) }]"
                     :style="columnStyle(column)"
-                    :title="columnCellSlot(column.key) ? undefined : cellTitle(entry.row, column)"
+                    :title="cellTitle(entry.row, column)"
                   >
-                    <div class="sdk-object-list-td-body" :class="{ 'has-draft-dot': colIndex === 0 && hasRowDraft(entry.row) }">
+                    <div class="sdk-object-list-td-body" :class="{ 'has-draft-dot': colIndex === 0 && hasRowDraft(entry.row) }" :style="columnContentStyle(column)">
                       <span
                         v-if="colIndex === 0 && hasRowDraft(entry.row)"
                         class="sdk-object-list-draft-dot"
@@ -4996,34 +5151,40 @@ defineExpose({
                         @navigate="(ref) => navigateTo(ref, column.key)"
                         @navigate-child="(ref) => navigateToChild(ref, column.key)"
                       />
-                      <button
+                      <EntryLink
                         v-else-if="column.kind !== 'text' && referenceField(entry.row, column.key)"
-                        type="button"
-                        class="sdk-object-ref-link"
-                        @click.stop="navigateTo(toFieldReference(referenceField(entry.row, column.key)!), column.key)"
+                        :reference="toFieldReference(referenceField(entry.row, column.key)!)"
+                        :member-key="member.key"
+                        :field-key="column.key"
+                        stop-propagation
+                        @navigate="navigateTo(toFieldReference(referenceField(entry.row, column.key)!), column.key)"
                       >
                         <template v-for="(part, index) in textSegmentsFor(entry.row, column.key, referenceDisplayLabel(referenceField(entry.row, column.key)!))" :key="index">
                           <mark v-if="part.hit">{{ part.text }}</mark><template v-else>{{ part.text }}</template>
                         </template>
-                      </button>
+                      </EntryLink>
                       <span v-else-if="Array.isArray(rawRecordField(entry.row, column.key)) || column.kind === 'tags'" class="sdk-object-list-item-tags">
                         <template v-for="(item, itemIndex) in recordFieldArrayItems(entry.row, column.key)" :key="itemIndex">
-                          <button
+                          <EntryLink
                             v-if="isRecordChildReference(item)"
-                            type="button"
-                            class="sdk-object-ref-link"
-                            @click.stop="navigateToChild(toChildFieldReference(item), column.key)"
+                            :reference="childReferenceTarget(toChildFieldReference(item))"
+                            :member-key="member.key"
+                            :field-key="column.key"
+                            stop-propagation
+                            @navigate="navigateToChild(toChildFieldReference(item), column.key)"
                           >
                             {{ childReferenceDisplayLabel(item) }}
-                          </button>
-                          <button
+                          </EntryLink>
+                          <EntryLink
                             v-else-if="isRecordReference(item)"
-                            type="button"
-                            class="sdk-object-ref-link"
-                            @click.stop="navigateTo(toFieldReference(item), column.key)"
+                            :reference="toFieldReference(item)"
+                            :member-key="member.key"
+                            :field-key="column.key"
+                            stop-propagation
+                            @navigate="navigateTo(toFieldReference(item), column.key)"
                           >
                             {{ referenceDisplayLabel(item) }}
-                          </button>
+                          </EntryLink>
                           <span
                             v-else
                             class="sdk-object-list-tag"
@@ -5063,14 +5224,14 @@ defineExpose({
                           <mark v-if="part.hit">{{ part.text }}</mark><template v-else>{{ part.text }}</template>
                         </template>
                       </span>
-                      <template v-else-if="column.kind === 'time'">{{ fieldValue(entry.row, column.key) !== '' ? timeText(fieldValue(entry.row, column.key), column.timeFormat) : columnEmpty(column) }}</template>
-                      <div v-else class="sdk-object-list-cell" :class="{ 'has-icon': Boolean(columnIconName(entry.row, column)) }">
+                      <template v-else-if="column.kind === 'time'">{{ timeColumnText(entry.row, column) || columnEmpty(column) }}</template>
+                      <div v-else class="sdk-object-list-cell" :class="{ 'has-icon': Boolean(columnIconName(entry.row, column)) }" :style="columnContentStyle(column)">
                         <span v-if="columnIconName(entry.row, column)" class="sdk-object-list-cell-icon" :data-icon="columnIconName(entry.row, column)" aria-hidden="true">
                           <component :is="appIcon(columnIconName(entry.row, column)!)" :size="16" :stroke-width="1.75" />
                         </span>
                         <div class="sdk-object-list-cell-text">
                           <button
-                            v-if="isPinnedPrimaryColumn(colIndex) && rowActivatable && !isRowExpandActivation"
+                            v-if="isPinnedPrimaryColumn(colIndex) && isRowActivatable(entry.row) && !isRowExpandActivation"
                             type="button"
                             class="sdk-object-list-primary-link"
                             @click.stop="choose(entry.row)"
@@ -5108,34 +5269,40 @@ defineExpose({
                       @navigate="(ref) => navigateTo(ref, column.key)"
                       @navigate-child="(ref) => navigateToChild(ref, column.key)"
                     />
-                    <button
+                    <EntryLink
                       v-else-if="column.kind !== 'text' && referenceField(entry.row, column.key)"
-                      type="button"
-                      class="sdk-object-ref-link"
-                      @click.stop="navigateTo(toFieldReference(referenceField(entry.row, column.key)!), column.key)"
+                      :reference="toFieldReference(referenceField(entry.row, column.key)!)"
+                      :member-key="member.key"
+                      :field-key="column.key"
+                      stop-propagation
+                      @navigate="navigateTo(toFieldReference(referenceField(entry.row, column.key)!), column.key)"
                     >
                       <template v-for="(part, index) in textSegmentsFor(entry.row, column.key, referenceDisplayLabel(referenceField(entry.row, column.key)!))" :key="index">
                         <mark v-if="part.hit">{{ part.text }}</mark><template v-else>{{ part.text }}</template>
                       </template>
-                    </button>
+                    </EntryLink>
                     <span v-else-if="Array.isArray(rawRecordField(entry.row, column.key)) || column.kind === 'tags'" class="sdk-object-list-item-tags">
                       <template v-for="(item, itemIndex) in recordFieldArrayItems(entry.row, column.key)" :key="itemIndex">
-                        <button
+                        <EntryLink
                           v-if="isRecordChildReference(item)"
-                          type="button"
-                          class="sdk-object-ref-link"
-                          @click.stop="navigateToChild(toChildFieldReference(item), column.key)"
+                          :reference="childReferenceTarget(toChildFieldReference(item))"
+                          :member-key="member.key"
+                          :field-key="column.key"
+                          stop-propagation
+                          @navigate="navigateToChild(toChildFieldReference(item), column.key)"
                         >
                           {{ childReferenceDisplayLabel(item) }}
-                        </button>
-                        <button
+                        </EntryLink>
+                        <EntryLink
                           v-else-if="isRecordReference(item)"
-                          type="button"
-                          class="sdk-object-ref-link"
-                          @click.stop="navigateTo(toFieldReference(item), column.key)"
+                          :reference="toFieldReference(item)"
+                          :member-key="member.key"
+                          :field-key="column.key"
+                          stop-propagation
+                          @navigate="navigateTo(toFieldReference(item), column.key)"
                         >
                           {{ referenceDisplayLabel(item) }}
-                        </button>
+                        </EntryLink>
                         <span
                           v-else
                           class="sdk-object-list-tag"
@@ -5175,14 +5342,14 @@ defineExpose({
                         <mark v-if="part.hit">{{ part.text }}</mark><template v-else>{{ part.text }}</template>
                       </template>
                     </span>
-                    <template v-else-if="column.kind === 'time'">{{ fieldValue(entry.row, column.key) !== '' ? timeText(fieldValue(entry.row, column.key), column.timeFormat) : columnEmpty(column) }}</template>
-                    <div v-else class="sdk-object-list-cell" :class="{ 'has-icon': Boolean(columnIconName(entry.row, column)) }">
+                    <template v-else-if="column.kind === 'time'">{{ timeColumnText(entry.row, column) || columnEmpty(column) }}</template>
+                    <div v-else class="sdk-object-list-cell" :class="{ 'has-icon': Boolean(columnIconName(entry.row, column)) }" :style="columnContentStyle(column)">
                       <span v-if="columnIconName(entry.row, column)" class="sdk-object-list-cell-icon" :data-icon="columnIconName(entry.row, column)" aria-hidden="true">
                         <component :is="appIcon(columnIconName(entry.row, column)!)" :size="16" :stroke-width="1.75" />
                       </span>
                       <div class="sdk-object-list-cell-text">
                         <button
-                          v-if="isPinnedPrimaryColumn(colIndex) && rowActivatable && !isRowExpandActivation"
+                          v-if="isPinnedPrimaryColumn(colIndex) && isRowActivatable(entry.row) && !isRowExpandActivation"
                           type="button"
                           class="sdk-object-list-primary-link"
                           @click.stop="choose(entry.row)"
@@ -5205,6 +5372,7 @@ defineExpose({
                     </div>
                     </div>
                   </td>
+                  </template>
                   <td
                     v-if="hasActionColumn"
                     class="sdk-object-list-actions-col"
@@ -5245,7 +5413,7 @@ defineExpose({
                     />
                   </td>
                   <td v-if="showRowChevron" class="sdk-object-list-chevron-col" aria-hidden="true">
-                    <svg class="sdk-object-list-row-chevron" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5">
+                    <svg v-if="!props.openOutput || isRowActivatable(entry.row)" class="sdk-object-list-row-chevron" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5">
                       <path d="M6 3.5 10.5 8 6 12.5" />
                     </svg>
                   </td>
@@ -5369,12 +5537,12 @@ defineExpose({
             :tabindex="rowIdentityKey(row) === chosenIdentity || (chosenIdentity === null && rowIndex === 0) ? 0 : -1"
             :class="{
               chosen: rowIdentityKey(row) === chosenIdentity,
-              'is-non-selectable': !rowActivatable,
+              'is-non-selectable': !isRowActivatable(row),
               'has-actions': !isTabRenaming(row) && hasActionColumn && (Boolean(slots.actions) || resolvedRowActionsFor(row).length > 0),
               'is-menu-open': openTabMenuKey === rowIdentityKey(row),
               'is-renaming': isTabRenaming(row),
             }"
-            @click="!isTabRenaming(row) && rowActivatable ? choose(row) : undefined"
+            @click="!isTabRenaming(row) && isRowActivatable(row) ? choose(row) : undefined"
             @keydown="onTabKeydown(row, rowIndex, $event)"
           >
             <input
@@ -5622,18 +5790,43 @@ defineExpose({
           <article
             v-else
             :ref="(el) => setRowElement(entry.key, el)"
-            :role="rowSelectable ? 'option' : ((rowActivatable || isRowExpandActivation) ? 'button' : undefined)"
-            :tabindex="rowActivatable || isRowExpandActivation ? 0 : undefined"
+            :role="entry.row.error ? undefined : (rowSelectable ? 'option' : ((isRowActivatable(entry.row) || isRowExpandActivation) ? 'button' : undefined))"
+            :tabindex="!entry.row.error && (isRowActivatable(entry.row) || isRowExpandActivation) ? 0 : undefined"
             class="sdk-object-list-card"
+            :data-row-error="entry.row.error ? entry.row.error.code : undefined"
             :data-expanded="isRowExpanded(entry.row) ? 'true' : undefined"
-            :aria-selected="rowSelectable ? entry.key === chosenIdentity : undefined"
-            :aria-expanded="isRowExpandActivation ? isRowExpanded(entry.row) : undefined"
-            :class="{ chosen: entry.key === chosenIdentity, expanded: isRowExpandActivation && isRowExpanded(entry.row), 'is-non-selectable': !rowActivatable && !isRowExpandActivation }"
-            @click="(rowActivatable || isRowExpandActivation) ? onCardClick(entry.row, $event) : undefined"
-            @keydown="(rowActivatable || isRowExpandActivation) ? onCardKeydown(entry.row, $event) : undefined"
+            :aria-selected="!entry.row.error && rowSelectable ? entry.key === chosenIdentity : undefined"
+            :aria-expanded="!entry.row.error && isRowExpandActivation ? isRowExpanded(entry.row) : undefined"
+            :class="{
+              chosen: !entry.row.error && entry.key === chosenIdentity,
+              expanded: isRowExpandActivation && isRowExpanded(entry.row),
+              'is-row-error': Boolean(entry.row.error),
+              'is-non-selectable': Boolean(entry.row.error) || (!isRowActivatable(entry.row) && !isRowExpandActivation),
+            }"
+            @click="!entry.row.error && (isRowActivatable(entry.row) || isRowExpandActivation) ? onCardClick(entry.row, $event) : undefined"
+            @keydown="!entry.row.error && (isRowActivatable(entry.row) || isRowExpandActivation) ? onCardKeydown(entry.row, $event) : undefined"
           >
+            <div v-if="entry.row.error" class="sdk-object-list-card-head">
+              <div class="sdk-object-list-card-error" @click.stop>
+                <ErrorDisplay
+                  :error="entry.row.error"
+                  :labels="rowErrorLabels"
+                  :retry="retryLoad"
+                />
+              </div>
+              <div v-if="hasActionColumn && cardHeaderActions" class="sdk-object-list-card-header-actions" @click.stop>
+                <ObjectListRowActions
+                  :items="resolvedRowActionsFor(entry.row)"
+                  :max-visible="rowActions?.maxVisible ?? 2"
+                  :busy="isRowBusy(entry.row)"
+                  :row-label="entry.row.label || entry.row.primaryKey"
+                  :icon-variant="effectiveRowActionIconVariant"
+                  @trigger="(item, ev) => triggerRowAction(entry.row, entry.rowIndex, item, ev)"
+                />
+              </div>
+            </div>
             <list-row-slot-host
-              v-if="slots.card"
+              v-else-if="slots.card"
               :list-slot="member.key"
               :row-ref="rowObjectRef(entry.row)"
               :item-key="rowItemKey(entry.row)"
@@ -5673,7 +5866,7 @@ defineExpose({
                   :title="t('platform.formDraftIndicator')"
                   :aria-label="t('platform.formDraftIndicator')"
                 ></span>
-                <span class="sdk-object-list-card-title">
+                <span class="sdk-object-list-card-title" :title="entry.row.label">
                   <template v-for="(part, index) in textSegmentsFor(entry.row, 'label', entry.row.label)" :key="index">
                     <mark v-if="part.hit">{{ part.text }}</mark><template v-else>{{ part.text }}</template>
                   </template>
@@ -5718,9 +5911,9 @@ defineExpose({
                   @change="toggleChecked(entry.row, ($event.target as HTMLInputElement).checked)"
                 />
                 <component
-                  :is="rowActivatable ? 'button' : 'div'"
-                  :type="rowActivatable ? 'button' : undefined"
-                  :tabindex="rowActivatable ? -1 : undefined"
+                  :is="isRowActivatable(entry.row) ? 'button' : 'div'"
+                  :type="isRowActivatable(entry.row) ? 'button' : undefined"
+                  :tabindex="isRowActivatable(entry.row) ? -1 : undefined"
                   class="sdk-object-list-card-main"
                   :title="cardTooltip(entry.row)"
                 >
@@ -5761,7 +5954,7 @@ defineExpose({
                         :title="t('platform.formDraftIndicator')"
                         :aria-label="t('platform.formDraftIndicator')"
                       ></span>
-                      <span class="sdk-object-list-card-title">
+                      <span class="sdk-object-list-card-title" :title="entry.row.label">
                         <template v-for="(part, index) in textSegmentsFor(entry.row, 'label', entry.row.label)" :key="index">
                           <mark v-if="part.hit">{{ part.text }}</mark><template v-else>{{ part.text }}</template>
                         </template>
@@ -5797,7 +5990,7 @@ defineExpose({
               <dl v-if="visibleColumns.length" class="sdk-object-list-card-fields">
                 <template v-for="column in visibleColumns" :key="column.key">
                   <dt class="sdk-object-list-card-field-label">{{ columnLabel(column) }}</dt>
-                  <dd class="sdk-object-list-card-field-value" :title="columnCellSlot(column.key) ? undefined : cellTitle(entry.row, column)">
+                  <dd class="sdk-object-list-card-field-value" :title="cellTitle(entry.row, column)">
                     <list-row-slot-host
                       v-if="columnCellSlot(column.key)"
                       :list-slot="member.key"
@@ -5838,34 +6031,40 @@ defineExpose({
                       @navigate="(ref) => navigateTo(ref, column.key)"
                       @navigate-child="(ref) => navigateToChild(ref, column.key)"
                     />
-                    <button
+                    <EntryLink
                       v-else-if="column.kind !== 'text' && referenceField(entry.row, column.key)"
-                      type="button"
-                      class="sdk-object-ref-link"
-                      @click.stop="navigateTo(toFieldReference(referenceField(entry.row, column.key)!), column.key)"
+                      :reference="toFieldReference(referenceField(entry.row, column.key)!)"
+                      :member-key="member.key"
+                      :field-key="column.key"
+                      stop-propagation
+                      @navigate="navigateTo(toFieldReference(referenceField(entry.row, column.key)!), column.key)"
                     >
                       <template v-for="(part, index) in textSegmentsFor(entry.row, column.key, referenceDisplayLabel(referenceField(entry.row, column.key)!))" :key="index">
                         <mark v-if="part.hit">{{ part.text }}</mark><template v-else>{{ part.text }}</template>
                       </template>
-                    </button>
+                    </EntryLink>
                     <span v-else-if="Array.isArray(rawRecordField(entry.row, column.key)) || column.kind === 'tags'" class="sdk-object-list-item-tags">
                       <template v-for="(item, itemIndex) in recordFieldArrayItems(entry.row, column.key)" :key="itemIndex">
-                        <button
+                        <EntryLink
                           v-if="isRecordChildReference(item)"
-                          type="button"
-                          class="sdk-object-ref-link"
-                          @click.stop="navigateToChild(toChildFieldReference(item), column.key)"
+                          :reference="childReferenceTarget(toChildFieldReference(item))"
+                          :member-key="member.key"
+                          :field-key="column.key"
+                          stop-propagation
+                          @navigate="navigateToChild(toChildFieldReference(item), column.key)"
                         >
                           {{ childReferenceDisplayLabel(item) }}
-                        </button>
-                        <button
+                        </EntryLink>
+                        <EntryLink
                           v-else-if="isRecordReference(item)"
-                          type="button"
-                          class="sdk-object-ref-link"
-                          @click.stop="navigateTo(toFieldReference(item), column.key)"
+                          :reference="toFieldReference(item)"
+                          :member-key="member.key"
+                          :field-key="column.key"
+                          stop-propagation
+                          @navigate="navigateTo(toFieldReference(item), column.key)"
                         >
                           {{ referenceDisplayLabel(item) }}
-                        </button>
+                        </EntryLink>
                         <span
                           v-else
                           class="sdk-object-list-tag"
@@ -5905,7 +6104,7 @@ defineExpose({
                         <mark v-if="part.hit">{{ part.text }}</mark><template v-else>{{ part.text }}</template>
                       </template>
                     </span>
-                    <template v-else-if="column.kind === 'time'">{{ fieldValue(entry.row, column.key) !== '' ? timeText(fieldValue(entry.row, column.key), column.timeFormat) : columnEmpty(column) }}</template>
+                    <template v-else-if="column.kind === 'time'">{{ timeColumnText(entry.row, column) || columnEmpty(column) }}</template>
                     <span v-else class="sdk-object-list-card-value">
                       <component
                         :is="appIcon(columnMapped(entry.row, column)!.icon!)"
@@ -5925,22 +6124,26 @@ defineExpose({
               </dl>
               <div v-if="tagsField && recordFieldArrayItems(entry.row, tagsField).length" class="sdk-object-list-card-tags">
                 <template v-for="(item, itemIndex) in recordFieldArrayItems(entry.row, tagsField)" :key="itemIndex">
-                  <button
+                  <EntryLink
                     v-if="isRecordChildReference(item)"
-                    type="button"
-                    class="sdk-object-ref-link"
-                    @click.stop="navigateToChild(toChildFieldReference(item), tagsField)"
+                    :reference="childReferenceTarget(toChildFieldReference(item))"
+                    :member-key="member.key"
+                    :field-key="tagsField"
+                    stop-propagation
+                    @navigate="navigateToChild(toChildFieldReference(item), tagsField)"
                   >
                     {{ childReferenceDisplayLabel(item) }}
-                  </button>
-                  <button
+                  </EntryLink>
+                  <EntryLink
                     v-else-if="isRecordReference(item)"
-                    type="button"
-                    class="sdk-object-ref-link"
-                    @click.stop="navigateTo(toFieldReference(item), tagsField)"
+                    :reference="toFieldReference(item)"
+                    :member-key="member.key"
+                    :field-key="tagsField"
+                    stop-propagation
+                    @navigate="navigateTo(toFieldReference(item), tagsField)"
                   >
                     {{ referenceDisplayLabel(item) }}
-                  </button>
+                  </EntryLink>
                   <span
                     v-else
                     class="sdk-object-list-tag"
@@ -6104,12 +6307,18 @@ defineExpose({
             v-else
             :ref="(el) => setRowElement(entry.key, el)"
             class="sdk-object-list-row"
+            :data-row-error="entry.row.error ? entry.row.error.code : undefined"
             :data-expanded="isRowExpanded(entry.row) ? 'true' : undefined"
-            :class="{ chosen: entry.key === chosenIdentity, expanded: isRowExpandActivation && isRowExpanded(entry.row), 'is-non-selectable': !rowActivatable && !isRowExpandActivation }"
+            :class="{
+              chosen: !entry.row.error && entry.key === chosenIdentity,
+              expanded: isRowExpandActivation && isRowExpanded(entry.row),
+              'is-row-error': Boolean(entry.row.error),
+              'is-non-selectable': Boolean(entry.row.error) || (!isRowActivatable(entry.row) && !isRowExpandActivation),
+            }"
           >
             <div class="sdk-object-list-row-main">
               <button
-                v-if="showLeadingExpandColumn"
+                v-if="showLeadingExpandColumn && !entry.row.error"
                 type="button"
                 class="sdk-object-list-expand-btn sdk-object-list-row-expand"
                 :aria-expanded="isRowExpanded(entry.row)"
@@ -6122,14 +6331,22 @@ defineExpose({
                 v-if="canCheck"
                 type="checkbox"
                 class="sdk-object-list-row-check"
-                :aria-label="entry.row.label"
+                :aria-label="entry.row.label || entry.row.primaryKey"
                 :checked="checkedIdentityKeys.has(rowCheckKey(entry.row))"
-                :disabled="isRowCheckDisabled(entry.row)"
+                :disabled="Boolean(entry.row.error) || isRowCheckDisabled(entry.row)"
                 @change="toggleChecked(entry.row, ($event.target as HTMLInputElement).checked)"
               />
+              <div v-if="entry.row.error" class="sdk-object-list-item-error">
+                <ErrorDisplay
+                  :error="entry.row.error"
+                  :labels="rowErrorLabels"
+                  :retry="retryLoad"
+                />
+              </div>
               <component
-                :is="(rowActivatable || isRowExpandActivation) ? 'button' : 'div'"
-                :type="(rowActivatable || isRowExpandActivation) ? 'button' : undefined"
+                :is="(isRowActivatable(entry.row) || isRowExpandActivation) ? 'button' : 'div'"
+                v-else
+                :type="(isRowActivatable(entry.row) || isRowExpandActivation) ? 'button' : undefined"
                 :role="rowSelectable ? 'option' : undefined"
                 class="sdk-object-list-item-btn"
                 :data-row-density="listHasTwoLines ? 'two-line' : 'single'"
@@ -6137,13 +6354,13 @@ defineExpose({
                 :aria-expanded="isRowExpandActivation ? isRowExpanded(entry.row) : undefined"
                 :class="{
                   chosen: entry.key === chosenIdentity,
-                  'is-non-selectable': !rowActivatable && !isRowExpandActivation,
+                  'is-non-selectable': !isRowActivatable(entry.row) && !isRowExpandActivation,
                   'sdk-object-list-item-two-line': listHasTwoLines,
                   'has-leading': Boolean($slots['item-leading'] || showLeadingIcon),
-                  'has-chevron': showListChevron,
+                  'has-chevron': showListChevron && (!props.openOutput || isRowActivatable(entry.row)),
                 }"
-                @click="(rowActivatable || isRowExpandActivation) ? onListItemClick(entry.row, $event) : undefined"
-                @keydown="(rowActivatable || isRowExpandActivation) ? onListItemKeydown(entry.row, $event) : undefined"
+                @click="(isRowActivatable(entry.row) || isRowExpandActivation) ? onListItemClick(entry.row, $event) : undefined"
+                @keydown="(isRowActivatable(entry.row) || isRowExpandActivation) ? onListItemKeydown(entry.row, $event) : undefined"
               >
                 <span v-if="$slots['item-leading']" class="sdk-object-list-item-leading" aria-hidden="true">
                   <list-row-slot-host
@@ -6184,7 +6401,7 @@ defineExpose({
                       :title="t('platform.formDraftIndicator')"
                       :aria-label="t('platform.formDraftIndicator')"
                     ></span>
-                    <span class="sdk-object-list-item-label">
+                    <span class="sdk-object-list-item-label" :title="entry.row.label">
                       <template v-for="(part, index) in textSegmentsFor(entry.row, 'label', entry.row.label)" :key="index">
                         <mark v-if="part.hit">{{ part.text }}</mark><template v-else>{{ part.text }}</template>
                       </template>
@@ -6226,26 +6443,28 @@ defineExpose({
                   </span>
                   <span v-if="tagsField && recordFieldArrayItems(entry.row, tagsField).length" class="sdk-object-list-item-tags">
                     <template v-for="(item, itemIndex) in recordFieldArrayItems(entry.row, tagsField)" :key="itemIndex">
-                      <span
+                      <EntryLink
                         v-if="isRecordChildReference(item)"
-                        role="link"
-                        tabindex="0"
-                        class="sdk-object-ref-link"
-                        @click.stop="navigateToChild(toChildFieldReference(item), tagsField)"
-                        @keydown.enter.stop.prevent="navigateToChild(toChildFieldReference(item), tagsField)"
+                        :reference="childReferenceTarget(toChildFieldReference(item))"
+                        :member-key="member.key"
+                        :field-key="tagsField"
+                        inline-element="span"
+                        stop-propagation
+                        @navigate="navigateToChild(toChildFieldReference(item), tagsField)"
                       >
                         {{ childReferenceDisplayLabel(item) }}
-                      </span>
-                      <span
+                      </EntryLink>
+                      <EntryLink
                         v-else-if="isRecordReference(item)"
-                        role="link"
-                        tabindex="0"
-                        class="sdk-object-ref-link"
-                        @click.stop="navigateTo(toFieldReference(item), tagsField)"
-                        @keydown.enter.stop.prevent="navigateTo(toFieldReference(item), tagsField)"
+                        :reference="toFieldReference(item)"
+                        :member-key="member.key"
+                        :field-key="tagsField"
+                        inline-element="span"
+                        stop-propagation
+                        @navigate="navigateTo(toFieldReference(item), tagsField)"
                       >
                         {{ referenceDisplayLabel(item) }}
-                      </span>
+                      </EntryLink>
                       <span
                         v-else
                         class="sdk-object-list-tag"
@@ -6265,7 +6484,7 @@ defineExpose({
                     </template>
                   </span>
                 </span>
-                <span v-if="showListChevron" class="sdk-object-list-item-chevron" aria-hidden="true">›</span>
+                <span v-if="showListChevron && (!props.openOutput || isRowActivatable(entry.row))" class="sdk-object-list-item-chevron" aria-hidden="true">›</span>
                 <span
                   v-else-if="isRowExpandActivation && hasRowDetailSlot"
                   class="sdk-object-list-expand-chevron"
@@ -6413,7 +6632,7 @@ defineExpose({
         <button
           type="button"
           class="sdk-object-list-btn sdk-object-list-prev sdk-object-list-page-pill"
-          :disabled="currentPage <= 1"
+          :disabled="isRefreshingWithPrevious || currentPage <= 1"
           @click="goPage(currentPage - 1)"
         >
           {{ t("platform.listPrevPage") }}
@@ -6427,6 +6646,7 @@ defineExpose({
               class="sdk-object-list-btn sdk-object-list-page-num sdk-object-list-page-pill"
               :class="{ active: item === currentPage }"
               :aria-current="item === currentPage ? 'page' : undefined"
+              :disabled="isRefreshingWithPrevious"
               @click="goPage(item)"
             >
               {{ item }}
@@ -6439,7 +6659,7 @@ defineExpose({
         <button
           type="button"
           class="sdk-object-list-btn sdk-object-list-next sdk-object-list-page-pill"
-          :disabled="!footerHasTotal || currentPage >= totalPages"
+          :disabled="isRefreshingWithPrevious || !footerHasTotal || currentPage >= totalPages"
           @click="goPage(currentPage + 1)"
         >
           {{ t("platform.listNextPage") }}
@@ -6463,17 +6683,19 @@ defineExpose({
         <button
           type="button"
           class="sdk-object-list-btn sdk-object-list-prev sdk-object-list-page-arrow"
-          :disabled="currentPage <= 1"
+          :disabled="isRefreshingWithPrevious || currentPage <= 1"
           :aria-label="t('platform.listPrevPage')"
           @click="goCursorPrev"
         >
           ‹
         </button>
-        <span class="sdk-object-list-page-current" aria-current="page">{{ currentPage }}</span>
+        <span class="sdk-object-list-page-current" aria-current="page">
+          {{ footerHasTotal ? t("platform.listPagination", { page: currentPage, pages: totalPages }) : currentPage }}
+        </span>
         <button
           type="button"
           class="sdk-object-list-btn sdk-object-list-next sdk-object-list-page-arrow"
-          :disabled="nextCursor === undefined"
+          :disabled="isRefreshingWithPrevious || nextCursor === undefined"
           :aria-label="t('platform.listNextPage')"
           @click="goCursorNext"
         >
@@ -6496,17 +6718,19 @@ defineExpose({
       v-if="rowOpPendingInputFields.length > 0"
       v-model="rowOpInputDialogOpen"
       :title="rowOpPendingDescriptor?.label"
+      :description="operationInputDescription(rowOpPendingDescriptor?.inputSchema)"
       :fields="rowOpPendingInputFields"
       :initial-values="rowOpPendingInitialValues"
+      :server-errors="rowOpInputFieldErrors"
       :busy="rowOpPendingRow ? isRowBusy(rowOpPendingRow) : false"
       @confirm="confirmRowOpInput"
     ></operation-input-dialog>
 
     <div
-      v-if="noneModeFeedbackState && ((actionErrorPlacement !== 'top' && (noneModeFeedbackState.error || (noneModeFeedbackState.receipt && !(noneModeFeedbackState.receipt.kind === 'dispatched' && noneModeFeedbackState.receipt.outcome?.kind === 'success')))) || (noneModeFeedbackState.receipt?.kind === 'dispatched' && noneModeFeedbackState.receipt.outcome?.kind === 'batch') || (noneModeFeedbackState.result && !lastNoneModeFeedbackConsumedByColumn))"
+      v-if="noneModeFeedbackState && ((actionErrorPlacement !== 'top' && !lastNoneModeFeedbackConsumedByColumn && (noneModeFeedbackState.error || (noneModeFeedbackState.receipt && !(noneModeFeedbackState.receipt.kind === 'dispatched' && noneModeFeedbackState.receipt.outcome?.kind === 'success')))) || (noneModeFeedbackState.receipt?.kind === 'dispatched' && noneModeFeedbackState.receipt.outcome?.kind === 'batch') || (noneModeFeedbackState.result && !lastNoneModeFeedbackConsumedByColumn))"
       class="sdk-object-list-op-feedback"
     >
-      <p v-if="actionErrorPlacement !== 'top' && noneModeFeedbackState.error" class="sdk-object-list-op-alert" role="alert">{{ noneModeFeedbackState.error }}</p>
+      <p v-if="actionErrorPlacement !== 'top' && noneModeFeedbackState.error && !lastNoneModeFeedbackConsumedByColumn" class="sdk-object-list-op-alert" role="alert">{{ noneModeFeedbackState.error }}</p>
       <OperationResult
         v-if="noneModeFeedbackState.result && !lastNoneModeFeedbackConsumedByColumn"
         :result="noneModeFeedbackState.result"
@@ -6515,7 +6739,7 @@ defineExpose({
       />
       <template v-if="noneModeFeedbackState.receipt && !(noneModeFeedbackState.receipt.kind === 'dispatched' && noneModeFeedbackState.receipt.outcome?.kind === 'success')">
         <OperationBatchReceipt v-if="noneModeFeedbackState.receipt.kind === 'dispatched' && noneModeFeedbackState.receipt.outcome?.kind === 'batch'" :items="noneModeFeedbackState.receipt.outcome.items" :named="noneModeFeedbackState.named ?? []" />
-        <template v-else-if="actionErrorPlacement !== 'top'">
+        <template v-else-if="actionErrorPlacement !== 'top' && !lastNoneModeFeedbackConsumedByColumn">
           <p v-if="noneModeFeedbackState.receipt.kind === 'not-dispatched'" class="sdk-object-list-op-alert" role="alert">{{ noneModeFeedbackState.receipt.message }}</p>
           <p v-else-if="!noneModeFeedbackState.receipt.outcome" class="sdk-object-list-op-alert" role="alert">{{ t("platform.operationUnknown", { message: "" }) }}</p>
           <p v-else-if="noneModeFeedbackState.receipt.outcome.kind !== 'batch'" class="sdk-object-list-op-alert" role="alert" :data-outcome="noneModeFeedbackState.receipt.outcome.kind">{{ saidRowOp(noneModeFeedbackState.receipt.outcome) }}</p>
@@ -6742,7 +6966,7 @@ defineExpose({
   flex: 0 0 auto;
 }
 .sdk-object-list-table th:not(.sdk-object-list-col-wrap),
-.sdk-object-list-table td:not(.sdk-object-list-col-wrap) :is(.sdk-object-list-cell-main, .sdk-object-list-cell-sub, .sdk-object-ref-link) {
+.sdk-object-list-table td:not(.sdk-object-list-col-wrap) :is(.sdk-object-list-cell-main, .sdk-object-list-cell-sub, .sdk-object-ref-link, .sdk-object-ref-text) {
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -6750,8 +6974,10 @@ defineExpose({
 .sdk-object-list-table .sdk-object-list-col-shrink {
   max-width: 28rem;
   min-width: 12em;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
-.sdk-object-list-col-shrink :is(.sdk-object-list-cell-main, .sdk-object-list-cell-sub, .sdk-object-ref-link) {
+.sdk-object-list-col-shrink :is(.sdk-object-list-cell-main, .sdk-object-list-cell-sub, .sdk-object-ref-link, .sdk-object-ref-text) {
   display: block;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -7238,7 +7464,8 @@ defineExpose({
   min-height: var(--list-row-two-line-height, 60px);
 }
 .sdk-object-list-item-btn.is-non-selectable,
-.sdk-object-list-card.is-non-selectable {
+.sdk-object-list-card.is-non-selectable,
+.sdk-object-list-tab.is-non-selectable {
   cursor: default;
 }
 .sdk-object-list-item-btn.chosen {
@@ -7625,6 +7852,7 @@ defineExpose({
 .sdk-object-list-page-current {
   min-width: 28px;
   height: 28px;
+  padding-inline: var(--spacing-xs);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -8021,5 +8249,24 @@ mark {
   flex: none;
   margin-inline-start: auto;
   padding-inline-start: var(--spacing-xs, 4px);
+}
+.sdk-object-list-item-error,
+.sdk-object-list-card-error {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.sdk-object-list-item-error :deep(.fui-error-display),
+.sdk-object-list-card-error :deep(.fui-error-display),
+.sdk-object-list-table-error-cell :deep(.fui-error-display) {
+  padding: var(--spacing-xs, 6px) 0;
+}
+.sdk-object-list-row.is-row-error .sdk-object-list-row-main {
+  align-items: flex-start;
+}
+.sdk-object-list-row.is-row-error .sdk-object-list-row-inline-actions {
+  padding-top: var(--spacing-xs, 6px);
+}
+.sdk-object-list-card.is-row-error {
+  cursor: default;
 }
 </style>

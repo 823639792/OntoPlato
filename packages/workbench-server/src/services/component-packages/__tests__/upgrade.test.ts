@@ -4,10 +4,17 @@ import { productReferenceKey } from "../../product-panels/references";
 import { checkComponentPackageUpgrade } from "../upgrade";
 
 const mocks = vi.hoisted(() => ({
-  query: vi.fn(), findProjectionPanelUsers: vi.fn(), usableCurrentIds: vi.fn(),
+  query: vi.fn(),
+  listStoredProducts: vi.fn(),
+  findProjectionPanelUsers: vi.fn(),
+  usableCurrentIds: vi.fn(),
 }));
 vi.mock("../../../infrastructure/postgres-transaction", () => ({
   transaction: (read: (client: { query: typeof mocks.query }) => unknown) => read({ query: mocks.query }),
+}));
+vi.mock("../../../infrastructure/product-storage-client", async original => ({
+  ...await original<typeof import("../../../infrastructure/product-storage-client")>(),
+  listStoredProducts: mocks.listStoredProducts,
 }));
 vi.mock("../../product-panels/references", async (original) => ({
   ...await original<typeof import("../../product-panels/references")>(),
@@ -39,9 +46,27 @@ const panelUse = (record: typeof alphaPanel) =>
 
 beforeEach(() => {
   vi.resetAllMocks();
-  mocks.query.mockResolvedValueOnce({ rows: [] }).mockResolvedValueOnce({ rows: [alpha, beta].map(ref => ({
-    ...ref, component: component.componentId, definition: { inputs: { value } },
-  })) }).mockResolvedValueOnce({ rows: [] });
+  const now = new Date(0).toISOString();
+  mocks.query.mockResolvedValue({ rows: [] });
+  mocks.listStoredProducts.mockImplementation(async ({ kind }: { kind: string }) => {
+    if (kind === "PROJECTION") {
+      const items = [alpha, beta].map(ref => ({
+        domainId: ref.domainId,
+        kind: "PROJECTION" as const,
+        id: ref.id,
+        ownerId: "owner",
+        name: ref.id,
+        status: "ACTIVE",
+        revision: 1,
+        storageVersion: "1",
+        createdAt: now,
+        updatedAt: now,
+        definition: { componentId: component.componentId, inputs: { value } },
+      }));
+      return { items, total: items.length, nextCursor: null };
+    }
+    return { items: [], total: 0, nextCursor: null };
+  });
   mocks.findProjectionPanelUsers.mockResolvedValue(new Map([
     [productReferenceKey(alpha), new Map([panelUse(alphaPanel), panelUse(hiddenPanel)])],
     [productReferenceKey(beta), new Map([panelUse(betaPanel)])],
@@ -69,4 +94,65 @@ it("limits an author's diagnostics to granted records in that domain", async () 
   }]);
   expect(mocks.usableCurrentIds).toHaveBeenCalledWith("panel", "alpha", [alphaPanel.id, hiddenPanel.id], caller.credentials);
   expect(mocks.usableCurrentIds).toHaveBeenCalledWith("projection", "alpha", [alpha.id], caller.credentials);
+});
+
+it("protects the domain package's direct panel references without exposing hidden panels", async () => {
+  const id = "domain-package:" + component.componentId;
+  mocks.listStoredProducts.mockImplementation(async ({ kind, targetFilter, domainId, allDomains }) => {
+    expect(targetFilter.targetIds).toEqual([id]);
+    expect({ domainId, allDomains }).toEqual({ domainId: "alpha", allDomains: false });
+    const items = kind === "PANEL" ? [alphaPanel, hiddenPanel].map(panel => ({
+      ...panel, definition: {
+        manifest: { components: { "status-pill": id } },
+        content: { html: '<status-pill :value="value"></status-pill>' },
+      },
+    })) : [];
+    return { items, total: items.length };
+  });
+  const changes = await checkComponentPackageUpgrade(previous, null, {
+    ...caller, domainId: "alpha", diagnosticsScope: "domain",
+  });
+  expect(changes).toEqual([{
+    component: id, field: "component", before: component.componentId,
+    projections: [], projectionIds: [], panels: [alphaPanel], panelIds: [alphaPanel.id], hiddenPanelCount: 1,
+  }]);
+});
+
+it("checks direct tag bindings while permitting unused prop changes", async () => {
+  const id = component.componentId;
+  const prop = (name: string, required = false) => ({ name, type: "string", required, description: name });
+  const withPorts = (props: ReturnType<typeof prop>[]) => ({
+    ...previous, components: [{ ...component, ports: { props, events: [], slots: [] } }] as [ComponentPackageComponent],
+  });
+  const before = withPorts([prop("value"), prop("unused")]);
+  mocks.listStoredProducts.mockImplementation(async ({ kind }) => {
+    const items = kind === "PANEL" ? [{
+      ...alphaPanel, definition: {
+        manifest: { components: { "status-pill": id } },
+        content: { html: '<status-pill :value="value"></status-pill>' },
+      },
+    }] : [];
+    return { items, total: items.length };
+  });
+  const actor = { ...caller, diagnosticsScope: "deployment" as const };
+  expect(await checkComponentPackageUpgrade(before, withPorts([prop("value")]), actor)).toEqual([]);
+  const changes = await checkComponentPackageUpgrade(before, withPorts([prop("status", true)]), actor);
+  expect(changes.map(item => item.field)).toEqual(["ports.props.status", "ports.props.value"]);
+  expect(changes.every(item => item.panels[0]?.id === alphaPanel.id)).toBe(true);
+});
+
+it("protects a default slot with direct text or interpolation but ignores empty markup", async () => {
+  const id = component.componentId;
+  const withSlot = { ...component, ports: { ...component.ports, slots: [{ name: "default", description: "Caption", type: "text" }] } };
+  const old = { ...previous, components: [withSlot] as [ComponentPackageComponent] };
+  const items = ["OK", "{{ status }}", " <!-- no caption --> "].map((content, i) => ({
+    id: "label-" + i, domainId: "alpha",
+    definition: {
+      manifest: { components: { "status-pill": id } },
+      content: { html: `<status-pill>${content}</status-pill>` },
+    },
+  }));
+  mocks.listStoredProducts.mockImplementation(async ({ kind }) => ({ items: kind === "PANEL" ? items : [] }));
+  const changes = await checkComponentPackageUpgrade(old, previous, { ...caller, diagnosticsScope: "deployment" });
+  expect(changes).toMatchObject([{ field: "ports.slots.default", panelIds: ["label-0", "label-1"] }]);
 });

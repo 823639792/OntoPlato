@@ -7,6 +7,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { ontoplatoSkillConfigSchema } from "@ontomato/contracts/agent-runtime-skills";
 import { parse as parseYaml } from "yaml";
 
 const PKG_DIR = path.dirname(fileURLToPath(import.meta.url));
@@ -35,6 +36,7 @@ export const EXPECTED_SKILLS = [
   "ontoplato-model-builder",
   "ontoplato-ops-diagnosis",
   "ontoplato-page-operator",
+  "ontoplato-panel-builder",
   "ontoplato-permission",
   "ontoplato-query",
   "ontoplato-report",
@@ -50,18 +52,9 @@ export const EXPECTED_MANIFEST_SKILLS = new Set([
   "ontoplato-knowledge-submit",
   "ontoplato-ops-diagnosis",
   "ontoplato-page-operator",
+  "ontoplato-panel-builder",
   "ontoplato-query",
 ]);
-
-export const VALID_CALLBACKS = new Set([
-  "retrieval",
-  "knowledge-submit",
-  "governance",
-  "page-control",
-  "diagnosis-evidence",
-]);
-
-export const VALID_SELECTION_SCOPES = new Set(["all", "system-only"]);
 
 export const RUNTIME_ONLY_ARTIFACTS = new Set([
   "ontoplato-report/scripts/render.cjs",
@@ -158,39 +151,25 @@ function validateOntoplatoJson(filePath, skillId, errors) {
     errors.push(`${path.relative(REPO_ROOT, filePath)}: invalid JSON (${error.message})`);
     return;
   }
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-    errors.push(`${path.relative(REPO_ROOT, filePath)}: must be a JSON object`);
+  const relPath = path.relative(REPO_ROOT, filePath);
+  const validated = ontoplatoSkillConfigSchema.safeParse(parsed);
+  if (!validated.success) {
+    for (const issue of validated.error.issues) {
+      const at = issue.path.length > 0 ? `${issue.path.join(".")}: ` : "";
+      errors.push(`${relPath}: ${at}${issue.message}`);
+    }
     return;
   }
-  for (const key of Object.keys(parsed)) {
-    if (key !== "callbacks" && key !== "selectionScope") {
-      errors.push(`${path.relative(REPO_ROOT, filePath)}: unknown key "${key}"`);
+  const config = validated.data;
+  const seenCallbacks = new Set();
+  for (const cb of config.callbacks) {
+    if (seenCallbacks.has(cb)) {
+      errors.push(`${relPath}: duplicate callback "${cb}"`);
     }
-  }
-  if (parsed.callbacks !== undefined) {
-    if (!Array.isArray(parsed.callbacks)) {
-      errors.push(`${path.relative(REPO_ROOT, filePath)}: callbacks must be an array`);
-    } else {
-      const seen = new Set();
-      for (const cb of parsed.callbacks) {
-        if (typeof cb !== "string" || !VALID_CALLBACKS.has(cb)) {
-          errors.push(`${path.relative(REPO_ROOT, filePath)}: invalid callback "${cb}"`);
-        } else if (seen.has(cb)) {
-          errors.push(`${path.relative(REPO_ROOT, filePath)}: duplicate callback "${cb}"`);
-        }
-        seen.add(cb);
-      }
-    }
-  }
-  if (parsed.selectionScope !== undefined) {
-    if (typeof parsed.selectionScope !== "string" || !VALID_SELECTION_SCOPES.has(parsed.selectionScope)) {
-      errors.push(
-        `${path.relative(REPO_ROOT, filePath)}: invalid selectionScope "${parsed.selectionScope}"`,
-      );
-    }
+    seenCallbacks.add(cb);
   }
   if (!EXPECTED_MANIFEST_SKILLS.has(skillId)) {
-    errors.push(`${path.relative(REPO_ROOT, filePath)}: ontoplato.json is not allowed for ${skillId}`);
+    errors.push(`${relPath}: ontoplato.json is not allowed for ${skillId}`);
   }
 }
 

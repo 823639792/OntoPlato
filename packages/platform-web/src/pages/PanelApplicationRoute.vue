@@ -5,7 +5,8 @@ import { useI18n } from "vue-i18n";
 import { ElButton } from "element-plus";
 import { DataState } from "@ontomato/foundation-ui/data-state";
 import { onDocumentVisibility } from "@ontomato/foundation-ui/visibility";
-import { isTransientTransportFailure, PageLoadingPlaceholder, PanelHost, PlatformPageHeader, panelOverlayContainerKey, panelUnavailable, useApplicationFrame, useApplicationTheme, useAppTheme, useUnsavedChanges, type PanelHostLabels, type PanelHostPort, type PanelInstanceView } from "@ontomato/platform-shell";
+import { PageLoadingPlaceholder, PlatformPageHeader, useApplicationFrame, useApplicationTheme, useAppTheme, useUnsavedChanges } from "@ontomato/platform-shell";
+import { isTransientTransportFailure, PanelHost, panelOverlayContainerKey, panelUnavailable, type PanelHostLabels, type PanelHostPort, type PanelInstanceView } from "@ontomato/panel-runtime";
 import {
   applicationPanelAddress,
   panelAddressState,
@@ -18,12 +19,13 @@ import { localizedApplicationText } from "@ontomato/contracts/application-metada
 import { applicationFrameContextOf, isApplicationPanelUse, isFrameConversationEntry, isNativeApplicationEntry, type ApplicationOpenResponse, type ApplicationPanelUse, type BundledPanelProjection, type ProductPanel } from "@ontomato/contracts/product-panels";
 import type { DisplayLoad, DisplayPageAddressInput } from "@ontomato/contracts/agent-presentation";
 import { PageComposer, pagePaneElementKey, usePageCounter, type DisplayObjectRefresh, type DisplayPageController, type DisplayStateUpdate } from "@ontomato/agent-shell-ui";
-import { ApiRequestError } from "@ontomato/workbench-ui";
+import { ApiRequestError } from "@ontomato/platform-core";
+import { attachmentLabels } from "@ontomato/platform-core/composables/useShellLabels";
 import type { PageContext } from "@ontomato/contracts/page-context";
 import type { PageSkillContext } from "@ontomato/contracts/page-context";
 import { APPLICATION, FAVORITE, PRODUCT_PANEL } from "@ontomato/contracts/platform-object-types";
 import { HOME_PREFERENCES_CHANGED, readHomePanel, saveHomePanel } from "../features/home/api";
-import { panelHasInlineConversationEntry, platformPanelHost, resolveApplicationEntry, type PanelObjectChange } from "../panel-host";
+import { panelHasInlineConversationEntry, platformPanelHost, resolveApplicationEntry, type PanelObjectChange } from "@ontomato/panel-runtime";
 import { registerKeptPageAddressResolver } from "../kept-page-address";
 import { panelEntryInputs, routeOpenedEntry } from "../panel-entries";
 import {
@@ -33,10 +35,9 @@ import {
   type PanelFrameRegistration,
 } from "../application-frame-context";
 import { usePanelConversationDisplay, type DisplayedPanel } from "../panel-conversation-display";
-import { usePanelSessionRuns } from "../panel-session-runs";
+import { useDataStateLabels, usePanelSessionRuns } from "@ontomato/panel-runtime";
 import EntryUnit from "./EntryUnit.vue";
 import EntryResolutionFailure from "../EntryResolutionFailure.vue";
-import { usePlatformDataStateLabels } from "../data-state-labels";
 import { hostThemeMode } from "../app-host";
 import { useApplicationCatalog } from "../catalog";
 
@@ -89,7 +90,7 @@ const emit = defineEmits<{
 const route = useRoute();
 const router = useRouter();
 const { t, locale, fallbackLocale } = useI18n();
-const dataStateLabels = usePlatformDataStateLabels();
+const dataStateLabels = useDataStateLabels();
 const pageCounter = usePageCounter();
 /** The language a panel's own name is given in: the reader's, else the deployment's default. */
 const language = computed(() => ({ locale: locale.value, fallback: String(fallbackLocale.value) }));
@@ -104,7 +105,7 @@ watch(host, (nextHost) => {
   if (!nextHost || !pendingControllerState.length) return;
   const patches = pendingControllerState.splice(0);
   try {
-    for (const patch of patches) nextHost.applyState(patch);
+    for (const patch of patches) nextHost.applyState(patch, { preserveSessionBinding: true });
   } catch (error) {
     emit("display-loaded", panelUnavailable(error));
   }
@@ -123,7 +124,7 @@ const pageController: DisplayPageController = {
     return host.value?.guardAgentPresentation?.(next) ?? Promise.resolve({ ok: true });
   },
   presentationAddress(address, patch) {
-    return host.value?.presentationAddress(address, patch) ?? address;
+    return host.value?.presentationAddress(address, patch ?? {}) ?? address;
   },
   validateState(patch, address) {
     return host.value?.validateState(patch, address) ?? { ...patch };
@@ -133,7 +134,7 @@ const pageController: DisplayPageController = {
       pendingControllerState.push({ ...patch });
       return;
     }
-    host.value.applyState(patch);
+    host.value.applyState(patch, { preserveSessionBinding: true });
   },
   fillForm(request) {
     if (!host.value) {
@@ -682,6 +683,7 @@ const composerLabels = computed(() => ({
   pageAgentUnavailable: t("assistant.pageAgentUnavailable"),
   collapseComposer: t("assistant.collapseComposer"),
   expandComposer: t("assistant.expandComposer"),
+  attachments: attachmentLabels(t),
 }));
 
 /**
@@ -790,6 +792,7 @@ const embeddedDisplay = props.navigate ? null : usePanelConversationDisplay({
   contains: path => path === openedPath.value || path === entryPath.value,
   panel: displayedPanel,
   refresh: changed,
+  preserveAddress: (address) => host.value?.presentationAddress(address, {}) ?? address,
 });
 const feed = outerFrame?.feed ?? (props.navigate ? undefined : usePanelSessionRuns(() => Boolean(use.value), refreshContent));
 
@@ -1055,7 +1058,7 @@ function reportDirty(page: KeptPage, dirty: boolean) {
           <PlatformPageHeader :title="pageName" />
           <section class="panel-application-status platform-page-gutter">
             <h2>{{ t("home.personalLayoutReadFailed") }}</h2>
-            <DataState :result="{ status: 'error', message, retry }" :labels="dataStateLabels" />
+            <DataState :result="{ status: 'error', error: { code: 'PERSONAL_LAYOUT_READ_FAILED', ...(message ? { message } : {}) }, retry }" :labels="dataStateLabels" />
           </section>
         </template>
       </PanelHost>

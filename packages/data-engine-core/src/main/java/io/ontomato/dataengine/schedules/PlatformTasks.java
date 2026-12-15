@@ -1,5 +1,6 @@
 package io.ontomato.dataengine.schedules;
 
+import io.ontomato.dataengine.service.authorization.ObjectSave;
 import io.ontomato.dataengine.service.identity.ScheduleIdentity;
 
 import static io.ontomato.dataengine.schedules.ScheduleJson.*;
@@ -12,16 +13,18 @@ import io.ontomato.dataengine.core.bean.User;
 import io.ontomato.dataengine.service.identity.SaTokenIdentityService;
 import io.ontomato.dataengine.service.OntologyNeighborFacts.Name;
 import io.ontomato.dataengine.service.PreviewExecution;
-import io.ontomato.dataengine.service.authorization.AuthorizationService.Create;
+import io.ontomato.dataengine.service.authorization.AuthorizationPolicies;
 import io.ontomato.dataengine.service.authorization.AuthorizationService.Management;
 import io.ontomato.dataengine.service.authorization.AuthorizationService.SubjectContext;
 import io.ontomato.dataengine.service.authorization.AuthorizationTypes.Kind;
+import io.ontomato.dataengine.service.authorization.AuthorizationTypes.ObjectTarget;
 import io.ontomato.dataengine.service.authorization.AuthorizationTypes.Verb;
 import io.ontomato.dataengine.service.authorization.CapabilityDefinitions;
 import io.ontomato.dataengine.service.authorization.ManagementOperations;
 import io.ontomato.dataengine.service.identity.UserCredentials;
 import java.time.Instant;
 import java.time.ZoneId;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
@@ -33,6 +36,7 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import java.util.stream.StreamSupport;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -41,11 +45,15 @@ import org.springframework.transaction.support.TransactionTemplate;
 @RequiredArgsConstructor
 public class PlatformTasks {
   public static final String CHANGE = "trigger.lifecycle.change";
+  static final String AGENT_TARGET_KIND = "agent";
+  static final String AGENT_APP_ID = "agents";
 
   @org.springframework.stereotype.Component
   static final class Operations implements ManagementOperations.Contributor {
     @Override public List<ManagementOperations.Operation> managementOperations() {
-      return List.of(new ManagementOperations.Operation(CHANGE, "Publish triggers for another member", ManagementOperations.Access.CHANGE));
+      return List.of(new ManagementOperations.Operation(CHANGE,
+          "Publish triggers that run as another member or accept events without sign-in",
+          ManagementOperations.Access.CHANGE));
     }
   }
 
@@ -58,8 +66,24 @@ public class PlatformTasks {
   private final CapabilityDefinitions definitions;
   private final TransactionTemplate transactions;
 
+  @Autowired(required = false)
+  private TriggerSourceSecrets sourceSecrets;
+
+  @Autowired(required = false)
+  private AuthorizationPolicies authorizationPolicies;
+
   @Value("${SCHEDULE_TIMEZONE:}")
   private String configuredZone;
+
+  /** The largest serialized CloudEvent a public HTTP ingress admits. */
+  static final int PUBLIC_EVENT_MAX_BYTES = 64 * 1024;
+
+  /** A refusal text localized at the HTTP boundary; {limit} is replaced by the limit. */
+  record LocalizedMessage(String key, int limit) {
+    String in(io.ontomato.dataengine.service.LangService language, String locale) {
+      return language.get(locale, key).replace("{limit}", String.valueOf(limit));
+    }
+  }
 
   public record Created(JsonNode task, boolean created) {}
   private record Prepared(TaskDefinition definition, JsonNode summary) {}
@@ -105,14 +129,18 @@ public class PlatformTasks {
     var task = store.get(id, lock);
     if (task == null || !task.domain().equals(subject.identity().domainId())) throw missing();
     if (!canRead(subject, task)) throw missing();
-    if (verb != Verb.VIEW) definitions.require(subject, access(task, verb));
+    if (verb != Verb.USE) definitions.require(subject, access(task, verb));
     return task;
   }
 
   private static long revision(JsonNode value) {
+    return revision(value, "Invalid revision");
+  }
+
+  static long revision(JsonNode value, String message) {
     var revision = value.path("revision");
     if (!revision.isIntegralNumber() || !revision.canConvertToLong() || revision.asLong() < 1
-        || revision.asLong() > 9007199254740991L) throw bad("Invalid revision");
+        || revision.asLong() > 9007199254740991L) throw bad(message);
     return revision.asLong();
   }
 
@@ -171,18 +199,31 @@ public class PlatformTasks {
     return views(List.of(task), task.domain(), member).stream().findFirst().orElseThrow(PlatformTasks::missing);
   }
 
-  private static JsonNode view(Trigger task, TaskStore.RunViews runs, TriggerCapabilities.Names names, String member) {
+  private JsonNode view(Trigger task, TaskStore.RunViews runs, TriggerCapabilities.Names names, String member) {
     var definition = task.definition();
     return object("id", task.id(), "creatorId", task.creator(), "executorId", task.executor(),
         "coauthorIds", task.coauthors(), "reviewedBy", task.reviewer(), "status", task.status(), "version", task.version(),
         "title", definition.title(), "description", definition.description(), "targetKind", definition.targetKind(),
-        "targetId", definition.targetId(), "targetName", names.forTarget(definition), "appId", definition.appId(),
-        "content", definition.content(), "formRevision", definition.formRevision(), "summary", definition.application() ? array() : task.summary(),
+        "targetId", definition.targetId(),
+        "triggerSource", definition.content().path("source"),
+        "triggerActivation", definition.content().path("activation"),
+        "targetName", names.forTarget(definition), "appId", definition.appId(),
+        "content", activationContent(definition), "formRevision", definition.formRevision(),
+        "summary", definition.application() ? array() : task.summary(),
         "frequency", definition.frequency(), "timeZone", definition.timeZone(), "notifyEmail", definition.notifyEmail(),
         "enabled", task.enabled(), "pause", pauseView(task, member), "nextRunAt", task.nextRunAt(), "lastFiredAt", task.lastFiredAt(),
         "revision", task.revision(), "createdAt", task.createdAt(), "updatedAt", task.updatedAt(),
         "activeRunId", runs.active(), "lastRun", runs.lastRun() == null ? null : runs.lastRun().summaryView(member),
-        "latestResult", runs.latestResult() == null ? null : object("runId", runs.latestResult(), "link", runs.link()));
+        "latestResult", runs.latestResult() == null ? null : object("runId", runs.latestResult(), "link", runs.link()),
+        "ingressSecretConfigured", sourceSecrets != null && sourceSecrets.configured(task.id()));
+  }
+
+  /** The target-owned content is the activation's business fields; source and the identity fields stay in trigger facts. */
+  private static ObjectNode activationContent(TaskDefinition definition) {
+    if (definition.application()) return (ObjectNode) definition.applicationValues().deepCopy();
+    var activation = (ObjectNode) definition.content().path("activation").deepCopy();
+    activation.remove(List.of("kind", "id", "formRevision"));
+    return activation;
   }
 
   private static TaskStore.Failure pauseView(Trigger task, String member) {
@@ -196,7 +237,8 @@ public class PlatformTasks {
 
   JsonNode list(SubjectContext subject, String app, String kind, String status, boolean countOnly) {
     if (app != null && !app.matches("[a-z][a-z0-9-]{0,63}")) throw bad("Invalid application ID");
-    if (kind != null && !Set.of("action", "workflow", "application").contains(kind)) throw bad("Invalid target kind");
+    if (kind != null && !Set.of("action", "workflow", "application", "agentMailbox").contains(kind))
+      throw bad("Invalid target kind");
     if (status != null && !Trigger.STATUSES.contains(status)) throw bad("Invalid status");
     var tasks = readable(subject, app, kind, status);
     if (countOnly) return object("total", tasks.size());
@@ -227,15 +269,23 @@ public class PlatformTasks {
     return panelRows(subject, tasks);
   }
 
+  static String panelTargetKind(TaskDefinition task) {
+    return task.application() && AGENT_APP_ID.equals(task.appId()) ? AGENT_TARGET_KIND : task.targetKind();
+  }
+
   private static boolean matchesScope(TaskDefinition task, String scope) {
-    return scope == null || scope.isEmpty() || scope.equals(task.targetKind()) || scope.equals(task.appId());
+    if (scope == null || scope.isEmpty()) return true;
+    if (AGENT_TARGET_KIND.equals(scope)) return AGENT_TARGET_KIND.equals(panelTargetKind(task));
+    if ("application".equals(scope)) return "application".equals(panelTargetKind(task));
+    return scope.equals(task.targetKind()) || scope.equals(task.appId());
   }
 
   private static boolean matchesWorkspace(Trigger task, String workspace, String selectedTask, String agentId) {
     if (!"agent".equals(workspace)) return true;
     if (selectedTask != null) return selectedTask.equals(task.id());
     return agentId == null || agentId.isEmpty() || (task.definition().application()
-        && "agents".equals(task.definition().appId()) && agentId.equals(task.definition().content().path("agentId").textValue()));
+        && "agents".equals(task.definition().appId())
+        && agentId.equals(task.definition().applicationValues().path("agentId").textValue()));
   }
 
   private List<PanelRow> panelRows(SubjectContext subject, List<Trigger> tasks) {
@@ -249,7 +299,7 @@ public class PlatformTasks {
   }
 
   PanelRow panelRecord(SubjectContext subject, String id) {
-    var task = accessible(id, subject, Verb.VIEW, false);
+    var task = accessible(id, subject, Verb.USE, false);
     return panelRows(subject, List.of(task)).stream().findFirst().orElseThrow(PlatformTasks::missing);
   }
 
@@ -265,7 +315,7 @@ public class PlatformTasks {
             "count", groups.getOrDefault(key, 0L)));
       return result;
     }
-    var groups = tasks.stream().filter(task -> runs.containsKey(task.id())).map(task -> task.definition().targetKind())
+    var groups = tasks.stream().filter(task -> runs.containsKey(task.id())).map(task -> panelTargetKind(task.definition()))
         .collect(Collectors.groupingBy(Function.identity(), Collectors.counting()));
     result.add(object("key", "", "label", label.apply("platformSchedules.panelFields.allApplications"),
         "count", runs.size()));
@@ -275,7 +325,9 @@ public class PlatformTasks {
   }
 
   static List<TargetKindLabel> targetKindLabels(Function<String, String> label) {
-    return List.of(new TargetKindLabel("application", label.apply("platformSchedules.targetKind.application")),
+    return List.of(
+        new TargetKindLabel(AGENT_TARGET_KIND, label.apply("platformSchedules.targetKind.agent")),
+        new TargetKindLabel("application", label.apply("platformSchedules.targetKind.application")),
         new TargetKindLabel("action", label.apply("Trigger.effect.action")),
         new TargetKindLabel("workflow", label.apply("platformSchedules.targetKind.workflow")));
   }
@@ -319,7 +371,7 @@ public class PlatformTasks {
   JsonNode targets(SubjectContext subject) { return capabilities.targets(subject); }
 
   ObjectNode panelForm(SubjectContext subject, String id) {
-    var task = accessible(id, subject, Verb.VIEW, false);
+    var task = accessible(id, subject, Verb.USE, false);
     return object("task", view(task, subject.identity().userId()),
         "edit", definitions.decide(subject, access(task, Verb.EDIT)));
   }
@@ -376,8 +428,13 @@ public class PlatformTasks {
     return id;
   }
 
-  private String review(User actor, String executor, String author, List<String> coauthors) {
-    if (actor.getId().equals(executor) && (author.equals(executor) || coauthors.contains(executor))) return null;
+  /**
+   * Publishing a trigger that runs as another member, or that a public ingress lets anyone start, needs the
+   * trigger change operation; the publisher is recorded as its reviewer.
+   */
+  private String review(User actor, TaskDefinition definition, String executor, String author, List<String> coauthors) {
+    if (!definition.publicIngress() && actor.getId().equals(executor)
+        && (author.equals(executor) || coauthors.contains(executor))) return null;
     definitions.require(definitions.subject(actor), new Management(CHANGE));
     return actor.getId();
   }
@@ -388,7 +445,8 @@ public class PlatformTasks {
     if (!definition.application()) {
       if (publish) capabilities.authorize(definition, member, locale);
       else capabilities.verifyTarget(definition, editor.getDomainId(), locale);
-      if (publish && "workflow".equals(definition.targetKind()) && self) credentials.prepareForSetup(editor);
+      boolean needsKey = publish && List.of("workflow", "agentMailbox").contains(definition.activation().kind());
+      if (needsKey && self) credentials.prepareForSetup(editor);
       return new Prepared(definition, array());
     }
     var provider = application(definition.appId(), publish ? member : editor);
@@ -410,7 +468,7 @@ public class PlatformTasks {
   }
 
   private static Instant next(Prepared prepared, boolean enabled) {
-    if (!enabled) return null;
+    if (!enabled || !prepared.definition().scheduled()) return null;
     var now = Instant.now();
     return prepared.definition().next(now, now);
   }
@@ -418,16 +476,19 @@ public class PlatformTasks {
   public Created create(UUID key, JsonNode input, String locale, boolean enabled) {
     var user = current();
     var subject = definitions.subject(user);
-    definitions.require(subject, new Create(Kind.TRIGGER));
+    definitions.require(subject, ObjectSave.request(Kind.TRIGGER));
     var definition = TaskDefinition.input(input, zone(), false);
     String id = key.toString();
     String executor = executorId(input, user.getId());
     var coauthors = coauthors(input, List.of());
-    String reviewer = enabled ? review(user, executor, user.getId(), coauthors) : null;
+    String reviewer = enabled ? review(user, definition, executor, user.getId(), coauthors) : null;
+    var secured = sourceSecrets == null
+        ? new TriggerSourceSecrets.Prepared(definition, object())
+        : sourceSecrets.prepare(id, definition);
     var previous = store.get(id, false);
-    if (previous != null) return replay(previous, user, definition, executor, coauthors, enabled);
+    if (previous != null) return replay(previous, user, secured.definition(), executor, coauthors, enabled);
     requireNewCoauthors(user, coauthors, List.of());
-    var prepared = prepare(definition, user, executor, locale, enabled);
+    var prepared = prepare(secured.definition(), user, executor, locale, enabled);
     return transactions.execute(tx -> {
       credentials.lockOwner(user.getDomainId(), user.getId());
       var old = store.get(id, false);
@@ -437,6 +498,7 @@ public class PlatformTasks {
       if (!store.insert(id, user.getDomainId(), user.getId(), executor, coauthors, prepared.definition(), notifyEmailSetBy,
           prepared.summary(), locale, enabled ? Trigger.PUBLISHED : Trigger.PENDING_REVIEW, reviewer, next(prepared, enabled), enabled))
         throw new ScheduleException(409, "IDEMPOTENCY_CONFLICT", "Idempotency key reused");
+      if (sourceSecrets != null) sourceSecrets.save(id, secured.sealed());
       return new Created(view(store.get(id, false), user), true);
     });
   }
@@ -450,6 +512,7 @@ public class PlatformTasks {
 
   public JsonNode update(String id, JsonNode input, String locale) {
     var user = current();
+    definitions.require(definitions.subject(user), ObjectSave.request(Kind.TRIGGER));
     var old = accessible(id, user, Verb.EDIT, false);
     long expected = revision(input);
     checkRevision(old, expected);
@@ -459,8 +522,11 @@ public class PlatformTasks {
     var coauthors = coauthors(input, old.coauthors());
     requireNewCoauthors(user, coauthors, old.coauthors());
     boolean publish = Trigger.PUBLISHED.equals(old.status());
-    String reviewer = publish ? review(user, executor, old.creator(), old.coauthors()) : old.reviewer();
-    var prepared = prepare(definition, user, executor, locale, publish);
+    String reviewer = publish ? review(user, definition, executor, old.creator(), old.coauthors()) : old.reviewer();
+    var secured = sourceSecrets == null
+        ? new TriggerSourceSecrets.Prepared(definition, object())
+        : sourceSecrets.prepare(id, definition);
+    var prepared = prepare(secured.definition(), user, executor, locale, publish);
     return transactions.execute(tx -> {
       credentials.lockOwner(old.domain(), old.creator());
       var task = accessible(id, user, Verb.EDIT, true);
@@ -475,6 +541,7 @@ public class PlatformTasks {
       }
       store.update(id, executor, coauthors, prepared.definition(), notifyEmailSetBy, prepared.summary(),
           locale, reviewer, publish, next(prepared, task.enabled()));
+      if (sourceSecrets != null) sourceSecrets.save(id, secured.sealed());
       return view(store.get(id, false), user);
     });
   }
@@ -500,7 +567,9 @@ public class PlatformTasks {
     String state = status == null ? previous.status() : status;
     if (enabled && !Trigger.PUBLISHED.equals(state)) throw bad("Publish a trigger before enabling it");
     boolean publish = Trigger.PUBLISHED.equals(status);
-    String reviewer = publish || enabled ? review(user, previous.executor(), previous.creator(), previous.coauthors()) : previous.reviewer();
+    String reviewer = publish || enabled
+        ? review(user, previous.definition(), previous.executor(), previous.creator(), previous.coauthors())
+        : previous.reviewer();
     var prepared = publish || enabled ? prepare(previous.definition(), user, previous.executor(), locale, true) : null;
     return transactions.execute(tx -> {
       var task = accessible(id, user, Verb.EDIT, true);
@@ -519,6 +588,9 @@ public class PlatformTasks {
       checkRevision(task, expected);
       requireIdle(id);
       store.jdbc().update("DELETE FROM trigger_def WHERE id=?", id);
+      if (authorizationPolicies != null && task.domain() != null && !task.domain().isBlank()) {
+        authorizationPolicies.retireObject(new ObjectTarget(task.domain(), Kind.TRIGGER, id));
+      }
     });
   }
 
@@ -546,6 +618,204 @@ public class PlatformTasks {
     });
   }
 
+  /**
+   * Admit one CloudEvent sent to the HTTP ingress. A public ingress admits it as the trigger executor whoever sends
+   * it, within its per-minute limit, and answers with the run id and status only; every other trigger admits it as
+   * the signed-in caller.
+   */
+  public JsonNode event(String id, JsonNode body, UUID idempotencyKey, String locale, boolean preview) {
+    var task = store.get(id, false);
+    if (task == null || !task.definition().publicIngress()) {
+      var caller = current();
+      return admitEvent(id, CloudEvent.parse(body, idempotencyKey), caller, true, locale, preview).wire(caller.getId());
+    }
+    if (body != null && body.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8).length > PUBLIC_EVENT_MAX_BYTES)
+      throw new ScheduleException(413, "EVENT_TOO_LARGE", "The event exceeds " + PUBLIC_EVENT_MAX_BYTES + " bytes",
+          Map.of("message", new LocalizedMessage("platformSchedules.publicEvent.tooLarge", PUBLIC_EVENT_MAX_BYTES / 1024)));
+    var run = admitEvent(id, CloudEvent.parse(body, idempotencyKey), activeExecutor(task), false, task.locale(), preview);
+    return object("id", run.id(), "status", run.status());
+  }
+
+  /** Admit one broker-sourced CloudEvent as the trigger executor. Called by the MQ ingress supervisor. */
+  public JsonNode eventFromIngress(String id, CloudEvent event) {
+    var task = store.get(id, false);
+    if (task == null) throw missing();
+    var executor = activeExecutor(task);
+    return admitEvent(id, event, executor, false, task.locale(), false).wire(executor.getId());
+  }
+
+  private User activeExecutor(Trigger task) {
+    var executor = identity.creator(task.domain(), task.executor());
+    if (executor == null || !executor.isEnable())
+      throw new ScheduleException(422, "TARGET_UNAVAILABLE", "The Trigger executor is unavailable");
+    return executor;
+  }
+
+  /**
+   * An event sent from the executor's own signed-in session prepares that member's background credential as a manual
+   * run does. An event admitted on the executor's behalf (a broker or a public HTTP ingress) only checks the target:
+   * dispatch obtains the credential for an active executor.
+   */
+  private TaskStore.Run admitEvent(String id, CloudEvent event, User user, boolean online, String locale,
+      boolean preview) {
+    var subject = definitions.subject(user);
+    var task = accessible(id, subject, Verb.USE, false);
+    if (preview) throw new ScheduleException(422, PreviewExecution.WRITE_CODE, PreviewExecution.WRITE_MESSAGE);
+    if (!task.definition().eventDriven())
+      throw bad("This trigger does not accept events");
+    if (!task.enabled() || !Trigger.PUBLISHED.equals(task.status()))
+      throw new ScheduleException(409, "TRIGGER_DISABLED", "Publish and enable the trigger before sending events");
+    var ingress = task.definition().source().ingress();
+    var acceptedTypes = new java.util.ArrayList<String>();
+    ingress.path("eventTypes").forEach(type -> acceptedTypes.add(type.asText()));
+    if (!event.accepts(acceptedTypes))
+      throw new ScheduleException(422, "EVENT_TYPE_NOT_ACCEPTED", "The trigger does not accept this event type");
+    String trigger = task.definition().source().ingressKind();
+    var old = store.run(event.id());
+    if (old != null) return replayEvent(id, old, user, trigger);
+    var definition = task.definition().withEvent(event);
+    String orderingKey = task.definition().orderingKey(event.data());
+    if (online) prepare(definition, user, user.getId(), locale, true);
+    else capabilities.authorize(definition, user, locale);
+    return transactions.execute(tx -> {
+      var locked = accessible(id, subject, Verb.USE, true);
+      checkRevision(locked, task.revision());
+      var existing = store.run(event.id());
+      if (existing != null) return replayEvent(id, existing, user, locked.definition().source().ingressKind());
+      if (locked.definition().publicIngress()) {
+        int limit = locked.definition().maxPerMinute();
+        if (store.admittedInLastMinute(id) >= limit)
+          throw new ScheduleException(429, "RATE_LIMITED", "The trigger admits at most " + limit + " events per minute",
+              Map.of("message", new LocalizedMessage("platformSchedules.publicEvent.rateLimited", limit)));
+      }
+      var run = store.admitEvent(locked, user.getId(), event.id(), trigger, definition, orderingKey);
+      if (run == null) throw new ScheduleException(409, "IDEMPOTENCY_CONFLICT", "Event id was already used");
+      return run;
+    });
+  }
+
+  private TaskStore.Run replayEvent(String id, TaskStore.Run old, User actor, String trigger) {
+    if (id.equals(old.taskId()) && trigger.equals(old.trigger())
+        && actor.getId().equals(old.snapshot().executorId()))
+      return old;
+    throw new ScheduleException(409, "IDEMPOTENCY_CONFLICT", "Event id was already used");
+  }
+
+  public JsonNode cancel(String id, UUID runId, JsonNode input, String locale) {
+    keys(input, "reason");
+    String reason = optionalText(input, "reason");
+    if (reason != null && reason.length() > 2000) throw bad("Cancellation reason is too long");
+    var user = current();
+    var task = accessible(id, user, Verb.USE, false);
+    var run = run(task, runId, user.getId());
+    if (List.of("completed", "failed", "skipped", "cancelled").contains(run.status()))
+      return run.wire(user.getId());
+
+    if ("running".equals(run.status()) && run.dispatchedAt() != null) {
+      var definition = run.snapshot().definition();
+      if (!List.of("workflow", "agentMailbox").contains(definition.activation().kind()))
+        throw new ScheduleException(409, "CANCEL_UNSUPPORTED",
+            "This running activation cannot be cancelled remotely");
+      for (int attempt = 0; attempt < 20 && !run.hasAcceptedPraxisHandle(); attempt++) {
+        try {
+          Thread.sleep(100);
+        } catch (InterruptedException interrupted) {
+          Thread.currentThread().interrupt();
+          throw new ScheduleException(503, "INTERRUPTED", "Cancellation was interrupted");
+        }
+        run = store.run(runId);
+      }
+      if (!run.hasAcceptedPraxisHandle())
+        throw new ScheduleException(409, "RUN_HANDLE_PENDING",
+            "The activation is starting; retry cancellation");
+      var executor = identity.creator(run.snapshot().domainId(), run.snapshot().executorId());
+      if (executor == null || !executor.isEnable())
+        throw new ScheduleException(422, "TARGET_UNAVAILABLE",
+            "The Trigger executor is no longer active");
+      var execution = run.execution();
+      var actor = new ScheduleApplication.Actor(
+          executor,
+          identity.dataPermission(execution.domainId(), execution.executorId()),
+          null,
+          credentials.forOwner(execution.domainId(), execution.executorId()),
+          locale);
+      try {
+        if ("workflow".equals(definition.activation().kind()))
+          capabilities.cancelWorkflow(execution, actor, run.handle());
+        else
+          capabilities.cancelAgentMailbox(execution, actor, run.handle());
+      } catch (ScheduleException error) {
+        throw error;
+      } catch (Exception error) {
+        throw new ScheduleException(503, "DEPENDENCY_UNAVAILABLE",
+            io.ontomato.dataengine.util.ErrorText.programError(error, locale));
+      }
+    }
+
+    return transactions.execute(tx -> {
+      var locked = accessible(id, user, Verb.USE, true);
+      var current = run(locked, runId, user.getId());
+      if (List.of("completed", "failed", "skipped", "cancelled").contains(current.status()))
+        return current.wire(user.getId());
+      store.cancel(runId,
+          reason == null ? "Cancelled by " + user.getId() : reason);
+      return store.run(runId).wire(user.getId());
+    });
+  }
+
+  public JsonNode retry(String id, UUID sourceRunId, UUID newRunId, String locale) {
+    var user = current();
+    var task = accessible(id, user, Verb.USE, false);
+    var source = run(task, sourceRunId, user.getId());
+    if (!List.of("failed", "cancelled", "skipped").contains(source.status()))
+      throw new ScheduleException(409, "RETRY_UNSUPPORTED",
+          "Only failed, cancelled or skipped runs can be retried");
+    var previous = store.run(newRunId);
+    if (previous != null) return replayRetry(id, previous, user);
+
+    var definition = source.snapshot().definition();
+    String orderingKey = null;
+    boolean event = definition.eventDriven();
+    if (event) {
+      JsonNode config = definition.activationConfig();
+      JsonNode eventNode = config.path("variables").path("event");
+      if (!eventNode.isObject())
+        eventNode = config.path("input").path("event");
+      if (!eventNode.isObject()) throw new ScheduleException(409, "RETRY_UNSUPPORTED",
+          "The event payload is unavailable");
+      var retried = (ObjectNode) eventNode.deepCopy();
+      retried.put("id", newRunId.toString());
+      var cloudEvent = CloudEvent.parse(retried, null);
+      definition = definition.withEvent(cloudEvent);
+      orderingKey = source.snapshot().definition().orderingKey(cloudEvent.data());
+    }
+    var retryDefinition = definition;
+    var retryOrderingKey = orderingKey;
+    prepare(retryDefinition, user, source.snapshot().executorId(), locale, true);
+    return transactions.execute(tx -> {
+      var locked = accessible(id, user, Verb.USE, true);
+      var existing = store.run(newRunId);
+      if (existing != null) return replayRetry(id, existing, user);
+      var admitted = event
+          ? store.admitEvent(locked, source.snapshot().executorId(), newRunId,
+              retryDefinition.source().ingressKind(), retryDefinition, retryOrderingKey)
+          : store.admit(locked, source.snapshot().executorId(), newRunId,
+              source.trigger(), null, retryDefinition);
+      if (admitted == null)
+        throw new ScheduleException(409, "IDEMPOTENCY_CONFLICT",
+            "Retry idempotency key was already used");
+      return admitted.wire(source.snapshot().executorId());
+    });
+  }
+
+  private JsonNode replayRetry(String taskId, TaskStore.Run existing, User actor) {
+    if (taskId.equals(existing.taskId())
+        && actor.getId().equals(existing.snapshot().executorId()))
+      return existing.wire(actor.getId());
+    throw new ScheduleException(409, "IDEMPOTENCY_CONFLICT",
+        "Retry idempotency key was already used");
+  }
+
   private JsonNode replayRun(String id, TaskStore.Run old, User actor) {
     if (id.equals(old.taskId()) && "manual".equals(old.trigger()) && actor.getId().equals(old.snapshot().executorId()))
       return old.wire(actor.getId());
@@ -557,7 +827,7 @@ public class PlatformTasks {
   }
 
   JsonNode detail(SubjectContext subject, String id) {
-    return view(accessible(id, subject, Verb.VIEW, false), subject.identity().userId());
+    return view(accessible(id, subject, Verb.USE, false), subject.identity().userId());
   }
 
   private TaskStore.Run run(Trigger task, UUID runId, String member) {
@@ -574,7 +844,7 @@ public class PlatformTasks {
 
   JsonNode detail(SubjectContext subject, String id, UUID runId) {
     var member = subject.identity().userId();
-    return run(accessible(id, subject, Verb.VIEW, false), runId, member).wire(member);
+    return run(accessible(id, subject, Verb.USE, false), runId, member).wire(member);
   }
 
   public JsonNode history(String id, String cursor, int limit) {
@@ -582,7 +852,7 @@ public class PlatformTasks {
   }
 
   JsonNode history(SubjectContext subject, String id, String cursor, int limit) {
-    return history(accessible(id, subject, Verb.VIEW, false), subject.identity().userId(), cursor, limit);
+    return history(accessible(id, subject, Verb.USE, false), subject.identity().userId(), cursor, limit);
   }
 
   private JsonNode history(Trigger task, String member, String cursor, int limit) {
@@ -600,17 +870,19 @@ public class PlatformTasks {
     return new RunPage(selected, rows.size() > limit ? selected.getLast().id().toString() : null);
   }
 
-  Object panelRunRecords(SubjectContext subject, String id, String cursor, Function<String, String> labels) {
-    var task = accessible(id, subject, Verb.VIEW, false);
+  Object panelRunRecords(SubjectContext subject, String id, String cursor, Function<String, String> labels,
+      Function<Collection<String>, Map<String, String>> principalNames) {
+    var task = accessible(id, subject, Verb.USE, false);
     var member = subject.identity().userId();
     var page = runPage(task, member, cursor, 20);
-    return new TriggerRunRecords(labels).page(page.runs(), page.nextCursor(), member);
+    return new TriggerRunRecords(labels, principalNames).page(page.runs(), page.nextCursor(), member);
   }
 
-  Object panelRunRecord(SubjectContext subject, String id, UUID runId, Function<String, String> labels) {
-    var task = accessible(id, subject, Verb.VIEW, false);
+  Object panelRunRecord(SubjectContext subject, String id, UUID runId, Function<String, String> labels,
+      Function<Collection<String>, Map<String, String>> principalNames) {
+    var task = accessible(id, subject, Verb.USE, false);
     var member = subject.identity().userId();
-    var records = new TriggerRunRecords(labels);
+    var records = new TriggerRunRecords(labels, principalNames);
     if (runId != null) return records.detail(run(task, runId, member), member, null);
     var page = runPage(task, member, null, 1);
     var pause = pauseView(task, member);

@@ -6,11 +6,15 @@ import type { PanelHumanOperationDispatchResponse } from "@ontomato/contracts/pa
 import type { PanelOperationCall } from "@ontomato/contracts/panel-manifest";
 import type { PanelOwnerOperationDescriptor } from "@ontomato/contracts/panel-operations";
 import { panelUploadExtensions, panelUploadSize, writePanelUploadInput, type PanelUploadDeclaration, type PanelUploadReceipt } from "@ontomato/contracts/panel-upload";
-import { usePanelContext, useProjectionSlot } from "../panel/context";
-import { useMember, useMemberOperations } from "../panel/member";
-import { stageOperationUploads } from "../panel/operation-uploads";
-import { formatOperationOutcome, isOperationReady, resolveBoundOperationParams, resolveOperationTarget } from "./operation-dispatch";
-import { isActionValuesEnvelope, wrapActionOperationInput } from "./operation-input-schema";
+import { usePanelContext, useProjectionSlot } from "@ontomato/panel-runtime/core/context";
+import { useMember, useMemberOperations } from "@ontomato/panel-runtime/core/member";
+import { stageOperationUploads } from "@ontomato/panel-runtime/core/operation-uploads";
+import { formatOperationOutcome, isOperationReady, resolveBoundOperationParams, resolveOperationTarget } from "@ontomato/panel-runtime/core/operation-dispatch";
+import { isActionValuesEnvelope, wrapActionOperationInput } from "@ontomato/panel-runtime/core/operation-input-schema";
+import { createPlatformErrorBody, type PlatformErrorBody } from "@ontomato/contracts/error-body";
+import { ErrorDisplay } from "@ontomato/foundation-ui/data-state";
+import { useDataStateLabels } from "@ontomato/panel-runtime/core/data-state-labels";
+import { errorBodyFromCaught } from "@ontomato/panel-runtime/core/member-data-state";
 import UnavailableTooltip from "./UnavailableTooltip.vue";
 
 /**
@@ -68,6 +72,7 @@ const emit = defineEmits<{
 }>();
 
 const { t, locale } = useI18n();
+const dataStateLabels = useDataStateLabels();
 const slot = useProjectionSlot();
 const panel = usePanelContext();
 const member = useMember();
@@ -77,7 +82,14 @@ const rulesOpen = ref(false);
 const uploading = ref(false);
 const failure = shallowRef<Error | null>(null);
 /** What the owner said of the last file, with that file. */
-const receipt = shallowRef<{ message: string; ok: boolean; file: PanelUploadReceipt } | null>(null);
+const receipt = shallowRef<{ message: string; ok: boolean; file: PanelUploadReceipt; code?: string; error?: PlatformErrorBody } | null>(null);
+const failureErrorBody = computed<PlatformErrorBody | null>(() =>
+  failure.value ? errorBodyFromCaught(failure.value, "UPLOAD_FAILED") : null,
+);
+const receiptErrorBody = computed<PlatformErrorBody | null>(() => {
+  if (!receipt.value || receipt.value.ok) return null;
+  return receipt.value.error ?? createPlatformErrorBody({ code: receipt.value.code ?? "UPLOAD_REFUSED", message: receipt.value.message });
+});
 
 /** The member's operations, as their owners admit them now. */
 const operations = useMemberOperations();
@@ -153,7 +165,11 @@ async function write(
   }
   const message = outcome === null || outcome.kind === "batch" ? t("platform.operationUnknown", { message: "" })
     : formatOperationOutcome(outcome, t);
-  receipt.value = { message, ok: false, file };
+  const code = outcome && (outcome.kind === "refusal" || outcome.kind === "failure") ? outcome.code : undefined;
+  const error = outcome && (outcome.kind === "refusal" || outcome.kind === "failure") && outcome.error
+    ? outcome.error
+    : undefined;
+  receipt.value = { message, ok: false, file, ...(code ? { code } : {}), ...(error ? { error } : {}) };
   if (outcome?.kind === "refusal") {
     emit("refused", response, { file });
   }
@@ -216,11 +232,17 @@ async function onFileChange(event: Event) {
       :accept="extensions"
       @change="onFileChange"
     />
-    <p v-if="failure" role="alert" class="sdk-file-upload-error">{{ failure.message }}</p>
-    <p v-if="receipt" :role="receipt.ok ? 'status' : 'alert'" :class="receipt.ok ? 'sdk-file-upload-done' : 'sdk-file-upload-error'">
+    <div v-if="failureErrorBody" class="sdk-file-upload-error">
+      <ErrorDisplay :error="failureErrorBody" :labels="dataStateLabels.error" />
+    </div>
+    <p v-if="receipt && receipt.ok" role="status" class="sdk-file-upload-done">
       {{ receipt.message }}
       <span class="sdk-file-upload-file">{{ t("platform.uploadFile", { name: receipt.file.name, size: panelUploadSize(receipt.file.size, locale) }) }}</span>
     </p>
+    <div v-else-if="receipt && receiptErrorBody" class="sdk-file-upload-error">
+      <ErrorDisplay :error="receiptErrorBody" :labels="dataStateLabels.error" />
+      <span class="sdk-file-upload-file">{{ t("platform.uploadFile", { name: receipt.file.name, size: panelUploadSize(receipt.file.size, locale) }) }}</span>
+    </div>
 
     <div v-if="rulesOpen" class="sdk-file-upload-backdrop" @click.self="rulesOpen = false">
       <div role="dialog" aria-modal="true" class="sdk-file-upload-modal">

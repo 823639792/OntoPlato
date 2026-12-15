@@ -69,6 +69,7 @@ import io.ontomato.dataengine.service.authorization.AuthorizationTypes.RoleResol
 import io.ontomato.dataengine.service.authorization.CapabilityDefinitions;
 import io.ontomato.dataengine.service.authorization.ManagementOperations;
 import io.ontomato.dataengine.service.authorization.ManagementRequestAccess;
+import io.ontomato.dataengine.service.authorization.ObjectSave;
 import io.ontomato.dataengine.service.OwnerRefusal;
 import io.ontomato.dataengine.service.sys.impl.ParameterizedRowPermissionSvc;
 import io.ontomato.dataengine.service.sys.impl.PostPermissionSvcImpl;
@@ -85,15 +86,18 @@ import io.ontomato.dataengine.service.authorization.AuthorizationTypes.Verb;
 import io.ontomato.dataengine.service.impl.WorkflowMetricGenerator;
 import io.ontomato.dataengine.service.impl.WorkflowServiceImpl;
 import io.ontomato.dataengine.service.sys.bean.UserDetail;
+import io.ontomato.dataengine.service.sys.panel.PermissionPolicyObjectForm;
 import io.ontomato.dataengine.service.sys.panel.RoleGovernancePanelSvc;
 import io.ontomato.dataengine.service.vector.VectorRebuildService;
 import io.ontomato.dataengine.service.vector.VectorRebuildStatus;
 import io.ontomato.dataengine.util.SpringBeanUtil;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.context.support.GenericApplicationContext;
 import org.springframework.http.MediaType;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -127,12 +131,14 @@ class ManagementRequestAccessTest {
     private final MemberPlatformAccessQuery platformAccess = mock(MemberPlatformAccessQuery.class);
     private final MemberPrincipalDirectory principalDirectory = mock(MemberPrincipalDirectory.class);
     private final RoleGovernancePanelSvc rolePanel = mock(RoleGovernancePanelSvc.class);
+    private final PermissionPolicyObjectForm objectForm = mock(PermissionPolicyObjectForm.class);
     private Set<String> granted = Set.of();
     private List<ObjectGrant> objectGrants = List.of();
     private boolean administrator;
     private boolean expired;
     private String testSessionToken;
     private ManagementRequestAccess management;
+    private AuthorizationService authorization;
     private UserDetail current;
     private MockMvc mvc;
     private final io.ontomato.dataengine.service.ActionService actionService = mock(io.ontomato.dataengine.service.ActionService.class);
@@ -158,12 +164,17 @@ class ManagementRequestAccessTest {
         var operations = new ManagementOperations(List.of(new BusinessConfigController.Operations(),
                 new ModelSettingsController.Operations(), new AuditLogController.Operations(),
                 new MaintenanceController.Operations(), new ObserveLogController.Operations(),
-                new WorkflowController.Operations(),
+                new WorkflowController.Operations(), new ObjectSave(),
                 () -> List.of(
                         new ManagementOperations.Operation(AuthorizationPolicies.READ, "Read policies", ManagementOperations.Access.READ),
                         new ManagementOperations.Operation(AuthorizationPolicies.CHANGE, "Change policies", ManagementOperations.Access.CHANGE)),
                 () -> List.of(new ManagementOperations.Operation(GovernanceDirectoryController.ROLES_READ,
-                        "Read roles", ManagementOperations.Access.READ))));
+                        "Read roles", ManagementOperations.Access.READ)),
+                () -> List.of(
+                        new ManagementOperations.Operation("members.save", "Edit members", ManagementOperations.Access.CHANGE),
+                        new ManagementOperations.Operation("members.add", "Add members", ManagementOperations.Access.CHANGE),
+                        new ManagementOperations.Operation("members.api-keys.issue-batch", "Issue API keys in bulk",
+                                ManagementOperations.Access.CHANGE, "member-api-keys"))));
         var subjects = mock(AuthorizationSubjects.class);
         when(subjects.resolveRoles(anyString(), anyString())).thenAnswer(invocation -> new RoleResolution(
                 Set.of("role"), Set.of("role"), List.of(), Set.of(), Map.of(), administrator));
@@ -175,7 +186,7 @@ class ManagementRequestAccessTest {
         when(policies.objectGrants(any(), any(), eq(Set.of("objects")))).thenAnswer(invocation -> objectGrants.stream()
                 .filter(grant -> grant.target().equals(invocation.getArgument(0)) && grant.verb() == invocation.getArgument(1))
                 .toList());
-        var authorization = new AuthorizationService(subjects, policies, operations,
+        authorization = new AuthorizationService(subjects, policies, operations,
                 mock(MemberCapabilityGrantLookup.class), mock(UserPermissionSvc.class));
         management = new ManagementRequestAccess(identity, authorization, operations);
         GenericApplicationContext context = new GenericApplicationContext();
@@ -202,7 +213,7 @@ class ManagementRequestAccessTest {
         ReflectionTestUtils.setField(controller, "vectorRebuildService", vectorRebuildService);
         // No adapter installed: reaching the controller answers 200 with success false.
         ReflectionTestUtils.setField(controller, "dataAdapterRegistry",
-                new DataAdapterRegistry(List.of(), new DataRagConfig()));
+                new DataAdapterRegistry(List.of(), new DataRagConfig(), new io.ontomato.dataengine.core.db.jdbc.JdbcProps()));
 
         SSOProps props = new SSOProps();
         BaseConfiguration configuration = new BaseConfiguration();
@@ -238,12 +249,14 @@ class ManagementRequestAccessTest {
         ReflectionTestUtils.setField(workflowController, "workflowService", workflowService);
         ReflectionTestUtils.setField(workflowController, "workflowDao", workflows);
         ReflectionTestUtils.setField(workflowController, "grants", workflowGrantQuery);
+        ReflectionTestUtils.setField(workflowController, "authorizationStore", policies);
         ReflectionTestUtils.setField(workflowController, "management", management);
         var policyConfiguration = new PolicyConfigurationController(
                 new AuthorizationPolicies(policies, operations, authorization, mock(ActionDao.class), mock(AdminService.class), null, null, null),
-                authorization, identity, new PostPermissionSvcImpl(policyRows, dataRules, mock(ParameterizedRowPermissionSvc.class)));
+                authorization, identity, new PostPermissionSvcImpl(policyRows, dataRules, mock(ParameterizedRowPermissionSvc.class)),
+                objectForm);
         var directoryController = new PrincipalDirectoryController(identity, principalDirectory);
-        var governanceController = new GovernancePanelController(null, rolePanel, null, null, null);
+        var governanceController = new GovernancePanelController(null, rolePanel, null, null, null, null);
         StandaloneMockMvcBuilder builder = MockMvcBuilders
                 .standaloneSetup(controller, modelController, actionController, auditController, maintenanceController, logController,
                         workflowController, policyConfiguration, directoryController, governanceController)
@@ -310,6 +323,39 @@ class ManagementRequestAccessTest {
     }
 
     @Test
+    void memberManagementRefusalMatchesLocalizedAvailabilityAndApiKeyIssuanceIsIndependent() throws Exception {
+        current = user("d1");
+        granted = Set.of(GovernanceDirectoryController.MEMBERS_READ);
+        var subject = authorization.resolveSubject(new VerifiedIdentity("d1", "u1", CredentialLimit.UNRESTRICTED));
+        Map<String, Decision> decisions;
+        LocaleContextHolder.setLocale(Locale.SIMPLIFIED_CHINESE);
+        try {
+            decisions = authorization.decideManagement(subject, List.of("members.save", "members.add", "members.api-keys.issue-batch"));
+        } finally {
+            LocaleContextHolder.resetLocaleContext();
+        }
+        var denied = new Decision(false, "MANAGEMENT_FORBIDDEN", "你没有执行此管理操作的权限。");
+        assertEquals(denied, decisions.get("members.save"));
+        assertEquals(denied, decisions.get("members.add"));
+        assertFalse(decisions.get("members.api-keys.issue-batch").allowed());
+
+        try (var ignored = io.ontomato.dataengine.logging.ServiceLogContext.open(Map.of("correlationId", "corr-mgmt-403"))) {
+            mvc.perform(withJson(post("/panel/governance/users/add-member").header("Accept-Language", "zh-CN"), "{}"))
+                    .andExpect(status().isForbidden())
+                    .andExpect(jsonPath("$.code").value(decisions.get("members.add").code()))
+                    .andExpect(jsonPath("$.message").value(decisions.get("members.add").reason()))
+                    .andExpect(jsonPath("$.correlationId").value("corr-mgmt-403"))
+                    .andExpect(jsonPath("$.success").doesNotExist())
+                    .andExpect(jsonPath("$.error").doesNotExist());
+        }
+
+        granted = Set.of(GovernanceDirectoryController.MEMBERS_READ, "members.api-keys.issue-batch");
+        var withKeys = authorization.decideManagement(subject, List.of("members.api-keys.issue-batch", "members.save"));
+        assertTrue(withKeys.get("members.api-keys.issue-batch").allowed());
+        assertFalse(withKeys.get("members.save").allowed());
+    }
+
+    @Test
     void aDomainMemberCanSearchRoleCandidatesButCannotReadRoleDetails() throws Exception {
         current = user("d1");
         when(principalDirectory.searchRoles("d1", "review", 25))
@@ -324,6 +370,22 @@ class ManagementRequestAccessTest {
 
         body(withJson(post("/panel/governance/roles/record"), "{\"id\":\"r1\"}"), 403);
         verifyNoInteractions(rolePanel);
+    }
+
+    @Test
+    void policyReadersCanFindPublishedActionsInTheirDomainWithoutReadingDefinitions() throws Exception {
+        current = user("d1");
+        String path = "/platform/governance/policy-configuration/action-catalog";
+        body(get(path), 403);
+        verifyNoInteractions(objectForm);
+
+        granted = Set.of(AuthorizationPolicies.READ);
+        when(objectForm.actionCatalog("d1")).thenReturn(List.of(
+                new PermissionPolicyObjectForm.CatalogItem("approve", "Approve order", "Order")));
+        mvc.perform(get(path)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].id").value("approve"))
+                .andExpect(jsonPath("$.data[0].name").value("Approve order"))
+                .andExpect(jsonPath("$.data[0].targetClass").value("Order"));
     }
 
     @Test
@@ -355,6 +417,14 @@ class ManagementRequestAccessTest {
         when(policyRows.getById("data")).thenReturn(data);
         body(withJson(post(path), "{\"policyId\":\"data\"}"), 200);
         verify(dataRules).queryList(any());
+
+        // The management replace endpoint rejects duplicate and unknown operation IDs.
+        body(withJson(post("/platform/governance/policy-configuration/management/replace"), """
+                {"policyId":"policy","managementOperations":["authorization.policies.read","authorization.policies.read"]}
+                """), 400);
+        body(withJson(post("/platform/governance/policy-configuration/management/replace"), """
+                {"policyId":"policy","managementOperations":["unknown.operation"]}
+                """), 400);
     }
 
     @Test
@@ -409,7 +479,7 @@ class ManagementRequestAccessTest {
     }
 
     @Test
-    void workflowSaveSeparatesCreateFromEditAndKeepsPrivateDraftsPrivate() throws Exception {
+    void workflowSaveRequiresSaveAndExistingObjectEdit() throws Exception {
         current = user("d1");
         var create = withJson(post("/workflow/save"), "{\"name\":\"New\"}");
         var edit = withJson(post("/workflow/save"), "{\"id\":\"wf\",\"name\":\"Changed\"}");
@@ -418,16 +488,14 @@ class ManagementRequestAccessTest {
         when(workflows.insertDraft(any())).thenReturn(stored);
         when(workflows.updateDraft(any())).thenReturn(stored);
 
-        granted = Set.of("workflow.lifecycle.change");
         body(create, 403);
-        objectGrants = List.of(workflowGrant("", Verb.CREATE));
+        granted = Set.of(ObjectSave.WORKFLOW);
         body(edit, 403);
         verify(workflows, never()).insertDraft(any());
         verify(workflows, never()).updateDraft(any());
         mvc.perform(create).andExpect(status().isOk()).andExpect(jsonPath("$.success").value(true));
 
         objectGrants = List.of(workflowGrant("wf", Verb.EDIT));
-        body(create, 403);
         stored.setStatus(Workflow.STATUS_DRAFT);
         body(edit, 403);
         verify(workflows, never()).updateDraft(any());
@@ -461,7 +529,7 @@ class ManagementRequestAccessTest {
         for (var request : List.of(activate, deactivate, read)) body(request, 403);
         verifyNoInteractions(workflows, workflowGrants, workflowGrantQuery);
         when(platformAccess.rolesInDomain("d1")).thenReturn(List.of(
-                new MemberPlatformAccessQuery.RoleAccess("creator", "Creator", Set.of(), false, true)));
+                new MemberPlatformAccessQuery.RoleAccess("creator", "Creator", List.of(), false, true)));
         mvc.perform(readRoles).andExpect(status().isOk())
                 .andExpect(jsonPath("$.data[0].canCreateWorkflow").value(true));
 
@@ -473,8 +541,9 @@ class ManagementRequestAccessTest {
         mvc.perform(read).andExpect(status().isOk()).andExpect(jsonPath("$.success").value(true));
         verify(workflowGrantQuery).grantsInDomain("d1");
 
-        granted = Set.of("workflow.lifecycle.change");
-        body(read, 403);
+        granted = Set.of("workflow.grants.read", "workflow.lifecycle.change");
+        body(readRoles, 403);
+        mvc.perform(read).andExpect(status().isOk()).andExpect(jsonPath("$.success").value(true));
         mvc.perform(activate).andExpect(status().isOk()).andExpect(jsonPath("$.data.status").value("ACTIVE"));
         mvc.perform(deactivate).andExpect(status().isOk()).andExpect(jsonPath("$.data.status").value("INACTIVE"));
     }
@@ -555,6 +624,18 @@ class ManagementRequestAccessTest {
         mvc.perform(get("/businessConfig/vectorRebuildStatus"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.state").value("PENDING"));
+        var impact = post("/internal/panel/vector-rebuild/impact").header(ControllerConst.LANG_HEADER_KEY, "en");
+        mvc.perform(impact).andExpect(status().isOk())
+                .andExpect(jsonPath("$.success").value(true))
+                .andExpect(jsonPath("$.data").value(org.hamcrest.Matchers.nullValue()));
+        result.setCanRebuild(true);
+        mvc.perform(impact).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.objects[0].target.objectType").value("platform:ModelUsage"))
+                .andExpect(jsonPath("$.data.objects[0].target.primaryKey").value("domain"))
+                .andExpect(jsonPath("$.data.total").value(1));
+        granted = Set.of();
+        body(impact, 403);
+        granted = Set.of("settings.vectors.read");
         var start = post("/businessConfig/rebuildVectors").header(ControllerConst.LANG_HEADER_KEY, "en");
         var pause = post("/businessConfig/pauseVectorRebuild").header(ControllerConst.LANG_HEADER_KEY, "en");
         body(start, 403);
@@ -581,10 +662,10 @@ class ManagementRequestAccessTest {
         body(save, 403);
         verify(businessConfigService, never()).set(any(), anyString());
 
-        granted = Set.of("settings.general.change");
+        granted = Set.of("settings.general.read", "settings.general.change");
         body(save, 200);
         verify(businessConfigService).set(org.mockito.ArgumentMatchers.argThat(c -> c.getKnowledgeMaxResult() == 4), eq("d1"));
-        body(get("/businessConfig/generalForm"), 403);
+        body(get("/businessConfig/generalForm"), 200);
     }
 
     @Test
@@ -593,17 +674,18 @@ class ManagementRequestAccessTest {
         mvc.perform(get("/businessConfig/dataAdapters"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.adapters").isArray());
-        granted = Set.of("settings.connections.read", "settings.connections.test");
+        granted = Set.of("settings.connections.read");
         assertFalse(body(get("/businessConfig/getConfig"), 200).contains("embeddingModelProperties"));
-        mvc.perform(withJson(post("/businessConfig/testDataAdapter"), "{\"type\":\"duckdb\"}"))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.success").value(false));
+        body(withJson(post("/businessConfig/testDataAdapter"), "{\"type\":\"duckdb\"}"), 403);
         body(post("/businessConfig/checkSandboxPermission"), 403);
         body(withJson(post("/businessConfig/useMultiDataSource"), "{}"), 403);
         verify(businessConfigService, never()).set(any(), anyString());
 
-        granted = Set.of("settings.connections.change", "settings.connections.probe-sandbox");
+        granted = Set.of("settings.connections.test", "settings.connections.probe-sandbox", "settings.connections.change");
+        mvc.perform(withJson(post("/businessConfig/testDataAdapter"), "{\"type\":\"duckdb\"}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.success").value(false));
         mvc.perform(post("/businessConfig/checkSandboxPermission"))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.success").value(true));
+                .andExpect(status().isOk()).andExpect(jsonPath("$.kind").value("success"));
         body(withJson(post("/businessConfig/useDataAdapter"), "{\"type\":\"duckdb\"}"), 200);
         mvc.perform(withJson(post("/businessConfig/useMultiDataSource"), "{\"dataSources\":[]}"))
                 .andExpect(status().isOk())
@@ -613,9 +695,12 @@ class ManagementRequestAccessTest {
     @Test
     void auditAndMonitoringUseIndependentReadsAndPreserveTheSystemAdministrator() throws Exception {
         current = user("d1");
-        granted = Set.of("records.audit.read");
+        granted = Set.of("settings.general.read");
         body(get("/maintenance/getserviceinfo"), 403);
         body(get("/observe/logs"), 403);
+
+        granted = Set.of("records.audit.read");
+        body(get("/maintenance/getserviceinfo"), 403);
 
         granted = Set.of("records.monitoring.read", "records.monitoring.logs.read", "records.monitoring.config.read");
         body(get("/maintenance/getserviceinfo"), 200);
@@ -648,7 +733,7 @@ class ManagementRequestAccessTest {
     void retrieverModelUsesObjectAuthorizationWhileModelingTasksUseManagement() throws Exception {
         current = user("d1");
         var retrieverId = io.ontomato.dataengine.service.agent.OntologyAgentStore.RETRIEVER;
-        var taskId = io.ontomato.dataengine.service.agent.ActionCreationService.AGENT;
+        var taskId = io.ontomato.dataengine.service.agent.OntologyGenerationService.agentId("explain");
         var subject = new SubjectContext(new VerifiedIdentity("d1", "u1", CredentialLimit.UNRESTRICTED),
                 null, Map.of(), Set.of(), Set.of());
         when(retrieverAccess.subject(any())).thenReturn(subject);
@@ -709,16 +794,12 @@ class ManagementRequestAccessTest {
         body(save, 403);
         body(discover, 403);
 
-        granted = Set.of("settings.models.change");
+        granted = Set.of("settings.models.change", "settings.models.discover");
         when(modelsRuntime.json(eq("d1"), eq("model-settings"), eq("/v1/models/settings"), eq("PUT"), any(), eq(null)))
                 .thenReturn(new JSONObject());
         when(vectorRebuildService.saveModelSettings(eq("d1"), any())).thenAnswer(invocation ->
                 invocation.<io.ontomato.dataengine.service.vector.VectorRebuildTracker.Change<JSONObject, Exception>>getArgument(1).run());
         mvc.perform(save).andExpect(status().isOk()).andExpect(jsonPath("$.success").value(true));
-        body(discover, 403);
-
-        granted = Set.of("settings.models.discover");
-        body(save, 403);
         mvc.perform(discover).andExpect(status().isOk()).andExpect(jsonPath("$.success").value(true));
     }
 

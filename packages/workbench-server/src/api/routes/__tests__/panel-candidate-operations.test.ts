@@ -12,7 +12,19 @@ import {
 import type { AuthenticatedRequest } from "../../../utils/request-identity";
 import type { ObjectDecisionRequest } from "../../../services/product-governance/authorization";
 import type { AgentRow, SessionRow } from "../../../services/assistant/store";
+import { clearProductStorageCache } from "../../../infrastructure/product-storage-client";
 import { serializeApplicationSource } from "../../../services/app-builder/source-codec";
+
+vi.mock("../../../services/app-builder/sdk", async original => ({
+  ...await original<typeof import("../../../services/app-builder/sdk")>(),
+  readCurrentAppSdkComponents: async () => ({
+    version: "1.0.0", digest: "a".repeat(64),
+    catalogue: { version: "1.0.0", components: [{
+      componentId: "AgentChat", module: "@ontomato/sdk/chat", exportName: "AgentChat",
+      role: "control", meaning: "Conversation", data: {}, ports: { props: [], events: [], slots: [] },
+    }] },
+  }),
+}));
 
 const database = vi.hoisted(() => vi.fn());
 vi.mock("../../../infrastructure/postgres", async original => ({
@@ -104,28 +116,18 @@ function query(sql: string, values: unknown[] = []) {
     return rows([]);
   if (sql.startsWith("SELECT id FROM assistant_sessions"))
     return rows(sessions.has(String(first)) ? [{ id: first }] : []);
-  if (sql.includes("FROM product_projections") && first === owner.domainId &&
-    [projectionId, "alternate-chat", "frame-chat"].includes(String(second))) {
-    return rows([{ id: second, domainId: owner.domainId, ownerId: owner.userId, revision: 1, createdAt: now, updatedAt: now,
-      definition: projection(second === "frame-chat" ? "frame message" : fixedMessage) }]);
-  }
-  if (sql.includes("FROM product_panels") && first === owner.domainId && [panelId, frameId].includes(String(second))) {
-    return rows([{ id: second, domainId: owner.domainId, ownerId: owner.userId, revision: 1, createdAt: now, updatedAt: now,
-      definition: { ...definition, content, manifest: manifest(second === frameId ? "frame-chat" : projectionId) } }]);
-  }
   if (sql.includes("FROM app_builder_projects")) {
     return rows(first === owner.domainId && second === appId ? [{
       domain_id: first, app_id: second, workspace_id: projectWorkspaceId, created_by: projectAuthor,
       draft_meta: metadata, created_at: now, updated_at: now,
     }] : []);
   }
-  if (sql.includes("FROM assistant_agents") && first === agentId && second === owner.domainId) return rows([agent]);
   if (sql.startsWith("INSERT INTO assistant_sessions")) {
     expect([second, third, fourth, fifth]).toEqual([owner.domainId, owner.userId, agentId, "user"]);
     saveSession(String(first));
     return rows([{ id: first }]);
   }
-  if (sql.startsWith("SELECT s.*, a.application_id FROM assistant_sessions")) {
+  if (sql.startsWith("SELECT * FROM assistant_sessions")) {
     const session = sessions.get(String(first));
     return rows(session && second === session.domain_id && third === session.owner_id ? [session] : []);
   }
@@ -170,6 +172,7 @@ beforeAll(async () => {
   vi.stubEnv("DATA_QUERY_BASE_URL", "https://java.test");
   vi.stubEnv("AGENT_RUNTIME_URL", "https://runtime.test");
   vi.stubEnv("AGENT_RUNTIME_CALLBACK_URL", "https://workbench.test");
+  vi.stubEnv("WORKBENCH_INTERNAL_URL", "https://workbench.test");
   vi.stubEnv("ONTOMATO_QUERY_SERVICE_TOKEN", "query-fixture");
   vi.stubEnv("AGENT_RUNTIME_SERVICE_TOKEN", "runtime-fixture");
   ({ panelOperationsRouter: panelRouter } = await import("../product-panels"));
@@ -233,6 +236,55 @@ async function transport(input: Parameters<typeof fetch>[0], init?: globalThis.R
     return request(assistantRouter, path.replace("/api/assistant", ""), init);
   }
   if (url.hostname === "java.test") {
+    if (path === "/internal/product-storage/list") {
+      expect(headers.get("x-ontomato-query-service-token")).toBe("query-fixture");
+      expect(body).toMatchObject({ domainId: owner.domainId, kind: "COMPONENT", allDomains: false });
+      return Response.json({ items: [], total: 0 });
+    }
+    if (path === "/internal/product-storage/platform-component-packages/list") {
+      expect(headers.get("x-ontomato-query-service-token")).toBe("query-fixture");
+      return Response.json({ releases: [] });
+    }
+    if (path === "/internal/product-storage/platform-component-packages/get") {
+      expect(headers.get("x-ontomato-query-service-token")).toBe("query-fixture");
+      return Response.json({ release: null });
+    }
+    if (path === "/internal/product-storage/get") {
+      expect(headers.get("x-ontomato-query-service-token")).toBe("query-fixture");
+      const { domainId, kind, ids } = body as { domainId: string; kind: "PANEL" | "PROJECTION" | "AGENT"; ids: string[] };
+      const storageVersion = fixedMessage === "From the draft binding" ? "1" : "2";
+      const items: Array<Record<string, unknown>> = [];
+      for (const id of ids) {
+        if (domainId !== owner.domainId) continue;
+        if (kind === "PROJECTION" && [projectionId, "alternate-chat", "frame-chat"].includes(id)) {
+          items.push({
+            domainId, kind, id, ownerId: owner.userId, name: definition.name, status: "ACTIVE",
+            revision: 1, storageVersion, createdAt: now.toISOString(), updatedAt: now.toISOString(),
+            definition: projection(id === "frame-chat" ? "frame message" : fixedMessage),
+          });
+        } else if (kind === "PANEL" && [panelId, frameId].includes(id)) {
+          items.push({
+            domainId, kind, id, ownerId: owner.userId, name: definition.name, status: "ACTIVE",
+            revision: 1, storageVersion: "1", createdAt: now.toISOString(), updatedAt: now.toISOString(),
+            definition: { ...definition, content, manifest: manifest(id === frameId ? "frame-chat" : projectionId) },
+          });
+        } else if (kind === "AGENT" && id === agentId) {
+          items.push({
+            domainId, kind, id, ownerId: agent.owner_id, name: agent.name, status: "ACTIVE",
+            revision: 1, storageVersion: "1", createdAt: now.toISOString(), updatedAt: now.toISOString(),
+            definition: {
+              kind: agent.kind, name: agent.name, description: agent.description, icon: agent.icon,
+              enabled: agent.enabled, systemPrompt: agent.system_prompt, engine: "pi",
+              modelSelection: agent.model_selection, skills: agent.skills, classNames: agent.class_names,
+              enabledMcpServiceIds: agent.enabled_mcp_service_ids, delegationTargets: null,
+              sortOrder: agent.sort_order, applicationId: agent.application_id,
+              executionUserId: agent.execution_user_id,
+            },
+          });
+        }
+      }
+      return Response.json({ items, unchangedIds: [] });
+    }
     expect(headers.get("tk")).toBe(token);
     if (path === "/platform/applications") {
       expect(url.searchParams.get("purpose")).toBe("navigation");
@@ -240,6 +292,11 @@ async function transport(input: Parameters<typeof fetch>[0], init?: globalThis.R
         id: "app-builder", kind: "native", ...metadata, rail: "apps", category: "build", sort: 0,
         entry: { path: "/app-builder" }, scheduleAdapter: null, releaseId: null,
       }] : [] });
+    }
+    if (path === "/authorization/objects/read-ranges") {
+      expect(headers.get("x-ontomato-query-service-token")).toBe("query-fixture");
+      expect(body).toEqual({ kind: "COMPONENT", verbs: ["USE"] });
+      return Response.json({ ranges: { USE: { authorId: null, objectIds: ["@ontomato/sdk:AgentChat"], all: false } } });
     }
     if (path === "/authorization/objects/decide-batch") {
       expect(headers.get("x-ontomato-query-service-token")).toBe("query-fixture");
@@ -253,6 +310,13 @@ async function transport(input: Parameters<typeof fetch>[0], init?: globalThis.R
     }
     if (path === "/platform/agent-channel/callers")
       return Response.json({ id: body.id, domainId: owner.domainId });
+    if (path === `/internal/platform/applications/${appId}/entry-resolution`) {
+      // The catalogue resolves the candidate declaration; these operation tests only need its single entry.
+      expect(init?.method).toBe("POST");
+      return Response.json({ success: true, data: {
+        applicationId: appId, use: entry, menu: { singleEntry: true, groups: [], panelUses: [] }, uses: [entry],
+      } });
+    }
     if (path === "/platform/applications/resolve-entry") {
       expect(Object.fromEntries(url.searchParams)).toEqual(use);
       return Response.json({ success: true, data: {
@@ -316,6 +380,7 @@ function runtimeSession(id: string) {
 }
 
 beforeEach(() => {
+  clearProductStorageCache();
   intents.clear();
   sessions.clear();
   saveSession(sessionId);

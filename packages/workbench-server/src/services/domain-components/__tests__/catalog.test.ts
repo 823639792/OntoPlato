@@ -2,29 +2,40 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   registerDomainComponentRequestSchema, updateDomainComponentRequestSchema, type DomainComponentInput,
 } from "@ontomato/contracts/domain-components";
+import { BackendResponseError } from "../../../utils/backend-client";
 import { HttpError } from "../../../utils/errors";
-import { checkDomainComponentSource, registerDomainComponent, updateDomainComponent } from "../catalog";
-import { domainComponentRecord, listVisibleDomainComponents } from "../store";
+import {
+  checkDomainComponentSource, deleteDomainComponent, domainComponentUsedBy, registerDomainComponent, updateDomainComponent,
+} from "../catalog";
+import { domainComponentRecord, listDomainComponentsInRange } from "../store";
 
 const mocks = vi.hoisted(() => ({
   query: vi.fn(),
+  getStoredProduct: vi.fn(),
+  listStoredProducts: vi.fn(),
+  upsertStoredProduct: vi.fn(),
+  deleteStoredProduct: vi.fn(),
+  readStoredProductUsedBy: vi.fn(),
+  findComponentUsers: vi.fn(),
   requireObject: vi.fn(),
-  writeFirstPublication: vi.fn(),
   decideObjects: vi.fn(),
 }));
 vi.mock("../../../infrastructure/postgres", () => ({
   getPostgresPool: () => ({ query: mocks.query }),
   qualifiedTable: (table: string) => table,
 }));
-vi.mock("../../../infrastructure/postgres-transaction", () => ({
-  transaction: (callback: (client: { query: typeof mocks.query }) => unknown) => callback({ query: mocks.query }),
+vi.mock("../../../infrastructure/product-storage-client", async original => ({
+  ...await original<typeof import("../../../infrastructure/product-storage-client")>(),
+  getStoredProduct: mocks.getStoredProduct,
+  listStoredProducts: mocks.listStoredProducts,
+  upsertStoredProduct: mocks.upsertStoredProduct,
+  deleteStoredProduct: mocks.deleteStoredProduct,
+  readStoredProductUsedBy: mocks.readStoredProductUsedBy,
 }));
-vi.mock("../../../infrastructure/product-write-lock", () => ({ lockProducts: async () => {} }));
-vi.mock("../../product-panels/component-users", () => ({ findComponentUsers: vi.fn(), declarationChanges: vi.fn() }));
+vi.mock("../../product-panels/component-users", () => ({ findComponentUsers: mocks.findComponentUsers, declarationChanges: vi.fn() }));
 vi.mock("../../product-governance/authorization", async original => ({
   ...await original<typeof import("../../product-governance/authorization")>(),
   requireObject: mocks.requireObject,
-  writeFirstPublication: mocks.writeFirstPublication,
   decideObjects: mocks.decideObjects,
   requireAllowed: (decision: { allowed: boolean }) => {
     if (!decision.allowed) throw new Error("USE denied");
@@ -185,53 +196,131 @@ describe("domain component authorization", () => {
 
   beforeEach(() => { vi.resetAllMocks(); });
 
-  it("checks CREATE and assigns the selected publication access only on registration", async () => {
+  it("checks the save operation and assigns the selected publication access only on registration", async () => {
     const publicationAccess = { kind: "policy" as const, policyId: "policy" };
     const createRequest = registerDomainComponentRequestSchema.parse({ ...definition, publicationAccess });
-    let stored: unknown;
-    mocks.query.mockImplementation(async (sql, parameters) => {
-      if (sql.startsWith("SELECT id FROM")) return { rows: [] };
-      if (sql.startsWith("INSERT")) {
-        stored = JSON.parse(parameters[3]);
-        return { rows: [row] };
-      }
-      if (sql.startsWith("SELECT")) return { rows: [row] };
-      if (sql.startsWith("UPDATE")) return { rows: [{ ...row, revision: 2 }] };
-      throw new Error(sql);
+    const nowIso = row.createdAt.toISOString();
+    const storedRecord = (revision: number, def: Record<string, unknown> = definition as unknown as Record<string, unknown>) => ({
+      domainId: owner.domainId,
+      kind: "COMPONENT" as const,
+      id,
+      ownerId: owner.userId,
+      name: String(def.name ?? ""),
+      status: "ACTIVE",
+      revision,
+      storageVersion: String(revision),
+      createdAt: nowIso,
+      updatedAt: nowIso,
+      definition: def,
     });
+    mocks.upsertStoredProduct
+      .mockResolvedValueOnce({ record: storedRecord(1), created: true })
+      .mockResolvedValueOnce({ record: storedRecord(2, { ...definition, name: "Renamed" }), created: false });
+    mocks.getStoredProduct.mockResolvedValue(storedRecord(1));
 
     await expect(registerDomainComponent(owner, credentials, createRequest)).resolves.toMatchObject({ revision: 1 });
-    expect(mocks.requireObject).toHaveBeenCalledWith({ create: "COMPONENT" }, credentials);
-    expect(stored).not.toHaveProperty("publicationAccess");
-    expect(mocks.writeFirstPublication).toHaveBeenCalledWith({
-      target: { domainId: owner.domainId, kind: "COMPONENT", id },
-      ownerFacts: { ownerId: owner.userId, state: "DRAFT" },
-    }, publicationAccess, credentials);
+    expect(mocks.requireObject).toHaveBeenCalledWith({ save: "COMPONENT" }, credentials);
+    expect(mocks.upsertStoredProduct).toHaveBeenNthCalledWith(1, expect.objectContaining({
+      domainId: owner.domainId,
+      kind: "COMPONENT",
+      id,
+      expectedRevision: 0,
+      firstPublication: { access: "policy", policyId: "policy" },
+      enforceUserAuthorization: true,
+    }), credentials);
+    expect(mocks.upsertStoredProduct.mock.calls[0]![0].definition).not.toHaveProperty("publicationAccess");
 
-    mocks.writeFirstPublication.mockClear();
     const update = updateDomainComponentRequestSchema.parse({ ...definition, name: "Renamed", revision: 1 });
     await expect(updateDomainComponent(owner, credentials, id, update)).resolves.toMatchObject({ revision: 2 });
     expect(mocks.requireObject).toHaveBeenCalledWith({
       target: { domainId: owner.domainId, kind: "COMPONENT", id },
       ownerFacts: { ownerId: owner.userId, state: "PUBLISHED" }, verb: "EDIT",
     }, credentials);
-    expect(mocks.writeFirstPublication).not.toHaveBeenCalled();
+    expect(mocks.upsertStoredProduct.mock.calls[1]![0].firstPublication).toBeUndefined();
   });
 
-  it("uses USE to filter the list and preserves a missing author on legacy records", async () => {
+  it("delegates catalogue filtering to the component use range and preserves missing authors", async () => {
     const missingAuthor = { ...row, ownerId: null, definition: { ...definition, visibility: "private" } };
-    const deniedId = "domain-component:00000000-0000-0000-0000-000000000002";
-    const legacyShared = { ...row, id: deniedId, definition: {
-      ...definition, declaration: { ...definition.declaration, componentId: deniedId }, visibility: "domain",
-    } };
-    mocks.query.mockResolvedValue({ rows: [missingAuthor, legacyShared] });
-    mocks.decideObjects.mockResolvedValue([
-      { allowed: true }, { allowed: false }, { allowed: true }, { allowed: true },
-    ]);
     expect(domainComponentRecord(missingAuthor, false)).toMatchObject({ ownerId: null });
-    const list = await listVisibleDomainComponents(owner.domainId, credentials);
-    expect(list.map(item => item.declaration.componentId)).toEqual([id]);
-    expect(list[0]).toMatchObject({ editable: true });
-    expect(list[0]).not.toHaveProperty("source");
+    mocks.listStoredProducts.mockResolvedValue({ items: [], total: 0 });
+    await listDomainComponentsInRange(owner.domainId, { all: false, authorId: null, objectIds: [id] });
+    expect(mocks.listStoredProducts).toHaveBeenCalledWith(expect.objectContaining({
+      domainId: owner.domainId, kind: "COMPONENT", ids: [id],
+    }));
+  });
+
+  it("reads viewer-filtered component usage directly from Java including hiddenCounts", async () => {
+    const nowIso = row.createdAt.toISOString();
+    mocks.getStoredProduct.mockResolvedValue({
+      domainId: owner.domainId, kind: "COMPONENT", id, ownerId: owner.userId, name: definition.name, status: "ACTIVE",
+      revision: 1, storageVersion: "1", createdAt: nowIso, updatedAt: nowIso, definition,
+    });
+    mocks.decideObjects.mockResolvedValue([{ allowed: true }, { allowed: true }]);
+    mocks.readStoredProductUsedBy.mockResolvedValue({
+      applications: [],
+      frames: [],
+      panels: [{ domainId: owner.domainId, id: "visible-panel", name: "Visible panel", builtin: false }],
+      projections: [{ domainId: owner.domainId, id: "visible-proj", name: "Visible projection", builtin: false }],
+      objectDetails: [],
+      components: [],
+      agents: [],
+      hiddenCounts: { panels: 2, projections: 1, components: 0, agents: 0 },
+    });
+
+    await expect(domainComponentUsedBy(owner, credentials, id)).resolves.toEqual({
+      projections: [{ id: "visible-proj" }],
+      panels: [{ id: "visible-panel" }],
+      hiddenProjectionCount: 1,
+      hiddenPanelCount: 2,
+    });
+    expect(mocks.readStoredProductUsedBy).toHaveBeenCalledWith({
+      domainId: owner.domainId,
+      targetKind: "COMPONENT",
+      targetId: id,
+      allDomains: false,
+      filterByViewer: true,
+    }, credentials);
+    expect(mocks.findComponentUsers).not.toHaveBeenCalled();
+  });
+
+  it("delegates component deletion protection and hidden referrer counts directly to Java without pre-scanning", async () => {
+    const nowIso = row.createdAt.toISOString();
+    mocks.getStoredProduct.mockResolvedValue({
+      domainId: owner.domainId, kind: "COMPONENT", id, ownerId: owner.userId, name: definition.name, status: "ACTIVE",
+      revision: 1, storageVersion: "1", createdAt: nowIso, updatedAt: nowIso, definition,
+    });
+    mocks.deleteStoredProduct.mockRejectedValue(new BackendResponseError(409, JSON.stringify({
+      code: "OBJECT_IN_USE",
+      message: "Object is in use",
+      usedBy: {
+        applications: [],
+        frames: [],
+        panels: [],
+        projections: [{ domainId: owner.domainId, id: "visible-proj", name: "Visible projection", builtin: false }],
+        objectDetails: [],
+        components: [],
+        agents: [],
+        hiddenCounts: { panels: 1, projections: 2, components: 0, agents: 0 },
+      },
+    })));
+
+    await expect(deleteDomainComponent(owner, credentials, id, 1)).rejects.toMatchObject({
+      status: 409,
+      code: "COMPONENT_IN_USE",
+      details: {
+        projections: [{ id: "visible-proj" }],
+        panels: [],
+        hiddenProjectionCount: 2,
+        hiddenPanelCount: 1,
+      },
+    });
+    expect(mocks.deleteStoredProduct).toHaveBeenCalledWith({
+      domainId: owner.domainId,
+      kind: "COMPONENT",
+      id,
+      expectedRevision: 1,
+      enforceUserAuthorization: true,
+    }, credentials);
+    expect(mocks.findComponentUsers).not.toHaveBeenCalled();
   });
 });

@@ -13,7 +13,6 @@ const fs = require('fs');
 const { chromium } = require('/app/packages/workbench-server/node_modules/playwright');
 
 const PLATFORM = process.env.JOURNEY_PLATFORM || 'http://127.0.0.1:3000';
-const WORKBENCH = process.env.JOURNEY_WORKBENCH || 'http://127.0.0.1:15175';
 const OUT = process.env.JOURNEY_OUT || '/out';
 
 

@@ -16,9 +16,10 @@ export const agentDefinitionTypeDetail = {
     { name: "skills", type: "RuntimeSkillSelection[]", description: "The skill references selected for the agent." },
     { name: "classNames", type: "string[]", description: "The ontology class names in the agent's configured data scope." },
     { name: "enabledMcpServiceIds", type: "UUID[]", description: "The IDs of MCP services enabled for the agent." },
+    { name: "starterPrompts", type: "string[]", description: "Suggested opening prompts shown on a full-page empty conversation for this agent." },
     { name: "executionUserId", type: "string | null", description: "Default execution user ID for automated/unattended runs, or null. Interactive runs with a logged-in user inherit that user's permissions." },
     { name: "sortOrder", type: "integer", description: "The position used to order the definition in agent lists." },
   ],
-  rules: "Creating an agent requires the create agent permission. Listing agents and viewing configurations require the object view grant. Editing, deleting, and managing grants require the object edit grant. Chatting with or invoking an agent requires the object use grant."
-    + " Choosing skills for an existing agent requires edit permission on that agent. The execution identity service validates changes to the execution user.",
+  rules: "Creating an agent requires the create agent permission. Listing agents and viewing configurations require View permission on the agent. Editing, deleting, and managing permissions require Edit permission on the agent. Chatting with or invoking an agent requires Use permission on the agent."
+    + " Choosing skills for an existing agent requires Edit permission on that agent. The execution identity service validates changes to the execution user.",
 } as const satisfies PlatformTypeDetailDeclaration;

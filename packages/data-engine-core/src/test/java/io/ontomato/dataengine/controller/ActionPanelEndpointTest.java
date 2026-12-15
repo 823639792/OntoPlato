@@ -2,6 +2,10 @@ package io.ontomato.dataengine.controller;
 
 import static io.ontomato.dataengine.service.authorization.CapabilityDefinitionTestSupport.subject;
 
+import io.ontomato.dataengine.productstorage.CoreAssetProductReferences.Asset;
+import io.ontomato.dataengine.productstorage.CoreAssetProductReferences.Product;
+import io.ontomato.dataengine.productstorage.CoreAssetProductReferences.References;
+import io.ontomato.dataengine.productstorage.CoreAssetProductReferences;
 import io.ontomato.dataengine.service.authorization.AuthorizationService.SubjectContext;
 import io.ontomato.dataengine.service.authorization.ActionAuthorization;
 import static org.junit.jupiter.api.Assertions.*;
@@ -60,6 +64,7 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 /** An Action save refused at a field keeps its field errors, and a draft's errors are a successful form read. */
 class ActionPanelEndpointTest {
+  private final CoreAssetProductReferences products = mock(CoreAssetProductReferences.class);
   private final ActionTrialService actionTrials = mock(ActionTrialService.class);
   private final ActionTrialStore actionTrialStore = mock(ActionTrialStore.class);
   private final ActionService actionService = mock(ActionService.class);
@@ -72,6 +77,35 @@ class ActionPanelEndpointTest {
   private final SaTokenIdentityService identityService = mock(SaTokenIdentityService.class);
   private final AgentExecutionScope agentExecutionScope = mock(AgentExecutionScope.class);
   private final ActionController controller = new ActionController(agentExecutionScope);
+
+  @Test
+  void deletionImpactListsVisibleProductReferences() throws Exception {
+    var selected = new Action();
+    selected.setId("a1");
+    selected.setDomainId("domain");
+    selected.setName("Selected");
+    when(actionService.queryById("a1")).thenReturn(selected);
+    var references = new References(List.of(new Product("p1", "Orders", false)),
+        List.of(new Product("v1", "Publish", true)), List.of(), 1, true, false);
+    when(products.find(any(), eq(Asset.ACTION), eq(List.of("a1")))).thenReturn(References.EMPTY, references);
+    when(products.guidance(references, "en")).thenReturn("One hidden reference. Clear the affected products.");
+    String call = """
+        {"calls":[{"target":{"kind":"object","objectType":"platform:Action","primaryKey":"a1"},"input":{}}]}
+        """;
+    assertEquals(1, perform(ActionPanelOperations.DELETE_IMPACT_PATH, call).getJSONObject("data").getIntValue("total"));
+    var impact = perform(ActionPanelOperations.DELETE_IMPACT_PATH, call).getJSONObject("data");
+    assertEquals(4, impact.getIntValue("total"));
+    assertTrue(impact.getString("summary").contains("Deletion will be refused"));
+    assertTrue(impact.getString("summary").contains("One hidden reference"));
+    var panel = impact.getJSONArray("objects").getJSONObject(1);
+    assertEquals("platform:ProductPanel", panel.getJSONObject("target").getString("objectType"));
+    assertEquals("Orders (p1)", panel.getString("label"));
+    var projection = impact.getJSONArray("objects").getJSONObject(2);
+    assertEquals("platform:ProductProjection", projection.getJSONObject("target").getString("objectType"));
+    assertEquals("Publish (v1)", projection.getString("label"));
+    selected.setDomainId("other-domain");
+    assertEquals("ACTION_NOT_FOUND", perform(ActionPanelOperations.DELETE_IMPACT_PATH, call).getString("code"));
+  }
 
   @Test
   void groupedScopedDescriptionsKeepAllowedButtonsAndSeparateOwnerRefusals() {
@@ -149,6 +183,7 @@ class ActionPanelEndpointTest {
     context.refresh();
     new SpringBeanUtil().setApplicationContext(context);
     ReflectionTestUtils.setField(controller, "actionService", actionService);
+    ReflectionTestUtils.setField(controller, "productReferences", products);
     ReflectionTestUtils.setField(controller, "langService", langService);
     ReflectionTestUtils.setField(controller, "identityService", identityService);
     ReflectionTestUtils.setField(controller, "caseExecutionGuard", caseExecutionGuard);
@@ -716,6 +751,15 @@ class ActionPanelEndpointTest {
     assertTrialDisplay(detail);
     assertEquals(detail.getString("trialStatusLabel"), detail.getString("sandboxTrialLabel"));
     assertEquals("Action.explanationMissing", detail.getString("explanationMissingLabel"));
+    var publication = perform("/action/panel/setStatus/inspect", """
+        {"calls":[{"target":{"kind":"object","objectType":"platform:Action","primaryKey":"a1"},"input":{"status":"PUBLISHED"}},
+                  {"target":{"kind":"object","objectType":"platform:Action","primaryKey":"a2"},"input":{"status":"UNUSED"}}]}
+        """).getJSONObject("data");
+    assertEquals(1, publication.getIntValue("total"));
+    var reviewed = publication.getJSONArray("objects").getJSONObject(0);
+    assertEquals("a1", reviewed.getJSONObject("target").getString("primaryKey"));
+    assertTrue(reviewed.getString("label").contains(detail.getString("sandboxTrialLabel")));
+    assertTrue(reviewed.getString("label").contains(detail.getString("explanationMissingLabel")));
 
     var target = Map.<String, Object>of("primaryKey", "a1");
     when(langService.get("fr", "panels.action.fields.status")).thenReturn("Statut");
@@ -741,7 +785,9 @@ class ActionPanelEndpointTest {
 
       var summary = (JsonNode) controller.actionPanelTrialSummary().handler().read(reader, target);
       assertEquals(record.path("outputs"), summary.path("outputs"));
-      assertEquals("invalid order", summary.at("/fields/trialDetail").asText());
+      assertEquals("panels.action.trial.executionFailed", summary.at("/fields/trialDetail").asText());
+      assertEquals("details", summary.at("/fields/trialTechnicalDetail/kind").asText());
+      assertEquals("invalid order", summary.at("/fields/trialTechnicalDetail/content").asText());
       assertEquals("danger", summary.at("/tones/trialStatus").asText());
       assertEquals("PENDING_REVIEW", record.at("/outputs/actionStatus").asText());
       assertFalse(record.path("outputs").has("status"));
@@ -759,6 +805,119 @@ class ActionPanelEndpointTest {
     }
     verify(actionTrialStore, never()).latest(untested);
     verify(actionTrialStore).latestByActions("domain", actions);
+  }
+
+  @Test
+  void describesActionOperationInputsUsingTheirAdmittedFormAndTrialReads() {
+    var reader = subject("domain", "user-1");
+    var form = JSONObject.parseObject("""
+        {"fields":[{"path":"/status","label":"Status","help":"Choose the publication status",
+          "control":{"kind":"select","options":[{"value":"PUBLISHED","label":"Published"}]}}]}
+        """);
+    when(actionService.definitionForm(any(), anyString(), same(reader))).thenReturn(form);
+    var description = (JSONObject) controller.actionPanelStatusInputDescription().handler().read(reader, Map.of());
+    var status = description.getJSONObject("inputSchema").getJSONObject("properties").getJSONObject("status");
+    assertEquals("Choose the publication status", status.getString("description"));
+    assertEquals(JSONObject.of("const", "PUBLISHED", "title", "Published"), status.getJSONArray("oneOf").getJSONObject(0));
+    verify(actionService).definitionForm(argThat(request -> "draft".equals(request.getJSONObject("target").getString("kind"))),
+        anyString(), same(reader));
+
+    var action = executionAction("upload");
+    var titleParam = new io.ontomato.dataengine.bean.function.Parameter();
+    titleParam.setName("order_id");
+    titleParam.setDescription("Target order ID");
+    titleParam.setType("TYPE_STRING");
+    var countParam = new io.ontomato.dataengine.bean.function.Parameter();
+    countParam.setName("count");
+    countParam.setDescription("Batch count");
+    countParam.setType("TYPE_NUMBER");
+    var file = new io.ontomato.dataengine.bean.function.Parameter();
+    file.setName("doc/input");
+    file.setDescription("Source PDF");
+    file.setType("TYPE_FILE");
+    var function = new Function();
+    function.setParameters(List.of(titleParam, countParam, file));
+    action.setFunction(function);
+    when(actionService.queryById("upload")).thenReturn(action);
+    var target = Map.<String, Object>of("primaryKey", "upload");
+    var trial = (JSONObject) controller.actionPanelTrialInputDescription().handler().read(reader, target);
+    var trialSchema = trial.getJSONObject("inputSchema");
+    assertFalse(trialSchema.getString("description").isBlank());
+    var properties = trialSchema.getJSONObject("properties");
+    var paramsSchema = properties.getJSONObject("parameters");
+    assertEquals("string", paramsSchema.getJSONObject("properties").getJSONObject("order_id").getString("type"));
+    assertEquals("Target order ID", paramsSchema.getJSONObject("properties").getJSONObject("order_id").getString("description"));
+    assertEquals("number", paramsSchema.getJSONObject("properties").getJSONObject("count").getString("type"));
+    assertEquals(List.of("order_id", "count"), paramsSchema.getList("required", String.class));
+    assertEquals("Source PDF", properties.getJSONObject("files").getJSONObject("properties")
+        .getJSONObject("doc/input").getString("description"));
+    assertEquals("/files/doc~1input", trial.getJSONArray("uploads").getJSONObject(0).getString("input"));
+    var sampleSchema = properties.getJSONObject("sample");
+    assertTrue(sampleSchema.getBooleanValue("x-collapsible"));
+    assertNull(sampleSchema.get("default"));
+    assertFalse(sampleSchema.getString("description").contains("objDatas"));
+    verify(authorization).requireDefinition(reader, action);
+
+    var noParamAction = executionAction("no-param");
+    var emptyFn = new Function();
+    emptyFn.setParameters(List.of());
+    noParamAction.setFunction(emptyFn);
+    when(actionService.queryById("no-param")).thenReturn(noParamAction);
+    var noParamTrial = (JSONObject) controller.actionPanelTrialInputDescription().handler().read(reader, Map.of("primaryKey", "no-param"));
+    var noParamProps = noParamTrial.getJSONObject("inputSchema").getJSONObject("properties");
+    assertFalse(noParamProps.containsKey("parameters"));
+    assertFalse(noParamProps.containsKey("files"));
+    assertTrue(noParamProps.getJSONObject("sample").getBooleanValue("x-collapsible"));
+  }
+
+  @Test
+  void trialSummaryFormatsHumanReadableOutputTier2AndTier3FailuresWithCollapsibleDetails() {
+    var reader = subject("domain", "user-1");
+    var action = executionAction("a-summary");
+    action.setStatus(Action.STATUS_PENDING_REVIEW);
+    action.setFunction(new Function());
+    when(actionService.queryById("a-summary")).thenReturn(action);
+    var target = Map.<String, Object>of("primaryKey", "a-summary");
+
+    // 1. Passed trial with structured JSON output -> key-value json field + collapsible pretty JSON details.
+    var passed = new TrialSummary("t-pass", "PASSED", "{\"work_order_id\":\"WO-1\",\"status\":\"In Progress\"}",
+        null, null, null, 25L, Instant.EPOCH);
+    when(actionTrialStore.latest(action)).thenReturn(passed);
+    when(actionTrialStore.statusCode(passed)).thenReturn("passed");
+    var passSummary = (JsonNode) controller.actionPanelTrialSummary().handler().read(reader, target);
+    assertEquals("json", passSummary.at("/fields/trialOutput/kind").asText());
+    assertEquals("WO-1", passSummary.at("/fields/trialOutput/value/work_order_id").asText());
+    assertEquals("details", passSummary.at("/fields/trialTechnicalDetail/kind").asText());
+    assertTrue(passSummary.at("/fields/trialTechnicalDetail/content").asText().contains("\"work_order_id\""));
+
+    // 2. Passed trial with default completed marker -> human completion text.
+    var completed = new TrialSummary("t-done", "PASSED", "{\"completed\":true}", null, null, null, 10L, Instant.EPOCH);
+    when(actionTrialStore.latest(action)).thenReturn(completed);
+    when(actionTrialStore.statusCode(completed)).thenReturn("passed");
+    var doneSummary = (JsonNode) controller.actionPanelTrialSummary().handler().read(reader, target);
+    assertEquals("panels.action.trial.completedNoOutput", doneSummary.at("/fields/trialOutput").asText());
+
+    // 3. Failed trial with Tier-2 missing sample data -> localized Tier-2 message + collapsible technical detail.
+    var missingData = new TrialSummary("t-missing", "FAILED", null,
+        "The sandbox has no sample data for object type \"Order\".",
+        ActionTrialService.CODE_MISSING_SAMPLE_DATA, "SANDBOX_FORBIDDEN (missing classes: Order)", 12L, Instant.EPOCH);
+    when(actionTrialStore.latest(action)).thenReturn(missingData);
+    when(actionTrialStore.statusCode(missingData)).thenReturn("failed");
+    var missingSummary = (JsonNode) controller.actionPanelTrialSummary().handler().read(reader, target);
+    assertEquals("The sandbox has no sample data for object type \"Order\".", missingSummary.at("/fields/trialDetail").asText());
+    assertEquals("details", missingSummary.at("/fields/trialTechnicalDetail/kind").asText());
+    assertTrue(missingSummary.at("/fields/trialTechnicalDetail/content").asText().contains("SANDBOX_FORBIDDEN"));
+
+    // 4. Failed trial with raw Python traceback -> Tier-3 localized generic first sentence + collapsible raw traceback.
+    var traceback = new TrialSummary("t-err", "FAILED", null,
+        "Traceback (most recent call last):\n  File \"main.py\", line 3\nZeroDivisionError: division by zero",
+        null, "Traceback (most recent call last):\n  File \"main.py\", line 3\nZeroDivisionError: division by zero",
+        15L, Instant.EPOCH);
+    when(actionTrialStore.latest(action)).thenReturn(traceback);
+    when(actionTrialStore.statusCode(traceback)).thenReturn("failed");
+    var errSummary = (JsonNode) controller.actionPanelTrialSummary().handler().read(reader, target);
+    assertEquals("panels.action.trial.executionFailed", errSummary.at("/fields/trialDetail").asText());
+    assertTrue(errSummary.at("/fields/trialTechnicalDetail/content").asText().contains("ZeroDivisionError"));
   }
 
   private void assertTrialDisplay(JSONObject item) {

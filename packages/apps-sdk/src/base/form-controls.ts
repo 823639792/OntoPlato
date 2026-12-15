@@ -1,7 +1,7 @@
 import { inject, type InjectionKey, type Ref, type Slot } from "vue";
 import type { RuntimeJsonValue } from "@ontomato/contracts/agent-runtime-values";
 import type { PanelFormField, PanelFormValues } from "@ontomato/contracts/panel-projection";
-import type { InvalidFormText } from "../panel/forms";
+import type { InvalidFormText } from "@ontomato/panel-runtime/core/forms";
 
 /*
  * What the controls of one owner form edit, provided by the form that holds it: the values, the messages and marks by
@@ -18,13 +18,21 @@ export interface FormControls {
   readonly errors: Readonly<Ref<Readonly<Record<string, string>>>>;
   readonly changed: Readonly<Ref<ReadonlySet<string>>>;
   readonly busy: Readonly<Ref<boolean>>;
+  /** Whether the user has attempted to submit this form since it opened/adopted. */
+  readonly submitted?: Readonly<Ref<boolean>>;
+  /** Whether the field at `path` has been edited, blurred, or explicitly touched by the user. */
+  isTouched?(path: string): boolean;
+  /** Whether `path` carries a pre-existing owner diagnostic on an edit form that should show before user touch. */
+  hasImmediateError?(path: string): boolean;
   /** How top-level fields of the form are arranged (`stacked` or `rows`). */
   readonly layout: Readonly<Ref<"stacked" | "rows">>;
   /** Where field labels sit relative to controls in `stacked` layout (`top`, `left`, or `right`). */
   readonly labelPosition?: Readonly<Ref<"top" | "left" | "right">>;
   /** Whether required fields render the red required asterisk marker. */
   readonly showRequiredMark?: Readonly<Ref<boolean>>;
-  /** Whether any visible top-level field declares `defaultValue`, reserving the reset column in `rows` layout. */
+  /** Whether fields may offer a "Reset to default" action (disabled on create forms). */
+  readonly allowFieldReset?: Readonly<Ref<boolean>>;
+  /** Whether any visible top-level field offers a reset to its `defaultValue`, reserving the reset column in `rows` layout. */
   readonly hasDefaults: Readonly<Ref<boolean>>;
   /** Read-only reasons the form says once for itself, because its owner gives them to several fields; a field skips them. */
   readonly sharedReadOnlyReasons: Readonly<Ref<ReadonlySet<string>>>;
@@ -44,6 +52,8 @@ export interface FormControls {
   reorder(path: string, order: readonly number[]): void;
   /** Keeps unparseable field text and its validation message until the field has a value again. */
   invalid(path: string, text: InvalidFormText | null): void;
+  /** Registers a currently mounted field frame so the form knows which errored fields are already visible. */
+  registerMountedField?(path: string): () => void;
   /**
    * Look up a custom Vue slot for a form field (`#field-<path>`, `#field-<arrayPath>/*<itemPath>`, or `#field`).
    * Returns the slot function and scoped props when a slot is provided for this field, or `undefined` to render the

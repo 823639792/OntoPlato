@@ -12,9 +12,10 @@ import { ElTabPane, ElTabs } from "element-plus/es/components/tabs/index";
 import { ElTag } from "element-plus/es/components/tag/index";
 import { ElTooltip } from "element-plus/es/components/tooltip/index";
 import { DataState, type DataStateResult } from "@ontomato/foundation-ui/data-state";
-import { curatedIcon } from "@ontomato/platform-shell/icons";
-import { useMember, useMemberData } from "../panel/member";import type { PlatformObjectRecord } from "../panel/platform-objects";
-import { useDataStateLabels } from "./data-state-labels";
+import { curatedIcon } from "@ontomato/foundation-ui/icons";
+import { useMember, useMemberData } from "@ontomato/panel-runtime/core/member";
+import type { PlatformObjectRecord } from "@ontomato/panel-runtime/core/platform-objects";
+import { useDataStateLabels } from "@ontomato/panel-runtime/core/data-state-labels";
 import { rawRecordField } from "./record-field";
 import type {
   EffectiveManagementOperationItem,
@@ -295,10 +296,14 @@ const grantedTargets = computed(() => summaryRecord.value ? [
 const apiItems = computed<EffectiveManagementOperationItem[]>(() => {
   const rows = resolveList(props.managementOperations, managementOperationsDatum);
   return rows.map((row, index) => {
-    const access = readString(row, "access");
-    const operationId = readString(row, "id");
-    const label = readString(row, "name") ?? operationId ?? String(index + 1);
-    return { key: operationId ?? label, access, operationId, label };
+    const operationId = readString(row, "id", "operationId");
+    const label = readString(row, "name", "label") ?? operationId ?? String(index + 1);
+    const groupLabel = readString(row, "groupLabel", "groupName", "group");
+    const access = readString(row, "accessLabel", "access");
+    const listSources = readStringList(row, "sources");
+    const singleSource = readString(row, "source");
+    const sources = listSources.length > 0 ? listSources : (singleSource ? [singleSource] : []);
+    return { key: operationId ?? `${groupLabel ?? ""}:${label}:${index}`, operationId, label, groupLabel, access, sources };
   });
 });
 
@@ -312,7 +317,7 @@ const filteredApiItems = computed(() => {
   const query = apiKeyword.value.trim().toLowerCase();
   if (!query) return apiItems.value;
   return apiItems.value.filter(item =>
-    [item.access, item.operationId, item.label]
+    [item.access, item.groupLabel, item.label, item.operationId, ...item.sources]
       .some(text => text?.toLowerCase().includes(query)),
   );
 });
@@ -529,9 +534,9 @@ const stateLabels = useDataStateLabels();
             <span v-else class="sdk-epv-muted">{{ translate("platform.effectivePermissionsNone", "None") }}</span>
           </el-descriptions-item>
 
-          <el-descriptions-item :label="translate('platform.effectivePermissionsManagementOperations', 'Management operations')">
+          <el-descriptions-item :label="translate('platform.effectivePermissionsManagementOperations', 'Interface permissions')">
             <div class="sdk-epv-api-head">
-              <span>{{ translate("platform.effectivePermissionsOperationCount", `${apiTotalCount} operations`, { count: apiTotalCount }) }}</span>
+              <span>{{ translate("platform.effectivePermissionsOperationCount", `${apiTotalCount} interface operations`, { count: apiTotalCount }) }}</span>
               <el-button
                 v-if="apiItems.length > 0"
                 link
@@ -549,14 +554,17 @@ const stateLabels = useDataStateLabels();
                 v-model="apiKeyword"
                 size="small"
                 clearable
-                :placeholder="translate('platform.effectivePermissionsSearchOperations', 'Search operations')"
+                :placeholder="translate('platform.effectivePermissionsSearchOperations', 'Search interface operations')"
                 class="sdk-epv-api-search"
               />
               <ul class="sdk-epv-api-list">
                 <li v-for="api in filteredApiItems" :key="api.key" class="sdk-epv-api-row">
                   <span v-if="api.access" class="sdk-epv-api-method">{{ api.access }}</span>
+                  <span v-if="api.groupLabel" class="sdk-epv-api-group">{{ api.groupLabel }}</span>
                   <span class="sdk-epv-api-url">{{ api.label }}</span>
-                  <span v-if="api.operationId && api.operationId !== api.label" class="sdk-epv-api-code">{{ api.operationId }}</span>
+                  <span v-if="api.sources.length" class="sdk-epv-api-sources">
+                    <el-tag v-for="src in api.sources" :key="src" size="small" type="info" effect="plain">{{ src }}</el-tag>
+                  </span>
                 </li>
               </ul>
             </template>
@@ -772,13 +780,22 @@ const stateLabels = useDataStateLabels();
   color: var(--el-color-primary);
   font-weight: var(--font-medium);
 }
+.sdk-epv-api-group {
+  color: var(--el-text-color-secondary);
+  font-family: inherit;
+}
 .sdk-epv-api-url {
   color: var(--el-text-color-primary);
+  font-family: inherit;
   overflow-wrap: anywhere;
 }
-.sdk-epv-api-code {
+.sdk-epv-api-sources {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
   margin-inline-start: auto;
-  color: var(--el-text-color-secondary);
+  font-family: inherit;
 }
 .sdk-epv-data-tabs {
   margin-top: var(--spacing-xs);

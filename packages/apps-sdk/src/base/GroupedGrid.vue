@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, reactive, ref, shallowRef, watch }
 import { useI18n } from "vue-i18n";
 import type { RuntimeJsonValue } from "@ontomato/contracts/agent-runtime-values";
 import { randomId } from "@ontomato/contracts/random-id";
+import type { PanelHumanOperationDispatchResponse } from "@ontomato/contracts/panel-agent";
 import type { PanelConversationEntry } from "@ontomato/contracts/panel-conversation-entry";
 import type { PanelRowOperationAvailability, PanelRowOperationsMap } from "@ontomato/contracts/panel-host";
 import type { PanelOwnerOperationDescriptor } from "@ontomato/contracts/panel-operations";
@@ -11,15 +12,15 @@ import {
   panelRowOperationKey,
 } from "@ontomato/contracts/panel-projection";
 import { DataState, type DataStateResult } from "@ontomato/foundation-ui/data-state";
-import { usePanelContext, useProjectionForm, useProjectionSlot } from "../panel/context";
-import type { PanelFormAdapter, PanelFormHandle } from "../panel/forms";
-import { useMember, useMemberData, useMemberOperations, useMemberOutput, useMemberParam } from "../panel/member";
-import { admittedOperations } from "../panel/member-operations";
-import type { PlatformObjectRecord } from "../panel/platform-objects";
-import { projectionElement } from "../panel/projection-element";
-import { stateObject, type PanelFieldValue } from "../panel/state";
+import { usePanelContext, useProjectionForm, useProjectionSlot } from "@ontomato/panel-runtime/core/context";
+import type { PanelFormAdapter, PanelFormHandle } from "@ontomato/panel-runtime/core/forms";
+import { useMember, useMemberData, useMemberOperations, useMemberOutput, useMemberParam } from "@ontomato/panel-runtime/core/member";
+import { admittedOperations } from "@ontomato/panel-runtime/core/member-operations";
+import type { PlatformObjectRecord } from "@ontomato/panel-runtime/core/platform-objects";
+import { projectionElement } from "@ontomato/panel-runtime/core/projection-element";
+import { stateObject, type PanelFieldValue } from "@ontomato/panel-runtime/core/state";
 import { useCollectionData } from "./collection-data";
-import { useDataStateLabels } from "./data-state-labels";
+import { useDataStateLabels } from "@ontomato/panel-runtime/core/data-state-labels";
 import {
   buildGroupedGridGroups,
   buildLayoutChangePayload,
@@ -66,14 +67,15 @@ import type {
   ObjectListRef,
   ObjectListRowActionPrefill,
   ObjectListRowActions as ObjectListRowActionsConfig,
-} from "./object-list-types";
+} from "@ontomato/panel-runtime/core/object-list-types";
 import ObjectListRowActions, { type ResolvedRowActionItem } from "./ObjectListRowActions.vue";
 import {
+  extractOperationInputFieldErrors,
   formatOperationOutcome,
   resolveOperationInputFields,
-} from "./operation-dispatch";
-import { isActionValuesEnvelope, wrapActionOperationInput, type OperationInputField } from "./operation-input-schema";
-import { stageOperationUploads } from "../panel/operation-uploads";
+} from "@ontomato/panel-runtime/core/operation-dispatch";
+import { isActionValuesEnvelope, operationInputDescription, wrapActionOperationInput, type OperationInputField } from "@ontomato/panel-runtime/core/operation-input-schema";
+import { stageOperationUploads } from "@ontomato/panel-runtime/core/operation-uploads";
 import { displayFieldText, recordFieldDisplayValue } from "./record-field";
 import OperationInputDialog from "./OperationInputDialog.vue";
 
@@ -540,7 +542,7 @@ async function saveDraft(): Promise<unknown> {
     const outcome = answer.response.outcome;
     if (outcome?.kind === "success") {
       internalDraftValues.value = null;
-      panel.notify({ kind: "success", text: formatOperationOutcome(outcome, t) });
+      panel.notify({ kind: outcome.tone ?? "success", text: formatOperationOutcome(outcome, t) });
     } else if (outcome && outcome.kind !== "batch") {
       lastOpNotice.value = {
         tone: outcome.kind === "failure" || outcome.kind === "refusal" ? "danger" : "info",
@@ -876,7 +878,7 @@ function resolvedRowActionsFor(row: PlatformObjectRecord): readonly ResolvedRowA
     // A failed operations read is not the owner refusing the operation: the action stays, disabled, saying why. Only
     // an owner's explicit per-row refusal is hidden by `hideWhenUnavailable`.
     const operations = operationsState.value;
-    const readFailure = operations.status === "error" && availability?.available !== false ? operations.message : undefined;
+    const readFailure = operations.status === "error" && availability?.available !== false ? (operations.error.message || operations.error.code) : undefined;
     const unavailable = readFailure !== undefined || (availability ? !availability.available : !descriptor);
     if (unavailable && item.hideWhenUnavailable && readFailure === undefined) continue;
     const reason = readFailure
@@ -908,6 +910,7 @@ function resolvedRowActionsFor(row: PlatformObjectRecord): readonly ResolvedRowA
 }
 
 const rowOpRunning = ref(false);
+const pendingInputFieldErrors = ref<Readonly<Record<string, string>>>({});
 const pendingInputDialog = shallowRef<{
   row: PlatformObjectRecord;
   operation: string;
@@ -951,6 +954,7 @@ async function dispatchRowOperation(
   const missingFields = allFields.filter((field) => allowedKeys.has(field.name) && !suppliedKeys.has(field.name));
   if (missingFields.length > 0) {
     const effectivePrefill = prefillOverride !== undefined ? prefillOverride : configuredRowActionPrefill(operation);
+    pendingInputFieldErrors.value = {};
     pendingInputDialog.value = {
       row,
       operation,
@@ -972,11 +976,11 @@ async function executeRowOperation(
   descriptor: PanelOwnerOperationDescriptor,
   boundInput: Record<string, RuntimeJsonValue>,
   providedInput: Record<string, unknown>,
-) {
+): Promise<{ receipt?: PanelHumanOperationDispatchResponse; error?: unknown } | undefined> {
   const binding = member.projection.operations?.[operation];
-  if (!binding) return;
+  if (!binding) return undefined;
   const target = resolveRowOperationTarget(binding, row, rowObjectType, member.inputs.value);
-  if (target === undefined) return;
+  if (target === undefined) return undefined;
   const operationId = panel.instance.operationIdOf(slot.slot, operation);
   const operationKey = descriptor.handlerRef ?? operationId;
   if (
@@ -984,7 +988,7 @@ async function executeRowOperation(
     && target?.kind === "object"
     && panel.instance.isObjectWriteInFlight?.(target, operationKey)
   ) {
-    return;
+    return undefined;
   }
   const rawInput: Record<string, unknown> = isActionValuesEnvelope(descriptor.inputSchema)
     ? wrapActionOperationInput(descriptor.inputSchema, boundInput, providedInput)
@@ -1004,26 +1008,28 @@ async function executeRowOperation(
     });
     if (descriptor.effect === "read") {
       await panel.instance.readOperation(operationId, { target, input });
-      return;
+      return {};
     }
     const answer = await panel.instance.writeOperation(
       operationId,
       { call: { target, input } },
       { handlerRef: descriptor.handlerRef },
     );
-    if (answer.decision === "cancel" || !answer.response) return;
+    if (answer.decision === "cancel" || !answer.response) return {};
     const outcome = answer.response.kind === "dispatched" ? answer.response.outcome : undefined;
     if (outcome?.kind === "success") {
-      panel.notify({ kind: "success", text: formatOperationOutcome(outcome, t) });
+      panel.notify({ kind: outcome.tone ?? "success", text: formatOperationOutcome(outcome, t) });
     } else if (outcome && outcome.kind !== "batch") {
       lastOpNotice.value = {
         tone: outcome.kind === "failure" || outcome.kind === "refusal" ? "danger" : "info",
         message: formatOperationOutcome(outcome, t),
       };
     }
+    return { receipt: answer.response };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     lastOpNotice.value = { tone: "danger", message };
+    return { error };
   } finally {
     rowOpRunning.value = false;
   }
@@ -1032,11 +1038,22 @@ async function executeRowOperation(
 async function submitPendingInputDialog(values: Record<string, unknown>) {
   const pending = pendingInputDialog.value;
   if (!pending) return;
-  pendingInputDialog.value = null;
-  await executeRowOperation(pending.row, pending.operation, pending.descriptor, pending.boundInput, {
+  pendingInputFieldErrors.value = {};
+  const result = await executeRowOperation(pending.row, pending.operation, pending.descriptor, pending.boundInput, {
     ...values,
     ...pending.extraInput,
   });
+  const fieldErrors = extractOperationInputFieldErrors(
+    result?.receipt ?? null,
+    result?.error ?? null,
+    pending.fields,
+  );
+  if (Object.keys(fieldErrors).length > 0) {
+    pendingInputFieldErrors.value = fieldErrors;
+    lastOpNotice.value = null;
+    return;
+  }
+  pendingInputDialog.value = null;
 }
 
 function resolveConversationTarget(action: ResolvedRowActionItem): PanelConversationEntry["target"] {
@@ -1745,10 +1762,12 @@ const gridCssVars = computed(() => ({
       v-if="pendingInputDialog"
       :model-value="true"
       :title="pendingInputDialog.descriptor.label || pendingInputDialog.operation"
+      :description="operationInputDescription(pendingInputDialog.descriptor.inputSchema)"
       :fields="pendingInputDialog.fields"
       :initial-values="pendingInputDialog.initialValues"
+      :server-errors="pendingInputFieldErrors"
       :busy="rowOpRunning"
-      @update:model-value="(open) => { if (!open) pendingInputDialog = null; }"
+      @update:model-value="(open) => { if (!open) { pendingInputDialog = null; pendingInputFieldErrors = {}; } }"
       @confirm="submitPendingInputDialog"
     />
   </div>

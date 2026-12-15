@@ -4,7 +4,7 @@ import { createMemoryHistory, createRouter, RouterView, type Router } from "vue-
 import { h } from "vue";
 import { mount } from "@vue/test-utils";
 import { createI18n } from "vue-i18n";
-import { ApiRequestError } from "@ontomato/workbench-ui";
+import { ApiRequestError } from "@ontomato/platform-core";
 import { platformRoutes } from "@ontomato/platform-shell/routes";
 import { resetEntryResolutionFailures, entryResolutionFailureFor } from "../entry-resolution-failure";
 
@@ -13,9 +13,13 @@ const ensureCatalogMock = vi.fn(async () => {});
 const ensureApplicationMock = vi.fn();
 const catalogApplications = ref<Array<Record<string, unknown>>>([]);
 
-vi.mock("../panel-host", () => ({
-  resolveApplicationEntry: (query: { path?: string }) => resolveApplicationEntryMock(query),
-}));
+vi.mock("@ontomato/panel-runtime", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@ontomato/panel-runtime")>();
+  return {
+    ...actual,
+    resolveApplicationEntry: (query: { path?: string }) => resolveApplicationEntryMock(query),
+  };
+});
 vi.mock("../catalog", () => ({
   useApplicationCatalog: () => ({
     ensureCatalog: ensureCatalogMock,
@@ -130,8 +134,8 @@ describe("entry resolution failure handling", () => {
   });
 
   it("stops trying later landing candidates when the first candidate's detail read fails", async () => {
-    const ontology = { id: "ontology", ownerService: "data-engine", rail: "top", entry: { path: "/ontology", renderer: "ontology" } };
-    const settings = { id: "settings", ownerService: "data-engine", rail: "top", entry: { path: "/settings", renderer: "settings" } };
+    const ontology = { id: "ontology", ownerService: "data-engine", rail: "apps", entry: { path: "/ontology", renderer: "ontology" } };
+    const settings = { id: "settings", ownerService: "data-engine", rail: "bottom", entry: { path: "/settings", renderer: "settings" } };
     catalogApplications.value = [ontology, settings];
     ensureApplicationMock.mockImplementation(async (id: string) => {
       if (id === "ontology") throw new Error("detail service unavailable");

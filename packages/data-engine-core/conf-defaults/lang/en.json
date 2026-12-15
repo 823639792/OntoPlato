@@ -1,5 +1,25 @@
 [
   {
+    "key": "Episteme.errors.EPISTEME_DOCUMENT_DELETED",
+    "value": "The document was deleted. Restore it from the recycle bin first"
+  },
+  {
+    "key": "Episteme.errors.EPISTEME_DOCUMENT_PROCESSING",
+    "value": "Document processing is still running. Wait for completion or cancel the task before retrying"
+  },
+  {
+    "key": "Episteme.errors.EPISTEME_TASK_STATUS_UNAVAILABLE",
+    "value": "Cannot verify document task status. Deletion is blocked; try again later"
+  },
+  {
+    "key": "Episteme.errors.EPISTEME_DEFAULT_SPACE_PROTECTED",
+    "value": "The default personal knowledge space cannot be deleted"
+  },
+  {
+    "key": "Episteme.errors.EPISTEME_SPACE_REVISION_CHANGED",
+    "value": "This knowledge space was updated elsewhere. Refresh and try again"
+  },
+  {
     "key": "panels.modelSettings.modelCount",
     "value": "{count} models"
   },
@@ -126,10 +146,6 @@
   {
     "key": "panels.agentDefinition.retrievalName",
     "value": "Data retrieval"
-  },
-  {
-    "key": "panels.agentDefinition.actionCreationName",
-    "value": "Action creation conversation"
   },
   {
     "key": "panels.agentDefinition.actionName",
@@ -497,7 +513,7 @@
   },
   {
     "key": "panels.objectDetail.classTableNotFound",
-    "value": "The backing table or view for this object type does not exist in the data source."
+    "value": "The physical table or view for this object type does not exist in the data source yet. Create the physical table in the data source, or bind this object type to an existing table or view."
   },
   {
     "key": "panels.objectDetail.classColumnNotFound",
@@ -517,7 +533,7 @@
   },
   {
     "key": "panels.objectDetail.classForbidden",
-    "value": "You do not have permission to read this object type."
+    "value": "You do not have business data permission for this object type. Please contact an administrator to grant access in a business data policy."
   },
   {
     "key": "panels.objectDetail.classReadFailed",
@@ -709,7 +725,7 @@
   },
   {
     "key": "Data.dataPermission.noPermission",
-    "value": "You do not have data permission"
+    "value": "You do not have business data permission for this object type. Please contact an administrator to grant access in a business data policy."
   },
   {
     "key": "Data.object.notExist",
@@ -850,6 +866,14 @@
   {
     "key": "Admin.attr.typeError",
     "value": "Invalid attribute type"
+  },
+  {
+    "key": "Admin.model.duplicateAttribute",
+    "value": "Class “%s” (%s) contains duplicate attribute “%s”."
+  },
+  {
+    "key": "Admin.model.emptyAttributeName",
+    "value": "Class “%s” (%s) contains an attribute with an empty name."
   },
   {
     "key": "Admin.attr.exist",
@@ -1005,7 +1029,7 @@
   },
   {
     "key": "Admin.form.fromclass",
-    "value": "Source type"
+    "value": "Source object"
   },
   {
     "key": "Admin.form.fromField",
@@ -1013,7 +1037,7 @@
   },
   {
     "key": "Admin.form.toclass",
-    "value": "Target type"
+    "value": "Target object"
   },
   {
     "key": "Admin.form.toField",
@@ -1025,7 +1049,7 @@
   },
   {
     "key": "Admin.form.relationDesc",
-    "value": "Relation description"
+    "value": "Relationship description"
   },
   {
     "key": "Admin.form.selectFromclass",
@@ -1294,10 +1318,6 @@
   {
     "key": "Action.explanationMissing",
     "value": "Explanation not generated"
-  },
-  {
-    "key": "Action.explanationRequired",
-    "value": "Generate an explanation for the current action code before publishing."
   },
   {
     "key": "Action.explanationRunning",
@@ -1748,6 +1768,50 @@
     "value": "Unused"
   },
   {
+    "key": "PanelForm.publicationAccess",
+    "value": "Access scope"
+  },
+  {
+    "key": "PanelForm.publicationAccess.help",
+    "value": "Choose who can use this metric on first publication"
+  },
+  {
+    "key": "PanelForm.publicationAccess.domain",
+    "value": "All domain members"
+  },
+  {
+    "key": "PanelForm.publicationAccess.policy",
+    "value": "Specific object policy"
+  },
+  {
+    "key": "PanelForm.publicationAccess.policyId",
+    "value": "Object policy"
+  },
+  {
+    "key": "PanelForm.publicationAccess.noPolicies",
+    "value": "No object policies available in this domain"
+  },
+  {
+    "key": "PanelForm.publicationAccess.required",
+    "value": "Choose an access scope for first publication"
+  },
+  {
+    "key": "PanelForm.publicationAccess.invalidKind",
+    "value": "Access scope must be self, domain, or policy"
+  },
+  {
+    "key": "PanelForm.publicationAccess.policyForbidden",
+    "value": "Only members with policy management permission can choose a specific policy"
+  },
+  {
+    "key": "PanelForm.publicationAccess.policyRequired",
+    "value": "Select an object policy"
+  },
+  {
+    "key": "PanelForm.publicationAccess.invalidPolicy",
+    "value": "Selected object policy does not exist or is not an object policy"
+  },
+  {
     "key": "PanelForm.matchQuestions",
     "value": "Match questions"
   },
@@ -1822,6 +1886,14 @@
   {
     "key": "PanelForm.parameter.type.timeArray",
     "value": "Time array"
+  },
+  {
+    "key": "PanelForm.parameter.type.object",
+    "value": "Object"
+  },
+  {
+    "key": "PanelForm.parameter.type.objectArray",
+    "value": "Object array"
   },
   {
     "key": "PanelForm.parameter.type.file",
@@ -1964,14 +2036,6 @@
     "value": "Review business knowledge and save recommendations"
   },
   {
-    "key": "OntologyAgent.action.name",
-    "value": "Action creation"
-  },
-  {
-    "key": "OntologyAgent.action.description",
-    "value": "Describe a write action in conversation; the agent drafts and tests it"
-  },
-  {
     "key": "OntologyAgent.useDenied",
     "value": "The current account does not have permission to use {agent}. Please contact an administrator."
   },
@@ -2080,6 +2144,14 @@
     "value": "An object class name starts with a letter or underscore and holds only letters, digits and underscores"
   },
   {
+    "key": "Admin.class.m3PathError",
+    "value": "This domain's data is in M3: write the object class name as /namespace/name, for example /plant/Pump"
+  },
+  {
+    "key": "Admin.class.m3NamespaceError",
+    "value": "This domain's data is in M3: write the object class name as /namespace/name, in the namespace of the existing classes: %s"
+  },
+  {
     "key": "PanelForm.trigger.namePlaceholder",
     "value": "e.g. Nightly inventory check"
   },
@@ -2164,6 +2236,10 @@
     "value": "All"
   },
   {
+    "key": "platformSchedules.targetKind.agent",
+    "value": "Agent"
+  },
+  {
     "key": "platformSchedules.targetKind.application",
     "value": "Application"
   },
@@ -2190,6 +2266,14 @@
   {
     "key": "platformSchedules.frequency.belowMinimum",
     "value": "Number must be greater than or equal to {limit}"
+  },
+  {
+    "key": "platformSchedules.publicEvent.rateLimited",
+    "value": "This task trigger accepts at most {limit} events per minute. Try again later."
+  },
+  {
+    "key": "platformSchedules.publicEvent.tooLarge",
+    "value": "The event is too large. Events sent without sign-in must not exceed {limit} KB."
   },
   {
     "key": "Trigger.effect.unsupported",
@@ -2340,42 +2424,6 @@
     "value": "{name} · {endpoint}"
   },
   {
-    "key": "panels.productCatalog.grantView",
-    "value": "View"
-  },
-  {
-    "key": "panels.productCatalog.application.grantDomain",
-    "value": "Domain members"
-  },
-  {
-    "key": "panels.productCatalog.application.grantVerb",
-    "value": "Permission"
-  },
-  {
-    "key": "panels.productCatalog.application.grantUse",
-    "value": "Use"
-  },
-  {
-    "key": "panels.productCatalog.application.grantEdit",
-    "value": "Maintain"
-  },
-  {
-    "key": "panels.productCatalog.projection.grantDomain",
-    "value": "Domain members"
-  },
-  {
-    "key": "panels.productCatalog.projection.grantVerb",
-    "value": "Permission"
-  },
-  {
-    "key": "panels.productCatalog.projection.grantUse",
-    "value": "Use"
-  },
-  {
-    "key": "panels.productCatalog.projection.grantEdit",
-    "value": "Edit"
-  },
-  {
     "key": "panels.workflow.fields.name",
     "value": "Workflow name"
   },
@@ -2505,15 +2553,15 @@
   },
   {
     "key": "panels.workflow.scope.self_organization",
-    "value": "My organization"
+    "value": "Own organization only"
   },
   {
     "key": "panels.workflow.scope.self_subtree",
-    "value": "My organization and its subunits"
+    "value": "Own organization and descendants"
   },
   {
     "key": "panels.workflow.scope.self_descendants",
-    "value": "Subunits of my organization"
+    "value": "Descendant organizations only"
   },
   {
     "key": "panels.workflow.scope.initiated_by_self",
@@ -2736,16 +2784,28 @@
     "value": "Scheduled"
   },
   {
+    "key": "platformSchedules.trigger.http",
+    "value": "HTTP event"
+  },
+  {
+    "key": "platformSchedules.trigger.kafka",
+    "value": "Kafka event"
+  },
+  {
+    "key": "platformSchedules.trigger.rabbitmq",
+    "value": "RabbitMQ event"
+  },
+  {
+    "key": "platformSchedules.trigger.activemq",
+    "value": "ActiveMQ event"
+  },
+  {
+    "key": "platformSchedules.trigger.platform",
+    "value": "Platform event"
+  },
+  {
     "key": "platformSchedules.trigger.unknown",
     "value": "Unknown trigger"
-  },
-  {
-    "key": "Action.trialWaitExplanation",
-    "value": "Waiting for the code explanation to finish before running a sandbox trial."
-  },
-  {
-    "key": "Action.trialExplanationRequired",
-    "value": "Code explanation is not ready for the current files. Run Re-explain before trialing."
   },
   {
     "key": "Action.writeClassNotInExplanation",
@@ -2774,5 +2834,161 @@
   {
     "key": "panels.action.trial.writeScopePending",
     "value": "Pending code explanation"
+  },
+  {
+    "key": "Episteme.errors.EPISTEME_FILE_TOO_LARGE",
+    "value": "File exceeds the 48 MiB limit"
+  },
+  {
+    "key": "Episteme.errors.EPISTEME_INVALID_DATE_RANGE",
+    "value": "Effective end time must be after the start time"
+  },
+  {
+    "key": "Episteme.errors.EPISTEME_VERSION_NOT_READY",
+    "value": "This version has not finished processing and cannot be published yet"
+  },
+  {
+    "key": "Episteme.errors.EPISTEME_VERSION_FAILED",
+    "value": "This version failed processing and cannot be published"
+  },
+  {
+    "key": "Episteme.errors.EPISTEME_DOCUMENT_REVISION_CHANGED",
+    "value": "This document was updated elsewhere. Refresh and try again"
+  },
+  {
+    "key": "Episteme.errors.EPISTEME_PROCESSING_FAILED",
+    "value": "Document processing failed"
+  },
+  {
+    "key": "CoreAssetReferences.actionDelete",
+    "value": "Cannot delete this action while it is referenced."
+  },
+  {
+    "key": "CoreAssetReferences.actionOffline",
+    "value": "Cannot take this action offline while it is referenced."
+  },
+  {
+    "key": "CoreAssetReferences.metricViewDelete",
+    "value": "Cannot delete this metric view while it is referenced."
+  },
+  {
+    "key": "CoreAssetReferences.metricViewOffline",
+    "value": "Cannot take this metric view offline while it is referenced."
+  },
+  {
+    "key": "CoreAssetReferences.functionDelete",
+    "value": "Cannot delete this function while it is referenced."
+  },
+  {
+    "key": "CoreAssetReferences.objectTypeDelete",
+    "value": "Cannot delete this object type while it is referenced."
+  },
+  {
+    "key": "CoreAssetReferences.panels",
+    "value": "Panels: {names}."
+  },
+  {
+    "key": "CoreAssetReferences.projections",
+    "value": "Projections: {names}."
+  },
+  {
+    "key": "CoreAssetReferences.objectDetails",
+    "value": "Object detail configurations: {names}."
+  },
+  {
+    "key": "CoreAssetReferences.hidden",
+    "value": "You do not have permission to view {count} additional references."
+  },
+  {
+    "key": "CoreAssetReferences.clearProducts",
+    "value": "Remove the references in the affected panels or projections first."
+  },
+  {
+    "key": "CoreAssetReferences.clearObjectDetails",
+    "value": "Remove the binding in Object Detail Configuration first."
+  },
+  {
+    "key": "CoreAssetReferences.objectDetailLabel",
+    "value": "Object detail configuration · {panel}"
+  },
+  {
+    "key": "PanelForm.error.valueTooLong",
+    "value": "Must be at most {max} characters."
+  },
+  {
+    "key": "PanelForm.error.parameterType.unsupported",
+    "value": "Unsupported parameter type."
+  },
+  {
+    "key": "PanelForm.error.parameterValue.required",
+    "value": "A parameter value is required."
+  },
+  {
+    "key": "PanelForm.error.parameterValue.string",
+    "value": "Must be a string."
+  },
+  {
+    "key": "PanelForm.error.parameterValue.number",
+    "value": "Must be a number."
+  },
+  {
+    "key": "PanelForm.error.parameterValue.time",
+    "value": "Must be a time string."
+  },
+  {
+    "key": "PanelForm.error.parameterValue.stringArray",
+    "value": "Must be an array of strings."
+  },
+  {
+    "key": "PanelForm.error.parameterValue.numberArray",
+    "value": "Must be an array of numbers."
+  },
+  {
+    "key": "PanelForm.error.parameterValue.timeArray",
+    "value": "Must be an array of time strings."
+  },
+  {
+    "key": "PanelForm.error.parameterValue.object",
+    "value": "Must be a JSON object."
+  },
+  {
+    "key": "PanelForm.error.parameterValue.objectArray",
+    "value": "Must be a JSON array of objects."
+  },
+  {
+    "key": "PanelForm.error.parameterValue.file",
+    "value": "Must be a file object."
+  },
+  {
+    "key": "Action.trialMissingSampleData",
+    "value": "The sandbox has no sample data for object type \"{0}\". Expand \"Custom sample data (JSON)\" in the trial form to provide sample records and try again."
+  },
+  {
+    "key": "Action.trialMissingSampleDataGeneric",
+    "value": "The sandbox has no sample data for the objects this action accesses. Expand \"Custom sample data (JSON)\" in the trial form to provide sample records and try again."
+  },
+  {
+    "key": "panels.action.trial.fields.output",
+    "value": "Return value"
+  },
+  {
+    "key": "panels.action.trial.fields.technicalDetail",
+    "value": "Technical details"
+  },
+  {
+    "key": "panels.action.trial.completedNoOutput",
+    "value": "Action completed with no extra return value."
+  },
+  {
+    "key": "panels.action.trial.outputRowCount",
+    "value": "Returned {0} items (expand technical details to inspect)."
+  },
+  {
+    "key": "panels.action.trial.executionFailed",
+    "value": "Sandbox trial execution failed (code: ACTION_TRIAL_EXECUTION_FAILED). Expand technical details below for the raw error."
+  },
+  {
+    "key": "panels.action.trial.technicalDetailToggle",
+    "value": "View raw details"
   }
 ]

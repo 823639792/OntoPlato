@@ -1,12 +1,14 @@
 # API 参考
 
-本文件说明具备成员保护锁、组织共享相对范围、岗位删除连同自身授权等能力的接口契约；使用时核对目标部署的实际返回。所需实现包括：通用用户批量接口、组织授权清单、平等多组织成员关系，以及可读参数行条件。按任务核对相关接口：新组织快照含 `grantScopes`、成员含 `locked`，不再有 `primaryOrg/manual/synced`；新参数目录的 `account` 元素含 `reference/type`，旧版为字符串。返回形状或入口不符时报告版本差异，不转换成语义不同的旧写请求。所有路径经前端转发：`<envUrl>/api/data-query<下表路径>`；使用已授权的 OntoPlato 环境。
+以下路径相对于本体服务。按当前身份和任务选择接口。使用 JSON 请求体，普通接口读取 `data`，面板操作检查返回的 `kind`。
 
 按需阅读：用户批量/Key看“通用用户与凭据接口”，树和归属看“组织结构与成员”，岗位和范围看“组织授权与岗位”，属性及 DSL 看后续同名段落。通用接口只执行明确命令；公司来源同步另见文末同名段落，不据此改变通用命令语义。
 
 ## 连接与身份
 
-使用已授权的 OntoPlato 环境和域内管理身份，请求头为 `tk`。有现成有效 token 时直接复用；否则先向目标实例调用 `GET /sso/publicKey`（不需登录，网关亦透传 `GET /api/auth/publicKey`）取得本次部署的 X.509 SPKI Base64 公钥（位于 `data.publicKey`），再将 `loginCode`、`password` 分别以该公钥做 RSA 加密后提交 `POST /sso/doLogin`（并携带 `domainId`）。RSA 使用 PKCS#1 v1.5、UTF-8 输入和 Base64 输出，不能用 OAEP 或明文。每套部署在进程启动时生成独立 RSA-2048 密钥对；若提交时返回 `success:false` 且 `data:"AUTH_KEY_EXPIRED"`（说明服务端刚重启换钥），应重新调用 `GET /sso/publicKey` 刷新公钥后重试一次。
+平台内用 Node.js `fetch`，以环境变量 `ONTOMATO_ONTOLOGY_URL` 为基址直接追加路径，设置请求头 `X-Ontomato-Callback-Credential` 为 `ONTOMATO_EXECUTION_CALLBACK`，JSON 请求带 `Content-Type: application/json`。交互会话沿用当前登录者，无人在场的自动化任务按平台指定的执行身份运行，不另行登录，不输出凭据。先调 `GET /user/getCur` 核对身份和域。
+
+平台外基址为 `<envUrl>/api/data-query`。使用已有的域内 `tk` 请求头或 `X-API-Key`。需要交互登录时，先调 `GET /sso/publicKey` 取 `data.publicKey`（X.509 SPKI Base64），用 RSA PKCS#1 v1.5、UTF-8 和 Base64 分别加密 `loginCode`、`password` 后连同 `domainId` 提交至 `POST /sso/doLogin`。收到 `AUTH_KEY_EXPIRED` 时刷新公钥重试一次。
 
 将 `data.publicKey` 包装为标准 PEM（`-----BEGIN PUBLIC KEY-----\n<publicKey>\n-----END PUBLIC KEY-----`）后，Node 的 `crypto.publicEncrypt({key, padding: crypto.constants.RSA_PKCS1_PADDING}, Buffer.from(value, "utf8")).toString("base64")` 可生成对应密文。只在内存使用凭据，不在命令输出或交付中打印密文、密码或 token。
 
@@ -24,10 +26,14 @@
 | 超管查全局账号 | POST `/user/searchGlobalAccounts` | `{"keyword":"张","pageNum":1,"pageSize":50}`；分页元素含 id/loginCode/userName/enabled/domains，仅无域 superAdmin；分页结构见下文 |
 | 可用参数目录 | GET `/user/getPermissionAttributeNames` | `data` 为 `{account:[参数],custom:[参数]}`，参数是 `{name, reference, type}`，见下节 |
 | 数据字段元信息 | POST `/admin/getMetas` | `{}`；读取 `data.classDef` 中类及字段 |
-| 策略列表 | POST `/post/getPostInfoPage` | 同分页格式；`postType=1` 管理操作策略、`postType=2` 业务数据策略、`postType=3` 入口与对象策略 |
+| 策略列表 | POST `/post/getPostInfoPage` | 同分页格式，用 `cdt` 搜索，按返回的名称和类型精确匹配（1 接口、2 业务数据、3 入口与对象） |
 | 一份策略资料 | POST `/post/getPostById` | `{"id":"策略ID"}` |
+| 接口操作目录 | GET `/platform/governance/policy-configuration/management-catalog` | 从 `data.groups[].operations[]` 取 `id`、`label`、`access` 和 `endpoints`。分组只用于查找 |
+| 策略接口操作 | POST `/platform/governance/policy-configuration/management` | `{"policyId":"策略ID"}` 返回该策略已授的操作 ID 字符串数组 |
+| 替换策略接口操作 | POST `/platform/governance/policy-configuration/management/replace` | `{"policyId":"策略ID","managementOperations":["workflow.save","actions.save"]}` 提交最终完整集合 |
 | 策略行列规则 | POST `/platform/governance/policy-configuration/data` | `{"policyId":"策略ID"}`；`data` 为规则数组 |
-| 策略对象授权 | POST `/platform/governance/policy-configuration/objects` | `{"policyId":"策略ID"}`；返回该 `postType=3` 策略的全部入口与对象授权 |
+| 策略对象授权 | POST `/platform/governance/policy-configuration/objects` | `{"policyId":"策略ID"}` 返回授权数组，按 `target.kind`、`target.id`、`verb`、`scope` 识别 |
+| 策略使用情况 | POST `/panel/governance/policies/usage` | `{"id":"策略ID"}` 返回关联角色 `roles` 和影响人数 `userCount` |
 | 角色列表 | POST `/role/getRoleInfoPage` | 同分页格式 |
 | 角色关联策略 | POST `/role/getRolePosts` | `{"id":"角色ID"}`；返回关系数组，读取 postId |
 | 角色直接关联人员 | POST `/role/getRoleUsers` | `{"id":"角色ID"}`；返回关系数组，读取 userId |
@@ -76,19 +82,29 @@ created 表示新账号，joined 表示新加入当前域。相同输入重试�
 | 全局启停 | POST `/user/setGlobalUserEnabled` | `{"userId":"u1","enabled":false}`；enabled 必须显式 JSON 布尔，缺失/null/字符串/数字均失败；仅无域 superAdmin，内置账号不能停用 |
 | 全局删除 | POST `/user/deleteGlobalByIds` | `["u1"]`；仅无域 superAdmin，沿用原全局删除保护，不是本域移出 |
 
-停用保留组织关系、会话和 Key 哈希，但后续 token/Key 身份准入失败。重新启用后，仍有效且未撤销的原凭据可恢复。用 searchGlobalAccounts 按稳定ID核对 enabled，停用账号的实际域关系仍会返回。这只能核对账号状态和域成员关系。要核对具体组织及岗位关系是否保留，使用对应域合法凭据比较启停前后的 `/organization/snapshot`；无域查询不返回组织/岗位。永久撤 Key 使用下节撤销接口；不要用资料导入隐式修改 enabled。
+停用保留组织关系、会话和 Key 哈希，但后续 token/Key 身份准入失败。重新启用后，仍有效且未撤销的原凭据可恢复。用 searchGlobalAccounts 按稳定ID核对 enabled，停用账号的实际域关系仍会返回。这只能核对账号状态和域成员关系。要核对具体组织及岗位关系是否保留，使用对应域合法凭据比较启停前后的 `/organization/snapshot`；无域查询不返回组织/岗位。吊销 Key 使用下节撤销接口；不要用资料导入隐式修改 enabled。
 
 原 `/user/saveOrUpdate` 仍供完整成员表单保存/手工创建使用，会写完整资料与直接角色，创建需要加密密码。零散资料修改使用新批量入口，不以遗漏字段的完整表单覆盖无关状态。
 
-### 批量 API Key
+### API Key
 
-`POST /user/issueApiKeyBatch`：
+每个成员在每个域可有多个 Key，Key 以本人在该域的身份与权限执行（请求头 `X-API-Key`）。成员自己的 Key 由本人管理：
+
+| 操作 | 方法与路径 | 请求体与说明 |
+| --- | --- | --- |
+| 列出自己在本域的 Key | GET `/user/apiKeys` | 返回 `id`、`name`、`createdAt`、`lastUsedAt`，不含明文 |
+| 新建 | POST `/user/apiKeys/create` | `{"name":"脚本"}`；响应含 `apiKey` 明文，仅此一次 |
+| 删除 | POST `/user/apiKeys/delete` | `{"id":"k1"}`；立即失效 |
+
+新建、删除只接受交互登录，API Key 会话与智能体执行都会被拒绝；替他人取得 Key 只能由管理员批量签发，批量签发同样只接受管理员的交互登录（`tk`）。
+
+管理员批量签发 `POST /user/issueApiKeyBatch`：
 
 ```json
 {"userIds":["u1","u2"],"regenerate":false}
 ```
 
-userIds 为非空且不重复的当前域有效成员 ID。regenerate 缺省/false 时只签发无 Key 者，已有者跳过；true 明确重签所列成员，旧 Key 立即失效。无效目标整批不写。并发默认签发不会相互覆盖。
+userIds 为非空且不重复的当前域有效成员 ID；签发出的 Key 由服务端按请求语言命名为“管理员签发”。regenerate 缺省/false 时只给没有任何 Key 的成员签发一个，已有者跳过；true 先吊销所列成员已有的全部 Key，再各签发一个新的。无效目标整批不写。并发默认签发不会相互覆盖。
 
 ```json
 {"success":true,"data":[
@@ -99,7 +115,7 @@ userIds 为非空且不重复的当前域有效成员 ID。regenerate 缺省/fal
 
 仅 issued=true 的结果含明文。直接将结果写入本地交付文件：有用户指定路径则使用，否则在非公开任务输出目录创建仅当前用户可读的文件并报告位置，不因文件名缺失阻塞签发；不要在控制台展开；服务器不保存可恢复明文。响应丢失时再次默认调用可能显示跳过，不能从哈希恢复，明确重签才得到新明文。
 
-单个 `/user/generateApiKey`、`/user/regenerateApiKey`、`/user/revokeApiKey` 都接收 `{"userId":"u1"}`。前两个旧接口均会替换原 Key，不要循环调用 generateApiKey 冒充“仅签发缺失 Key”；新增批量默认模式才保证跳过。revoke 清空当前域 Key，其他域不受影响。
+`POST /user/revokeApiKey` 接收 `{"userId":"u1"}`，吊销该成员在当前域的全部 Key，其他域不受影响。
 
 ## 组织结构与成员
 
@@ -232,6 +248,29 @@ roleIds、scopes 是**完整清单**且均必填，`[]` 明确清空对应部分
 
 不要再用 `/user/saveOrUpdate` 承担 Skill 的批量属性维护：它同时保存完整资料和直接角色，遗漏字段可能清空无关数据。页面原成员编辑继续使用该完整保存接口，但 Skill 的属性任务只用专用导入入口。
 
+## 从本体类派生用户属性
+
+值已经在本体某个类里（例如员工类同时有“工号”和“企业微信账号”）时，不导入属性副本，而是定义派生属性：判断权限时按当前账号从这个类里读出值。只操作当前身份绑定的域。
+
+- `GET /user/getPermissionAttributeSources`：列出本域定义（与参数目录同一查看权限）。
+- `POST /user/savePermissionAttributeSource`：新建，或替换同名定义。需要“定义派生的成员权限属性”管理操作，且调用者必须是域管理员或持有全数据权限：定义会以全数据读取来源类，权限更窄的人不能借它读出自己看不到的字段。
+- `POST /user/deletePermissionAttributeSource`，请求体 `{"attrName":"工号"}`：删除定义，权限同上。
+- 权限管理的“用户属性”页面维护的是同一份定义、同一套校验；被拒时的原因按请求的界面语言给出，页面把它显示在对应字段下。
+
+```json
+{"attrName":"工号","className":"员工","matchField":"企业微信账号","accountField":"loginCode","valueField":"工号","match":"ignoreCase"}
+```
+
+含义：成员的“工号”取员工类中“企业微信账号”与该成员登录名忽略大小写后相等的全部记录的“工号”；多条记录都算，作为数组。
+
+- `accountField` 只能是唯一标识账号的 `loginCode` 或 `id`：姓名、邮箱等可能重复，会让一个人拿到另一个人的值；`matchField`、`valueField` 必须是该类已有的 varchar/text 字段，保存时校验。
+- 同一属性名只有一种来源：本域还有成员存着同名属性时拒绝定义，先用导入接口对这些成员传 `[]` 清空；定义后，导入、页面编辑和身份插件目录同步写同名属性都会被拒绝。
+- 条件照旧写 `{{principal.工号}}`。值在判断权限时读取，来源类的记录改了，下一次请求就按新值生效，不需要同步。
+- 读来源类不受当前用户自己的数据权限限制；读到的值只代入条件，不返回给用户。
+- `match` 是匹配方式：`exact`（区分大小写，省略时默认）或 `ignoreCase`（两边转小写后比较，不改存储的值；只差大小写的多条记录都算）。企业微信插件默认把登录名转成小写，来源类里的企微账号常保留原大小写，这时选 `ignoreCase`。`ignoreCase` 要读取来源类的全部记录再比较（一次权限计算里每个派生属性只读一次），记录数超过单次读取上限时报错，报错写明是哪个属性、哪个类；这时改用 `exact`，或把来源字段统一存成小写后用 `exact`。
+- 来源类读不出（数据源故障、类或字段已删、匹配记录超过单次读取上限）时，引用它的查询报错，不当作缺值。
+- 成员页“角色与组织”只读显示派生属性的来源；查看者对来源字段有列权限时才同时显示值。页面上不能修改。
+
 ## 用户参数目录
 
 ```json
@@ -243,11 +282,15 @@ roleIds、scopes 是**完整清单**且均必填，`[]` 明确清空对应部分
   ],
   "custom": [
     {"name":"负责区域","reference":"{{principal.负责区域}}","type":"array"}
+  ],
+  "derived": [
+    {"name":"工号","reference":"{{principal.工号}}","type":"array",
+     "source":{"attrName":"工号","className":"员工","matchField":"企业微信账号","accountField":"loginCode","valueField":"工号","match":"ignoreCase"}}
   ]
 }
 ```
 
-`account` 固定为 `id/loginCode/userName/mobileNumber/email/imsAdress/notes` 七个账号字段（示例只列前三个），`type:"string"`，取主体账号的全局资料，去首尾空白，空白视为缺值。`custom` 是当前域已有成员保存过的自定义属性，`type:"array"`，取主体在规则所在域的属性值数组，空数组视为缺值；没有人保存过的属性名不会出现在目录里，但仍可写入条件，届时按缺值处理。`reference` 已对 `{`、`}`、`\` 转义，原样写入条件，不要自己拼。
+`account` 固定为 `id/loginCode/userName/mobileNumber/email/imsAdress/notes` 七个账号字段（示例只列前三个），`type:"string"`，取主体账号的全局资料，去首尾空白，空白视为缺值。`custom` 是当前域已有成员保存过的自定义属性，`type:"array"`，取主体在规则所在域的属性值数组，空数组视为缺值；没有人保存过的属性名不会出现在目录里，但仍可写入条件，届时按缺值处理。`derived` 是本域定义的派生属性，引用写法与 `custom` 相同，`source` 说明从哪个类的哪个字段读出。`reference` 已对 `{`、`}`、`\` 转义，原样写入条件，不要自己拼。
 
 两种来源独立，自定义 `email` 不会被账号的 email 覆盖。`principal` 的 `id`、`name`（不分大小写）保留不可用，应引用 `{{account.id}}`、`{{account.userName}}`。
 
@@ -314,11 +357,11 @@ roleIds、scopes 是**完整清单**且均必填，`[]` 明确清空对应部分
 
 需要新建普通角色时，`POST /role/saveOrUpdate` 请求为 `{"id":null,"roleName":"本次角色名","roleType":0,"roleDesc":"用途"}`，响应 `data` 为角色 ID；roleDesc 不能省成 null。先读取现有角色防止重复新建。这个数据角色不自动提供菜单/API，也不要为补功能直接授予管理员角色。
 
-下列都是**替换整组关联**，先读完整原集合，加入或移除本次指定 ID，保留其余内容：
+对角色只增减指定策略时使用下面的增量操作。角色成员的接口替换整个集合，先读原集合并保留未涉及的人员。
 
 | 操作 | 方法与路径 | 请求体 |
 | --- | --- | --- |
-| 角色关联策略 | POST `/role/addRolePostRlt` | `{"roleId":"角色ID","postIds":["保留的策略ID","目标策略ID"]}` |
+| 给角色增加或移除策略 | POST `/panel/governance/roles/add-policies` 或 `/panel/governance/roles/remove-policies` | `{"id":"角色ID","policyIds":["目标策略ID"]}` |
 | 角色直接授予人员 | POST `/role/addRoleUserRlt` | `{"roleId":"角色ID","userIds":["保留的用户ID","目标用户ID"]}` |
 
 组织共用及岗位授予统一使用上文 grant/save。读取 roleGrants 时同时按 grantType 与 sourceId 匹配，不能混用“仅直属”和“含下级”，也不能漏掉同一对象的 grantScopes。只修改一个属性或行条件时，不默认创建账号、组织、岗位或新增授权。
@@ -331,7 +374,7 @@ roleIds、scopes 是**完整清单**且均必填，`[]` 明确清空对应部分
 | 删除策略 | POST `/post/deleteById` | `{"id":"策略ID"}`；不等于删除组织岗位 |
 | 删除一条行/列配置 | POST `/platform/governance/policy-configuration/data/delete` | `{"id":"配置记录ID"}`，先读取定位，不能用资源名代替记录ID |
 
-权限策略分三类（`PolicyTypes`）：管理操作策略用 `postType=1`（逐项授予属主登记管理操作的查看/更改），业务数据策略用 `postType=2`（配置域内对象类的行/字段权限，`fullData=1` 表示全部业务数据权限），入口与对象策略用 `postType=3`（授予具体入口及入口带出的面板、投影、组件、智能体、动作与指标）。读取原完整集合后只增减本次明确项目；不要为配置组织范围自动给调用者全部接口或管理员角色。多次策略/规则请求不构成一次整体事务，失败后读回实际状态。
+先检查策略受众。角色专属的动作与接口授权用随包命令办理。多个请求各自生效，失败后先回读实际状态。
 
 ## 结果核对
 
@@ -350,27 +393,29 @@ rowPermissions 中是已代入值的条件。共享组织数据里，每个有�
 能取得目标普通成员的合法凭据时，可经该成员实际使用的查询入口验证。使用问数接口时是 `POST /abcHarness`、请求 `{"question":"本次验证问题"}`，响应是 SSE，须读完事件并核对数据结果，不能只看连接 200。管理员的配置 token 不能冒充目标成员的查询 token。无该成员凭据时明确标注只验证了配置和后端权限视图。
 
 
-## 管理入口与对象策略（`postType=3`）
+## 接口权限策略
 
-入口与对象策略（`postType=3`）控制角色能访问的页面入口，以及对 `ACTION`、`WORKFLOW`、`AGENT`、`METRIC`、`APPLICATION`、`PANEL`、`PROJECTION`、`COMPONENT`、`READ_FUNCTION`、`WRITE_FUNCTION`、`TRIGGER` 等对象的创建（`CREATE`）、查看（`VIEW`）、使用（`USE`）、编辑（`EDIT`）和执行（`EXECUTE`）权限。
+`postType=1`。先查接口操作目录，按已授操作 ID 数组增减本次指定项，用上表的替换接口提交，再回读。查看与更改分别授权。新建和保存动作、流程、智能体分别使用 `actions.save`、`workflow.save`、`agents.save`。编辑已有定义同时需要对应对象的编辑权。
 
-**核心边界（重要）：**
+## 入口与对象策略
 
-- 入口与对象授权的变更属于须人工确认的写操作，**不提供面向外部命令行或域管理员直调的数据引擎写接口**（数据引擎侧 `/authorization/policies/{entry-roots,entries:grant,entries:revoke,access:inspect}` 为工作台内部服务接口，外部凭域管理员 `tk` 直调会返回 `403 Workbench service authorization is required`）。
-- 维护 `postType=3` 策略内对象与入口授权的唯一正式路径：
-  1. **治理页人工操作或平台内页面操作**：打开 `/permissions/policies`（权限管理 → 权限策略；策略详情页为 `/permissions/policies/detail?selected=<policyId>`），选择目标 `postType=3` 策略，通过策略详情页已登记的页面操作授予/撤销入口及对象权限（平台内对话场景配合 `ontoplato-page-operator` 填表并交用户确认提交）。
-  2. **产品对象自身授权接口（仅限应用 / 面板 / 投影，基址 `<workbenchUrl>/api`）**：
-     - 查询产品对象当前授权：`GET /api/product-{applications|panels|projections}/{id}/grants`
-     - 修改单个策略对产品对象的授权：`POST /api/product-{applications|panels|projections}/{id}/grants`，请求体为 `{"policyId":"<policyId>","verb":"USE"|"EDIT","remove":false|true}`（`remove` 为必填布尔字段：`false` 授予、`true` 撤销，省略会返回 HTTP `400`）
-     - 切换产品对象的域内共享授权：`POST /api/product-{applications|panels|projections}/{id}/domain-grant`（`{"shared": true|false}`）
-- **可经数据引擎 API 直接完成的配套操作**：
-  1. **创建或复用 `postType=3` 策略并绑定角色**：
-     - 新建策略调用 `POST /post/saveOrUpdate`：`{"id":null,"postName":"对象能力策略","postType":3,"fullData":0,"postDesc":"用途","parentId":"0","sort":0}`，取响应 `data` 为 `policyId`。
-     - 先查 `POST /role/getRolePosts`（`{"id":"<roleId>"}`），再把原 `postId` 列表与新 `policyId` 合并后调用 `POST /role/addRolePostRlt`（replace 语义）。
-  2. **只读核对策略已有对象授权**：调用 `POST /platform/governance/policy-configuration/objects`，请求 `{"policyId":"<policyId>"}`，查看当前绑定到该策略的对象授权明细。
-- **在 `/permissions/policies` 页面配置时的对象授权规则**：
-  - 授予对象类型的创建权（`CREATE`，如 `ACTION`、`WORKFLOW`、`AGENT`）作用于对象类型本身，不绑定具体实例 ID 与数据范围；
-  - 授予已发布 `ACTION` 的执行权（`EXECUTE`）须选择已处于 `PUBLISHED` 状态的动作并指定执行范围（全量 `all`，或按组织/本人收窄为 `self_organization` / `self_subtree` / `self_descendants` / `initiated_by_self` / `assigned_to_self`）。动作只有被授执行权后，才会进入应用构建 `panel type` / type-table 并允许普通角色或 `ObjectForm` 执行。
+`postType=3`。使用当前身份直接调用 `POST /panel/governance/policies/save`（需 `authorization.policies.change`）。`id` 是已有策略 ID。只提交要改的字段，每个字段都是该策略在这一项上的**完整集合**，省略的字段保持不变。保存成功返回 `kind: "success"` 和 `data.id`。拒绝时报告原因，不改用工作台内部授权接口。
+
+### 动作
+
+用[权限命令](../SKILL.md#直接办理动作和接口授权)增减已发布动作的执行范围与编辑权。授权候选来自 `GET /platform/governance/policy-configuration/action-catalog`，需要读取权限策略的权限，返回 `id`、`name`、`targetClass`。这里沿用权限页的目录。个人可查看或执行的动作列表不能代替授权目录。
+
+### 其他对象和入口
+
+其他对象按种类提交以对象 ID 为键、档位为值的完整映射。由读取结果中该种类每个对象的最高档生成，值用小写。
+
+| 字段 | 从低到高的档位 |
+| --- | --- |
+| `panelGrants`、`projectionGrants`、`componentGrants`、`metricGrants`、`readFunctionGrants`、`triggerGrants` | `use`、`edit` |
+| `agentGrants` | `use`、`view`、`edit` |
+| `applicationGrants`、`workflowGrants`、`writeFunctionGrants` | `edit` |
+
+只改入口准入时，将 `ENTRY` 的 `ENTER` 授权合并为完整的 `entryIds` 数组。要让页面连同依赖一起可用时，使用 `ontoplato-page-operator` 在 `/permissions/policies/detail?selected=<policyId>` 编辑入口并发起保存，让工作台计算依赖变化。已有入口缺少授权时按页面提供的“补上”操作处理。保存后核对入口和依赖授权。
 
 ## 目录插件同步
 

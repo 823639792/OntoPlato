@@ -1,3 +1,4 @@
+import "@ontomato/apps-sdk/direct";
 import { flushPromises, mount } from "@vue/test-utils";
 import { defineComponent, h, ref, type PropType } from "vue";
 import { createI18n } from "vue-i18n";
@@ -17,9 +18,9 @@ import {
   type PanelChatHost,
   type ShellFeedbackPort,
 } from "@ontomato/agent-shell-ui";
-import { createPanelChatHost, previewPanelChatHost } from "../panel-host";
-import { observePlatformPanelLiveRead } from "../panel-live-reads";
-import * as workbenchHost from "@ontomato/workbench-ui";
+import { createPanelChatHost, previewPanelChatHost } from "@ontomato/panel-runtime";
+import { observePlatformPanelLiveRead } from "@ontomato/panel-runtime";
+import * as workbenchHost from "@ontomato/platform-core";
 import { agentHostSendRequestSchema, type AgentArtifactTarget } from "@ontomato/contracts/agent-host";
 import { PAGE_SELECTION_LABEL_MAX, type PageContext } from "@ontomato/contracts/page-context";
 import type { SessionStreamShell } from "../../../agent-shell-ui/src/session-run-notices";
@@ -34,15 +35,15 @@ import {
 import { PANEL_LIVE_READS_PATH, productPanelLiveReadsRequestSchema, type ProductPanelReadResponse } from "@ontomato/contracts/panel-host";
 import type { PanelOperationOutcome } from "@ontomato/contracts/panel-agent";
 import { AGENT_DEFINITION, AGENT_SESSION, ANSWER_AGENT_SESSION, CANCEL_AGENT_SESSION, CREATE_AGENT_SESSION, SEND_AGENT_SESSION } from "@ontomato/contracts/platform-object-identifiers";
-import en from "../../../workbench-ui/src/locales/en";
+import en from "@ontomato/platform-core/locales/en";
 import ConversationEntry from "../../../apps-sdk/src/base/ConversationEntry.vue";
 import AgentArtifactPreview from "../../../apps-sdk/src/chat/AgentArtifactPreview.vue";
 import AgentChat from "../../../apps-sdk/src/chat/AgentChat.vue";
-import { panelContextKey, projectionKey, type PanelContext } from "../../../apps-sdk/src/panel/context";
-import type { DirectPanelMount } from "../../../apps-sdk/src/panel/direct-mount";
-import { panelModuleFor } from "../../../apps-sdk/src/panel/direct-run";
-import { panelMemberKey, type PanelMemberContext } from "../../../apps-sdk/src/panel/member";
-import type { PanelMemberLiveReadRequest, PanelMemberReadRequest, PanelObserveHandlers, PanelObservePort } from "../../../apps-sdk/src/panel/direct";
+import { panelContextKey, projectionKey, type PanelContext } from "@ontomato/panel-runtime/core/context";
+import type { DirectPanelMount } from "@ontomato/panel-runtime/core/direct-mount";
+import { panelModuleFor } from "@ontomato/panel-runtime/core/direct-run";
+import { panelMemberKey, type PanelMemberContext } from "@ontomato/panel-runtime/core/member";
+import type { PanelMemberLiveReadRequest, PanelMemberReadRequest, PanelObserveHandlers, PanelObservePort } from "@ontomato/panel-runtime/core/direct";
 
 const i18n = createI18n({ legacy: false, locale: "en", messages: { en } });
 
@@ -53,6 +54,7 @@ const REGULAR_AGENT: AgentHostAgent = {
   icon: null,
   enabled: true,
   applicationId: "agents",
+  attachments: { files: true, images: true },
   kind: "regular",
 };
 
@@ -63,6 +65,7 @@ const DEPT_AGENT: AgentHostAgent = {
   icon: null,
   enabled: true,
   applicationId: "agents",
+  attachments: { files: true, images: true },
 };
 
 function makeProjection(target: PanelConversationEntry["target"]): ProductProjection {
@@ -142,6 +145,78 @@ describe("AgentArtifactPreview projection member", () => {
     expect(stateOutputs.get("artifact")).toBeNull();
     wrapper.unmount();
   });
+
+  it("shows Create PPT in AgentArtifactPreview only for reports when createPpt is supplied", async () => {
+    const artifacts = makeArtifactPort();
+    const createPpt = vi.fn(async () => undefined);
+    const projection: ProductProjection = {
+      ...makeProjection({ kind: "id", id: DEPT_AGENT.id }),
+      componentId: "@ontomato/sdk:AgentArtifactPreview",
+      inputs: { artifact: { kind: "json" } },
+      outputs: { artifact: { kind: "json" } },
+      conversationEntry: undefined,
+    };
+    const member = {
+      key: "preview",
+      scoped: false,
+      projection,
+      data: { get: () => ({ status: "ready", value: {} }) },
+      inputs: { get: () => undefined },
+      operations: {},
+    } as unknown as PanelMemberContext;
+    const panelContext = {
+      t: (key: string) => key,
+      notify: vi.fn(),
+      instance: { output: vi.fn() },
+    } as unknown as PanelContext;
+    const provide = {
+      [panelContextKey as symbol]: panelContext,
+      [projectionKey as symbol]: { slot: "preview", projection },
+      [panelMemberKey as symbol]: () => member,
+      [panelChatHostKey as symbol]: { artifacts },
+    };
+
+    const nonReport = mount(AgentArtifactPreview, {
+      props: {
+        artifact: { sessionId: "sess-1", runId: "run-1", path: "outputs/summary.md", title: "Summary" },
+        inline: true,
+        createPpt,
+      },
+      global: { plugins: [i18n], provide },
+    });
+    await flushPromises();
+    await vi.waitFor(() => expect(nonReport.find(".panel-title").text()).toBe("Summary"));
+    expect(nonReport.find(".sdk-report-actions").exists()).toBe(false);
+    nonReport.unmount();
+
+    const reportWithoutPpt = mount(AgentArtifactPreview, {
+      props: {
+        artifact: { sessionId: "sess-1", runId: "run-1", path: "outputs/reports/q4/report.md", title: "Q4 Report" },
+        inline: true,
+      },
+      global: { plugins: [i18n], provide },
+    });
+    await flushPromises();
+    await vi.waitFor(() => expect(reportWithoutPpt.find(".panel-title").text()).toBe("Q4 Report"));
+    expect(reportWithoutPpt.find(".sdk-report-actions").exists()).toBe(false);
+    reportWithoutPpt.unmount();
+
+    const reportWithPpt = mount(AgentArtifactPreview, {
+      props: {
+        artifact: { sessionId: "sess-1", runId: "run-1", path: "outputs/reports/q4/report.md", title: "Q4 Report" },
+        inline: true,
+        createPpt,
+      },
+      global: { plugins: [i18n], provide },
+    });
+    await flushPromises();
+    await vi.waitFor(() => expect(reportWithPpt.find(".sdk-report-actions button").exists()).toBe(true));
+    const pptButton = reportWithPpt.get(".sdk-report-actions button");
+    expect(pptButton.text()).toBe("Create PPT");
+    await pptButton.trigger("click");
+    expect(createPpt).toHaveBeenCalledWith(expect.stringContaining("outputs/reports/q4/report.md"));
+    reportWithPpt.unmount();
+  });
 });
 
 const chatId = (value: number) => `aaaaaaaa-aaaa-4aaa-8aaa-${String(value).padStart(12, "0")}`;
@@ -155,7 +230,7 @@ const objectInput = (objectType: string) => ({ kind: "object" as const, objectTy
 const position = (seq: number, runId = liveRun) => ({ runId, streamId, seq });
 const makeRun = (id: string, status: "running" | "stopped" = "running", answerMessageId: string | null = null): AgentSessionRunValue => ({
   id, status, stopReason: status === "stopped" ? "stop" : null, answerMessageId, errorMessage: null,
-  workspaceCommit: null, createdAt: date, finishedAt: status === "stopped" ? date : null, process: [],
+  createdAt: date, finishedAt: status === "stopped" ? date : null, process: [],
 });
 const assistantMessage = (id: string, runId: string, messageSeq: number, text: string): AgentSessionHistoryValue["messages"][number] => ({
   id, runId, messageSeq, contextSeq: messageSeq,
@@ -185,6 +260,7 @@ function makeArtifactPort() {
       createdAt: date, size: 64, sha256: "a".repeat(64), mediaType: "text/markdown",
     })),
     readArtifact: vi.fn(async () => new Blob(["# Report body"], { type: "text/markdown" })),
+    uploadInput: vi.fn(),
   };
 }
 
@@ -225,6 +301,7 @@ async function mountRegisteredChat(options: {
   explicitFeedback?: ShellFeedbackPort;
   feedback?: ShellFeedbackPort;
   artifactActions?: PanelChatHost["artifactActions"];
+  showStarterPrompts?: () => boolean;
   onContext?: (context: PageContext) => void;
 } = {}) {
   const projection = registeredProjection(options.target ?? { kind: "id", id: DEPT_AGENT.id });
@@ -270,6 +347,7 @@ async function mountRegisteredChat(options: {
       app.use(i18n);
       const host = { claimComposer, artifacts: artifactPort, feedback: options.feedback, defaultAgent: options.defaultAgent, display: options.display,
         artifactActions: options.artifactActions,
+        ...(options.showStarterPrompts ? { showStarterPrompts: options.showStarterPrompts } : {}),
         client: () => { throw new Error("A registered AgentChat must use member data and operations"); },
       };
       app.provide(panelChatHostKey, host);
@@ -309,7 +387,14 @@ async function mountRegisteredChat(options: {
       switch (request.dataName) {
         case "candidates": return { status: "ready", value: (options.agents ?? [DEPT_AGENT]).map(agent => ({
           className: AGENT_DEFINITION, primaryKey: agent.id, label: agent.name, subtitle: agent.description,
-          fields: {}, outputs: { applicationId: "agents", ...(agent.kind && { kind: agent.kind }) },
+          fields: (agent.starterPrompts?.length ? { starterPrompts: agent.starterPrompts } : {}) as Record<string, string[]>,
+          outputs: {
+            applicationId: "agents",
+            attachmentFiles: agent.attachments.files,
+            attachmentImages: agent.attachments.images,
+            ...(agent.reportSkill ? { reportSkill: true } : {}),
+            ...(agent.kind && { kind: agent.kind }),
+          },
         })) };
         case "history": {
           if (!sid) return absent();
@@ -336,8 +421,10 @@ async function mountRegisteredChat(options: {
     expandPageComposer: absent, navigate: absent, nested: absent,
     use: { applicationId: "fixture-chat", useId: "fixture-chat-use" }, messages: {}, locale: ref("en"), defaultLocale: "en",
   });
+  let reportSkill!: ReturnType<typeof sdk.usePanelOutput>;
   await sdk.mountPanel({ setup() {
     if (options.noticePort) useSessionRunFeed({ port: options.noticePort, sessions: () => [], onError: errors });
+    reportSkill = sdk.usePanelOutput("chat", "reportSkill");
     return { complete, errors, sessionChanged, agentChanged, artifactChanged, viewProps, projectionRef, expanded, entryTriggered };
   } });
   const member = (name = "chat") => element.querySelector<HTMLElement>(`[data-member="${name}"]`)!;
@@ -355,7 +442,7 @@ async function mountRegisteredChat(options: {
   }
   const trigger = (request: Parameters<PageComposerExpand>[0]) => expandComposer(request);
   return { reads, calls, observed, complete, errors, sessionChanged, agentChanged, artifactChanged, claimComposer, member, composer, send,
-    directMount, artifactPort, projectionRef, trigger, viewProps, expanded, entryTriggered, cleanup };
+    directMount, artifactPort, projectionRef, trigger, viewProps, expanded, entryTriggered, reportSkill, cleanup };
 }
 
 function appendReply(observation: ChatObserve, seq: number, event: AgentSessionPublicEvent, sessionId = registeredSession, runId = liveRun) {
@@ -375,16 +462,32 @@ function deferred<T>() {
 }
 
 describe("AgentChat registered member", () => {
-  it("renders result delivery actions for a report in historical member data", async () => {
-    const report = { id: chatId(90), sessionId: registeredSession, runId: oldRun, toolCallId: null,
-      path: "outputs/summary.md", size: 1, sha256: "a".repeat(64), mediaType: "text/markdown", seq: 1, createdAt: date };
-    const chat = await mountRegisteredChat({ sessionId: registeredSession, messageActions: false, props: { resultActions: true },
-      history: () => tail(registeredSession, { runs: [makeRun(oldRun, "stopped", oldMessage)],
-        messages: [assistantMessage(oldMessage, oldRun, 1, "[Summary](outputs/summary.md)")] }),
-      artifacts: () => ({ status: "ready", value: [report] }),
+  it("does not render reply-footer result actions or composer shortcut menus and publishes reportSkill output", async () => {
+    const chatWithReportSkill = await mountRegisteredChat({
+      sessionId: registeredSession,
+      messageActions: false,
+      agents: [{
+        ...DEPT_AGENT,
+        reportSkill: true,
+      }],
+      history: () => tail(registeredSession, {
+        runs: [makeRun(oldRun, "stopped", oldMessage)],
+        messages: [assistantMessage(oldMessage, oldRun, 1, "[Report](outputs/reports/sales/report.md)")],
+      }),
     });
-    await vi.waitFor(() => expect(chat.member().querySelector('[role="group"]')).not.toBeNull());
-    expect(chat.artifactPort.resolveArtifact).toHaveBeenCalledWith(registeredSession, oldRun, "outputs/summary.md");
+    await vi.waitFor(() => expect(chatWithReportSkill.member().querySelector("textarea")).not.toBeNull());
+    expect(chatWithReportSkill.member().querySelector(".sdk-result-actions")).toBeNull();
+    expect(chatWithReportSkill.member().querySelector(".composer-shortcuts-trigger")).toBeNull();
+    expect(chatWithReportSkill.reportSkill.value).toBe(true);
+
+    const chatWithoutReportSkill = await mountRegisteredChat({
+      sessionId: registeredSession,
+      messageActions: false,
+      agents: [DEPT_AGENT],
+    });
+    await vi.waitFor(() => expect(chatWithoutReportSkill.member().querySelector("textarea")).not.toBeNull());
+    expect(chatWithoutReportSkill.member().querySelector(".composer-shortcuts-trigger")).toBeNull();
+    expect(chatWithoutReportSkill.reportSkill.value).toBe(false);
   });
   it("carries the host's artifact actions on a dataset card rendered by the panel member", async () => {
     const HostActions = defineComponent({
@@ -512,7 +615,7 @@ describe("AgentChat registered member", () => {
     current = makeCut(makeRun(liveRun, "stopped", newMessage), 8, [message]);
     if (terminal === "event") {
       appendReply(first, 7, { type: "message_end", messageId: newMessage, messageSeq: 1, contextSeq: 1, message: message.message });
-      appendReply(first, 8, { type: "agent_end", status: "stopped", stopReason: "stop", errorMessage: null, answerMessageId: newMessage, workspaceCommit: null });
+      appendReply(first, 8, { type: "agent_end", status: "stopped", stopReason: "stop", errorMessage: null, answerMessageId: newMessage });
     } else if (terminal === "stopped snapshot") {
       const item = agentSessionReplyItemSchema.parse({ type: "snapshot", snapshot: current });
       first.handlers.append([item], encodeAgentSessionRunPosition(current.cursor));
@@ -601,6 +704,86 @@ describe("AgentChat registered member", () => {
     expect(blocked.calls).toEqual([]);
   });
 
+  it("falls back to the page default and rewrites a missing remembered agent", async () => {
+    const missing = chatId(200);
+    const chat = await mountRegisteredChat({ agentId: missing, agents: [DEPT_AGENT, REGULAR_AGENT], target: { kind: "page-default" } });
+    await vi.waitFor(() => expect(chat.directMount.publicState().agent).toEqual(objectRef(AGENT_DEFINITION, REGULAR_AGENT.id)));
+    expect(chat.member().querySelector("textarea")).not.toBeNull();
+    expect(chat.member().querySelector(".sdk-agent-chat-title")?.textContent).toBe(REGULAR_AGENT.name);
+  });
+
+  it("uses the first candidate when the page default is unavailable", async () => {
+    const missing = chatId(201);
+    const chat = await mountRegisteredChat({ agentId: missing, agents: [DEPT_AGENT], target: { kind: "page-default" } });
+    await vi.waitFor(() => expect(chat.directMount.publicState().agent).toEqual(objectRef(AGENT_DEFINITION, DEPT_AGENT.id)));
+    expect(chat.member().querySelector("textarea")).not.toBeNull();
+    expect(chat.member().querySelector(".sdk-agent-chat-title")?.textContent).toBe(DEPT_AGENT.name);
+  });
+
+  it("keeps the empty state and the missing memory when no candidate is available", async () => {
+    const missing = chatId(202);
+    const chat = await mountRegisteredChat({ agentId: missing, agents: [], target: { kind: "page-default" } });
+    await vi.waitFor(() => expect(chat.member().textContent).toContain(en.assistant.agentUnavailable));
+    expect(chat.member().querySelector("textarea")).toBeNull();
+    expect(chat.directMount.publicState().agent).toEqual(objectRef(AGENT_DEFINITION, missing));
+  });
+
+  it("does not fall back when an explicitly requested agent is unavailable", async () => {
+    const missing = chatId(203);
+    const chat = await mountRegisteredChat({
+      agentId: missing,
+      agents: [DEPT_AGENT, REGULAR_AGENT],
+      target: { kind: "page-default" },
+      props: { agentId: missing, sessionApplicationId: "agents" },
+    });
+    await vi.waitFor(() => expect(chat.member().textContent).toContain(en.assistant.agentUnavailable));
+    expect(chat.member().querySelector("textarea")).toBeNull();
+    expect(chat.directMount.publicState().agent).toEqual(objectRef(AGENT_DEFINITION, missing));
+  });
+
+  it("keeps history readable without rewriting it when the session agent is unavailable", async () => {
+    const missing = chatId(204);
+    const history = (sid: string) => {
+      const page = tail(sid, { runs: [makeRun(oldRun, "stopped", oldMessage)],
+        messages: [assistantMessage(oldMessage, oldRun, 1, "Recorded reply")] });
+      return { ...page, session: { ...page.session, agentId: missing } };
+    };
+    const chat = await mountRegisteredChat({
+      sessionId: registeredSession,
+      agentId: missing,
+      agents: [REGULAR_AGENT],
+      target: { kind: "page-default" },
+      history,
+    });
+    await vi.waitFor(() => expect(chat.member().textContent).toContain("Recorded reply"));
+    expect(chat.directMount.publicState().agent).toEqual(objectRef(AGENT_DEFINITION, missing));
+  });
+
+  it("does not fall back while a requested session is still loading", async () => {
+    const missing = chatId(205);
+    const pending = deferred<AgentSessionHistoryValue>();
+    const chat = await mountRegisteredChat({
+      agentId: DEPT_AGENT.id,
+      agents: [DEPT_AGENT, REGULAR_AGENT],
+      target: { kind: "page-default" },
+      history: () => pending.promise,
+    });
+    await vi.waitFor(() => expect(chat.member().textContent).toContain(DEPT_AGENT.name));
+
+    chat.directMount.setState!({
+      agent: objectRef(AGENT_DEFINITION, missing),
+      session: objectRef(AGENT_SESSION, registeredSession),
+    });
+    await vi.waitFor(() => expect(chat.member().querySelector("[aria-busy='true']")).not.toBeNull());
+    expect(chat.directMount.publicState().agent).toEqual(objectRef(AGENT_DEFINITION, missing));
+
+    const page = tail(registeredSession, { runs: [makeRun(oldRun, "stopped", oldMessage)],
+      messages: [assistantMessage(oldMessage, oldRun, 1, "Recorded reply")] });
+    pending.resolve({ ...page, session: { ...page.session, agentId: missing } });
+    await vi.waitFor(() => expect(chat.member().textContent).toContain("Recorded reply"));
+    expect(chat.directMount.publicState().agent).toEqual(objectRef(AGENT_DEFINITION, missing));
+  });
+
   it("uses the registered conversation for an artifact action, the header, and the selected artifact", async () => {
     const instruction: AgentSessionHistoryValue["messages"][number] = { id: chatId(67), runId: oldRun, messageSeq: 1, contextSeq: 1,
       message: { role: "user", content: "Initial prompt", timestamp: 1 } };
@@ -623,6 +806,8 @@ describe("AgentChat registered member", () => {
     expect(chat.member().querySelector(".conversation")).toBe(view);
     await chat.projectionRef.value!.component!.requestArtifactAction("Generate PPT from outputs/summary.md");
     expect(chat.calls).toMatchObject([{ name: "send", call: { target: { primaryKey: registeredPeer }, input: { message: "Generate PPT from outputs/summary.md" } } }]);
+    await chat.projectionRef.value!.component!.reset();
+    expect(chat.artifactChanged).toHaveBeenLastCalledWith(null);
   });
 
   it("rejects an artifact action without a session or without admission of a new run", async () => {
@@ -824,7 +1009,7 @@ describe("AgentChat registered member", () => {
     });
     appendReply(link, 7, { type: "message_end", messageId: newMessage, messageSeq: 2, contextSeq: 2,
       message: assistantMessage(newMessage, liveRun, 2, "The new answer is ready").message });
-    const stopped = { type: "agent_end", status: "stopped", stopReason: "stop", errorMessage: null, answerMessageId: newMessage, workspaceCommit: null } as const;
+    const stopped = { type: "agent_end", status: "stopped", stopReason: "stop", errorMessage: null, answerMessageId: newMessage } as const;
     appendReply(link, 8, stopped);
     appendReply(link, 8, stopped);
     await vi.waitFor(() => expect(chat.complete).toHaveBeenCalledTimes(1));
@@ -1010,7 +1195,7 @@ describe("AgentChat registered member", () => {
     expect(chat.member().textContent).toContain(olderText);
     chat.member().querySelector<HTMLButtonElement>(`button[aria-label="${en.assistant.stop}"]`)!.click();
     await vi.waitFor(() => expect(chat.calls).toMatchObject([{ name: "cancel", call: { target: { primaryKey: registeredSession }, input: { runId: liveRun } } }]));
-    appendReply(link, 8, { type: "agent_end", status: "stopped", stopReason: "aborted", errorMessage: null, answerMessageId: newMessage, workspaceCommit: null });
+    appendReply(link, 8, { type: "agent_end", status: "stopped", stopReason: "aborted", errorMessage: null, answerMessageId: newMessage });
     await vi.waitFor(() => expect(chat.reads.some(read => read.dataName === "runArtifacts")).toBe(true));
     revoked = true;
     // The task value stays live after the reply's own terminal batch releases its observation.
@@ -1580,4 +1765,32 @@ describe("registered conversation consumers", () => {
       }
     },
   );
+
+  it("shows starter prompts from conversationCandidates only when the chat host opts in for full-page conversations", async () => {
+    const starterAgent: AgentHostAgent = {
+      ...DEPT_AGENT,
+      starterPrompts: ["Summarize weekly KPIs", "Check open incidents"],
+    };
+
+    const embedded = await mountRegisteredChat({ agents: [starterAgent] });
+    await vi.waitFor(() => expect(embedded.member().querySelector("textarea")).not.toBeNull());
+    expect(embedded.member().querySelectorAll(".starter-prompt")).toHaveLength(0);
+    embedded.cleanup();
+
+    const fullPageFlag = ref(true);
+    const fullPage = await mountRegisteredChat({ agents: [starterAgent], showStarterPrompts: () => fullPageFlag.value });
+    await vi.waitFor(() => expect(fullPage.member().querySelectorAll(".starter-prompt")).toHaveLength(2));
+    const buttons = [...fullPage.member().querySelectorAll<HTMLButtonElement>(".starter-prompt")];
+    expect(buttons.map((button) => button.textContent?.trim())).toEqual(starterAgent.starterPrompts);
+
+    buttons[1]!.click();
+    await vi.waitFor(() => expect(fullPage.composer().value).toBe("Check open incidents"));
+    expect(fullPage.calls).toEqual([]);
+
+    // Opening a paired page beside the conversation hides starter prompts; closing it restores them.
+    fullPageFlag.value = false;
+    await vi.waitFor(() => expect(fullPage.member().querySelectorAll(".starter-prompt")).toHaveLength(0));
+    fullPageFlag.value = true;
+    await vi.waitFor(() => expect(fullPage.member().querySelectorAll(".starter-prompt")).toHaveLength(2));
+  });
 });

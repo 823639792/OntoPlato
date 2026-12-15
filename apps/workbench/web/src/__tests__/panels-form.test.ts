@@ -2,18 +2,18 @@ import { describe, expect, it, vi } from "vitest";
 import { computed, createApp, defineComponent, h, provide } from "vue";
 import { createI18n } from "vue-i18n";
 import ElementPlus from "element-plus";
-import publicEn from "@ontomato/workbench-ui/locales/en";
+import publicEn from "@ontomato/platform-core/locales/en";
 import { definePanel } from "@ontomato/contracts/panel-manifest";
 import { platformSchedulesPath } from "@ontomato/contracts/platform-schedules";
 import type { FormField } from "@ontomato/contracts/form-fields";
-import { createPanelInstance } from "../../../../../packages/apps-sdk/src/panel/instance";
-import { panelContextKey } from "../../../../../packages/apps-sdk/src/panel/context";
-import { projectionKey, type ProjectionSlot } from "../../../../../packages/apps-sdk/src/panel/context";
+import { createPanelInstance } from "@ontomato/panel-runtime/core/instance";
+import { panelContextKey } from "@ontomato/panel-runtime/core/context";
+import { projectionKey, type ProjectionSlot } from "@ontomato/panel-runtime/core/context";
 import { formFieldPointer } from "@ontomato/contracts/form-fields";
 import { panelFormSaveInputSchema, type PanelFormDescription, type PanelFormSaveInput } from "@ontomato/contracts/panel-projection";
 import type { PanelOperationOutcome } from "@ontomato/contracts/panel-agent";
-import { portsOf } from "../../../../../packages/apps-sdk/src/panel/ports-of";
-import { panelMemberKey, type PanelMemberContext } from "../../../../../packages/apps-sdk/src/panel/member";
+import { portsOf } from "@ontomato/panel-runtime/core/ports-of";
+import { panelMemberKey, type PanelMemberContext } from "@ontomato/panel-runtime/core/member";
 import ObjectForm from "../../../../../packages/apps-sdk/src/base/ObjectForm.vue";
 
 import { noOperations, projections, TRIGGER } from "./panel-frame";
@@ -112,6 +112,7 @@ function mounted(save: (input: PanelFormSaveInput) => Promise<PanelOperationOutc
     data: {
       use() { throw new Error("The form reads its description on demand"); },
       observe: (name) => { throw new Error(`Unexpected member observation: ${name}`); },
+      follow: () => {},
       async read(_name, { values, changedField }, { task } = {}) {
         const primaryKey = (task as { primaryKey: string }).primaryKey;
         if (values === undefined) return { status: "ready", value: await form(primaryKey) };
@@ -122,6 +123,7 @@ function mounted(save: (input: PanelFormSaveInput) => Promise<PanelOperationOutc
       },
     },
   };
+  const notices: unknown[] = [];
   const app = createApp(
     defineComponent({
       setup: () => {
@@ -136,7 +138,7 @@ function mounted(save: (input: PanelFormSaveInput) => Promise<PanelOperationOutc
           t: (key: string) => key,
           resources: async () => {},
           expandPageComposer: async () => {},
-          notify: () => { throw new Error("This test tells the reader nothing"); }, readPanelData: async () => { throw new Error("This test reads no member data through the platform"); }, navigate: async () => { throw new Error("This test opens no address"); }, navigateBack: async () => { throw new Error("This test opens no address"); }, currentEntry: computed(() => null), entryMenu: computed(() => null), currentUser: computed(() => null), hasLocalDraft: () => false,
+          notify: (notice) => { notices.push(notice); }, readPanelData: async () => { throw new Error("This test reads no member data through the platform"); }, navigate: async () => { throw new Error("This test opens no address"); }, navigateBack: async () => { throw new Error("This test opens no address"); }, currentEntry: computed(() => null), entryMenu: computed(() => null), currentUser: computed(() => null), hasLocalDraft: () => false,
         });
         provide(projectionKey, slot);
         provide(panelMemberKey, () => member);
@@ -148,7 +150,7 @@ function mounted(save: (input: PanelFormSaveInput) => Promise<PanelOperationOutc
   // The panel host installs Element Plus, so the form draws the same buttons it does there.
   app.use(createI18n({ legacy: false, locale: "en", messages: { en: publicEn } })).use(ElementPlus);
   app.mount(element);
-  return { app, element, form, unregister, instance };
+  return { app, element, form, unregister, instance, notices };
 }
 
 /** What each field holds, by its path: a text's own value, or what a choice shows. */
@@ -228,11 +230,47 @@ describe("the form a panel shows", () => {
     const second = mounted(refused);
     await vi.waitFor(() => expect(second.element.textContent).toContain("Run automated tests"));
     await expect(second.instance.invoke("form.save")).rejects.toThrow(/changed/);
-    await vi.waitFor(() => expect(second.element.textContent).toContain("The task changed"));
+    expect(second.notices).toEqual([{ kind: "error", text: "The task changed; reload it before saving" }]);
+    expect(second.element.querySelector(".sdk-owner-form-refusal")).toBeNull();
     expect(refused).toHaveBeenCalledTimes(1);
 
     app.unmount();
     second.app.unmount();
     second.unregister();
+  });
+
+  it("renders tier-3 form save refusals with shared ErrorDisplay instead of surfacing raw backend prose in a toast", async () => {
+    const refused = vi.fn(async (): Promise<PanelOperationOutcome> => ({
+      kind: "refusal",
+      code: "PUBLISH_REFUSED",
+      message: "Request failed. Please try again.",
+      error: {
+        code: "PUBLISH_REFUSED",
+        correlationId: "corr-form-3",
+        detail: "Panel use page keys must be unique in the domain",
+      },
+    }));
+    const view = mounted(refused);
+    try {
+      await vi.waitFor(() => expect(view.element.textContent).toContain("Run automated tests"));
+      await expect(view.instance.invoke("form.save")).rejects.toThrow(/Request failed/);
+      expect(view.notices).toEqual([]);
+      const display = view.element.querySelector<HTMLElement>("[data-error-display]");
+      expect(display).not.toBeNull();
+      expect(display!.dataset.errorCode).toBe("PUBLISH_REFUSED");
+      expect(display!.dataset.errorTier).toBe("fallback");
+      expect(display!.textContent).toContain("PUBLISH_REFUSED");
+      expect(display!.textContent).toContain("corr-form-3");
+      expect(display!.textContent).not.toContain("Panel use page keys must be unique in the domain");
+      display!.querySelector<HTMLButtonElement>("[data-error-details-toggle]")!.click();
+      await vi.waitFor(() =>
+        expect(display!.querySelector("[data-error-detail-body]")?.textContent).toContain(
+          "Panel use page keys must be unique in the domain",
+        ),
+      );
+    } finally {
+      view.app.unmount();
+      view.unregister();
+    }
   });
 });

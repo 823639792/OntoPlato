@@ -1,5 +1,7 @@
 package io.ontomato.dataengine.applications;
 
+import io.ontomato.dataengine.service.authorization.ObjectSave;
+import io.ontomato.dataengine.service.authorization.ManagementEndpoint;
 import com.alibaba.fastjson2.JSONObject;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -38,7 +40,6 @@ public class ApplicationController {
         }
     }
 
-    public static final String DECLARATIONS = "/platform/applications/self/declarations";
     public static final String PANEL_USES_BY_PANEL = "/platform/applications/panel-uses/by-panel";
     private final ApplicationCatalog catalog;
     private final SaTokenIdentityService identity;
@@ -51,7 +52,6 @@ public class ApplicationController {
         if (user == null) throw new ResponseStatusException(HttpStatus.UNAUTHORIZED);
         return user;
     }
-    public record Batch(List<ApplicationCatalog.Builtin> applications) {}
     public record Connected(String id, ApplicationCatalog.Declaration declaration, String upstream, String upstreamPrefix) {}
     /** Domain applications submit their entry and uses inside their assigned application path. */
     public record PanelEntry(String path, String renderer) {}
@@ -203,25 +203,15 @@ public class ApplicationController {
 
     @Bean
     WorkbenchPanelRead applicationPanelForm(ObjectMapper json) {
-        return applicationPanelFormRead(false, json);
-    }
-
-    @Bean
-    WorkbenchPanelRead applicationPanelCreateForm(ObjectMapper json) {
-        return applicationPanelFormRead(true, json);
-    }
-
-    private WorkbenchPanelRead applicationPanelFormRead(boolean draft, ObjectMapper json) {
-        return new WorkbenchPanelRead("platform:Application", draft ? "createForm" : "form", (subject, parameters) -> {
+        return new WorkbenchPanelRead("platform:Application", "form", (subject, parameters) -> {
             var input = new JSONObject(parameters);
-            var targetKind = draft ? "draft" : "object";
-            if (!(input.get("target") instanceof Map<?, ?> target) || !targetKind.equals(target.get("kind"))
+            if (!(input.get("target") instanceof Map<?, ?> target) || !"object".equals(target.get("kind"))
                     || input.containsKey("values") && !(input.get("values") instanceof Map<?, ?>))
-                throw ApplicationCatalog.bad("An application " + targetKind + " form target and optional values object are required");
+                throw ApplicationCatalog.bad("An application object form target and optional values object are required");
 
             var locale = LocaleContextHolder.getLocale();
             var formTarget = input.getJSONObject("target").toJavaObject(CatalogueFormTarget.class);
-            var section = draft ? "create" : (String) input.get("section");
+            var section = (String) input.get("section");
             var entryId = (String) input.get("entryId");
             var values = input.getJSONObject("values");
             if (Boolean.TRUE.equals(input.get("mergeCurrentValues"))) {
@@ -264,11 +254,33 @@ public class ApplicationController {
         return R.of(catalog.catalogueForm(body, current(), locale));
     }
 
+    @ManagementEndpoint(value = ObjectSave.APPLICATION, enforced = false)
+    @PostMapping(ApplicationPanelOperations.INTERNAL_WRITE + "/prepare")
+    public JSONObject preparePanelOperation(@PathVariable String operation, @RequestBody ApplicationPanelOperations.Call call,
+            HttpServletRequest request, Locale locale) {
+        authentication.authenticate(request);
+        return ApplicationPanelOperations.prepare(catalog, current(), locale, operation, call);
+    }
+
+    @PostMapping(ApplicationPanelOperations.INTERNAL_WRITE + "/commit")
+    public JSONObject commitPanelOperation(@PathVariable String operation, @RequestBody ApplicationPanelOperations.Commit body,
+            HttpServletRequest request, Locale locale) {
+        authentication.authenticate(request);
+        return ApplicationPanelOperations.commit(catalog, current(), locale, operation, body);
+    }
+
+    @PostMapping(ApplicationPanelOperations.LABEL)
+    public R<JSONObject> catalogueOperationLabel(@PathVariable String operation,
+            @RequestBody ApplicationPanelOperations.Call call, Locale locale) {
+        return R.of(ApplicationPanelOperations.label(catalog, current(), locale, operation, call));
+    }
+
     @GetMapping("/platform/applications/{id}/legacy-maintenance")
     public R<?> legacyMaintenance(@PathVariable String id) {
         return R.of(Map.of("legacyWritable", catalog.legacyMaintenance(id, current())));
     }
 
+    @ManagementEndpoint(value = ObjectSave.APPLICATION, enforced = false)
     @PutMapping("/platform/applications/{id}/identity")
     public R<IdentityUpdate> updateIdentity(@PathVariable String id, @RequestBody IdentityUpdate body) {
         return R.of(catalog.updateIdentity(id, body, current()));
@@ -298,18 +310,39 @@ public class ApplicationController {
         return R.of(catalog.managePanelUses(id, current()));
     }
 
-    @PutMapping("/platform/applications/{id}/panel-uses")
-    public R<JSONObject> putPanelUses(@PathVariable String id, @RequestBody PanelRegistration body,
-            @RequestParam(defaultValue = "false") boolean create, Locale locale) {
-        return R.of(catalog.putPanelUses(id, body, current(), create, locale));
-    }
-    public record DomainOpening(JsonNode open) {}
+    public record SourcePublication(PanelRegistration registration, ApplicationPanelReferences.ValidatedReferences validation) {}
+    public record RelocateSourceRequest(PanelEntry entry, List<ApplicationPanelUse> panelUses,
+                                        String framePanelId, ApplicationCatalog.Delivery delivery,
+                                        List<String> ownedPanelIds, List<String> ownedProjectionIds) {}
 
-    @PutMapping("/platform/applications/{id}/entries/{entryKey}/domain-opening")
-    @ResponseStatus(HttpStatus.NO_CONTENT)
-    public void requestDomainEntryOpening(@PathVariable String id, @PathVariable String entryKey, @RequestBody DomainOpening body) {
-        if (body.open() == null || !body.open().isBoolean()) throw ApplicationCatalog.bad("An open boolean is required");
-        catalog.requestDomainEntryOpening(id, entryKey, body.open().booleanValue(), current());
+    @PostMapping("/internal/platform/applications/{id}/relocate")
+    public R<ApplicationRelocation.Plan> relocateSource(@PathVariable String id, @RequestBody RelocateSourceRequest body,
+            HttpServletRequest request) {
+        authentication.authenticate(request);
+        return R.of(catalog.relocatePanelSource(id, body, current()));
+    }
+
+    @ManagementEndpoint(value = ObjectSave.APPLICATION, enforced = false)
+    @PostMapping("/internal/platform/applications/{id}/source-publication")
+    public R<JSONObject> prepareSourcePublication(@PathVariable String id, @RequestBody PanelRegistration body,
+            @RequestParam(defaultValue = "false") boolean create, HttpServletRequest request) {
+        authentication.authenticate(request);
+        return R.of(catalog.preparePanelSource(id, body, current(), create));
+    }
+
+    @PostMapping("/internal/platform/applications/{id}/entry-resolution")
+    public R<JSONObject> candidateEntryResolution(@PathVariable String id, @RequestBody PanelRegistration body,
+            @RequestParam(required = false) String entryId, HttpServletRequest request) {
+        authentication.authenticate(request);
+        return R.of(catalog.candidateEntryResolution(id, body, entryId, current()));
+    }
+
+    @ManagementEndpoint(value = ObjectSave.APPLICATION, enforced = false)
+    @PutMapping("/internal/platform/applications/{id}/source-publication")
+    public R<JSONObject> publishValidatedSource(@PathVariable String id, @RequestBody SourcePublication body,
+            @RequestParam(defaultValue = "false") boolean create, HttpServletRequest request) {
+        authentication.authenticate(request);
+        return R.of(catalog.publishValidatedPanelSource(id, body.registration(), current(), create, body.validation()));
     }
 
     @DeleteMapping("/platform/applications/{id}")
@@ -337,7 +370,7 @@ public class ApplicationController {
     }
 
     @GetMapping(PANEL_USES_BY_PANEL)
-    public R<List<ApplicationCatalog.PanelUseLocation>> panelUsesByPanel(HttpServletRequest request,
+    public R<ApplicationCatalog.PanelUsers> panelUsesByPanel(HttpServletRequest request,
             @RequestParam String domainId, @RequestParam String panelId) {
         authentication.authenticate(request);
         if (domainId.isBlank() || panelId.isBlank()) throw ApplicationCatalog.bad("A domain and panel are required");
@@ -348,12 +381,6 @@ public class ApplicationController {
     @Owned
     public R<JSONObject> connected(@RequestBody Connected body) {
         return R.of(catalog.connected(body.id(), body.declaration(), body.upstream(), body.upstreamPrefix(), current()));
-    }
-    @PostMapping(DECLARATIONS)
-    public R<?> declare(HttpServletRequest request, @RequestBody Batch batch) {
-        String service = authentication.authenticate(request);
-        catalog.reconcileBuiltins(service, batch.applications());
-        return R.of(Map.of("serviceId", service, "applicationIds", batch.applications().stream().map(ApplicationCatalog.Builtin::id).toList()));
     }
     @GetMapping(value = "/platform/applications", params = "purpose=navigation")
     public R<?> navigation(@RequestParam(defaultValue = "false") boolean countOnly) {
@@ -371,5 +398,6 @@ public class ApplicationController {
         return R.of(catalog.view(id, current()));
     }
     public record IconUpdate(String icon) {}
+    @ManagementEndpoint(value = ObjectSave.APPLICATION, enforced = false)
     @PutMapping("/platform/applications/{id}/icon") public R<?> updateIcon(@PathVariable String id,@RequestBody IconUpdate body){catalog.updateIcon(id,body.icon(),current());return R.of(Map.of("icon",body.icon()));}
 }

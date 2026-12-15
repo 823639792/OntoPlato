@@ -1,5 +1,6 @@
 import {
   homeApplicationOpenedSchema,
+  homeBuiltAppOrderSchema,
   homeDashboardsSchema,
   homeFavoritesSchema,
   homePanelPreferenceSchema,
@@ -7,7 +8,7 @@ import {
   homeStateSchema,
   type HomeItemRef,
 } from "@ontomato/contracts/platform-home";
-import { nodeApiGet, nodeApiPost, nodeApiPut } from "@ontomato/workbench-ui";
+import { nodeApiGet, nodeApiPost, nodeApiPut } from "@ontomato/platform-core";
 export const HOME_PREFERENCES_CHANGED='ontomato:home-preferences-changed';
 
 /** The reader's own chosen home panel in the current domain, or null when using the built-in default workspace. */
@@ -37,6 +38,11 @@ export async function saveFavorites(items: HomeItemRef[]) {
 /** Replaces the dashboards the home shows, in tab order. */
 export async function saveDashboards(ids: string[]) {
   return homeDashboardsSchema.parse(await nodeApiPut("/platform/home/dashboards", { ids })).ids;
+}
+
+/** Replaces the reader's built application order in the platform rail. */
+export async function saveBuiltAppOrder(ids: string[]) {
+  return homeBuiltAppOrderSchema.parse(await nodeApiPut("/platform/home/built-app-order", { ids })).ids;
 }
 
 /** Records that the reader opened an application now; the time is the server's. */

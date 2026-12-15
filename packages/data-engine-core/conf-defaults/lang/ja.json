@@ -1,5 +1,25 @@
 [
   {
+    "key": "Episteme.errors.EPISTEME_DOCUMENT_DELETED",
+    "value": "The document was deleted. Restore it from the recycle bin first"
+  },
+  {
+    "key": "Episteme.errors.EPISTEME_DOCUMENT_PROCESSING",
+    "value": "Document processing is still running. Wait for completion or cancel the task before retrying"
+  },
+  {
+    "key": "Episteme.errors.EPISTEME_TASK_STATUS_UNAVAILABLE",
+    "value": "Cannot verify document task status. Deletion is blocked; try again later"
+  },
+  {
+    "key": "Episteme.errors.EPISTEME_DEFAULT_SPACE_PROTECTED",
+    "value": "既定の個人ナレッジベースは削除できません"
+  },
+  {
+    "key": "Episteme.errors.EPISTEME_SPACE_REVISION_CHANGED",
+    "value": "ナレッジスペースが更新されました。再読み込みして再試行してください"
+  },
+  {
     "key": "panels.modelSettings.modelCount",
     "value": "{count} 件のモデル"
   },
@@ -122,10 +142,6 @@
   {
     "key": "panels.modelSettings.fields.defaultRole",
     "value": "既定の役割"
-  },
-  {
-    "key": "panels.agentDefinition.actionCreationName",
-    "value": "Action 対話作成"
   },
   {
     "key": "panels.agentDefinition.actionName",
@@ -505,7 +521,7 @@
   },
   {
     "key": "panels.objectDetail.classTableNotFound",
-    "value": "このオブジェクトタイプに対応するテーブルまたはビューがデータソースに存在しません。"
+    "value": "データソースにこのオブジェクトタイプに対応する物理テーブルまたはビューがまだ存在しません。データソースに物理テーブルを作成するか、このオブジェクトタイプを既存のテーブルまたはビューにバインドしてください。"
   },
   {
     "key": "panels.objectDetail.classColumnNotFound",
@@ -525,7 +541,7 @@
   },
   {
     "key": "panels.objectDetail.classForbidden",
-    "value": "このオブジェクトタイプを読み取る権限がありません。"
+    "value": "このオブジェクトタイプの業務データ権限がありません。管理者に連絡して、業務データポリシーで権限を付与してもらってください。"
   },
   {
     "key": "panels.objectDetail.classReadFailed",
@@ -713,7 +729,7 @@
   },
   {
     "key": "Data.dataPermission.noPermission",
-    "value": "データ権限がありません"
+    "value": "このオブジェクトタイプの業務データ権限がありません。管理者に連絡して、業務データポリシーで権限を付与してもらってください。"
   },
   {
     "key": "Data.object.notExist",
@@ -856,6 +872,14 @@
     "value": "属性の型が無効です"
   },
   {
+    "key": "Admin.model.duplicateAttribute",
+    "value": "クラス「%s」（%s）で属性「%s」が重複しています。"
+  },
+  {
+    "key": "Admin.model.emptyAttributeName",
+    "value": "クラス「%s」（%s）に名前が空の属性があります。"
+  },
+  {
     "key": "Admin.attr.exist",
     "value": "属性は既に存在します"
   },
@@ -957,15 +981,15 @@
   },
   {
     "key": "AuditLog.relationship.add",
-    "value": "リレーションタイプを追加"
+    "value": "関係タイプを追加"
   },
   {
     "key": "AuditLog.relationship.del",
-    "value": "リレーションタイプを削除"
+    "value": "関係タイプを削除"
   },
   {
     "key": "AuditLog.relationship.upd",
-    "value": "リレーションタイプを変更"
+    "value": "関係タイプを変更"
   },
   {
     "key": "AuditLog.class.add",
@@ -1142,10 +1166,6 @@
   {
     "key": "Action.explanationMissing",
     "value": "解説は未生成です"
-  },
-  {
-    "key": "Action.explanationRequired",
-    "value": "公開する前に、現在のアクションコードの解説を生成してください。"
   },
   {
     "key": "Action.explanationRunning",
@@ -1596,6 +1616,50 @@
     "value": "未使用"
   },
   {
+    "key": "PanelForm.publicationAccess",
+    "value": "利用範囲"
+  },
+  {
+    "key": "PanelForm.publicationAccess.help",
+    "value": "初回公開時にこの指標を利用できる対象を選択します"
+  },
+  {
+    "key": "PanelForm.publicationAccess.domain",
+    "value": "ドメイン全メンバー"
+  },
+  {
+    "key": "PanelForm.publicationAccess.policy",
+    "value": "指定オブジェクトポリシー"
+  },
+  {
+    "key": "PanelForm.publicationAccess.policyId",
+    "value": "オブジェクトポリシー"
+  },
+  {
+    "key": "PanelForm.publicationAccess.noPolicies",
+    "value": "このドメインに選択可能なオブジェクトポリシーがありません"
+  },
+  {
+    "key": "PanelForm.publicationAccess.required",
+    "value": "初回公開の利用範囲を選択してください"
+  },
+  {
+    "key": "PanelForm.publicationAccess.invalidKind",
+    "value": "公開範囲は自分のみ、ドメイン全員、または指定ポリシーのみ選択できます"
+  },
+  {
+    "key": "PanelForm.publicationAccess.policyForbidden",
+    "value": "指定ポリシーを選択するには権限・ポリシー管理の変更権限が必要です"
+  },
+  {
+    "key": "PanelForm.publicationAccess.policyRequired",
+    "value": "オブジェクトポリシーを選択してください"
+  },
+  {
+    "key": "PanelForm.publicationAccess.invalidPolicy",
+    "value": "選択されたオブジェクトポリシーは存在しないか、オブジェクトポリシーではありません"
+  },
+  {
     "key": "PanelForm.matchQuestions",
     "value": "一致質問"
   },
@@ -1670,6 +1734,14 @@
   {
     "key": "PanelForm.parameter.type.timeArray",
     "value": "時刻配列"
+  },
+  {
+    "key": "PanelForm.parameter.type.object",
+    "value": "オブジェクト"
+  },
+  {
+    "key": "PanelForm.parameter.type.objectArray",
+    "value": "オブジェクト配列"
   },
   {
     "key": "PanelForm.parameter.type.file",
@@ -1812,14 +1884,6 @@
     "value": "業務ナレッジをレビューし、改善提案を保存します"
   },
   {
-    "key": "OntologyAgent.action.name",
-    "value": "アクションの作成"
-  },
-  {
-    "key": "OntologyAgent.action.description",
-    "value": "会話でデータを書き換える操作を説明すると、エージェントがアクションを作成してテストします"
-  },
-  {
     "key": "OntologyAgent.useDenied",
     "value": "現在のアカウントには{agent}の使用権限がありません。管理者にお問い合わせください。"
   },
@@ -1909,11 +1973,11 @@
   },
   {
     "key": "Admin.form.relationship",
-    "value": "リレーション名"
+    "value": "関係タイプ名"
   },
   {
     "key": "Admin.form.fromclass",
-    "value": "ソースタイプ"
+    "value": "ソースオブジェクト"
   },
   {
     "key": "Admin.form.fromField",
@@ -1921,7 +1985,7 @@
   },
   {
     "key": "Admin.form.toclass",
-    "value": "ターゲットタイプ"
+    "value": "ターゲットオブジェクト"
   },
   {
     "key": "Admin.form.toField",
@@ -1933,7 +1997,7 @@
   },
   {
     "key": "Admin.form.relationDesc",
-    "value": "関係の説明"
+    "value": "関係タイプの説明"
   },
   {
     "key": "Admin.form.selectFromclass",
@@ -2088,6 +2152,14 @@
     "value": "オブジェクトクラス名は英字またはアンダースコアで始まり、英字・数字・アンダースコアだけを使えます"
   },
   {
+    "key": "Admin.class.m3PathError",
+    "value": "このドメインのデータは M3 にあります。オブジェクトクラス名は /名前空間/クラス名 の形で書いてください（例：/plant/Pump）"
+  },
+  {
+    "key": "Admin.class.m3NamespaceError",
+    "value": "このドメインのデータは M3 にあります。オブジェクトクラス名は /名前空間/クラス名 の形で、既存クラスの名前空間を使ってください：%s"
+  },
+  {
     "key": "PanelForm.trigger.namePlaceholder",
     "value": "例：夜間在庫チェック"
   },
@@ -2172,6 +2244,10 @@
     "value": "すべて"
   },
   {
+    "key": "platformSchedules.targetKind.agent",
+    "value": "エージェント"
+  },
+  {
     "key": "platformSchedules.targetKind.application",
     "value": "アプリケーション"
   },
@@ -2198,6 +2274,14 @@
   {
     "key": "platformSchedules.frequency.belowMinimum",
     "value": "数値は {limit} 以上でなければなりません"
+  },
+  {
+    "key": "platformSchedules.publicEvent.rateLimited",
+    "value": "このタスクトリガーが受け付けるイベントは 1 分あたり最大 {limit} 件です。しばらくしてから再試行してください。"
+  },
+  {
+    "key": "platformSchedules.publicEvent.tooLarge",
+    "value": "イベントが大きすぎます。サインインなしで送信するイベントは {limit} KB 以下にしてください。"
   },
   {
     "key": "Trigger.effect.unsupported",
@@ -2348,42 +2432,6 @@
     "value": "{name} · {endpoint}"
   },
   {
-    "key": "panels.productCatalog.grantView",
-    "value": "閲覧"
-  },
-  {
-    "key": "panels.productCatalog.application.grantDomain",
-    "value": "ドメインメンバー"
-  },
-  {
-    "key": "panels.productCatalog.application.grantVerb",
-    "value": "権限"
-  },
-  {
-    "key": "panels.productCatalog.application.grantUse",
-    "value": "利用"
-  },
-  {
-    "key": "panels.productCatalog.application.grantEdit",
-    "value": "管理"
-  },
-  {
-    "key": "panels.productCatalog.projection.grantDomain",
-    "value": "ドメインメンバー"
-  },
-  {
-    "key": "panels.productCatalog.projection.grantVerb",
-    "value": "権限"
-  },
-  {
-    "key": "panels.productCatalog.projection.grantUse",
-    "value": "使用"
-  },
-  {
-    "key": "panels.productCatalog.projection.grantEdit",
-    "value": "編集"
-  },
-  {
     "key": "panels.workflow.fields.name",
     "value": "ワークフロー名"
   },
@@ -2513,15 +2561,15 @@
   },
   {
     "key": "panels.workflow.scope.self_organization",
-    "value": "所属組織"
+    "value": "所属組織のみ"
   },
   {
     "key": "panels.workflow.scope.self_subtree",
-    "value": "所属組織と下位組織"
+    "value": "所属組織とその下位組織"
   },
   {
     "key": "panels.workflow.scope.self_descendants",
-    "value": "所属組織の下位組織"
+    "value": "下位組織のみ"
   },
   {
     "key": "panels.workflow.scope.initiated_by_self",
@@ -2744,16 +2792,28 @@
     "value": "スケジュール"
   },
   {
+    "key": "platformSchedules.trigger.http",
+    "value": "HTTP イベント"
+  },
+  {
+    "key": "platformSchedules.trigger.kafka",
+    "value": "Kafka イベント"
+  },
+  {
+    "key": "platformSchedules.trigger.rabbitmq",
+    "value": "RabbitMQ イベント"
+  },
+  {
+    "key": "platformSchedules.trigger.activemq",
+    "value": "ActiveMQ イベント"
+  },
+  {
+    "key": "platformSchedules.trigger.platform",
+    "value": "プラットフォームイベント"
+  },
+  {
     "key": "platformSchedules.trigger.unknown",
     "value": "不明なトリガー"
-  },
-  {
-    "key": "Action.trialWaitExplanation",
-    "value": "コード説明の完了を待ってからサンドボックス試走を実行してください。"
-  },
-  {
-    "key": "Action.trialExplanationRequired",
-    "value": "現在のファイルのコード説明が準備できていません。試走前に「再説明」を実行してください。"
   },
   {
     "key": "Action.writeClassNotInExplanation",
@@ -2782,5 +2842,161 @@
   {
     "key": "panels.action.trial.writeScopePending",
     "value": "コード説明待ち"
+  },
+  {
+    "key": "Episteme.errors.EPISTEME_FILE_TOO_LARGE",
+    "value": "ファイルサイズが 48 MiB の上限を超えています"
+  },
+  {
+    "key": "Episteme.errors.EPISTEME_INVALID_DATE_RANGE",
+    "value": "失効日時は有効開始日時より後である必要があります"
+  },
+  {
+    "key": "Episteme.errors.EPISTEME_VERSION_NOT_READY",
+    "value": "このバージョンは処理が完了していないため、まだ公開できません"
+  },
+  {
+    "key": "Episteme.errors.EPISTEME_VERSION_FAILED",
+    "value": "このバージョンは処理に失敗したため公開できません"
+  },
+  {
+    "key": "Episteme.errors.EPISTEME_DOCUMENT_REVISION_CHANGED",
+    "value": "ドキュメントが別の操作で更新されました。再読み込みしてから再試行してください"
+  },
+  {
+    "key": "Episteme.errors.EPISTEME_PROCESSING_FAILED",
+    "value": "ドキュメントの処理に失敗しました"
+  },
+  {
+    "key": "CoreAssetReferences.actionDelete",
+    "value": "このアクションは参照されているため削除できません。"
+  },
+  {
+    "key": "CoreAssetReferences.actionOffline",
+    "value": "このアクションは参照されているため非公開にできません。"
+  },
+  {
+    "key": "CoreAssetReferences.metricViewDelete",
+    "value": "このメトリックビューは参照されているため削除できません。"
+  },
+  {
+    "key": "CoreAssetReferences.metricViewOffline",
+    "value": "このメトリックビューは参照されているため非公開にできません。"
+  },
+  {
+    "key": "CoreAssetReferences.functionDelete",
+    "value": "この関数は参照されているため削除できません。"
+  },
+  {
+    "key": "CoreAssetReferences.objectTypeDelete",
+    "value": "このオブジェクトタイプは参照されているため削除できません。"
+  },
+  {
+    "key": "CoreAssetReferences.panels",
+    "value": "パネル：{names}。"
+  },
+  {
+    "key": "CoreAssetReferences.projections",
+    "value": "プロジェクション：{names}。"
+  },
+  {
+    "key": "CoreAssetReferences.objectDetails",
+    "value": "オブジェクト詳細設定：{names}。"
+  },
+  {
+    "key": "CoreAssetReferences.hidden",
+    "value": "閲覧権限のない参照が他に {count} 件あります。"
+  },
+  {
+    "key": "CoreAssetReferences.clearProducts",
+    "value": "先に該当するパネルまたはプロジェクションで参照を解除してください。"
+  },
+  {
+    "key": "CoreAssetReferences.clearObjectDetails",
+    "value": "先に「オブジェクト詳細設定」で関連付けを解除してください。"
+  },
+  {
+    "key": "CoreAssetReferences.objectDetailLabel",
+    "value": "オブジェクト詳細設定 · {panel}"
+  },
+  {
+    "key": "PanelForm.error.valueTooLong",
+    "value": "{max} 文字以内で入力してください。"
+  },
+  {
+    "key": "PanelForm.error.parameterType.unsupported",
+    "value": "サポートされていないパラメータタイプです。"
+  },
+  {
+    "key": "PanelForm.error.parameterValue.required",
+    "value": "パラメータ値を入力してください。"
+  },
+  {
+    "key": "PanelForm.error.parameterValue.string",
+    "value": "文字列である必要があります。"
+  },
+  {
+    "key": "PanelForm.error.parameterValue.number",
+    "value": "数値である必要があります。"
+  },
+  {
+    "key": "PanelForm.error.parameterValue.time",
+    "value": "時刻の文字列である必要があります。"
+  },
+  {
+    "key": "PanelForm.error.parameterValue.stringArray",
+    "value": "文字列の配列である必要があります。"
+  },
+  {
+    "key": "PanelForm.error.parameterValue.numberArray",
+    "value": "数値の配列である必要があります。"
+  },
+  {
+    "key": "PanelForm.error.parameterValue.timeArray",
+    "value": "時刻の文字列配列である必要があります。"
+  },
+  {
+    "key": "PanelForm.error.parameterValue.object",
+    "value": "JSON オブジェクトである必要があります。"
+  },
+  {
+    "key": "PanelForm.error.parameterValue.objectArray",
+    "value": "オブジェクトの JSON 配列である必要があります。"
+  },
+  {
+    "key": "PanelForm.error.parameterValue.file",
+    "value": "ファイルオブジェクトである必要があります。"
+  },
+  {
+    "key": "Action.trialMissingSampleData",
+    "value": "サンドボックスにオブジェクトタイプ「{0}」のサンプルデータがないため、試行を完了できません。試行フォーム下部の「カスタムサンプルデータ（JSON）」を開いてサンプルレコードを入力し、もう一度お試しください。"
+  },
+  {
+    "key": "Action.trialMissingSampleDataGeneric",
+    "value": "サンドボックスにこのアクションが参照するオブジェクトのサンプルデータがありません。試行フォーム下部の「カスタムサンプルデータ（JSON）」を開いてサンプルレコードを入力し、もう一度お試しください。"
+  },
+  {
+    "key": "panels.action.trial.fields.output",
+    "value": "戻り値"
+  },
+  {
+    "key": "panels.action.trial.fields.technicalDetail",
+    "value": "技術詳細"
+  },
+  {
+    "key": "panels.action.trial.completedNoOutput",
+    "value": "アクションは完了しました（追加の戻り値はありません）。"
+  },
+  {
+    "key": "panels.action.trial.outputRowCount",
+    "value": "{0} 件の結果が返されました（完全な内容は技術詳細を開いて確認してください）。"
+  },
+  {
+    "key": "panels.action.trial.executionFailed",
+    "value": "サンドボックス試行の実行に失敗しました（エラーコード: ACTION_TRIAL_EXECUTION_FAILED）。元のエラー内容は下の技術詳細を開いて確認してください。"
+  },
+  {
+    "key": "panels.action.trial.technicalDetailToggle",
+    "value": "元の技術詳細を表示"
   }
 ]

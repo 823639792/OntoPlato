@@ -1,22 +1,22 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
+import { builtinPanelDir } from "@ontomato/builtin-panels";
 import { describe, expect, it } from "vitest";
 import * as panelCheck from "@ontomato/contracts/panel-check";
 
 const repoRoot = path.resolve(__dirname, "../../../../../..");
-const panelsRoot = path.join(repoRoot, "packages/ontology-manager/resources/builtin-panels");
 
 describe("agent-settings and agent-detail builtin panels", () => {
   it("pass builtin panel source checks without authoring violations", async () => {
     const { checkBuiltinPanelSource } = await import(
-      path.resolve(repoRoot, "skills/en/ontoplato-app-builder/scripts/panel-check.mjs")
+      path.resolve(repoRoot, "skills/en/ontoplato-panel-builder/scripts/panel-check.mjs")
     );
     const settingsResult = await checkBuiltinPanelSource(
-      path.join(panelsRoot, "agent-settings"),
+      builtinPanelDir("agent-settings"),
       { ...panelCheck, draftReadOperationIds: [] },
     );
     const detailResult = await checkBuiltinPanelSource(
-      path.join(panelsRoot, "agent-detail"),
+      builtinPanelDir("agent-detail"),
       { ...panelCheck, draftReadOperationIds: [] },
     );
     expect(settingsResult.panelId).toBe("builtin-product-agent-settings");
@@ -24,7 +24,7 @@ describe("agent-settings and agent-detail builtin panels", () => {
   });
 
   it("wire catalog avatars, deep-linked /new create state, and owner createForm admission", async () => {
-    const dir = path.join(panelsRoot, "agent-settings");
+    const dir = builtinPanelDir("agent-settings");
     const [json, html, module] = await Promise.all([
       readFile(path.join(dir, "panel.json"), "utf8").then((raw) => JSON.parse(raw)),
       readFile(path.join(dir, "panel.html"), "utf8"),
@@ -40,8 +40,8 @@ describe("agent-settings and agent-detail builtin panels", () => {
     expect(module).toContain("data.use(\"createForm\")");
   });
 
-  it("wire live header draft, section navigation, save bar, capability pickers, prompt preview, and clean header", async () => {
-    const dir = path.join(panelsRoot, "agent-detail");
+  it("wire live header draft, section navigation, capability pickers, prompt preview, and clean header", async () => {
+    const dir = builtinPanelDir("agent-detail");
     const [json, html, module] = await Promise.all([
       readFile(path.join(dir, "panel.json"), "utf8").then((raw) => JSON.parse(raw)),
       readFile(path.join(dir, "panel.html"), "utf8"),
@@ -54,16 +54,33 @@ describe("agent-settings and agent-detail builtin panels", () => {
       changeSummaryTitle: "detail.changeSummary",
       presentation: "tabs",
     });
+    expect(json.manifest.members.chat).toMatchObject({
+      component: "OperationButton",
+      target: "selected",
+      operation: "agents.createSession",
+      config: { triggerOnly: true, labelKey: "action.chatWithAgent" },
+    });
+    expect(json.manifest.state.selected.leaveWhenRemoved).toBe("catalogPath");
+    expect(json.manifest.members.remove).toMatchObject({
+      component: "OperationButton",
+      target: "selected",
+      operation: "agents.delete",
+      config: { type: "danger", plain: true, icon: "trash", hideWhenUnavailable: true },
+    });
+    expect(html).toContain('slot="remove"');
+    expect(html).not.toContain("<sdk-dropdown");
+    expect(module).not.toContain("onRemoveDone");
+    expect(module).not.toContain("usePanelOperation");
+    expect(html).toContain('operation="chat.createSession"');
+    expect(html).toContain("trigger-only");
+    expect(html).toContain('@trigger="openChat"');
     expect(html).toContain(':values="{ title: liveTitle, fallbackTitle: selectedKey }"');
     expect(html).toContain("#leading");
 
-    expect(html).toContain('class="agent-detail-savebar"');
-    for (const key of ["savebar.unsaved", "savebar.save", "savebar.discard"]) {
-      expect(html, `expected ${key} in the save bar template`).toContain(key);
-    }
-    for (const hook of ["dirtyItemCount", "saveDraft", "discardDraft"]) {
-      expect(module, `expected ${hook} in the save bar wiring`).toContain(hook);
-    }
+    expect(html).toContain(':draft="detailDraft"');
+    expect(html).not.toContain("agent-detail-savebar");
+    expect(module).not.toContain("dirtyItemCount");
+    expect(module).toContain("sectionHint.sharingSystem");
 
     expect(module).toContain(
       'const SECTION_KEYS = ["basics", "model", "prompt", "capabilities", "data", "sharing"];',

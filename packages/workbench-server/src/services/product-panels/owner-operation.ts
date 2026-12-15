@@ -1,0 +1,125 @@
+import type { panelOwnerReceiptSchema } from "@ontomato/contracts/panel-agent";
+import { getDefaultLocale, getLocale, resolveLocale } from "../../i18n";
+import type { RuntimeJsonObject } from "@ontomato/contracts/agent-runtime-values";
+import type { PanelOperationDeclaration, PanelReadOperationSectionDeclaration } from "@ontomato/contracts/panel-operations";
+import type { z } from "zod";
+import type { OwnerAuthErrorPolicy } from "./data-query-operations";
+
+/** Select an identity (or identities) from the target, submitted input or owner receipt. */
+export interface AffectedIdentity {
+  from: string;
+  objectType?: string;
+  optional?: boolean;
+}
+
+export type OwnerReadRequest = { path: string; authErrors?: OwnerAuthErrorPolicy } & (
+  | { httpErrors?: "ownerRead"; failureCode: string; failureKey: string }
+  | { httpErrors: "ownerCode"; failureCode?: never; failureKey?: never }
+);
+
+type ImpactFailure = {
+  failureCode?: string; failureKey?: string; failureStatus?: number; ownerRefusalCode?: boolean; authErrors?: OwnerAuthErrorPolicy;
+};
+
+export const COMMON_PANEL_ERROR_KEYS = {
+  draftIdPresent: "panels.common.draftIdPresent",
+  targetIdMismatch: "panels.common.targetIdMismatch",
+  targetReadFailed: "panels.common.targetReadFailed",
+} as const;
+
+export interface DeclaredOperation extends PanelOperationDeclaration {
+  objectType: string;
+  labelKey: string;
+  targetKey?: { const: string };
+  targetLabelKey?: string;
+  trimInput?: readonly string[];
+  /** The fixed instance and owner form read that supplies the description of its values. */
+  fixedForm?: { primaryKey: string; read: string };
+  inputForm?: { read: string; scope: "shared" | "target" };
+  localInputSchema?: RuntimeJsonObject;
+  resultSchema: RuntimeJsonObject;
+  resultSections?: readonly (Pick<PanelReadOperationSectionDeclaration, "id" | "kind"> & { labelKey: string })[];
+  readTarget?: "none" | "optionalObject" | "optionalFormTarget";
+  create?: boolean;
+  formTarget?: "draft";
+  /** A form save that a projection binds by operation ID. */
+  formBinding?: "operation";
+  requiredManagement: readonly string[];
+  availability?: { read: string };
+  record?: OwnerReadRequest & { labelField?: string; allowEmptyLabel?: boolean };
+  doneKey?: string;
+  fields?: Record<string, { titleKey: string; descriptionKey?: string; format?: string }>;
+  impact?: ImpactFailure & (
+    | ({ fromOwner: true; nullable?: boolean; whenInput?: { field: string; equals: string } } & (
+      OwnerReadRequest | { path: string; httpErrors: "ownerRecord"; failureCode: string; failureKey: string }
+    ))
+    | {
+        fromOwner?: false;
+        summaryKey: string;
+        dataSchema?: RuntimeJsonObject;
+        path?: string;
+        totalField?: string;
+        list?: { field: string; emptyKey: string; separatorKey: string };
+        defaults?: Record<string, number>;
+      }
+  );
+  request?: {
+    path: string;
+    body?: "input" | "call";
+    targetField?: string;
+    targetArrayField?: string;
+    defaults?: RuntimeJsonObject;
+    inputDefaults?: RuntimeJsonObject;
+    batch?: { groupBy: string | { source: "input" }; idsField: string };
+    multipart?: {
+      field: string;
+      part: string;
+      map: string;
+      jsonFields: string[];
+      invalidJson: { code: string; messageKey: string };
+    };
+    job?: "reExplain";
+    jobErrors?: Record<"timeout" | "failed" | "interrupted", { code: string; messageKey: string }> & {
+      preferTargetFailure?: boolean;
+    };
+    failureCode?: string;
+    failureKey?: string;
+    response?: "ownerReceipt";
+    authErrors?: OwnerAuthErrorPolicy;
+  };
+  result?: {
+    value?: RuntimeJsonObject;
+    valueField?: string;
+    fields?: string[];
+    created?: AffectedIdentity;
+    removed?: AffectedIdentity[];
+    includeType?: AffectedIdentity & { objectType: string; addType?: string };
+    download?: { from: string; titleKey: string; summaryKey: string };
+  } & (
+    | { objectTypes: string[]; objects: AffectedIdentity[] }
+    | { objectTypes?: never; objects?: never }
+  );
+}
+
+export type OperationText = (locale: string | undefined, key: string, params?: Record<string, unknown>) => string;
+
+/** Reads localized text exported from the Java owner catalog, falling back to default locale, English, then the key. */
+export function catalogTextFor(locales: Record<string, Record<string, string>>): OperationText {
+  return (locale, key, params) => {
+    const requested = locale ? resolveLocale(locale) : getLocale();
+    const text = locales[requested]?.[key] ?? locales[getDefaultLocale()]?.[key] ?? locales.en?.[key];
+    if (text === undefined) return key;
+    return params
+      ? text.replace(/\{(\w+)\}/g, (_, name: string) => (params[name] !== undefined ? String(params[name]) : `{${name}}`))
+      : text;
+  };
+}
+
+export type PanelOwnerReceipt = z.infer<typeof panelOwnerReceiptSchema>;
+
+export interface OperationOwner {
+  operations: readonly DeclaredOperation[];
+  text: OperationText;
+}
+
+export type BoundOperation = DeclaredOperation & Pick<OperationOwner, "text">;

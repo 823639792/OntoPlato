@@ -9,8 +9,11 @@ for (const [command, option] of [
 ]) {
   for (const value of ["abc", "Infinity", ""]) {
     test(`${command[0]} rejects ${JSON.stringify(value)} before HTTP (retired operations stay unavailable)`, () => {
+      const script = command[0].startsWith("prod-")
+        ? "skills/en/ontoplato-app-builder/scripts/ontomato.mjs"
+        : "skills/en/ontoplato-query/scripts/ontomato.mjs";
       const result = spawnSync(process.execPath, [
-        "skills/en/ontoplato-app-builder/scripts/ontomato.mjs", ...command, option, value,
+        script, ...command, option, value,
       ], {
         encoding: "utf8",
         env: { ...process.env, ONTOMATO_URL: "http://127.0.0.1:1", ONTOMATO_API_KEY: "test-only" },
@@ -29,7 +32,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { ontologyQueryCommand } from "../skills/en/ontoplato-analyst/scripts/client.mjs";
-import { panelRegistrationClient } from "../skills/en/ontoplato-app-builder/scripts/panel-registration.mjs";
+import { panelRegistrationClient } from "../skills/en/ontoplato-panel-builder/scripts/panel-registration.mjs";
 
 test("deletes a panel by ID without loading its obsolete definition", async () => {
   const received = [];
@@ -74,7 +77,7 @@ test("skill Action execution preserves complete explicit parameters and owner er
       : { success: false, message: "Missing parameter: optional" }));
   });
   await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
-  const run = parameters => promisify(execFile)(process.execPath, ["skills/en/ontoplato-app-builder/scripts/ontomato.mjs", "action", "execute", "test", JSON.stringify(parameters)], {
+  const run = parameters => promisify(execFile)(process.execPath, ["skills/en/ontoplato-capability-builder/scripts/capability.mjs", "action", "execute", "test", JSON.stringify(parameters)], {
     env: { ...process.env, ONTOMATO_URL: `http://127.0.0.1:${server.address().port}`, ONTOMATO_TK: "session-callback", ONTOMATO_EXECUTION_CALLBACK: "session-callback" },
   });
   try {
@@ -177,7 +180,11 @@ test("the app-builder CLI checks a workspace and registers with the current SDK"
   const assetChecksUrl = new URL("../packages/contracts/src/application-assets.ts", import.meta.url);
   const loader = new URL("../packages/contracts/node_modules/tsx/dist/loader.mjs", import.meta.url);
   const checkModule = `
-    export { panelComponentResultsSchema, panelComponentAcceptsResult, sdkGenericPanelReadResultIds } from ${JSON.stringify(checksUrl.href)};
+    export {
+      componentPackageRefSchema, componentReferenceIdSchema, implicitProjectionReadParameters,
+      packageComponentId, panelComponentAcceptsResult, panelComponentResultsSchema, panelPortAccepts,
+      parseComponentPackageRef, parseComponentReference, sdkGenericPanelReadResultIds,
+    } from ${JSON.stringify(checksUrl.href)};
     export { APPLICATION_ASSET_ROOT, isApplicationAssetSourcePath, scanPanelContentAssetReferences, validateApplicationAssetBytes, validateApplicationSourceTotalSize } from ${JSON.stringify(assetChecksUrl.href)};
     const ok = data => ({ success: true, data });
     const invalid = issues => ({ success: false, error: { issues } });
@@ -289,7 +296,7 @@ test("the app-builder CLI checks a workspace and registers with the current SDK"
       return { projection, placement };
     }
     export const appsSdkComponentDatum = (data, name) => data[name] ?? data["*"];
-    export const directReadDeclaration = (_projection, read) => ({ result: {
+    export const directReadDeclaration = (_projection, read) => ({ parameterMode: "fixed", params: {}, result: {
       list: "panelRecordList", query: "panelRecordQuery", record: "panelRecord", counts: "panelGroupCounts",
       form: "panelFormDescription", createForm: "panelFormDescription",
     }[read.read] });
@@ -317,7 +324,9 @@ test("the app-builder CLI checks a workspace and registers with the current SDK"
   const projectionPath = "/api/product-projections/tasks";
   const applicationPath = "/owner/platform/applications/app-acceptance";
   const usesPath = applicationPath + "/panel-uses";
+  const usesWritePath = "/api/platform/applications/app-acceptance/panel-uses";
   const applicationRecordPath = "/owner/platform/applications/catalogue/app-acceptance";
+  const builderPublishPath = "/api/app-builder/projects/app-template-two-entry/publish-source";
   const identityPath = "/owner/platform/applications/app-acceptance/identity";
   let identity = { names: { en: "Original" }, descriptions: { en: "Keep the description" }, icon: "settings" };
   const inlinePanelPath = "/api/product-panels/inline-panel";
@@ -421,8 +430,14 @@ test("the app-builder CLI checks a workspace and registers with the current SDK"
     } else if (request.url === identityPath && request.method === "PUT") {
       identity = body;
       response.end(JSON.stringify({ success: true, data: identity }));
-    } else if (request.url === usesPath) response.end(JSON.stringify({ success: true, data: { panelUses: [] } }));
-    else {
+    } else if (request.url === usesPath && request.method === "GET") {
+      response.statusCode = 404;
+      response.end(JSON.stringify({ error: "Not found" }));
+    } else if (request.url === usesWritePath && request.method === "PUT") {
+      response.end(JSON.stringify({ success: true, data: { panelUses: [] } }));
+    } else if (request.url === builderPublishPath && request.method === "POST") {
+      response.end(JSON.stringify({ appId: "app-template-two-entry", releaseId: "release-1", commit: "c".repeat(40) }));
+    } else {
       response.statusCode = 404;
       response.end(JSON.stringify({ error: "Unexpected request" }));
     }
@@ -430,10 +445,20 @@ test("the app-builder CLI checks a workspace and registers with the current SDK"
   await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
   const base = `http://127.0.0.1:${server.address().port}`;
   const directory = await mkdtemp(join(tmpdir(), "ontomato-panel-check-"));
-  const run = (...args) => promisify(execFile)(process.execPath, ["--import", loader.href, "skills/en/ontoplato-app-builder/scripts/ontomato.mjs", ...args, "--workspace", workspaceId], {
-    env: { ...process.env, ONTOMATO_WORKBENCH_URL: base, ONTOMATO_ONTOLOGY_URL: base + "/owner",
-      ONTOMATO_API_KEY: "author-key" },
-  });
+  const run = (...args) => {
+    const isAppCli = args[0] === "workspace"
+      || args[0] === "agent"
+      || (args[0] === "panel" && ["preview", "register", "applications", "uses"].includes(args[1]))
+      || (args[0] === "panel" && args[1] === "delete" && args[2] === "application");
+    const script = isAppCli
+      ? "skills/en/ontoplato-app-builder/scripts/ontomato.mjs"
+      : "skills/en/ontoplato-panel-builder/scripts/ontomato.mjs";
+    const cliArgs = isAppCli ? [script, ...args, "--workspace", workspaceId] : [script, ...args];
+    return promisify(execFile)(process.execPath, ["--import", loader.href, ...cliArgs], {
+      env: { ...process.env, ONTOMATO_WORKBENCH_URL: base, ONTOMATO_ONTOLOGY_URL: base + "/owner",
+        ONTOMATO_API_KEY: "author-key" },
+    });
+  };
   try {
     const catalog = await run("sdk", "read", "components.json");
     assert.equal(JSON.parse(catalog.stdout).version, sdkVersion);
@@ -453,7 +478,7 @@ test("the app-builder CLI checks a workspace and registers with the current SDK"
       ["GET", "/api/apps-sdk/current", undefined, "author-key"],
       ["GET", `${sdkPath}/node/panel-check.mjs`, undefined, "author-key"],
       ["PUT", panelPath, { ...input, revision: 7 }, "author-key"],
-      ["PUT", usesPath, application, "author-key"],
+      ["PUT", usesWritePath, application, "author-key"],
     ]);
     await assert.rejects(run("panel", "register", JSON.stringify({
       panels: [{ id: "acceptance-panel", mode: "update", revision: 7, input }],
@@ -473,12 +498,12 @@ test("the app-builder CLI checks a workspace and registers with the current SDK"
     await run("panel", "register", JSON.stringify(identityMaterial));
     assert.deepEqual(requests.splice(0).slice(2).map(([method, url, body]) => [method, url, body]), [
       ["GET", applicationRecordPath, undefined],
-      ["PUT", usesPath, application],
+      ["PUT", usesWritePath, application],
       ["PUT", identityPath, { names: { en: "Updated" }, descriptions: { en: "Keep the description" }, icon: "folder" }],
     ]);
     await run("panel", "register", JSON.stringify(identityMaterial));
     assert.deepEqual(requests.splice(0).slice(2).map(([method, url]) => [method, url]), [
-      ["GET", applicationRecordPath], ["PUT", usesPath],
+      ["GET", applicationRecordPath], ["PUT", usesWritePath],
     ]);
     const material = { panels: [{ id: "acceptance-panel", mode: "update", revision: 7, input: { ...input, sdkVersion } }] };
     await assert.rejects(run("panel", "register", JSON.stringify(material)), error => error.stderr.includes("The current SDK refuses sdkVersion"));
@@ -623,11 +648,27 @@ test("the app-builder CLI checks a workspace and registers with the current SDK"
     const readJson = async file => JSON.parse(await readFile(file, "utf8"));
     const scaffoldApp = await readJson(join(draft, "application.json"));
     assert.equal(JSON.parse(scaffold.stdout).entry, scaffoldApp.entry.path);
+    assert.deepEqual(scaffoldApp.panelUses[0].inputs, { detailPath: { literal: "/applications/app-template-two-entry/detail" } });
+    assert.deepEqual(scaffoldApp.panelUses[1].inputs, { catalogPath: { literal: "/applications/app-template-two-entry/catalog" } });
+    const [scaffoldCatalogDir, scaffoldDetailDir] = scaffoldApp.panelUses.map(({ panelId }) => join(draft, "panels", panelId));
+    assert.equal((await readJson(join(scaffoldCatalogDir, "panel.json"))).manifest.state.detailPath.external, true);
+    assert.equal((await readJson(join(scaffoldDetailDir, "panel.json"))).manifest.state.catalogPath.external, true);
+    assert.equal((await readFile(join(scaffoldCatalogDir, "panel.mjs"), "utf8")).includes("DETAIL_PATH"), false);
+    assert.equal((await readFile(join(scaffoldDetailDir, "panel.mjs"), "utf8")).includes("CATALOG_PATH"), false);
     assert.equal(requests.some(([method]) => method !== "GET"), false);
     assert.equal(JSON.parse((await run("panel", "check", draft)).stdout).status, "valid");
-    await assert.rejects(run("panel", "register", draft), error =>
-      error.stderr.includes("Publish application source through the Application Builder page"));
-    assert.equal(requests.some(([method]) => method !== "GET"), false);
+    // An application directory is published only through its Application Builder project.
+    assert.equal((await run("panel", "register", draft)).stdout, "application app-template-two-entry\n");
+    const handedOff = requests.splice(0).filter(([method]) => method !== "GET");
+    assert.deepEqual(handedOff.map(([method, url]) => [method, url]), [["POST", builderPublishPath]]);
+    const { files } = handedOff[0][2];
+    assert.ok(files.some(file => file.path === "application.json") && files.some(file => file.path.startsWith("panels/")));
+    for (const file of files) assert.deepEqual(Buffer.from(file.content, "base64"), await readFile(join(draft, file.path)));
+    const draftAppFile = join(draft, "application.json");
+    await writeFile(draftAppFile, JSON.stringify({ ...scaffoldApp, initialOpenEntryIds: [...scaffoldApp.initialOpenEntryIds, "missing-use"] }));
+    await assert.rejects(run("panel", "check", draft), error =>
+      error.stderr.includes("initialOpenEntryIds[2] 'missing-use' is not the id of an entry in panelUses"));
+    await writeFile(draftAppFile, JSON.stringify(scaffoldApp));
 
     const review = join(directory, "review");
     await run("panel", "scaffold", "platform:ReviewQueue", review, "--operation", "reviews.approve", "--batch", "reviews.approve");
@@ -687,7 +728,9 @@ test("the app-builder CLI checks a workspace and registers with the current SDK"
       }));
       for (const command of ["check", "register"]) {
         await assert.rejects(run("panel", command, detailDir), error =>
-          error.stderr.includes(`Application update does not accept ${key}`) && error.stderr.includes("optional framePanelId"));
+          error.stderr.includes(`Application update does not accept ${key}.`)
+          && error.stderr.includes("optional framePanelId, theme, delivery and declaration")
+          && error.stderr.includes("first created") === (key === "initialOpenEntryIds"));
       }
     }
     assert.equal(requests.filter(([method]) => method === "PUT").length, 0);
@@ -752,6 +795,12 @@ test("the app-builder CLI checks a workspace and registers with the current SDK"
         },
       }],
     };
+    const chatWithoutOpening = structuredClone(chatRegistration);
+    delete chatWithoutOpening.applications[0].input.initialOpenEntryIds;
+    await writeFile(join(chatDir, "registration.json"), JSON.stringify(chatWithoutOpening));
+    await assert.rejects(run("panel", "check", chatDir), error =>
+      error.stderr.includes("application app-chat-only: Application creation requires initialOpenEntryIds")
+      && error.stderr.includes("inMenu: false"));
     await writeFile(join(chatDir, "registration.json"), JSON.stringify(chatRegistration));
     await assert.rejects(run("panel", "check", chatDir), error =>
       error.stderr.includes('mounts AgentChat and must set "pageComposer": "none"'));
@@ -1028,7 +1077,7 @@ test("App Builder uses the single save -> trial -> publish Action lifecycle with
     } else if (request.url === "/ontology/action/setStatus") {
       publishAttempt += 1;
       const refusals = [
-        { id: "saved", outcome: "refusal", code: "ACTION_EXPLANATION_REQUIRED", error: { message: "Explanation missing" } },
+        { id: "saved", outcome: "refusal", code: "FUNCTION_EXPLANATION_FAILED", error: { message: "Code explanation failed: Model request timed out" } },
         { id: "saved", outcome: "refusal", code: "ACTION_TRIAL_REQUIRED", error: { message: "Trial required" } },
         { id: "saved", outcome: "success", data: { id: "saved", status: "PUBLISHED" } },
       ];
@@ -1041,13 +1090,13 @@ test("App Builder uses the single save -> trial -> publish Action lifecycle with
   try {
     const base = `http://127.0.0.1:${server.address().port}`;
     const run = (...args) => promisify(execFile)(process.execPath, [
-      "skills/en/ontoplato-app-builder/scripts/ontomato.mjs", "action", ...args,
+      "skills/en/ontoplato-capability-builder/scripts/capability.mjs", "action", ...args,
     ], { env: { ...process.env, ONTOMATO_ONTOLOGY_URL: base + "/ontology", ONTOMATO_API_KEY: "save-key" } });
 
     const saved = await run("save", JSON.stringify(definition));
     assert.equal(JSON.parse(saved.stdout).status, "PENDING_REVIEW");
-    await assert.rejects(run("generate", "--save", JSON.stringify(definition)), /usage: scripts\/ontomato\.mjs/);
-    await assert.rejects(run("publish", "saved"), /ACTION_EXPLANATION_REQUIRED/);
+    await assert.rejects(run("generate", "--save", JSON.stringify(definition)), /usage: scripts\/capability\.mjs/);
+    await assert.rejects(run("publish", "saved"), /FUNCTION_EXPLANATION_FAILED/);
     await assert.rejects(run("publish", "saved"), /ACTION_TRIAL_REQUIRED/);
 
     const pureTrial = await run("trial", "saved");
@@ -1076,7 +1125,41 @@ test("App Builder uses the single save -> trial -> publish Action lifecycle with
   } finally { await new Promise(resolve => server.close(resolve)); }
 });
 
-test("process-admin and workflow-maker clients call single POST /action/trial and surface failures", async () => {
+test("MetricView publish sends the first-publication audience through setStatus", async () => {
+  const requests = [];
+  const server = createServer(async (request, response) => {
+    let text = "";
+    for await (const chunk of request) text += chunk;
+    const body = JSON.parse(text);
+    requests.push({ path: request.url, body });
+    response.setHeader("content-type", "application/json");
+    const item = body.publicationAccess
+      ? { id: "m-1", outcome: "success", data: { id: "m-1", status: "PUBLISHED" } }
+      : { id: "m-1", outcome: "refusal", code: "FIRST_PUBLICATION_AUDIENCE_REQUIRED", error: { message: "Choose who can use this definition on first publication." } };
+    response.end(JSON.stringify({ success: true, data: { items: [item] } }));
+  });
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const base = `http://127.0.0.1:${server.address().port}`;
+    const run = (...args) => promisify(execFile)(process.execPath, [
+      "skills/en/ontoplato-capability-builder/scripts/capability.mjs", "metric-view", "publish", "m-1", ...args,
+    ], { env: { ...process.env, ONTOMATO_ONTOLOGY_URL: base + "/ontology", ONTOMATO_API_KEY: "publish-key" } });
+
+    await assert.rejects(run(), /FIRST_PUBLICATION_AUDIENCE_REQUIRED/);
+    assert.equal(JSON.parse((await run("--access", "self")).stdout).status, "PUBLISHED");
+    assert.equal(JSON.parse((await run("--access", "domain")).stdout).status, "PUBLISHED");
+    await run("--access", "policy:p-1");
+    await assert.rejects(run("--access", "private"), /--access requires self, domain, or policy:<policyId>/);
+    assert.deepEqual(requests, [
+      { path: "/ontology/metricView/setStatus", body: { ids: ["m-1"], status: "PUBLISHED" } },
+      { path: "/ontology/metricView/setStatus", body: { ids: ["m-1"], status: "PUBLISHED", publicationAccess: { kind: "self" } } },
+      { path: "/ontology/metricView/setStatus", body: { ids: ["m-1"], status: "PUBLISHED", publicationAccess: { kind: "domain" } } },
+      { path: "/ontology/metricView/setStatus", body: { ids: ["m-1"], status: "PUBLISHED", publicationAccess: { kind: "policy", policyId: "p-1" } } },
+    ]);
+  } finally { await new Promise(resolve => server.close(resolve)); }
+});
+
+test("capability-builder CLI calls POST /action/trial and surfaces failures (workflow-admin no longer owns action commands)", async () => {
   const sample = { objDatas: [{ className: "ticket", rows: [{ id: "tk-1" }] }], relDatas: [], vectorDatas: [] };
   const parameters = { ticket_id: "tk-1" };
   const requests = [];
@@ -1085,9 +1168,7 @@ test("process-admin and workflow-maker clients call single POST /action/trial an
     for await (const chunk of request) text += chunk;
     const body = text ? JSON.parse(text) : undefined;
     response.setHeader("content-type", "application/json");
-    if (request.url === "/ontology/user/getCur") {
-      response.end(JSON.stringify({ success: true, data: { id: "u-1", loginCode: "admin", domainId: "d-1" } }));
-    } else if (request.url === "/ontology/action/trial") {
+    if (request.url === "/ontology/action/trial") {
       requests.push({ path: request.url, body });
       if (body.id === "refused") {
         response.end(JSON.stringify({ success: false, code: "ACTION_TRIAL_FORBIDDEN", message: "forbidden" }));
@@ -1106,16 +1187,18 @@ test("process-admin and workflow-maker clients call single POST /action/trial an
     const env = { ...process.env, ONTOMATO_ONTOLOGY_URL: base + "/ontology", ONTOMATO_TK: "test-token" };
     const runClient = (script, ...args) => promisify(execFile)(process.execPath, [script, ...args], { env });
 
-    const adminClient = "skills/zh/ontoplato-workflow-admin/scripts/client.mjs";
-
-    const adminOk = await runClient(adminClient, "action-trial", "act-1", JSON.stringify({ sample, parameters }));
-    assert.equal(JSON.parse(adminOk.stdout).passed, true);
-    await assert.rejects(runClient(adminClient, "action-trial", "act-1", JSON.stringify({ parameters: { fail: true } })), error => {
+    const capClient = "skills/zh/ontoplato-capability-builder/scripts/capability.mjs";
+    const ok = await runClient(capClient, "action", "trial", "act-1", "--sample", JSON.stringify(sample), "--parameters", JSON.stringify(parameters));
+    assert.equal(JSON.parse(ok.stdout).passed, true);
+    await assert.rejects(runClient(capClient, "action", "trial", "act-1", "--parameters", JSON.stringify({ fail: true })), error => {
       assert.equal(JSON.parse(error.stdout).passed, false);
       return true;
     });
-    await assert.rejects(runClient(adminClient, "action-trial", "refused"), /ACTION_TRIAL_FORBIDDEN/);
-    await assert.rejects(runClient(adminClient, "action-trial", "act-1", JSON.stringify({ ticket_id: "tk-1" })), /仅接受 sample 和 parameters/);
+    await assert.rejects(runClient(capClient, "action", "trial", "refused"), /ACTION_TRIAL_FORBIDDEN/);
+
+    // Workflow admin no longer exposes action-trial; calling it prints usage without hitting /action/trial.
+    const adminHelp = await runClient("skills/zh/ontoplato-workflow-admin/scripts/client.mjs", "action-trial", "act-1");
+    assert.match(adminHelp.stdout, /ontoplato-capability-builder/);
 
     assert.deepEqual(requests, [
       { path: "/ontology/action/trial", body: { id: "act-1", sample, parameters } },
@@ -1153,8 +1236,8 @@ test("standalone MetricView authoring closes its window when the function test f
   try {
     const base = `http://127.0.0.1:${server.address().port}`;
     await assert.rejects(promisify(execFile)(process.execPath, [
-      "skills/en/ontoplato-app-builder/scripts/ontomato.mjs", "metric-view", "generate", "--save",
-      "--workspace", "workspace", JSON.stringify(definition),
+      "skills/en/ontoplato-capability-builder/scripts/capability.mjs", "metric-view", "generate", "--save",
+      JSON.stringify(definition),
     ], { env: { ...process.env, ONTOMATO_SKILL_SCENARIO: "external", ONTOMATO_RUN_ID: "",
       ONTOMATO_AUTHORING_URL: "", ONTOMATO_EXECUTION_CALLBACK: "", ONTOMATO_WORKBENCH_URL: base,
       ONTOMATO_ONTOLOGY_URL: base + "/ontology", ONTOMATO_API_KEY: "external-key" } }), /Sample query failed/);
@@ -1179,8 +1262,8 @@ test("panel check validates application.json entry.home, declaration/entry icons
 
   const dir = await mkdtemp(join(tmpdir(), "app-check-real-"));
   const checksHref = pathToFileURL(resolve("packages/contracts/src/panel-check.ts")).href;
-  const panelCheckHref = pathToFileURL(resolve("skills/en/ontoplato-app-builder/scripts/panel-check.mjs")).href;
-  const panelRegHref = pathToFileURL(resolve("skills/en/ontoplato-app-builder/scripts/panel-registration.mjs")).href;
+  const panelCheckHref = pathToFileURL(resolve("skills/en/ontoplato-panel-builder/scripts/panel-check.mjs")).href;
+  const panelRegHref = pathToFileURL(resolve("skills/en/ontoplato-panel-builder/scripts/panel-registration.mjs")).href;
   const loaderHref = pathToFileURL(resolve("packages/contracts/node_modules/tsx/dist/loader.mjs")).href;
   const runRealCheck = source => promisify(execFile)(
     process.execPath,

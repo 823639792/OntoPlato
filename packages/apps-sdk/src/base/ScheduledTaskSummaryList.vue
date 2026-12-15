@@ -1,23 +1,23 @@
 <script setup lang="ts">
 import { computed, inject, ref } from "vue";
 import { ElSwitch } from "element-plus/es/components/switch/index";
-import { appIcon, hasAppIcon } from "@ontomato/platform-shell/icons";
+import { appIcon, hasAppIcon } from "@ontomato/foundation-ui/icons";
 import { panelRowOperationKey } from "@ontomato/contracts/panel-projection";
 import type { RuntimeJsonValue } from "@ontomato/contracts/agent-runtime-values";
 import { useI18n } from "vue-i18n";
 import { DataState, type DataStateResult } from "@ontomato/foundation-ui/data-state";
-import { panelContextKey } from "../panel/context";
-import { admittedOperations } from "../panel/member-operations";
-import { panelMemberKey, useMemberData, useMemberOutput, useMemberParam, useMemberRefresh } from "../panel/member";
-import type { PlatformObjectRecord } from "../panel/platform-objects";
-import { stateObject, type PanelFieldValue } from "../panel/state";
-import { useDataStateLabels } from "./data-state-labels";
+import { panelContextKey } from "@ontomato/panel-runtime/core/context";
+import { admittedOperations } from "@ontomato/panel-runtime/core/member-operations";
+import { panelMemberKey, useMemberData, useMemberOutput, useMemberParam, useMemberRefresh } from "@ontomato/panel-runtime/core/member";
+import type { PlatformObjectRecord } from "@ontomato/panel-runtime/core/platform-objects";
+import { stateObject, type PanelFieldValue } from "@ontomato/panel-runtime/core/state";
+import { useDataStateLabels } from "@ontomato/panel-runtime/core/data-state-labels";
 import { resolveLocalizedText } from "./localized-text";
 import ObjectListRowActions, { type ResolvedRowActionItem } from "./ObjectListRowActions.vue";
 import { matchesRowActionWhen, resolveRowOperationParams, resolveRowOperationTarget } from "./object-list-actions";
-import { formatOperationOutcome, type OperationOutcome } from "./operation-dispatch";
-import { isActionValuesEnvelope, wrapActionOperationInput } from "./operation-input-schema";
-import type { ObjectListRef } from "./object-list-types";
+import { formatOperationOutcome, type OperationOutcome } from "@ontomato/panel-runtime/core/operation-dispatch";
+import { isActionValuesEnvelope, wrapActionOperationInput } from "@ontomato/panel-runtime/core/operation-input-schema";
+import type { ObjectListRef } from "@ontomato/panel-runtime/core/object-list-types";
 import { rawRecordField } from "./record-field";
 import type { ScheduledTaskCardActions, ScheduledTaskPresentation, ScheduledTaskSummaryItem } from "./scheduled-task-summary-types";
 import UnavailableTooltip from "./UnavailableTooltip.vue";
@@ -40,6 +40,8 @@ const props = withDefaults(
     resolveLabel?: string;
     /** Whether to display the conditional inline resolve button on rows requiring intervention (default `true`). */
     showResolveAction?: boolean;
+    /** Displays state without offering the enabled switch or intervention action. */
+    readonly?: boolean;
     /** Optional panel message key or literal empty state message when no tasks require attention. */
     emptyText?: string;
   }>(),
@@ -48,6 +50,7 @@ const props = withDefaults(
     maxPerGroup: 6,
     resolveLabel: undefined,
     showResolveAction: true,
+    readonly: false,
     emptyText: undefined,
   },
 );
@@ -277,6 +280,8 @@ function statusText(task: ScheduledTaskSummaryItem): string {
   }
   if (task.lastRunStatus === "failed") return translate("ontology.productHomeTaskFailed", isZh.value ? "执行失败" : "Failed");
   if (task.lastRunStatus === "skipped") return translate("ontology.productHomeTaskSkipped", isZh.value ? "已跳过" : "Skipped");
+  if (task.lastRunStatus === "cancelled") return t("platformSchedules.runStatus.cancelled");
+  if (task.lastRunStatus === "queued") return t("platformSchedules.runStatus.queued");
   return translate("ontology.productHomeTaskPending", isZh.value ? "待运行" : "Pending");
 }
 
@@ -345,6 +350,7 @@ function applicationIcon(task: ScheduledTaskSummaryItem) {
   if (task.applicationIcon && hasAppIcon(task.applicationIcon)) return appIcon(task.applicationIcon);
   if (task.targetKind === "workflow") return appIcon("workflow");
   if (task.targetKind === "action") return appIcon("play");
+  if (task.targetKind === "agentMailbox") return appIcon("bot");
   const kind = task.applicationType === "agent" ? "bot" : task.applicationType;
   if (kind && hasAppIcon(kind)) return appIcon(kind);
   return appIcon(task.applicationId && hasAppIcon(task.applicationId) ? task.applicationId : "app-window");
@@ -362,10 +368,12 @@ function runStatus(task: ScheduledTaskSummaryItem): string {
     return t("platformSchedules.runStatus.workflowStarted");
   }
   switch (status) {
+    case "queued":
     case "running":
     case "completed":
     case "failed":
     case "skipped":
+    case "cancelled":
       return t(`platformSchedules.runStatus.${status}`);
     default:
       return status || t("platformSchedules.card.neverRun");
@@ -389,7 +397,7 @@ function cardOperation(task: ScheduledTaskSummaryItem, name: string) {
   if (rowOperation?.available === false) reason = rowOperation.unavailable?.reason || t("platform.dataForbidden");
   else if (descriptor?.unavailable) reason = descriptor.unavailable.reason || t("platform.memberUnavailable");
   else if (state?.status === "forbidden") reason = state.reason || t("platform.dataForbidden");
-  else if (state?.status === "error") reason = state.message;
+  else if (state?.status === "error") reason = state.error.message || state.error.code;
   else if (state?.status === "loading") reason = t("platformSchedules.notice.loading");
   else if (!descriptor || !binding || target === undefined) reason = t("platform.memberUnavailable");
   else if (name === toggleOperation && (descriptor.effect !== "write" || target?.kind !== "object" || task.revision == null)) {
@@ -477,7 +485,7 @@ async function dispatchCardOperation(task: ScheduledTaskSummaryItem, name: strin
     if (!outcome || outcome.kind === "batch") {
       operationErrors.value[key] = t("platform.operationUnknown", { message: "" });
     } else if (outcome.kind === "success") {
-      panel.notify({ kind: "success", text: formatOperationOutcome(outcome, t) });
+      panel.notify({ kind: outcome.tone ?? "success", text: formatOperationOutcome(outcome, t) });
     } else {
       operationErrors.value[key] = formatOperationOutcome(outcome, t);
     }
@@ -496,7 +504,7 @@ async function dispatchCardOperation(task: ScheduledTaskSummaryItem, name: strin
       :result="{ ...staleError, retry: staleError.retry ?? refreshRows ?? undefined }"
       :labels="labels"
     />
-    <DataState :result="resolvedData" :labels="labels" v-slot="{ value }">
+    <DataState v-slot="{ value }" :result="resolvedData" :labels="labels">
       <div v-if="presentation === 'cards'" class="sdk-sts-cards" :aria-busy="cardsRefreshing">
         <article
           v-for="task in value"
@@ -517,7 +525,7 @@ async function dispatchCardOperation(task: ScheduledTaskSummaryItem, name: strin
               <span class="sdk-sts-dot" :class="statusDotClass(task)" aria-hidden="true" />
               {{ task.stateLabel || statusText(task) }}
             </span>
-            <span v-if="!task.statusCode || task.statusCode === 'PUBLISHED'" class="sdk-sts-card-switch" @click.stop>
+            <span v-if="!readonly && (!task.statusCode || task.statusCode === 'PUBLISHED')" class="sdk-sts-card-switch" @click.stop>
               <UnavailableTooltip
                 :reason="switches.get(taskKey(task))?.reason"
                 :label="t('platformSchedules.card.switch', { title: task.title })"
@@ -659,7 +667,7 @@ async function dispatchCardOperation(task: ScheduledTaskSummaryItem, name: strin
             <div class="sdk-sts-row-actions">
               <slot name="row-actions" :task="task" :needs-intervention="needsIntervention(task)">
                 <button
-                  v-if="showResolveAction && needsIntervention(task)"
+                  v-if="!readonly && showResolveAction && needsIntervention(task)"
                   type="button"
                   class="sdk-sts-resolve-btn"
                   data-testid="scheduled-task-resolve"

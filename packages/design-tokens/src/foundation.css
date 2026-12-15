@@ -3,7 +3,7 @@
    ========================================
    Type, spacing, shape, density, shell sizes, elevation and motion, plus the Element Plus component variables that
    the global colour variables do not reach: the only place these values are written (DESIGN.md keeps the role names
-   and rules). The workbench loads this through @ontomato/workbench-ui style.css; the Ontology Service page imports it
+   and rules). The unified frontend loads this through @ontomato/platform-web; standalone pages may import it
    directly. Colours are not here: the product brand source generates them (src/index.ts). */
 
 @import "./components.css";
@@ -94,6 +94,7 @@
   --control-height-sm: 28px;
   --control-height-inline: 24px;
   --control-height: 32px;
+  --page-action-height: 32px;
   --control-height-lg: 40px;
   --nav-row-height: 32px;
   --list-row-height: 44px;
@@ -130,6 +131,11 @@
   --shell-composer-control: var(--control-height);
   /* The room under the composer at the foot of what it sits on: the conversation's and a page's own, one value. */
   --shell-composer-foot: var(--spacing-lg);
+  /*
+   * Where the folded composer button starts over a page until the reader drags it: above a full-page list's pagination
+   * row, whose top stands 56px over the page foot (a 24px gutter and a 32px row), so the row's last controls stay reachable.
+   */
+  --shell-composer-fab-foot: 72px;
   --shell-list-panel: 264px;
   --shell-inspector: 320px;
   --shell-content-max: 960px;

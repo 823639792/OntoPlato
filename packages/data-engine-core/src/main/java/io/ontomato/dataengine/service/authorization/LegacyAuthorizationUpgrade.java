@@ -17,7 +17,9 @@ import io.ontomato.dataengine.migration.OfflineDataEngineMigration;
 import io.ontomato.dataengine.service.ExecutionTarget;
 import io.ontomato.dataengine.service.agent.OntologyAgentStore;
 import io.ontomato.dataengine.service.authorization.AuthorizationService.*;
+import io.ontomato.dataengine.service.sys.PostSvc;
 import io.ontomato.dataengine.util.SystemUtils;
+import io.ontomato.dataengine.productstorage.PresetAgentInitializer;
 import java.io.BufferedWriter;
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -28,10 +30,12 @@ import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.UUID;
 import java.util.stream.Collectors;
@@ -54,8 +58,7 @@ public final class LegacyAuthorizationUpgrade {
             if (management()) return new Management(key);
             var target = in(domain);
             return switch (verb) {
-                case ENTER -> new Entry(target);
-                case CREATE -> new Create(target.kind());
+                case ENTER -> new Entry(target, facts);
                 case EXECUTE -> new AuthorizationService.Action(target, new Standalone(),
                         ExecutionTarget.LIVE, facts);
                 default -> new ObjectAccess(target, verb, facts);
@@ -73,42 +76,71 @@ public final class LegacyAuthorizationUpgrade {
                   List<String> roleIds, List<String> organizationGrantIds, String outcome, String reason,
                   String sourceBasis) {}
 
+    public record ManagementGroupReport(List<SavePermissionReconfiguration.Item> reconfigurationRequired) {
+        public String toMarkdown() {
+            var report = new StringBuilder("## 需要重新配置的组\n\n");
+            if (reconfigurationRequired.isEmpty()) return report.append("无。\n").toString();
+            report.append("| 域 | 角色或策略 ID | 对象种类或入口 | 缺失项 |\n");
+            report.append("| --- | --- | --- | --- |\n");
+            for (var item : reconfigurationRequired) {
+                switch (item) {
+                    case SavePermissionReconfiguration.Impact impact -> report.append("| ").append(impact.domainId())
+                            .append(" | ").append(impact.roleId()).append(" | ").append(impact.objectKind())
+                            .append(" | ").append(impact.requiredOperation()).append(" |\n");
+                    case SavePermissionReconfiguration.MissingTarget missing -> report.append("| ").append(missing.domainId())
+                            .append(" | ").append(missing.policyId()).append(" | ").append(missing.entryId())
+                            .append(" | ").append(missing.label()).append(" |\n");
+                }
+            }
+            return report.toString();
+        }
+    }
+
     private final JdbcTemplate jdbc;
     private final TransactionTemplate transactions;
     private final SysPostDao posts;
+    private final PostSvc postSvc;
     private final SysRolePostRltDao links;
     private final SysRoleUserRltDao assignments;
     private final JdbcAuthorizationStore store;
     private final AuthorizationService authorization;
     private final AuthorizationPolicies policies;
+    private final SavePermissionReconfiguration reconfiguration;
     private final PresetAgentPolicies presets;
     private final ActionDao actions;
     private final ApplicationEntryPolicies entries;
+    private final PresetAgentInitializer presetInitializer;
 
     LegacyAuthorizationUpgrade(JdbcTemplate jdbc, TransactionTemplate transactions, SysPostDao posts,
-                               SysRolePostRltDao links, SysRoleUserRltDao assignments, JdbcAuthorizationStore store,
-                               AuthorizationService authorization, AuthorizationPolicies policies,
-                               PresetAgentPolicies presets, ActionDao actions, ApplicationEntryPolicies entries) {
+                               PostSvc postSvc, SysRolePostRltDao links, SysRoleUserRltDao assignments,
+                               JdbcAuthorizationStore store, AuthorizationService authorization,
+                               AuthorizationPolicies policies, SavePermissionReconfiguration reconfiguration,
+                               PresetAgentPolicies presets, ActionDao actions, ApplicationEntryPolicies entries, PresetAgentInitializer presetInitializer) {
         this.jdbc = jdbc;
         this.transactions = transactions;
         this.posts = posts;
+        this.postSvc = postSvc;
         this.links = links;
         this.assignments = assignments;
         this.store = store;
         this.authorization = authorization;
         this.policies = policies;
+        this.reconfiguration = reconfiguration;
         this.presets = presets;
         this.actions = actions;
         this.entries = entries;
+        this.presetInitializer = presetInitializer;
     }
 
     private static LegacyAuthorizationUpgrade assemble(ApplicationContext context) {
         return new LegacyAuthorizationUpgrade(context.getBean(JdbcTemplate.class),
                 context.getBean(TransactionTemplate.class), context.getBean(SysPostDao.class),
-                context.getBean(SysRolePostRltDao.class), context.getBean(SysRoleUserRltDao.class),
-                context.getBean(JdbcAuthorizationStore.class), context.getBean(AuthorizationService.class),
-                context.getBean(AuthorizationPolicies.class), context.getBean(PresetAgentPolicies.class),
-                context.getBean(ActionDao.class), context.getBean(ApplicationEntryPolicies.class));
+                context.getBean(PostSvc.class), context.getBean(SysRolePostRltDao.class),
+                context.getBean(SysRoleUserRltDao.class), context.getBean(JdbcAuthorizationStore.class),
+                context.getBean(AuthorizationService.class), context.getBean(AuthorizationPolicies.class),
+                context.getBean(SavePermissionReconfiguration.class), context.getBean(PresetAgentPolicies.class),
+                context.getBean(ActionDao.class), context.getBean(ApplicationEntryPolicies.class),
+                context.getBean(PresetAgentInitializer.class));
     }
 
     public static void main(String[] args) throws Exception {
@@ -116,7 +148,7 @@ public final class LegacyAuthorizationUpgrade {
             try (var context = OfflineDataEngineMigration.offlineContext(args[0])) {
                 context.refresh();
                 prepareTriggerCreate(context.getBean(JdbcTemplate.class), context.getBean(TransactionTemplate.class),
-                        context.getBean(JdbcAuthorizationStore.class));
+                        context.getBean(ApplicationEntryPolicies.class));
             }
             return;
         }
@@ -129,17 +161,36 @@ public final class LegacyAuthorizationUpgrade {
             return;
         }
         var plan = mapper.readValue(Path.of(args[1]).toFile(), Plan.class);
+        Path resultsPath = Path.of(args[2]);
+        ManagementGroupReport report;
         try (var context = OfflineDataEngineMigration.offlineContext(args[0]);
-             var output = Files.newBufferedWriter(Path.of(args[2]), StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)) {
+             var output = Files.newBufferedWriter(resultsPath, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)) {
             context.refresh();
-            assemble(context).run(plan, mapper, output);
+            context.getBean(io.ontomato.dataengine.applications.ApplicationCatalogUpgrade.Builtins.class).reconcile();
+            report = assemble(context).run(plan, mapper, output);
         }
+        writeManagementGroupReportFiles(resultsPath, report, mapper);
     }
 
-    static void prepareTriggerCreate(JdbcTemplate jdbc, TransactionTemplate transactions, JdbcAuthorizationStore store) {
+    static void writeManagementGroupReportFiles(Path resultsPath, ManagementGroupReport report, ObjectMapper mapper)
+            throws IOException {
+        String name = resultsPath.getFileName().toString();
+        String stem = name.endsWith(".jsonl") ? name.substring(0, name.length() - ".jsonl".length()) : name;
+        Path parent = resultsPath.getParent();
+        Path jsonPath = parent == null
+                ? Path.of(stem + ".management-groups.json")
+                : parent.resolve(stem + ".management-groups.json");
+        Path mdPath = parent == null
+                ? Path.of(stem + ".management-groups.md")
+                : parent.resolve(stem + ".management-groups.md");
+        mapper.writerWithDefaultPrettyPrinter().writeValue(jsonPath.toFile(), report);
+        Files.writeString(mdPath, report.toMarkdown(), StandardCharsets.UTF_8);
+    }
+
+    static void prepareTriggerCreate(JdbcTemplate jdbc, TransactionTemplate transactions, ApplicationEntryPolicies entries) {
         transactions.executeWithoutResult(transaction -> {
             for (String domain : jdbc.queryForList("SELECT id FROM sys_domain ORDER BY id", String.class)) {
-                ApplicationEntryPolicies.grantMemberCreates(store, domain);
+                entries.grantMemberManagementDefaults(domain);
             }
         });
     }
@@ -147,26 +198,20 @@ public final class LegacyAuthorizationUpgrade {
     static void writeContract(ObjectMapper mapper, Path output) throws IOException {
         try (var rules = LegacyAuthorizationUpgrade.class.getResourceAsStream("/authorization/v419-permission-mappings.json");
              var stream = Files.newOutputStream(output, StandardOpenOption.CREATE_NEW)) {
-            var administratorCreateKinds = DomainDefaultObjectGrants.administratorCreateKinds().stream()
-                    .map(Enum::name)
-                    .collect(Collectors.toCollection(TreeSet::new));
-            var memberCreateKinds = DomainDefaultObjectGrants.memberCreateKinds().stream()
-                    .map(Enum::name)
-                    .collect(Collectors.toCollection(TreeSet::new));
             mapper.writeValue(stream, Map.of(
                     "rules", mapper.readTree(rules),
                     "administratorEntries", new TreeSet<>(DomainDefaultObjectGrants.allBuiltinEntries()),
                     "memberEntries", new TreeSet<>(DomainDefaultObjectGrants.memberEntries()),
-                    "administratorCreateKinds", administratorCreateKinds,
-                    "memberCreateKinds", memberCreateKinds));
+                    "memberManagementOperations", new TreeSet<>(DomainMemberPolicy.DEFAULT_MANAGEMENT_OPERATIONS)));
         }
     }
 
-    void run(Plan plan, ObjectMapper mapper, BufferedWriter output) {
-        transactions.executeWithoutResult(transaction -> {
+    ManagementGroupReport run(Plan plan, ObjectMapper mapper, BufferedWriter output) {
+        return transactions.execute(transaction -> {
+            var report = new java.util.LinkedHashSet<SavePermissionReconfiguration.Item>();
             for (var domain : plan.domains()) {
                 var dataBefore = dataPermissions(domain, mapper);
-                apply(domain);
+                apply(domain, report);
                 for (var result : verify(domain)) {
                     writeResult(mapper, output, result);
                     if ("candidate-mismatch".equals(result.outcome())) {
@@ -176,6 +221,8 @@ public final class LegacyAuthorizationUpgrade {
                 }
                 verifyData(domain, dataBefore, mapper, output);
             }
+            report.addAll(reconfiguration.read(plan.domains().stream().map(DomainPlan::domainId).toList()));
+            return new ManagementGroupReport(List.copyOf(report));
         });
     }
 
@@ -216,7 +263,7 @@ public final class LegacyAuthorizationUpgrade {
         }
     }
 
-    private void apply(DomainPlan plan) {
+    private void apply(DomainPlan plan, Set<SavePermissionReconfiguration.Item> report) {
         String domain = plan.domainId();
         String adminRole = plan.administratorRoleId();
         String memberPolicy = store.domainPolicy(domain).policyId();
@@ -229,34 +276,37 @@ public final class LegacyAuthorizationUpgrade {
             }
         }
 
-        entries.initializeDomainMemberDefaults(domain);
+        presetInitializer.initializeDomain(domain);
+        report.addAll(entries.initializeDomainMemberDefaults(domain));
         var objectPolicies = new HashMap<String, String>();
         for (var candidate : plan.candidates()) {
             Target target = candidate.target();
             if (target.management()) {
                 policies.validateRestoredManagementOperation(target.key(), PolicyTypes.MANAGEMENT);
-                for (String policy : candidate.postIds()) store.grantManagement(domain, policy, target.key());
+                for (String policy : candidate.postIds()) store.grantManagementOperation(domain, policy, target.key());
+                if (candidate.memberGrant()) entries.grantMemberManagementOperation(domain, target.key());
                 continue;
             }
             for (String source : candidate.postIds()) {
                 String policy = objectPolicies.computeIfAbsent(source, id -> deriveObjectPolicy(domain, id));
-                grant(domain, policy, target);
+                grant(domain, policy, target, report);
             }
             if (candidate.administratorGrant()) {
                 String policy = objectPolicies.computeIfAbsent("", ignored -> administratorPolicy(domain, adminRole));
-                grant(domain, policy, target);
+                grant(domain, policy, target, report);
             }
-            if (candidate.memberGrant()) grant(domain, memberPolicy, target);
+            if (candidate.memberGrant()) grant(domain, memberPolicy, target, report);
         }
-        presets.initialize(domain, List.of(OntologyAgentStore.RETRIEVER), false);
-        if (!plan.workbenchPresetIds().isEmpty()) presets.initialize(domain, plan.workbenchPresetIds(), true);
+        presets.initialize(domain, List.of(OntologyAgentStore.RETRIEVER));
+        if (!plan.workbenchPresetIds().isEmpty()) presets.initialize(domain, plan.workbenchPresetIds());
     }
 
-    private void grant(String domain, String policy, Target target) {
+    private void grant(String domain, String policy, Target target, Set<SavePermissionReconfiguration.Item> report) {
         var grant = new ObjectGrant(policy, target.in(domain), target.verb(), target.scope());
         policies.validateRestoredObjectGrant(grant, PolicyTypes.OBJECT);
         policies.validateRestoredObjectTarget(grant);
         store.grantObject(grant);
+        if (target.verb() == Verb.ENTER) report.addAll(entries.grantEntryDependencies(domain, policy, Set.of(target.key())));
     }
 
     private String deriveObjectPolicy(String domain, String sourceId) {
@@ -279,18 +329,14 @@ public final class LegacyAuthorizationUpgrade {
     private String objectPolicy(String domain, String id, String label, String parent, List<String> roles) {
         var existing = posts.getById(id);
         if (existing == null) {
-            var name = label;
-            for (int suffix = 2; nameExists(domain, parent, name); suffix++) name = label + " " + suffix;
             var post = new SysPost();
             post.setId(id);
             post.setDomainId(domain);
             post.setParentId(parent);
-            post.setPostName(name);
+            post.setPostName(label);
             post.setPostType(PolicyTypes.OBJECT);
             post.setFullData(0);
-            post.setCreateTime(new Date());
-            post.setModifyTime(post.getCreateTime());
-            posts.insertStoredRow(post);
+            postSvc.createPresetPolicy(post);
         } else {
             store.requireObjectPolicy(domain, id);
         }
@@ -303,19 +349,12 @@ public final class LegacyAuthorizationUpgrade {
         return id;
     }
 
-    private boolean nameExists(String domain, String parent, String name) {
-        return Boolean.TRUE.equals(jdbc.queryForObject("""
-                SELECT EXISTS (SELECT 1 FROM sys_post WHERE domain_id=? AND COALESCE(NULLIF(parent_id,''),'0')
-                = COALESCE(NULLIF(?,''),'0') AND post_name=?)
-                """, Boolean.class, domain, parent, name));
-    }
-
     static String stableId(String... parts) {
         return UUID.nameUUIDFromBytes(String.join("\0", parts).getBytes(StandardCharsets.UTF_8)).toString();
     }
 
     private OwnerFacts ownerFacts(String domain, Target target) {
-        if (!"ACTION".equals(target.kind()) || target.verb() == Verb.CREATE) return target.ownerFacts();
+        if (!"ACTION".equals(target.kind())) return target.ownerFacts();
         var row = actions.queryById(target.key());
         if (row == null || !(row[0] instanceof Action action) || !domain.equals(action.getDomainId()))
             throw new IllegalStateException("Missing action to verify " + domain + "/" + target.key());
@@ -346,10 +385,15 @@ public final class LegacyAuthorizationUpgrade {
                     actual = authorization.decide(subject, request).allowed();
                 }
                 boolean mismatch = actual != expected || scopeDiffers;
-                String outcome = mismatch ? "candidate-mismatch"
-                        : before == actual ? "matched" : actual ? "added" : "missing";
-                String reason = mismatch ? "formal-decision-differs-from-candidate"
-                        : before == actual ? "equivalent" : candidate.rule();
+                String outcome;
+                String reason;
+                if (mismatch) {
+                    outcome = "candidate-mismatch";
+                    reason = "formal-decision-differs-from-candidate";
+                } else {
+                    outcome = before == actual ? "matched" : actual ? "added" : "missing";
+                    reason = before == actual ? "equivalent" : candidate.rule();
+                }
                 results.add(new Result(domain, user, candidate.rule(), candidate.target(), before, expected, actual,
                         candidate.oldAttribution().getOrDefault(user, List.of()), person.roleIds(),
                         person.organizationGrantIds(), outcome, reason, "legacy-static-calculation"));

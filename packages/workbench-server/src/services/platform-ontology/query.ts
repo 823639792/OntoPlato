@@ -370,20 +370,35 @@ export async function evaluatePanelContainment(
   return { status: "ok", edges: edges.filter(edge => targets.data.has(edge.to.primaryKey)) };
 }
 
+type DomainSharedKind =
+  | "PANEL"
+  | "PROJECTION"
+  | "COMPONENT"
+  | "AGENT"
+  | "METRIC"
+  | "READ_FUNCTION"
+  | "TRIGGER"
+  | "ACTION"
+  | "APPLICATION";
+
 async function readDomainSharedProductIds(
   readers: PlatformOntologyOwnerReaders,
-  kind: "AGENT" | "PANEL" | "APPLICATION",
+  kind: DomainSharedKind,
 ): Promise<ReadonlySet<string>> {
   const facts = await readers.authorizationGraphFacts();
   if (!facts.ok) return new Set();
-  const { domainPolicyId, entries, policyGrants } = facts.data;
+  const { domainPolicyId, entries, policyGrants, domainSharedByKind } = facts.data;
+  if (kind !== "APPLICATION" && domainSharedByKind?.[kind]) {
+    return new Set(domainSharedByKind[kind]);
+  }
   const shared = policyGrants.filter(grant => grant.policyId === domainPolicyId);
   if (kind === "APPLICATION") {
     const openEntries = new Set(shared.filter(grant => grant.targetKind === "ENTRY" && grant.verb === "ENTER")
       .map(grant => grant.targetKey));
     return new Set(entries.filter(entry => openEntries.has(entry.id)).map(entry => entry.applicationId));
   }
-  return new Set(shared.filter(grant => grant.targetKind === kind && grant.verb === "USE")
+  const sharedVerb = kind === "ACTION" ? "EXECUTE" : "USE";
+  return new Set(shared.filter(grant => grant.targetKind === kind && grant.verb === sharedVerb)
     .map(grant => grant.targetKey));
 }
 
@@ -410,10 +425,6 @@ const POLICY_OBJECT_KINDS: Readonly<Record<string, string>> = {
   TRIGGER: TRIGGER,
 };
 
-function verbLabel(locale: string | undefined, verb: string): string {
-  return tForLocale(locale, `platformOntology.relationVerbs.${verb.toLowerCase()}`);
-}
-
 function scopeAuthorization(locale: string | undefined, scope: RawGrantScope | null | undefined): PlatformOntologyEdgeAuthorization {
   if (!scope) return {};
   return {
@@ -426,7 +437,13 @@ function scopeAuthorization(locale: string | undefined, scope: RawGrantScope | n
 type GraphPolicyGrant = AuthorizationGraphFacts["policyGrants"][number];
 
 function policyGrantAuthorization(grant: GraphPolicyGrant, locale: string | undefined): PlatformOntologyEdgeAuthorization {
-  return { verb: grant.verb, verbLabel: verbLabel(locale, grant.verb), ...scopeAuthorization(locale, grant.scope) };
+  const scopeAuth = scopeAuthorization(locale, grant.scope);
+  return {
+    verb: grant.verb,
+    verbLabel: grant.levelLabel,
+    ...scopeAuth,
+    ...(grant.scopeLabel ? { scopeLabel: grant.scopeLabel } : {}),
+  };
 }
 
 export function evaluatePolicyEntryGrants(
@@ -498,32 +515,6 @@ function policyGrantEdges(
   return result;
 }
 
-export const policyCreateKindsSchema = z.array(z.object({ policyId: z.string().min(1), targetKind: z.string().min(1) }));
-
-/**
- * The class names one policy may create records of. The grant carries no target id because it allows
- * creating that class, so it is reported on the policy node rather than drawn as an edge.
- */
-function policyCreatableTypes(
-  grants: z.infer<typeof policyCreateKindsSchema>, policyId: string, locale: string | undefined,
-): string[] {
-  const types = new Set<string>();
-  for (const grant of grants) {
-    if (grant.policyId !== policyId) continue;
-    const className = POLICY_OBJECT_KINDS[grant.targetKind];
-    if (!className) continue;
-    types.add(tForLocale(locale, platformObjectTypes[className]!.labelKey!));
-  }
-  return [...types];
-}
-
-export function policyCreationDetail(
-  grants: z.infer<typeof policyCreateKindsSchema>, policyId: string, locale: string | undefined,
-): string | undefined {
-  const creatable = policyCreatableTypes(grants, policyId, locale);
-  if (creatable.length) return `${tForLocale(locale, "panels.platformOntology.policyCreates")}: ${creatable.join("、")}`;
-}
-
 type InstanceMetadata = Partial<Record<"description" | "status" | "version" | "enabled", string | number | boolean>>;
 type SearchableOntologyObjectItem = PlatformOntologyObjectItem & {
   readonly searchText?: string;
@@ -533,9 +524,15 @@ type SearchableOntologyObjectItem = PlatformOntologyObjectItem & {
 export type OwnerObjectsResult = OwnerReadResult<SearchableOntologyObjectItem[]>
   | { ok: false; status: "unavailable"; reason: string };
 
-export function sdkComponentObjects(res: OwnerReadResult<RawSdkComponent[]>): OwnerObjectsResult {
+export function sdkComponentObjects(
+  res: OwnerReadResult<RawSdkComponent[]>,
+  sharedIds?: ReadonlySet<string>,
+  locale?: string,
+): OwnerObjectsResult {
   return res.ok ? { ok: true, data: res.data.map(component => ({
-    node: { className: SDK_COMPONENT, primaryKey: component.id }, label: component.componentId, detail: component.module,
+    node: { className: SDK_COMPONENT, primaryKey: component.id },
+    label: component.componentId,
+    detail: withDomainSharedDetail(component.module, sharedIds?.has(component.id) === true, locale),
   })) } : res;
 }
 
@@ -582,7 +579,7 @@ export function userOntologyObject(member: RawMemberIdentity, provenance: readon
 const triggerDirectorySchema = z.array(z.object({
   id: z.string().min(1),
   title: z.string().min(1),
-  targetKind: z.enum(["workflow", "action", "application"]),
+  targetKind: z.enum(["workflow", "action", "application", "agentMailbox"]),
   enabled: z.boolean(),
   status: platformTaskStatusSchema,
   version: z.number().int().positive().safe(),
@@ -639,12 +636,35 @@ function planJavaInstanceDirectory<T>(
   type: string, name: string, schema: z.ZodType<T[], z.ZodTypeDef, unknown>,
   readLegacy: () => Promise<OwnerReadResult<T[]>>,
   present: (row: T) => SearchableOntologyObjectItem,
+  domainShared?: { kind: Exclude<DomainSharedKind, "APPLICATION">; readers: PlatformOntologyOwnerReaders; locale?: string },
 ): InstanceDirectoryPlan {
+  const facts: OntologyReadFact[] = [{ call: { type, name, parameters: {} } }];
+  if (domainShared) {
+    facts.push({ call: { type: ONTOLOGY_TYPE, name: "domainSharedUse", parameters: { kind: domainShared.kind } } });
+  }
   return {
-    facts: [{ call: { type, name, parameters: {} } }],
+    facts,
     async read(results) {
       const rows = results ? readOntologyOwnerFact(results[0], schema, name) : await readLegacy();
-      return rows.ok ? { ok: true, data: rows.data.map(present) } : rows;
+      if (!rows.ok) return rows;
+      let shared: ReadonlySet<string> = new Set();
+      if (domainShared && rows.data.length > 0) {
+        if (results) {
+          const marks = readOntologyOwnerFact(results[1], z.array(z.string().min(1)), "domainSharedUse");
+          if (!marks.ok) return marks;
+          shared = new Set(marks.data);
+        } else {
+          shared = await readDomainSharedProductIds(domainShared.readers, domainShared.kind);
+        }
+      }
+      return {
+        ok: true,
+        data: rows.data.map(row => {
+          const item = present(row);
+          if (!domainShared || !shared.has(item.node.primaryKey)) return item;
+          return { ...item, detail: withDomainSharedDetail(item.detail, true, domainShared.locale) };
+        }),
+      };
     },
   };
 }
@@ -680,7 +700,7 @@ function planVisibleInstanceDirectory<T extends { id: string }>(
   includeDomainShared: boolean, readRows: (range?: DefinitionVisibilityRange) => Promise<OwnerReadResult<T[]>>,
   present: (row: T, shared: boolean) => SearchableOntologyObjectItem,
 ): InstanceDirectoryPlan {
-  const markShared = includeDomainShared && kind !== "PROJECTION";
+  const markShared = includeDomainShared;
   const facts: OntologyReadFact[] = [{ visibleKinds: [{ kind, verbs: [verb] }] }];
   if (markShared)
     facts.push({ call: { type: ONTOLOGY_TYPE, name: "domainSharedUse", parameters: { kind } } });
@@ -833,12 +853,12 @@ export function planPlatformOntologyInstanceDirectory(
         range => readers.agentDefinitions(range),
         (agent, shared) => ontologyAgentDefinitionObject(agent, shared, locale));
     case PRODUCT_PROJECTION:
-      return planVisibleInstanceDirectory(readers, "PROJECTION", "USE", false,
+      return planVisibleInstanceDirectory(readers, "PROJECTION", "USE", includeDomainShared,
         range => readers.productProjections(range),
-        projection => ({
+        (projection, shared) => ({
           node: { className: PRODUCT_PROJECTION, primaryKey: projection.id },
           label: projection.name,
-          detail: projection.componentId,
+          detail: withDomainSharedDetail(projection.componentId, shared, locale),
           ...(projection.description ? {
             searchText: projection.description, metadata: { description: projection.description },
           } : {}),
@@ -862,14 +882,16 @@ export function planPlatformOntologyInstanceDirectory(
           label: m.name,
           detail: m.status,
           ...(m.status !== undefined && { metadata: { status: m.status } }),
-        }));
+        }),
+        includeDomainShared ? { kind: "METRIC", readers, locale } : undefined);
     case FUNCTION:
       return planJavaInstanceDirectory(type, "instanceDirectory", functionDirectorySchema,
         () => readers.functions(), (fn) => ({
           node: { className: FUNCTION, primaryKey: fn.id },
           label: fn.name,
           detail: fn.operation,
-        }));
+        }),
+        includeDomainShared ? { kind: "READ_FUNCTION", readers, locale } : undefined);
     case ACTION:
       return planJavaInstanceDirectory(type, "instanceDirectory", actionDirectorySchema,
         () => readers.actions(), (action) => ({
@@ -877,13 +899,15 @@ export function planPlatformOntologyInstanceDirectory(
           label: action.name,
           detail: action.status,
           ...(action.status !== undefined && { metadata: { status: action.status } }),
-        }));
+        }),
+        includeDomainShared ? { kind: "ACTION", readers, locale } : undefined);
     case WORKFLOW:
       return planJavaInstanceDirectory(type, "instanceDirectory", workflowDirectorySchema,
         () => readers.workflows(), workflowOntologyObject);
     case TRIGGER:
       return planJavaInstanceDirectory(type, "instanceDirectory", triggerDirectorySchema,
-        () => readers.triggers(), triggerObject);
+        () => readers.triggers(), triggerObject,
+        includeDomainShared ? { kind: "TRIGGER", readers, locale } : undefined);
     case BUSINESS_KNOWLEDGE:
       return planJavaInstanceDirectory(type, "instanceDirectory", knowledgeDirectorySchema,
         () => readers.knowledge(), (k) => ({
@@ -910,27 +934,20 @@ export function planPlatformOntologyInstanceDirectory(
     }
     case PERMISSION_POLICY: {
       const directory = { type, name: "instanceDirectory", parameters: {} };
-      const createKinds = { type, name: "instanceCreateKinds", parameters: { targetKinds: Object.keys(POLICY_OBJECT_KINDS) } };
       return {
-        facts: [{ call: directory }, { call: createKinds }],
+        facts: [{ call: directory }],
         async read(results) {
           const policies = results
             ? readOntologyOwnerFact(results[0], permissionPolicyDirectorySchema, directory.name)
             : await readers.permissionPolicies();
           if (!policies.ok) return policies;
-          const grants = results
-            ? readOntologyOwnerFact(results[1], policyCreateKindsSchema, createKinds.name)
-            : await readers.policyCreateKinds();
           return {
             ok: true,
-            data: policies.data.map((policy) => {
-              const detail = grants.ok ? policyCreationDetail(grants.data, policy.id, locale) : undefined;
-              return {
-                node: { className: PERMISSION_POLICY, primaryKey: policy.id },
-                label: policy.name,
-                ...(detail && { detail }),
-              };
-            }),
+            data: policies.data.map(policy => ({
+              node: { className: PERMISSION_POLICY, primaryKey: policy.id },
+              label: policy.name,
+            })),
+
           };
         },
       };
@@ -994,8 +1011,24 @@ export function planPlatformOntologyInstanceDirectory(
       read: async () => ontologyDefinitionObjects(await readers.definitions()),
     };
     case SDK_COMPONENT: return {
-      facts: [],
-      async read() { return sdkComponentObjects(await readers.sdkComponents()); },
+      facts: includeDomainShared
+        ? [{ call: { type: ONTOLOGY_TYPE, name: "domainSharedUse", parameters: { kind: "COMPONENT" } } }]
+        : [],
+      async read(results) {
+        const rows = await readers.sdkComponents();
+        if (!rows.ok) return rows;
+        let shared: ReadonlySet<string> = new Set();
+        if (includeDomainShared && rows.data.length > 0) {
+          if (results) {
+            const marks = readOntologyOwnerFact(results[0], z.array(z.string().min(1)), "domainSharedUse");
+            if (!marks.ok) return marks;
+            shared = new Set(marks.data);
+          } else {
+            shared = await readDomainSharedProductIds(readers, "COMPONENT");
+          }
+        }
+        return sdkComponentObjects(rows, shared, locale);
+      },
     };
     case SKILL: {
       const directory = readers.planSkillDirectory();
@@ -1051,10 +1084,9 @@ export async function readPlatformOntologyCounts(
   const readers = new PlatformOntologyOwnerReaders(owner, credentials);
   const response = await presentPlatformOntologyCounts(types, type => readers.count(type));
 
-  logger.info("platform ontology counts read", {
-    durationMs: Math.round(performance.now() - started),
-    ownerCalls: readers.ownerCallCount,
-  });
+  logger.info(
+    `platform ontology counts read durationMs=${Math.round(performance.now() - started)} ownerCalls=${readers.ownerCallCount}`,
+  );
 
   return response;
 }
@@ -1854,6 +1886,7 @@ export function evaluateWorkflowStepOwnership(
           stepNo: grant.stepNo,
           ...(grant.activatedByWorkflowVersion ? { version: Number(grant.activatedByWorkflowVersion) } : {}),
           ...scopeAuthorization(locale, grant.scope),
+          ...(grant.scopeLabel ? { scopeLabel: grant.scopeLabel } : {}),
         },
       });
     }
@@ -1924,14 +1957,9 @@ export async function readPlatformOntologyNeighbors(
         : { status: relation.status, reason: relation.reason, edges: [] };
     },
   });
-  logger.info("platform ontology neighbors read", {
-    durationMs: Math.round(performance.now() - started),
-    nodeType: input.node.className,
-    relationCount: applicable.length,
-    ownerCalls: readers.ownerCallCount,
-    neighborCount: response.neighbors.length,
-    edgeCount: response.total,
-  });
+  logger.info(
+    `platform ontology neighbors read durationMs=${Math.round(performance.now() - started)} nodeType=${input.node.className} relationCount=${applicable.length} ownerCalls=${readers.ownerCallCount} neighborCount=${response.neighbors.length} edgeCount=${response.total}`,
+  );
   return response;
 }
 

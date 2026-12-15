@@ -30,13 +30,17 @@ public class ActionAuthorization {
         return authorization.resolveSubject(new VerifiedIdentity(domain, user, CredentialLimit.UNRESTRICTED));
     }
 
-    public void requireCreate(SubjectContext subject) {
-        require(decide(subject, new Create(Kind.ACTION)));
+    public void requireSave(SubjectContext subject) {
+        require(decide(subject, ObjectSave.request(Kind.ACTION)));
+    }
+
+    public void requireSave(SubjectContext subject, Action action) {
+        requireSave(subject);
+        requireEdit(subject, action);
     }
 
     public boolean allowsDefinition(SubjectContext subject, Action action) {
-        return decide(subject, object(action, Verb.VIEW)).allowed()
-                || decide(subject, object(action, Verb.EDIT)).allowed();
+        return decide(subject, object(action, Verb.VIEW)).allowed();
     }
 
     public void requireEdit(SubjectContext subject, Action action) {

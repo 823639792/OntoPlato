@@ -9,6 +9,7 @@ import static org.mockito.Mockito.mock;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.ontomato.dataengine.service.authorization.AuthorizationService;
 import io.ontomato.dataengine.service.authorization.ManagementOperations;
+import io.ontomato.dataengine.service.authorization.AuthorizationPolicies;
 import io.ontomato.dataengine.service.authorization.ManagementRequestAccess;
 import java.io.IOException;
 import java.io.InputStreamReader;
@@ -35,6 +36,7 @@ import org.springframework.core.type.filter.AssignableTypeFilter;
 class ManagementOperationsLabelCatalogTest {
     private static final String OPERATION_KEY_PREFIX = "policy.op.";
     private static final String GROUP_KEY_PREFIX = "policy.opGroup.";
+    private static final String GROUP_DESC_KEY_PREFIX = "policy.opGroupDesc.";
     private static final AnnotationConfigApplicationContext CONTEXT = new AnnotationConfigApplicationContext();
     private static Set<String> publicOperationIds;
 
@@ -72,20 +74,23 @@ class ManagementOperationsLabelCatalogTest {
             labels.load(reader);
         }
 
-        var operations = CONTEXT.getBean(ManagementOperations.class).list();
-        var options = PermissionPolicyObjectForm.managementOperationOptions(operations, GovernancePanelCopy.of(language));
-        assertEquals(operations.size(), options.size());
-        for (int index = 0; index < operations.size(); index++) {
-            var operation = operations.get(index);
-            String name = requiredLabel(labels, OPERATION_KEY_PREFIX + operation.id());
-            String group = requiredLabel(labels, GROUP_KEY_PREFIX + operation.group());
-            var option = options.getJSONObject(index);
-            assertEquals(operation.id(), option.getString("value"));
-            assertNotEquals(operation.id(), option.getString("label"));
-            assertEquals(name, option.getString("label"), operation.id());
-            assertEquals(List.of(group), option.getList("groupPath", String.class), operation.id());
-            if ("zh-CN".equals(language) && !publicOperationIds.contains(operation.id())) {
-                assertEquals(operation.name(), name, operation.id());
+        var catalog = CONTEXT.getBean(ManagementOperations.class);
+        var operations = catalog.list();
+        var copy = GovernancePanelCopy.of(language);
+        var renderedGroups = operationCatalog(catalog, copy).groups();
+        var groupsById = operations.stream().collect(Collectors.groupingBy(ManagementOperations.Operation::group));
+        assertEquals(groupsById.size(), renderedGroups.size());
+        for (var rendered : renderedGroups) {
+            var group = groupsById.get(rendered.id());
+            assertEquals(requiredLabel(labels, GROUP_KEY_PREFIX + rendered.id()), rendered.label());
+            assertEquals(labels.getProperty(GROUP_DESC_KEY_PREFIX + rendered.id()), rendered.description());
+            assertEquals(group.size(), rendered.operations().size());
+            for (int opIndex = 0; opIndex < group.size(); opIndex++) {
+                var operation = group.get(opIndex);
+                var item = rendered.operations().get(opIndex);
+                assertEquals(operation.id(), item.id());
+                assertEquals(requiredLabel(labels, OPERATION_KEY_PREFIX + operation.id()), item.label());
+                assertEquals(operation.access(), item.access());
             }
         }
 
@@ -95,6 +100,19 @@ class ManagementOperationsLabelCatalogTest {
                 .collect(Collectors.toSet());
         var registeredIds = operations.stream().map(ManagementOperations.Operation::id).collect(Collectors.toSet());
         assertEquals(registeredIds, declaredIds);
+
+        var declaredGroups = labels.stringPropertyNames().stream()
+                .filter(key -> key.startsWith(GROUP_KEY_PREFIX))
+                .map(key -> key.substring(GROUP_KEY_PREFIX.length()))
+                .collect(Collectors.toSet());
+        var registeredGroups = operations.stream().map(ManagementOperations.Operation::group).collect(Collectors.toSet());
+        assertEquals(registeredGroups, declaredGroups);
+
+        var declaredDescriptions = labels.stringPropertyNames().stream()
+                .filter(key -> key.startsWith(GROUP_DESC_KEY_PREFIX))
+                .map(key -> key.substring(GROUP_DESC_KEY_PREFIX.length()))
+                .collect(Collectors.toSet());
+        assertTrue(registeredGroups.containsAll(declaredDescriptions), "Unknown group in descriptions: " + declaredDescriptions);
     }
 
     @Test
@@ -102,21 +120,33 @@ class ManagementOperationsLabelCatalogTest {
         var bundle = new PropertyResourceBundle(new StringReader("""
                 policy.access.read=Read
                 policy.access.change=Change
+                policy.access.readAndChange=Read, Change
+                policy.management.groupOpCount={count} operations
                 """));
         var constructor = GovernancePanelCopy.class.getDeclaredConstructor(Locale.class, ResourceBundle.class);
         var copy = BeanUtils.instantiateClass(constructor, Locale.ENGLISH, bundle);
-        var operations = CONTEXT.getBean(ManagementOperations.class).list().stream()
+        var catalog = CONTEXT.getBean(ManagementOperations.class);
+        var operations = catalog.list().stream()
                 .filter(operation -> publicOperationIds.contains(operation.id()))
                 .toList();
         assertFalse(operations.isEmpty(), "Public management operation catalog is empty");
 
-        var options = PermissionPolicyObjectForm.managementOperationOptions(operations, copy);
-        for (int index = 0; index < operations.size(); index++) {
-            var operation = operations.get(index);
+        var renderedNames = operationCatalog(catalog, copy).groups().stream()
+                .flatMap(group -> group.operations().stream()).collect(Collectors.toMap(
+                        AuthorizationPolicies.ManagementOperationItem::id, AuthorizationPolicies.ManagementOperationItem::label));
+        for (var operation : operations) {
             assertTrue(operation.name().matches("[ -~]*[A-Za-z][ -~]*"),
                     operation.id() + " must have an English fallback name");
-            assertEquals(operation.name(), options.getJSONObject(index).getString("label"), operation.id());
+            assertEquals(operation.name(), renderedNames.get(operation.id()), operation.id());
         }
+    }
+
+    private static AuthorizationPolicies.ManagementOperationCatalog operationCatalog(
+            ManagementOperations operations, GovernancePanelCopy copy) {
+        var owner = new AuthorizationPolicies(null, operations, null, null, null, null, null, null);
+        org.springframework.test.util.ReflectionTestUtils.setField(owner, "mappings",
+                mock(org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping.class));
+        return owner.managementOperationCatalog(copy);
     }
 
     private static String requiredLabel(Properties labels, String key) {

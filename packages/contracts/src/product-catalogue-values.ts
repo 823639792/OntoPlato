@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { componentPackageRefSchema } from "./component-reference";
 import { defaultAgentSchema } from "./default-agent";
 import { runtimeSkillRefSchema } from "./agent-runtime-skills";
 import { panelThemeOverridesSchema } from "./panel-member-values";
@@ -6,6 +7,7 @@ import { applicationMetadataSchema } from "./application-metadata";
 import { runtimeJsonValueSchema } from "./agent-runtime-values";
 import { objectDetailUsedByResponseSchema } from "./object-detail";
 import { productCurrentIdParamsSchema } from "./product-record-id";
+import { rebaseForwardedUnionIssue } from "./zod-field-issues";
 
 export const id = productCurrentIdParamsSchema.shape.id;
 
@@ -103,9 +105,10 @@ export const panelApplicationEntryUseSchema =
     const parsed = target.safeParse(value);
     if (parsed.success) return parsed.data;
     for (const issue of parsed.error.issues) {
-      ctx.addIssue(issue.path[0] === "names" && typeof entry?.id === "string"
-        ? { ...issue, message: `Panel entry ${entry.id} names: ${issue.message}` }
-        : issue);
+      const forwarded = rebaseForwardedUnionIssue(issue, ctx.path);
+      ctx.addIssue(forwarded.path[0] === "names" && typeof entry?.id === "string"
+        ? { ...forwarded, message: `Panel entry ${entry.id} names: ${forwarded.message}` }
+        : forwarded);
     }
     return z.NEVER;
   });
@@ -127,7 +130,7 @@ export type ApplicationEntryMenu = z.infer<typeof applicationEntryMenuSchema>;
 export const applicationDeliverySchema = z.object({
   panels: z.array(id),
   projections: z.array(id),
-  packages: z.array(id),
+  packages: z.array(componentPackageRefSchema),
   agents: z.array(id),
   skills: z.array(runtimeSkillRefSchema),
 }).strict();
@@ -153,6 +156,8 @@ export const productPanelUsedBySchema = productProjectionUsedBySchema.extend({
     entryId: applicationPanelUseSchema.shape.id,
     path: applicationPanelUsePathSchema,
   }).strict()),
+  /** Applications that frame their entries with this panel. */
+  applicationFrames: z.array(z.object({ applicationId: id, applicationName: z.string() }).strict()),
   classNames: objectDetailUsedByResponseSchema.shape.classNames,
 }).strict();
 

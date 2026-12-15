@@ -10,18 +10,18 @@ import type { ProductPanelReadRequest } from "@ontomato/contracts/panel-host";
 import { panelAddress } from "@ontomato/contracts/panel-host";
 import { definePanel } from "@ontomato/contracts/panel-manifest";
 import type { PanelFormDescription, PanelFormValues } from "@ontomato/contracts/panel-projection";
-import { DELETE_AGENT, platformObjectTypes } from "@ontomato/contracts/platform-object-types";
+import { CREATE_AGENT_SESSION, DELETE_AGENT, platformObjectTypes } from "@ontomato/contracts/platform-object-types";
 import { platformTypeTableEntrySchema } from "@ontomato/contracts/platform-type-table";
 import type { ApplicationPanelUse, ProductProjection } from "@ontomato/contracts/product-panels";
 import { components } from "../../../../../packages/apps-sdk/src/catalogue";
-import catalogHtml from "../../../../../packages/ontology-manager/resources/builtin-panels/agent-settings/panel.html?raw";
-import catalogSource from "../../../../../packages/ontology-manager/resources/builtin-panels/agent-settings/panel.json";
-import catalogModule from "../../../../../packages/ontology-manager/resources/builtin-panels/agent-settings/panel.mjs?raw";
-import catalogRecipes from "../../../../../packages/ontology-manager/resources/builtin-panels/agent-settings/recipes.md?raw";
-import detailHtml from "../../../../../packages/ontology-manager/resources/builtin-panels/agent-detail/panel.html?raw";
-import detailSource from "../../../../../packages/ontology-manager/resources/builtin-panels/agent-detail/panel.json";
-import detailModule from "../../../../../packages/ontology-manager/resources/builtin-panels/agent-detail/panel.mjs?raw";
-import detailRecipes from "../../../../../packages/ontology-manager/resources/builtin-panels/agent-detail/recipes.md?raw";
+import catalogHtml from "../../../../../packages/builtin-panels/agents/agent-settings/panel.html?raw";
+import catalogSource from "../../../../../packages/builtin-panels/agents/agent-settings/panel.json";
+import catalogModule from "../../../../../packages/builtin-panels/agents/agent-settings/panel.mjs?raw";
+import catalogRecipes from "../../../../../packages/builtin-panels/agents/agent-settings/recipes.md?raw";
+import detailHtml from "../../../../../packages/builtin-panels/agents/agent-detail/panel.html?raw";
+import detailSource from "../../../../../packages/builtin-panels/agents/agent-detail/panel.json";
+import detailModule from "../../../../../packages/builtin-panels/agents/agent-detail/panel.mjs?raw";
+import detailRecipes from "../../../../../packages/builtin-panels/agents/agent-detail/recipes.md?raw";
 import { useApplicationCatalog } from "../../../../../packages/platform-web/src/catalog";
 import PanelApplicationRoute from "../../../../../packages/platform-web/src/pages/PanelApplicationRoute.vue";
 import { installPlatform, leaveFrame, mountPlatformPage, nothingAt, panelAnswer, panelRecord, panelSnapshot, panelUse, type Sent } from "./panel-frame";
@@ -60,23 +60,7 @@ const typeTable = {
                 target: { source: "input", input: "agent" },
               },
               {
-                id: "agents.grant",
-                kind: "action",
-                effect: "write",
-                batch: false,
-                inputSchema: { type: "object" },
-                target: { source: "input", input: "agent" },
-              },
-              {
-                id: "agents.revoke",
-                kind: "action",
-                effect: "write",
-                batch: false,
-                inputSchema: { type: "object" },
-                target: { source: "input", input: "agent" },
-              },
-              {
-                id: "agents.share",
+                id: CREATE_AGENT_SESSION,
                 kind: "action",
                 effect: "write",
                 batch: false,
@@ -84,7 +68,18 @@ const typeTable = {
                 target: { source: "input", input: "agent" },
               },
             ]
-          : [],
+          : id === "platform:PermissionPolicy"
+            ? [
+                {
+                  id: "permissionPolicies.changeObjectPermission",
+                  kind: "action",
+                  effect: "write",
+                  batch: false,
+                  inputSchema: { type: "object" },
+                  target: { source: "none" },
+                },
+              ]
+            : [],
       }),
     ]),
   ),
@@ -195,7 +190,7 @@ interface MockGrantRow {
 const DEFAULT_AGENTS: MockAgent[] = [
   { id: CUSTOM_ID, name: "Sales Analyst", description: "Analyzes sales orders", enabled: true, category: "custom", systemPrompt: "Be concise" },
   { id: PRESET_ID, name: "Ontology Assistant", description: "Product built-in assistant", enabled: true, category: "preset", systemPrompt: "Help model ontology" },
-  { id: SYSTEM_ID, name: "Operations Diagnosis", description: "Diagnoses runtime failures", enabled: true, category: "system", domainShared: true },
+  { id: SYSTEM_ID, name: "Quality Diagnosis", description: "Diagnoses runtime failures", enabled: true, category: "system", domainShared: true },
 ];
 
 function agentRecord(agent: MockAgent) {
@@ -220,7 +215,7 @@ function agentRecord(agent: MockAgent) {
     outputs: {
       category: agent.category,
       canEdit,
-      canGrant,
+      canViewPermissions: canGrant,
       ...(domainShared !== undefined && { domainShared }),
     },
     tones: { enabled: agent.enabled ? "success" : "default" },
@@ -357,7 +352,7 @@ function appUses(appId: "ontology" | "agents"): {
     return {
       catalogUse: {
         ...panelUse("agents-agent-settings", "agents-agent-settings", compiledCatalog.panel.id, "/agents/settings"),
-        inputs: { detailPath: { literal: "/agents/settings/detail" } },
+        inputs: { detailPath: { literal: "/agents/settings/detail" }, builderMode: { literal: true } },
       },
       detailUse: {
         ...panelUse("agents-agent-detail", "agents-agent-detail", compiledDetail.panel.id, "/agents/settings/detail"),
@@ -502,6 +497,29 @@ function mountTwoEntryApp(options: {
             },
           });
         }
+        if (member === "chat") {
+          if (!targetRef?.primaryKey) return Response.json({ status: "ready", value: {} });
+          const found = agentList.find((item) => item.id === targetRef.primaryKey);
+          const unavailable = found?.enabled === false
+            ? { reason: "This agent is disabled and cannot start a conversation." }
+            : undefined;
+          return Response.json({
+            status: "ready",
+            value: {
+              createSession: {
+                kind: "action",
+                handlerRef: CREATE_AGENT_SESSION,
+                label: "Create conversation",
+                effect: "write",
+                target: { source: "input", input: "agent" },
+                inputSchema: {},
+                resultSchema: {},
+                batch: false,
+                ...(unavailable ? { unavailable } : {}),
+              },
+            },
+          });
+        }
         if (member === "remove") {
           if (!targetRef?.primaryKey) return Response.json({ status: "ready", value: {} });
           const found = agentList.find((item) => item.id === targetRef.primaryKey);
@@ -529,51 +547,30 @@ function mountTwoEntryApp(options: {
             },
           });
         }
-        if (member === "grantsList") {
+        if (member === "permissions") {
           return Response.json({
             status: "ready",
             value: {
-              revoke: {
+              change: {
                 kind: "action",
-                handlerRef: "agents.revoke",
-                label: "Revoke",
+                handlerRef: "permissionPolicies.changeObjectPermission",
+                label: "Change object permission",
                 effect: "write",
-                target: { source: "input", input: "agent" },
-                inputSchema: {},
-                resultSchema: {},
-                batch: false,
-              },
-            },
-          });
-        }
-        if (member === "shareEnable" || member === "shareDisable") {
-          return Response.json({
-            status: "ready",
-            value: {
-              share: {
-                kind: "action",
-                handlerRef: "agents.share",
-                label: member === "shareEnable" ? "Enable domain-wide use" : "Disable domain-wide use",
-                effect: "write",
-                target: { source: "input", input: "agent" },
-                inputSchema: {},
-                resultSchema: {},
-                batch: false,
-              },
-            },
-          });
-        }
-        if (member === "grantSubmit") {
-          return Response.json({
-            status: "ready",
-            value: {
-              grant: {
-                kind: "action",
-                handlerRef: "agents.grant",
-                label: "Grant",
-                effect: "write",
-                target: { source: "input", input: "agent" },
-                inputSchema: {},
+                target: { source: "none" },
+                inputSchema: {
+                  type: "object",
+                  properties: {
+                    kind: { type: "string" },
+                    id: { type: "string" },
+                    action: { type: "string" },
+                    policyId: { type: ["string", "null"] },
+                    level: { type: ["string", "null"] },
+                    enabled: { type: ["boolean", "null"] },
+                    execute: { type: ["boolean", "null"] },
+                    scope: { type: ["object", "null"] },
+                    edit: { type: ["boolean", "null"] },
+                  },
+                },
                 resultSchema: {},
                 batch: false,
               },
@@ -592,29 +589,99 @@ function mountTwoEntryApp(options: {
         const override = member === "header" ? options.recordResponse?.(id) : null;
         if (override) return override;
         const found = agentList.find((item) => item.id === id);
-        if (!found) return Response.json({ status: "error", message: "Agent definition not found" });
+        if (!found) return Response.json({ status: "error", error: { code: "PANEL_READ_FAILED", message: "Agent definition not found" } });
         return Response.json({ status: "ready", value: agentRecord(found) });
       }
-      if (member === "grantsList") {
+      if (member === "permissions") {
         const target = (body.inputs.agent ?? body.inputs.target) as { primaryKey?: string } | undefined;
         const id = target?.primaryKey ?? "";
         const found = agentList.find((item) => item.id === id);
-        if (found?.canEdit === false) return Response.json({ status: "forbidden" });
-        const rows = (grantsByAgent.get(id) ?? []).map(toGrantPanelRecord);
-        return Response.json({ status: "ready", value: [
-          ...rows,
-          ...(found?.domainShared ? [{ primaryKey: "domain", className: AGENT_DEFINITION, label: "Domain", fields: {
-            level: "use", levelLabel: "Use", revocable: false,
-          } }] : []),
-        ] });
-      }
-      if (member === "policyPicker") {
-        if (body.dataName === "selected") {
-          const id = (body.inputs.selected as { primaryKey?: string } | undefined)?.primaryKey;
-          const match = policyOptions.find((entry) => entry.primaryKey === id) ?? null;
-          return Response.json({ status: "ready", value: match });
-        }
-        return Response.json({ status: "ready", value: { options: policyOptions } });
+        if (!found) return Response.json({ status: "empty" });
+        const canManage = found.canGrant ?? found.canEdit ?? true;
+        const rows = grantsByAgent.get(id) ?? [];
+        const grantedIds = new Set(rows.map((r) => r.policyId));
+        return Response.json({
+          status: "ready",
+          value: {
+            kind: "AGENT",
+            kindLabel: "Agent",
+            id: found.id,
+            name: found.name,
+            canManage,
+            kindDescriptor: {
+              kind: "AGENT",
+              label: "Agent",
+              action: false,
+              supportsDomainWide: true,
+              levels: found.category === "system"
+                ? [{ id: "USE", label: "Use" }]
+                : [
+                    { id: "USE", label: "Use" },
+                    { id: "VIEW", label: "View" },
+                    { id: "EDIT", label: "Edit" },
+                  ],
+            },
+            domainWide: {
+              supported: true,
+              enabled: Boolean(found.domainShared),
+              level: found.domainShared ? "USE" : null,
+              levelLabel: found.domainShared ? "Use" : "Not open",
+              scope: null,
+              affectedUserCount: found.domainShared ? 12 : 0,
+              hint: null,
+            },
+            authorRow: found.category === "custom"
+              ? { authors: [{ id: "u-owner", name: "Alice" }], levelLabel: "Edit", userCount: 1 }
+              : null,
+            policies: rows.map((row) => ({
+              policyId: row.policyId,
+              policyName: row.name,
+              level: row.level.toUpperCase(),
+              levelLabel: grantLevelLabel[row.level],
+              execute: false,
+              edit: false,
+              scope: null,
+              roles: [{ id: "r-1", name: "Sales" }],
+              affectedUserCount: 3,
+              entries: [],
+            })),
+            candidatePolicies: policyOptions
+              .filter((opt) => !grantedIds.has(opt.primaryKey))
+              .map((opt) => ({
+                id: opt.primaryKey,
+                name: opt.label,
+                roles: [{ id: "r-2", name: "Analysts" }],
+                affectedUserCount: 2,
+              })),
+            scopes: [],
+            actionTarget: null,
+            labels: {
+              colAudience: "Audience",
+              colPermission: "Permission",
+              colImpact: "Impact",
+              colActions: "Actions",
+              domainWide: "Everyone in domain",
+              notOpen: "Not open",
+              author: "Author",
+              authorAutomatic: "Automatic",
+              policy: "Policy",
+              addToPolicy: "Add to policy",
+              addToPolicyTitle: "Add {name} to policy",
+              selectPolicy: "Policy",
+              selectPermission: "Permission",
+              remove: "Remove",
+              cancel: "Cancel",
+              confirm: "Confirm",
+              noRoles: "No roles",
+              peopleCount: "{count} people",
+              allPeopleCount: "All {count} people",
+              saved: "Saved",
+              removed: "Removed",
+              domainOpened: "Opened to everyone in domain",
+              domainClosed: "Closed to everyone in domain",
+            },
+          },
+        });
       }
       if (member === "createForm") {
         if (options.createForbidden) return Response.json({ status: "forbidden" });
@@ -712,12 +779,29 @@ function mountTwoEntryApp(options: {
           },
         });
       }
-      if (meta?.operationId === "shareEnable.share" || meta?.operationId === "shareDisable.share") {
-        const targetId = meta.targetId ?? CUSTOM_ID;
-        const shared = meta.input?.shared === true;
-        const targetAgent = agentList.find((item) => item.id === targetId);
-        if (targetAgent) targetAgent.domainShared = shared;
-        options.onShare?.(targetId, shared);
+      if (meta?.operationId === "permissions.change") {
+        const input = meta.input ?? {};
+        const targetId = String(input.id ?? CUSTOM_ID);
+        const action = String(input.action ?? "");
+        if (action === "setDomainWide") {
+          const shared = input.enabled === true;
+          const targetAgent = agentList.find((item) => item.id === targetId);
+          if (targetAgent) targetAgent.domainShared = shared;
+          options.onShare?.(targetId, shared);
+        } else if (action === "setPolicyGrant") {
+          const policyId = String(input.policyId);
+          const level = String(input.level ?? "USE").toLowerCase() as MockGrantRow["level"];
+          const policy = policyOptions.find((item) => item.primaryKey === policyId) ?? { primaryKey: policyId, label: policyId };
+          const current = (grantsByAgent.get(targetId) ?? []).filter((row) => row.policyId !== policyId);
+          current.push({ policyId, name: policy.label, level });
+          grantsByAgent.set(targetId, current);
+          options.onGrant?.(targetId, input);
+        } else if (action === "removePolicyGrant") {
+          const policyId = String(input.policyId);
+          const current = (grantsByAgent.get(targetId) ?? []).filter((row) => row.policyId !== policyId);
+          grantsByAgent.set(targetId, current);
+          options.onRevoke?.(targetId, input);
+        }
         return Response.json({
           kind: "dispatched",
           intentId,
@@ -731,54 +815,17 @@ function mountTwoEntryApp(options: {
           },
         });
       }
-      if (meta?.operationId === "grantSubmit.grant") {
-        const targetId = meta.targetId ?? CUSTOM_ID;
-        const input = meta.input ?? {};
-        const policyId = String(input.policyId);
-        const level = input.verb as MockGrantRow["level"];
-        const policy = policyOptions.find((item) => item.primaryKey === policyId)!;
-        const current = (grantsByAgent.get(targetId) ?? []).filter(row => row.policyId !== policyId);
-        current.push({ policyId, name: policy.label, level });
-        grantsByAgent.set(targetId, current);
-        options.onGrant?.(targetId, input);
-        return Response.json({
-          kind: "dispatched",
-          intentId,
-          outcome: {
-            kind: "success",
-            data: {},
-            affected: {
-              objects: [{ objectType: AGENT_DEFINITION, primaryKey: targetId }],
-              objectTypes: [AGENT_DEFINITION],
-            },
-          },
-        });
-      }
-      if (meta?.operationId === "grantsList.revoke") {
-        const targetId = meta.targetId ?? CUSTOM_ID;
-        const input = meta.input ?? {};
-        const current = (grantsByAgent.get(targetId) ?? []).filter(row => row.policyId !== input.policyId);
-        grantsByAgent.set(targetId, current);
-        options.onRevoke?.(targetId, input);
-        return Response.json({
-          kind: "dispatched",
-          intentId,
-          outcome: {
-            kind: "success",
-            data: {},
-            affected: {
-              objects: [{ objectType: AGENT_DEFINITION, primaryKey: targetId }],
-              objectTypes: [AGENT_DEFINITION],
-            },
-          },
-        });
+      const saveValues = (meta?.input?.values ?? {}) as Record<string, unknown>;
+      if (meta?.targetId && typeof saveValues.enabled === "boolean") {
+        const targetAgent = agentList.find((item) => item.id === meta.targetId);
+        if (targetAgent) targetAgent.enabled = saveValues.enabled;
       }
       return Response.json({
         kind: "dispatched",
         intentId,
         outcome: {
           kind: "success",
-          data: meta?.input?.values ?? {},
+          data: saveValues,
           affected: {
             objects: meta?.targetId ? [{ objectType: AGENT_DEFINITION, primaryKey: meta.targetId }] : [],
             objectTypes: [AGENT_DEFINITION],
@@ -860,22 +907,19 @@ async function openDetailSection(page: { element: HTMLElement }, label: string) 
   await nextTick();
 }
 
-function headerMoreButton(page: { element: HTMLElement }): HTMLButtonElement | undefined {
+function headerDeleteButton(page: { element: HTMLElement }): HTMLButtonElement | undefined {
   return [...page.element.querySelectorAll<HTMLButtonElement>(".sdk-page-header button")]
-    .find((button) => button.textContent?.trim() === "···");
+    .find((button) => button.textContent?.trim() === "Delete agent");
 }
 
 async function clickHeaderDelete(page: { element: HTMLElement }) {
-  const more = headerMoreButton(page);
-  expect(more, "Expected header overflow menu button").toBeTruthy();
-  more!.click();
-  const item = await vi.waitFor(() => {
-    const found = [...document.querySelectorAll<HTMLElement>(".el-dropdown-menu__item")]
-      .find((candidate) => candidate.textContent?.trim() === "Delete");
-    if (!found) throw new Error("Expected Delete item in header overflow menu");
+  const button = await vi.waitFor(() => {
+    const found = headerDeleteButton(page);
+    if (!found) throw new Error("Expected visible Delete agent button in the page header");
     return found;
   });
-  item.click();
+  expect(button.disabled).toBe(false);
+  button.click();
 }
 
 afterEach(() => {
@@ -898,7 +942,6 @@ describe("agent-settings & agent-detail two-entry builtin panels", () => {
     ]) {
       expect(text).not.toMatch(/usePanelData|PanelData|two-pane-layout/);
     }
-    expect(Object.keys(catalogSource.manifest.state).sort()).toEqual(["creating", "detailPath", "search"]);
     expect(catalogSource.manifest.state.search.deepLink).toBe(true);
     expect(catalogSource.manifest.state.creating.deepLink).toBe(true);
     expect(catalogSource.manifest.state.detailPath.external).toBe(true);
@@ -909,13 +952,10 @@ describe("agent-settings & agent-detail two-entry builtin panels", () => {
       "creating",
       "delegationPickerOpen",
       "delegationPickerSelected",
-      "grantDialog",
-      "grantPolicy",
-      "grantPolicyId",
-      "grantVerb",
       "selected",
       "skillPickerOpen",
       "skillPickerSelected",
+      "skillTarget",
       "tab",
       "toolPickerOpen",
       "toolPickerSelected",
@@ -933,18 +973,25 @@ describe("agent-settings & agent-detail two-entry builtin panels", () => {
       "classChecked",
       "delegationPickerOpen",
       "delegationPickerSelected",
-      "grantDialog",
-      "grantPolicy",
-      "grantPolicyId",
-      "grantVerb",
       "skillPickerOpen",
       "skillPickerSelected",
+      "skillTarget",
       "toolPickerOpen",
       "toolPickerSelected",
     ] as const) {
       expect(detailSource.manifest.state[key]).not.toHaveProperty("deepLink", true);
     }
-    expect(detailSource.manifest.members.policyPicker.type).toBe("platform:PermissionPolicy");
+    expect(detailSource.manifest.members.permissions).toMatchObject({
+      component: "ObjectPermissions",
+      target: "selected",
+      data: { detail: "objectPermissions" },
+      operations: {
+        change: {
+          operation: "permissionPolicies.changeObjectPermission",
+          type: "platform:PermissionPolicy",
+        },
+      },
+    });
     expect(detailSource.manifest.members.remove.config.hideWhenUnavailable).toBe(true);
     // All 8 locales in agent-detail panel messages maintain exact key parity.
     const messageLocales = Object.keys(detailSource.content.messages).sort();
@@ -976,7 +1023,7 @@ describe("agent-settings & agent-detail two-entry builtin panels", () => {
       await vi.waitFor(() => {
         expect(page.element.querySelectorAll(".sdk-object-list-table tbody tr")).toHaveLength(1);
       });
-      expect(page.element.querySelector(".sdk-object-list-table tbody tr")?.textContent).toContain("Operations Diagnosis");
+      expect(page.element.querySelector(".sdk-object-list-table tbody tr")?.textContent).toContain("Quality Diagnosis");
 
       // Unmatched search shows noMatch text cleanly.
       searchInput!.value = "nonexistent-xyz";
@@ -1023,7 +1070,10 @@ describe("agent-settings & agent-detail two-entry builtin panels", () => {
         expect(page.element.querySelector('[data-field="/name"] input')).toBeTruthy();
       });
       expect(submitted).toBeNull();
-      expect(page.element.querySelector(".agent-detail-dropdown-danger")).toBeNull();
+      // A new agent has no ID yet: the skill catalogue is read for a draft rather than waiting for a selection.
+      await vi.waitFor(() => expect(app.reads.some((r) => r.memberPath[0]?.member === "skills"
+        && "dataName" in r && r.dataName === "options" && r.inputs.agentTarget === "draft")).toBe(true));
+      expect(headerDeleteButton(page)).toBeUndefined();
       expect(document.querySelector(".el-dialog")).toBeNull();
       const promptSection = [...page.element.querySelectorAll<HTMLButtonElement>(".agent-detail-nav-item")]
         .find(btn => btn.textContent?.trim() === detailSource.content.messages.en["section.prompt"])!;
@@ -1044,7 +1094,7 @@ describe("agent-settings & agent-detail two-entry builtin panels", () => {
       back.click();
       await answerLeaveConfirm("keep");
       expect(page.element.querySelector<HTMLInputElement>('[data-field="/name"] input')?.value).toBe("Forecast Helper");
-      const save = [...page.element.querySelectorAll<HTMLButtonElement>(".agent-detail-savebar button")]
+      const save = [...page.element.querySelectorAll<HTMLButtonElement>(".sdk-page-header-draft button")]
         .find(btn => btn.textContent?.trim() === "Save")!;
       expect(save).toBeTruthy();
       save.click();
@@ -1078,7 +1128,7 @@ describe("agent-settings & agent-detail two-entry builtin panels", () => {
         const create = [...page.element.querySelectorAll<HTMLButtonElement>(".sdk-page-header button")]
           .find(button => button.textContent?.includes("New agent"));
         expect(create?.disabled).toBe(true);
-        expect(create?.closest(".agents-new-wrap")?.getAttribute("title")).toBe("You need permission to create agents.");
+        expect(create?.closest(".agents-new-wrap")?.getAttribute("title")).toBe("You do not have permission to create agent definitions.");
       });
     } finally {
       page.app.unmount();
@@ -1093,7 +1143,7 @@ describe("agent-settings & agent-detail two-entry builtin panels", () => {
     const page = await app.open();
     try {
       await vi.waitFor(() => {
-        expect(page.element.querySelector<HTMLInputElement>('[data-field="/name"] input')?.value).toBe("Operations Diagnosis");
+        expect(page.element.querySelector<HTMLInputElement>('[data-field="/name"] input')?.value).toBe("Quality Diagnosis");
       });
       expect([...page.element.querySelectorAll<HTMLElement>(".agent-detail-nav-item")]
         .map((item) => item.textContent?.trim())).toEqual([
@@ -1102,7 +1152,7 @@ describe("agent-settings & agent-detail two-entry builtin panels", () => {
         "Prompt",
         "Capabilities",
         "Data scope",
-        "Permissions & sharing",
+        "Permissions",
       ]);
       expect(page.element.querySelector(".agent-detail-savebar")).toBeNull();
 
@@ -1111,12 +1161,15 @@ describe("agent-settings & agent-detail two-entry builtin panels", () => {
         expect(page.element.querySelector('[data-field="/modelSelection"] .sdk-form-cascade-value')?.textContent?.trim())
           .toBe("openai/gpt-4o · Default (omit)");
       });
-      expect(page.element.textContent).toContain("Operations Diagnosis");
+      expect(page.element.textContent).toContain("Quality Diagnosis");
       expect(page.element.textContent).toContain("System");
       expect(page.element.textContent).toContain("only support changing their model configuration");
       expect(page.element.querySelector('[data-field="/systemPrompt"]')).toBeNull();
-      // Delete is not offered in the header overflow menu for system built-in agents.
-      expect(headerMoreButton(page)).toBeUndefined();
+      // Delete is not offered in the page header for system built-in agents and its member wrapper stays hidden.
+      expect(headerDeleteButton(page)).toBeUndefined();
+      await vi.waitFor(() => {
+        expect(page.element.querySelector<HTMLElement>('[data-member="remove"]')?.hidden).toBe(true);
+      });
     } finally {
       page.app.unmount();
     }
@@ -1144,7 +1197,10 @@ describe("agent-settings & agent-detail two-entry builtin panels", () => {
       expect(page.element.textContent).toContain("Preset");
       // View class is only shown in ontology manager context, not under /agents/settings/detail.
       expect(page.element.textContent).not.toContain("View class");
-      expect(headerMoreButton(page)).toBeUndefined();
+      expect(headerDeleteButton(page)).toBeUndefined();
+      await vi.waitFor(() => {
+        expect(page.element.querySelector<HTMLElement>('[data-member="remove"]')?.hidden).toBe(true);
+      });
 
       // Back returns to /agents/settings (the wired catalogPath).
       const backBtn = page.element.querySelector<HTMLButtonElement>(".sdk-page-header-back");
@@ -1176,19 +1232,20 @@ describe("agent-settings & agent-detail two-entry builtin panels", () => {
         expect(page.element.querySelector<HTMLInputElement>('[data-field="/name"] input')?.value).toBe("Sales Analyst");
       });
       expect(page.element.querySelector(".agent-detail-savebar")).toBeNull();
+      expect(page.element.querySelector(".sdk-page-header-unsaved")).toBeNull();
 
-      // Dirty edit appears in the sticky save bar and guards Back navigation.
+      // Dirty edit appears in the page header draft controls and guards Back navigation.
       const nameInput = page.element.querySelector<HTMLInputElement>('[data-field="/name"] input')!;
       nameInput.value = "Sales Analyst v2";
       nameInput.dispatchEvent(new Event("input"));
-      const savebar = await vi.waitFor(() => {
-        const found = page.element.querySelector<HTMLElement>(".agent-detail-savebar");
-        if (!found) throw new Error("Expected sticky save bar for the dirty form");
+      const headerDraft = await vi.waitFor(() => {
+        const found = page.element.querySelector<HTMLElement>(".sdk-page-header-draft");
+        if (!found || !found.querySelector(".sdk-page-header-unsaved")) {
+          throw new Error("Expected page header draft controls for the dirty form");
+        }
         return found;
       });
-      expect(savebar.textContent).toContain("1 unsaved change");
-      expect(savebar.textContent).toContain("Name");
-      expect([...savebar.querySelectorAll<HTMLButtonElement>("button")].map((button) => button.textContent?.trim()))
+      expect([...headerDraft.querySelectorAll<HTMLButtonElement>("button")].map((button) => button.textContent?.trim()))
         .toEqual(expect.arrayContaining(["Discard", "Save"]));
 
       const backBtn = page.element.querySelector<HTMLButtonElement>(".sdk-page-header-back")!;
@@ -1199,8 +1256,8 @@ describe("agent-settings & agent-detail two-entry builtin panels", () => {
       expect(app.router.currentRoute.value.path).toBe("/ontology/agents/detail");
       expect(page.element.querySelector<HTMLInputElement>('[data-field="/name"] input')?.value).toBe("Sales Analyst v2");
 
-      // Discard through the save bar so we can test View class and Delete cleanly.
-      const discardBtn = [...savebar.querySelectorAll<HTMLButtonElement>("button")]
+      // Discard through the page header so we can test View class and Delete cleanly.
+      const discardBtn = [...headerDraft.querySelectorAll<HTMLButtonElement>("button")]
         .find((btn) => btn.textContent?.trim() === "Discard")!;
       expect(discardBtn).toBeTruthy();
       discardBtn.click();
@@ -1212,7 +1269,7 @@ describe("agent-settings & agent-detail two-entry builtin panels", () => {
       [...discardBox.querySelectorAll<HTMLButtonElement>("button")].find((btn) => btn.textContent?.trim() === "Discard")!.click();
       await vi.waitFor(() => {
         expect(page.element.querySelector<HTMLInputElement>('[data-field="/name"] input')?.value).toBe("Sales Analyst");
-        expect(page.element.querySelector(".agent-detail-savebar")).toBeNull();
+        expect(page.element.querySelector(".sdk-page-header-unsaved")).toBeNull();
       });
 
       // View class button is omitted from the editor header in both entries (AG-13).
@@ -1220,11 +1277,33 @@ describe("agent-settings & agent-detail two-entry builtin panels", () => {
         .find((btn) => btn.textContent?.trim() === "View class");
       expect(viewClassBtn).toBeUndefined();
 
-      // Delete lives in the header overflow menu and returns to /ontology/agents.
+      // Delete is directly visible in the page header and returns to /ontology/agents.
       await clickHeaderDelete(page);
       await vi.waitFor(() => {
         expect(deletedId).toBe(CUSTOM_ID);
         expect(app.router.currentRoute.value.path).toBe("/ontology/agents");
+      });
+    } finally {
+      page.app.unmount();
+    }
+  });
+
+  it("returns to /agents/settings after deleting a custom agent from the Agent platform entry", async () => {
+    let deletedId: string | null = null;
+    const app = mountTwoEntryApp({
+      appId: "agents",
+      initialPath: panelAddress("/agents/settings/detail", { selected: CUSTOM_ID }),
+      onDeleted: (id) => { deletedId = id; },
+    });
+    const page = await app.open();
+    try {
+      await vi.waitFor(() => {
+        expect(page.element.querySelector('[data-field="/name"] input')).toBeTruthy();
+      });
+      await clickHeaderDelete(page);
+      await vi.waitFor(() => {
+        expect(deletedId).toBe(CUSTOM_ID);
+        expect(app.router.currentRoute.value.path).toBe("/agents/settings");
       });
     } finally {
       page.app.unmount();
@@ -1277,109 +1356,62 @@ describe("agent-settings & agent-detail two-entry builtin panels", () => {
       await vi.waitFor(() => {
         expect(page.element.querySelector('[data-field="/name"] input')).toBeTruthy();
       });
-      // The default Basic information screen does not eagerly read grantRows before switching sections.
-      expect(app.reads.some((r) => "dataName" in r && r.memberPath[0]?.member === "grantsList")).toBe(false);
+      // The default Basic information screen does not eagerly read objectPermissions before switching sections.
+      expect(app.reads.some((r) => "dataName" in r && r.memberPath[0]?.member === "permissions")).toBe(false);
 
-      await openDetailSection(page, "Permissions & sharing");
+      await openDetailSection(page, "Permissions");
       await vi.waitFor(() => {
-        expect(page.element.textContent).toContain("Who can use it");
-        expect(page.element.textContent).toContain("Only the members and roles explicitly granted below");
+        expect(page.element.textContent).toContain("Everyone in domain");
         expect(page.element.textContent).toContain("Sales Owners");
         expect(page.element.textContent).toContain("Add to policy");
-        expect(page.element.textContent).toContain("This adds the object to an object policy.");
-        expect(page.element.textContent).toContain("Remove from policy");
         expect(page.element.querySelector('[data-field="/executionUserId"]')).toBeTruthy();
       });
-      expect(page.element.querySelector('[data-tab="grants"]')).toBeNull();
 
-      // Choosing the domain-wide audience segment invokes agents.share({ shared: true }) and updates the description.
-      const domainSegment = [...page.element.querySelectorAll<HTMLElement>(".el-segmented__item")]
-        .find((item) => item.textContent?.includes("Everyone in this domain"))!;
-      expect(domainSegment).toBeTruthy();
-      domainSegment.click();
+      // Enable domain-wide use -> dispatches permissions.change(setDomainWide).
+      const domainUseBtn = [...page.element.querySelectorAll<HTMLButtonElement>(".sdk-obj-perm-fixed-row .sdk-obj-perm-seg-btn")]
+        .find((btn) => btn.textContent?.trim() === "Use")!;
+      expect(domainUseBtn).toBeTruthy();
+      domainUseBtn.click();
 
       await vi.waitFor(() => {
         expect(shareCalls).toEqual([{ targetId: CUSTOM_ID, shared: true }]);
-        expect(page.element.textContent).toContain("All members in this domain can use this agent.");
       });
 
-      // Open the add-to-policy dialog, pick the Analyst policy, choose View level, and submit.
-      const addGrantBtn = [...page.element.querySelectorAll<HTMLButtonElement>("button")]
-        .find((btn) => btn.textContent?.includes("Add to policy"))!;
-      expect(addGrantBtn).toBeTruthy();
-      addGrantBtn.click();
+      // Switch Sales Owners policy level inline to View -> dispatches permissions.change(setPolicyGrant).
+      const salesRow = [...page.element.querySelectorAll<HTMLElement>(".sdk-obj-perm-table tbody tr")]
+        .find((row) => row.textContent?.includes("Sales Owners"))!;
+      const viewBtn = [...salesRow.querySelectorAll<HTMLButtonElement>(".sdk-obj-perm-seg-btn")]
+        .find((btn) => btn.textContent?.trim() === "View")!;
+      viewBtn.click();
 
       await vi.waitFor(() => {
-        expect(document.querySelector(".el-dialog")?.textContent).toContain("Add to a policy");
-      });
-
-      await vi.waitFor(() => {
-        expect(app.reads.some((r) => r.memberPath[0]?.member === "policyPicker")).toBe(true);
-      });
-      const pickerTrigger = document.querySelector<HTMLElement>(".el-dialog .sdk-inline-reference-picker-select .el-select__wrapper, .el-dialog .sdk-inline-reference-picker-select input, .el-dialog .sdk-inline-reference-picker-select");
-      expect(pickerTrigger).toBeTruthy();
-      pickerTrigger!.click();
-      await vi.waitFor(() => {
-        const analystOption = [...document.querySelectorAll<HTMLElement>(".el-select-dropdown__item, [role='option']")]
-          .find((el) => el.textContent?.includes("Analyst"));
-        if (!analystOption) throw new Error("Expected Analyst option in policyPicker dropdown");
-        analystOption.click();
-      });
-
-      // Choose single-select level "View" from the inline switcher and verify its description updates.
-      expect([...document.querySelectorAll<HTMLElement>(".el-dialog .el-segmented__item")]
-        .map((option) => option.textContent?.trim())).toEqual(["Use", "View", "Edit"]);
-      const viewLevelBtn = [...document.querySelectorAll<HTMLElement>(".el-dialog .el-segmented__item, .el-dialog .sdk-segmented-option, .el-dialog button, .el-dialog label")]
-        .find((el) => el.textContent?.trim() === "View")!;
-      expect(viewLevelBtn).toBeTruthy();
-      viewLevelBtn.click();
-      await vi.waitFor(() => {
-        expect(document.querySelector(".el-dialog")?.textContent).toContain("read-only mode");
-      });
-
-      // Submit the level -> dispatches agents.grant with { policyId: "analyst-policy", verb: "view" }.
-      const submitBtn = [...document.querySelectorAll<HTMLButtonElement>(".el-dialog__footer button")]
-        .find((btn) => btn.textContent?.trim() === "Add to policy")!;
-      expect(submitBtn).toBeTruthy();
-      await vi.waitFor(() => {
-        expect(submitBtn.disabled).toBe(false);
-      });
-      submitBtn.click();
-
-      await vi.waitFor(() => {
-        expect(grantCalls).toEqual([{
+        expect(grantCalls).toContainEqual({
           targetId: CUSTOM_ID,
-          input: { policyId: "analyst-policy", verb: "view" },
-        }]);
-        expect(page.element.textContent).toContain("Analyst");
+          input: { kind: "AGENT", id: CUSTOM_ID, action: "setPolicyGrant", policyId: "owner-policy", level: "VIEW" },
+        });
       });
 
-      // Remove the newly granted Analyst policy row -> dispatches agents.revoke with { policyId: "analyst-policy" }.
-      const analystRow = [...page.element.querySelectorAll<HTMLElement>(".sdk-object-list-table tbody tr")]
-        .find((row) => row.textContent?.includes("Analyst"))!;
-      expect(analystRow).toBeTruthy();
-      const revokeBtn = [...analystRow.querySelectorAll<HTMLButtonElement>("button")]
-        .find((btn) => btn.textContent?.trim() === "Remove from policy")!;
-      expect(revokeBtn).toBeTruthy();
-      revokeBtn.click();
+      // Remove Sales Owners policy -> dispatches permissions.change(removePolicyGrant).
+      const removeBtn = [...salesRow.querySelectorAll<HTMLButtonElement>("button")]
+        .find((btn) => btn.textContent?.trim() === "Remove")!;
+      removeBtn.click();
 
       await vi.waitFor(() => {
         expect(revokeCalls).toEqual([{
           targetId: CUSTOM_ID,
-          input: { policyId: "analyst-policy" },
+          input: { kind: "AGENT", id: CUSTOM_ID, action: "removePolicyGrant", policyId: "owner-policy" },
         }]);
-        expect(page.element.querySelector(".sdk-object-list-table")?.textContent).not.toContain("Analyst");
       });
     } finally {
       page.app.unmount();
     }
   });
 
-  it("opens legacy ?tab=grants as sharing but skips grantRows for view-only readers", async () => {
+  it("opens sharing screen and hides unified permissions component when canViewPermissions is false", async () => {
     const app = mountTwoEntryApp({
       appId: "agents",
       agents: DEFAULT_AGENTS.map((agent) => ({ ...agent, canEdit: false, canGrant: false })),
-      initialPath: panelAddress("/agents/settings/detail", { selected: CUSTOM_ID, tab: "grants" }),
+      initialPath: panelAddress("/agents/settings/detail", { selected: CUSTOM_ID, tab: "sharing" }),
     });
     const page = await app.open();
     try {
@@ -1395,11 +1427,11 @@ describe("agent-settings & agent-detail two-entry builtin panels", () => {
         "Prompt",
         "Capabilities",
         "Data scope",
-        "Permissions & sharing",
+        "Permissions",
       ]);
-      expect(page.element.querySelector('[data-tab="grants"]')).toBeNull();
-      expect(app.reads.some((r) => "dataName" in r && r.memberPath[0]?.member === "grantsList")).toBe(false);
-      expect(headerMoreButton(page)).toBeUndefined();
+      expect(page.element.querySelector(".sdk-obj-perm")).toBeNull();
+      expect(app.reads.some((r) => "dataName" in r && r.memberPath[0]?.member === "permissions")).toBe(false);
+      expect(headerDeleteButton(page)).toBeUndefined();
 
       await openDetailSection(page, "Basic information");
       await vi.waitFor(() => {
@@ -1413,16 +1445,20 @@ describe("agent-settings & agent-detail two-entry builtin panels", () => {
   it("shows system business-gate notice inside the sharing screen for system built-in agents", async () => {
     const app = mountTwoEntryApp({
       appId: "ontology",
-      initialPath: panelAddress("/ontology/agents/detail", { selected: SYSTEM_ID, tab: "grants" }),
+      initialPath: panelAddress("/ontology/agents/detail", { selected: SYSTEM_ID, tab: "sharing" }),
     });
     const page = await app.open();
     try {
       await vi.waitFor(() => {
         expect(page.element.textContent).toContain("feature access gate");
-        expect(page.element.textContent).toContain("Domain Admin");
+        expect(page.element.textContent).toContain("Everyone in domain");
       });
-      expect(detailSectionButton(page, "Permissions & sharing").getAttribute("aria-current")).toBe("page");
-      expect(page.element.querySelector('[data-tab="grants"]')).toBeNull();
+      expect(page.element.querySelector(".sdk-obj-perm")).toBeTruthy();
+      expect(page.element.textContent).not.toContain("Platform built-in");
+      const screenHead = page.element.querySelector(".agent-detail-screen-head")?.textContent ?? "";
+      expect(screenHead).toContain("Manage audience and policy access.");
+      expect(screenHead).not.toContain("execution identity");
+      expect(detailSectionButton(page, "Permissions").getAttribute("aria-current")).toBe("page");
     } finally {
       page.app.unmount();
     }
@@ -1460,9 +1496,11 @@ describe("agent-settings & agent-detail two-entry builtin panels", () => {
         const nameInput = page.element.querySelector<HTMLInputElement>('[data-field="/name"] input')!;
         nameInput.value = "Encoded Agent v2";
         nameInput.dispatchEvent(new Event("input"));
-        const savebar = await vi.waitFor(() => {
-          const found = page.element.querySelector<HTMLElement>(".agent-detail-savebar");
-          if (!found) throw new Error("Expected sticky save bar for dirty form");
+        const headerDraft = await vi.waitFor(() => {
+          const found = page.element.querySelector<HTMLElement>(".sdk-page-header-draft");
+          if (!found || !found.querySelector(".sdk-page-header-unsaved")) {
+            throw new Error("Expected page header draft controls for dirty form");
+          }
           return found;
         });
 
@@ -1473,7 +1511,7 @@ describe("agent-settings & agent-detail two-entry builtin panels", () => {
         expect(app.router.currentRoute.value.path).toBe("/ontology/agents/detail");
 
         // Discard changes, then navigate to chat.
-        const discardBtn = [...savebar.querySelectorAll<HTMLButtonElement>("button")]
+        const discardBtn = [...headerDraft.querySelectorAll<HTMLButtonElement>("button")]
           .find((btn) => btn.textContent?.trim() === "Discard")!;
         discardBtn.click();
         const discardBox = await vi.waitFor(() => {
@@ -1483,7 +1521,7 @@ describe("agent-settings & agent-detail two-entry builtin panels", () => {
         });
         [...discardBox.querySelectorAll<HTMLButtonElement>("button")].find((btn) => btn.textContent?.trim() === "Discard")!.click();
         await vi.waitFor(() => {
-          expect(page.element.querySelector(".agent-detail-savebar")).toBeNull();
+          expect(page.element.querySelector(".sdk-page-header-unsaved")).toBeNull();
         });
 
         chatBtn.click();
@@ -1499,5 +1537,64 @@ describe("agent-settings & agent-detail two-entry builtin panels", () => {
 
     await runChatScenario();
     await runChatScenario("/applications/custom-app/workbench");
+  });
+
+  it("disables the chat button with the owner reason for a disabled agent and re-enables it after saving enabled", async () => {
+    const disabledAgent: MockAgent = {
+      id: CUSTOM_ID,
+      name: "Paused Analyst",
+      description: "Currently disabled",
+      enabled: false,
+      category: "custom",
+    };
+    const app = mountTwoEntryApp({
+      appId: "ontology",
+      agents: [disabledAgent],
+      initialPath: panelAddress("/ontology/agents/detail", { selected: CUSTOM_ID }),
+    });
+    const page = await app.open();
+    try {
+      const findChatButton = () => [...page.element.querySelectorAll<HTMLButtonElement>(".sdk-page-header button")]
+        .find((btn) => btn.textContent?.trim() === "Chat with this agent") ?? null;
+
+      await vi.waitFor(() => {
+        const btn = findChatButton();
+        expect(btn?.disabled).toBe(true);
+        const trigger = page.element.querySelector<HTMLElement>(".agent-detail-chat-action .sdk-unavailable-trigger");
+        expect(trigger?.getAttribute("aria-label")).toContain("This agent is disabled and cannot start a conversation.");
+      });
+
+      findChatButton()!.click();
+      await nextTick();
+      expect(app.router.currentRoute.value.path).toBe("/ontology/agents/detail");
+
+      // Re-enable in the form and save; owner availability re-reads and restores the chat button.
+      const enabledOption = [...page.element.querySelectorAll<HTMLElement>('[data-field="/enabled"] .el-segmented__item')]
+        .find((el) => el.textContent?.trim() === "Enabled");
+      expect(enabledOption).toBeTruthy();
+      enabledOption!.click();
+
+      const saveBtn = await vi.waitFor(() => {
+        const found = [...page.element.querySelectorAll<HTMLButtonElement>(".sdk-page-header-draft button")]
+          .find((btn) => btn.textContent?.trim() === "Save");
+        if (!found) throw new Error("Expected Save button after enabling agent");
+        return found;
+      });
+      saveBtn.click();
+
+      await vi.waitFor(() => {
+        const btn = findChatButton();
+        expect(btn?.disabled).toBe(false);
+        expect(page.element.querySelector(".agent-detail-chat-action .sdk-unavailable-trigger")).toBeNull();
+      });
+
+      findChatButton()!.click();
+      await vi.waitFor(() => {
+        expect(app.router.currentRoute.value.path).toBe("/agents/chat");
+      });
+      expect(app.router.currentRoute.value.query.agentId).toBe(CUSTOM_ID);
+    } finally {
+      page.app.unmount();
+    }
   });
 });

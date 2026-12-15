@@ -1,6 +1,9 @@
+import { policyConfigurationValuesSchema, policyEntryTreeSchema, type PolicyEntryTree } from "@ontomato/contracts/policy-configuration";
+import { isBuiltinProductId } from "@ontomato/contracts/product-record-id";
 import { z } from "zod";
-import { panelFormDescriptionSchema, panelOptionListSchema, type PanelOptionList } from "@ontomato/contracts/panel-projection";
+import { panelFormDescriptionSchema, panelOptionListSchema, panelRecordQuerySchema, type PanelOptionList } from "@ontomato/contracts/panel-projection";
 import type { RuntimeJsonObject } from "@ontomato/contracts/agent-runtime-values";
+import { tForLocale } from "../../i18n";
 import { config } from "../../config/application";
 import type { AssistantCredentials } from "../../platform/agent-runtime/runtime";
 import { backendPost, buildBackendHeaders } from "../../utils/backend-client";
@@ -8,7 +11,7 @@ import { HttpError } from "../../utils/errors";
 import type { ProductOwner } from "../product-governance/service-authentication";
 import { ownerEnvelopeSchema, ownerWriteFailure } from "../product-panels/data-query-operations";
 import type { OwnerReadResult } from "../platform-ontology/owners";
-import { listPolicyEntries, policyObjectEntryUsage, readPolicyChangePermission } from "./policy-access";
+import { listPolicyEntriesWithAccess, policyFormEntryFacts, readPolicyListEntryGaps } from "./policy-access";
 
 /*
  * The governance owner access that panel operations still need outside the registered reads: policy-form entry usage
@@ -43,11 +46,84 @@ function governanceOwner(viewer: AssistantCredentials) {
 
 const policyFormFacts = z.object({ form: panelFormDescriptionSchema, entryRoots: z.unknown().optional() });
 
-export async function presentPolicyForm(payload: unknown, domainId: string) {
+export async function presentPolicyForm(payload: unknown, domainId: string, locale?: string) {
   const { form, entryRoots } = policyFormFacts.parse(payload);
   if (entryRoots === undefined) return form;
-  const entryUsage = await policyObjectEntryUsage(domainId, entryRoots);
-  return { ...form, values: { ...form.values, entryUsage } };
+  const { entryUsage, entryAccess } = await policyFormEntryFacts(domainId, entryRoots, locale);
+  const { objectCatalog } = policyConfigurationValuesSchema.required({ objectCatalog: true }).parse(form.values);
+  const catalog = new Map(objectCatalog.map(object => [JSON.stringify([object.kind, object.id]), object]));
+  type EntryTreeApplication = Omit<PolicyEntryTree["applications"][number], "entries"> & { entries: unknown[] };
+  const applications = new Map<string, EntryTreeApplication>();
+  for (const entry of entryAccess.entries) {
+    const application = applications.get(entry.appId) ?? { id: entry.appId, label: entry.appLabel, entries: [] };
+    applications.set(entry.appId, application);
+    application.entries.push({
+      id: entry.entryId,
+      label: entry.label,
+      granted: entry.granted,
+      objects: entry.objects.map(object => {
+        const row = catalog.get(JSON.stringify([object.kind, object.id]));
+        const missing = object.missingTarget && {
+          layer: ["PANEL", "PROJECTION", "COMPONENT"].includes(object.kind) ? "PRODUCT" : "CAPABILITY",
+          kind: object.kind,
+          kindLabel: object.kind,
+          id: object.id,
+          label: object.label,
+          builtin: isBuiltinProductId(object.id) || object.id.startsWith("preset:"),
+          field: "",
+          levels: [],
+        };
+        const restriction = object.missingTarget
+          ? tForLocale(locale, "panels.favorite.objectUnavailable") : object.restriction;
+        return {
+          ...(missing || row),
+          requiredVerb: object.verb,
+          grantedTier: object.grantedTier,
+          grantable: object.grantable,
+          gap: !object.alreadyGranted,
+          ...(restriction !== undefined && { restriction }),
+          ...(object.existingScopes !== undefined && { existingScopes: object.existingScopes }),
+          ...(object.targetClass !== undefined && { targetClass: object.targetClass }),
+          ...(object.targetKeyField !== undefined && { targetKeyField: object.targetKeyField }),
+        };
+      }),
+
+    });
+  }
+  const entryTree = policyEntryTreeSchema.parse({
+    canManage: entryAccess.canManage,
+    manageRefusal: entryAccess.manageRefusal,
+    applications: [...applications.values()],
+  });
+  return { ...form, values: { ...form.values, entryUsage, entryTree } };
+}
+
+export async function presentPolicyQuery(payload: unknown, viewer: AssistantCredentials, domainId: string) {
+  const page = panelRecordQuerySchema.parse(payload);
+  const objectPolicyIds = page.rows
+    .filter(row => row.fields.postType === ENTRY_AND_OBJECT_POLICY_TYPE)
+    .map(row => row.primaryKey);
+  if (!objectPolicyIds.length) return page;
+  const gapsByPolicy = await readPolicyListEntryGaps(viewer, domainId, objectPolicyIds);
+  return {
+    ...page,
+    rows: page.rows.map(row => {
+      const entryGaps = gapsByPolicy.get(row.primaryKey);
+      if (!entryGaps) return row;
+      const existingSummary = row.fields.permissionSummary;
+      const summaryValue = existingSummary && typeof existingSummary === "object" && "kind" in existingSummary && existingSummary.kind === "json"
+        && existingSummary.value && typeof existingSummary.value === "object" && !Array.isArray(existingSummary.value)
+        ? { ...existingSummary.value, entryGaps }
+        : { entryGaps };
+      return {
+        ...row,
+        fields: {
+          ...row.fields,
+          permissionSummary: { kind: "json" as const, value: summaryValue },
+        },
+      };
+    }),
+  };
 }
 
 export function createGovernanceReadAdapters(viewer: AssistantCredentials) {
@@ -85,8 +161,8 @@ export async function readMemberAccessContext(
   // is placed.
   const { PlatformOntologyOwnerReaders } = await import("../platform-ontology/owners");
   const readers = new PlatformOntologyOwnerReaders(owner, viewer);
-  const [entries, subjects, rolePolicies, policies, roleAccess, roleOptions] = await Promise.all([
-    listPolicyEntries(viewer),
+  const [{ entries, canManage, scopes }, subjects, rolePolicies, policies, roleAccess, roleOptions] = await Promise.all([
+    listPolicyEntriesWithAccess(viewer),
     readers.subjects().then(ownerData),
     readers.rolePolicies().then(ownerData),
     readers.permissionPolicies().then(ownerData),
@@ -123,10 +199,11 @@ export async function readMemberAccessContext(
   return {
     subjectId,
     entries,
+    scopes,
     fillPolicies,
     roleLabels,
     policyLabels,
-    canManage: candidates.length > 0 && await readPolicyChangePermission(viewer, candidates[0]!.id),
+    canManage: candidates.length > 0 && canManage,
     preselectedPolicyId: preselected ? inspectingPolicyId ?? null : null,
   };
 }

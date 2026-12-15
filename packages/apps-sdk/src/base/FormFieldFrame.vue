@@ -1,23 +1,25 @@
 <script setup lang="ts">
-import { computed, inject } from "vue";
+import { computed, inject, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { ElButton } from "element-plus/es/components/button/index";
-import { ElFormItem } from "element-plus/es/components/form/index";
 import type { RuntimeJsonValue } from "@ontomato/contracts/agent-runtime-values";
 import type { PanelFormField } from "@ontomato/contracts/panel-projection";
-import { cloneJsonValue, jsonValuesEqual, valueAt } from "../panel/form-values";
+import { cloneJsonValue, jsonValuesEqual, valueAt } from "@ontomato/panel-runtime/core/form-values";
+import { SdkFormItem } from "../ui/SdkFormItem";
 import { formControlsKey } from "./form-controls";
 
 /**
  * The shared presentation frame of one form field — whether drawn by `FormFieldControl` or by a `formField` member
  * (`ReferencePicker`, `RecordGraph`). It owns the field's label, required/changed markers, help/read-only note,
- * validation error placement, non-blocking `warning`, optional "Reset to default" action (when `defaultValue !==
- * undefined`, including `null`), and switches top-level fields between `stacked` and settings `rows` layouts.
+ * validation error placement, non-blocking `warning`, optional "Reset to default" action (when the owner declares a
+ * `defaultValue` and the form allows resets), and switches top-level fields between `stacked` and settings `rows` layouts.
  */
 const props = withDefaults(defineProps<{
   field: PanelFormField;
   path: string;
   error?: string;
+  /** Shows `error` immediately before user touch (used for field-level data read failures outside form validation). */
+  immediateError?: boolean;
   changed?: boolean;
   disabled?: boolean;
   fieldClass?: string;
@@ -26,10 +28,19 @@ const props = withDefaults(defineProps<{
   /** Value writer when drawn outside `ObjectForm`. */
   onSet?: (value: RuntimeJsonValue) => void;
   onFieldBlur?: () => void;
-}>(), { error: undefined, changed: false, disabled: false, fieldClass: "", value: undefined, onSet: undefined });
+}>(), { error: undefined, immediateError: false, changed: false, disabled: false, fieldClass: "", value: undefined, onSet: undefined });
 
 const controls = inject(formControlsKey, null);
 const { t } = useI18n();
+
+watch(
+  () => props.path,
+  (path, _prev, onCleanup) => {
+    const unregister = controls?.registerMountedField?.(path);
+    if (unregister) onCleanup(unregister);
+  },
+  { immediate: true },
+);
 
 const isRow = computed(() => controls !== null && controls.layout.value === "rows" && controls.isTopLevel(props.path));
 const showRequiredMark = computed(() => controls?.showRequiredMark?.value ?? true);
@@ -41,7 +52,7 @@ const helpText = computed(() => {
   return props.field.help || null;
 });
 const warningText = computed(() => props.field.warning?.trim() || null);
-const hasDefault = computed(() => props.field.defaultValue !== undefined);
+const hasDefault = computed(() => (controls?.allowFieldReset?.value ?? true) && props.field.defaultValue !== undefined);
 const currentValue = computed(() => (controls ? valueAt(controls.prunedValues.value, props.path) : props.value));
 const atDefault = computed(() =>
   hasDefault.value
@@ -49,6 +60,14 @@ const atDefault = computed(() =>
   && jsonValuesEqual(currentValue.value, props.field.defaultValue),
 );
 const resetDisabled = computed(() => props.disabled || props.field.readOnly || (controls?.busy.value ?? false) || atDefault.value);
+const fieldSubmitted = computed(() => controls?.submitted?.value);
+const fieldTouched = computed(() => {
+  if (props.immediateError) return true;
+  if (!controls?.isTouched) return true;
+  return controls.isTouched(props.path)
+    || controls.hasInvalid(props.path)
+    || (controls.hasImmediateError?.(props.path) ?? false);
+});
 
 function fieldFocusOut(event: FocusEvent) {
   const root = event.currentTarget as HTMLElement;
@@ -84,14 +103,16 @@ function resetToDefault() {
       <p v-if="helpText" class="sdk-form-row-help">{{ helpText }}</p>
     </div>
     <div class="sdk-form-row-control">
-      <el-form-item
+      <SdkFormItem
         class="sdk-form-row-control-item"
         :error="error"
+        :touched="fieldTouched"
+        :submitted="fieldSubmitted"
         :required="field.required && showRequiredMark"
         :aria-label="field.label"
       >
         <slot></slot>
-      </el-form-item>
+      </SdkFormItem>
       <p v-if="warningText" class="sdk-form-field-warning" role="status" data-field-warning>
         <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" class="sdk-form-field-warning-icon" aria-hidden="true">
           <path d="M7.13 2.5a1 1 0 0 1 1.74 0l5.2 9A1 1 0 0 1 13.2 13H2.8a1 1 0 0 1-.87-1.5l5.2-9Z"></path>
@@ -116,13 +137,15 @@ function resetToDefault() {
       </el-button>
     </div>
   </div>
-  <el-form-item
+  <SdkFormItem
     v-else
     class="sdk-form-field-frame"
     :class="[fieldClass, { 'sdk-form-field-changed': changed, 'is-readonly': field.readOnly, 'has-warning': Boolean(warningText), 'sdk-form-field-full-width': field.fullWidth === true }]"
     :label="field.label"
     :required="field.required && showRequiredMark"
     :error="error"
+    :touched="fieldTouched"
+    :submitted="fieldSubmitted"
     @focusout="fieldFocusOut"
     :data-field="path"
   >
@@ -162,7 +185,7 @@ function resetToDefault() {
         {{ t("platform.formResetToDefault") }}
       </el-button>
     </div>
-  </el-form-item>
+  </SdkFormItem>
 </template>
 
 <style scoped>
@@ -178,12 +201,12 @@ function resetToDefault() {
 .sdk-form-field-changed > :deep(.el-form-item__label) {
   color: var(--brand-link);
 }
+/* The shared form treatment keeps every error in the layout; a warning below it and a settings row (no bottom margin)
+   give the error its whole box instead of letting its first line sit in the field's bottom margin. */
 .sdk-form-field-frame.has-warning :deep(.el-form-item__error),
 .sdk-form-row-control-item :deep(.el-form-item__error) {
-  position: static;
-  width: 100%;
+  margin: 0;
   padding-top: var(--spacing-xs);
-  line-height: 1.4;
 }
 .sdk-form-field-help {
   width: 100%;

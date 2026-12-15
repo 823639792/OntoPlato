@@ -18,6 +18,8 @@ export const entryDependencySchema = z.object({
   objectKey: id,
   verb: z.enum(["USE", "VIEW", "EXECUTE"]),
   scope: dependencyScopeSchema.optional(),
+  presetKind: id.optional(),
+  missingTarget: z.boolean().optional(),
 });
 export type EntryDependency = z.infer<typeof entryDependencySchema>;
 
@@ -35,17 +37,12 @@ export const entryRootsSchema = z.object({
 });
 export type EntryRoots = z.infer<typeof entryRootsSchema>;
 
-export interface ReadAffectedEntryRootsRequest {
-  domainId: string | null;
-  panelIds: string[];
-}
 export const initialEntryRootSchema = z.object({ entryId: id, roots: entryRootsSchema }).strict();
 export type InitialEntryRoot = z.infer<typeof initialEntryRootSchema>;
 export const initialEntryCandidateSchema = z.object({
   kind: entryDependencySchema.shape.objectType,
   id,
   verb: entryDependencySchema.shape.verb,
-  fixed: z.boolean(),
   scope: dependencyScopeSchema.nullable(),
   ownerId: id.nullable(),
   label: id,
@@ -55,25 +52,8 @@ export const initialEntryCandidatesSchema = z.array(z.object({
 }).strict());
 export const initialEntryOpeningResultSchema = z.object({
   granted: z.array(id),
-  pending: z.array(id),
+  notGranted: z.array(id),
 }).strict();
-
-export const affectedEntryRootSchema = z.object({ entryId: id, roots: entryRootsSchema, domainId: id.nullish() });
-export const affectedEntryRootsSchema = z.array(affectedEntryRootSchema);
-export type AffectedEntryRoot = z.infer<typeof affectedEntryRootSchema>;
-
-export const entryDependencyChangeRequestSchema = z.object({
-  domainId: id,
-  source: z.object({
-    kind: z.enum(["panel", "application", "object-detail"]),
-    sequence: eventSequence.refine(value => value !== "0"),
-    actorId: id,
-  }),
-  entries: z.array(z.object({
-    entryId: id, before: z.array(entryDependencySchema), after: z.array(entryDependencySchema),
-  })),
-});
-export type EntryDependencyChangeRequest = z.infer<typeof entryDependencyChangeRequestSchema>;
 
 export const applicationEntryRootsChangedSchema = z.object({
   type: z.literal("application.entry-roots.changed"),

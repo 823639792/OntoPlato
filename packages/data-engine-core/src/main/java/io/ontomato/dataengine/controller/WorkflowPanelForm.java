@@ -5,6 +5,7 @@ import static io.ontomato.dataengine.bean.action.Action.STATUS_PUBLISHED;
 import static io.ontomato.dataengine.bean.workflow.StepActorPolicy.MODE_AGENT;
 import static io.ontomato.dataengine.bean.workflow.StepActorPolicy.MODE_NONE;
 import static io.ontomato.dataengine.bean.workflow.StepActorPolicy.MODE_RULE;
+import static io.ontomato.dataengine.bean.workflow.WorkflowStep.ACTION_TYPE_APPROVE;
 import static io.ontomato.dataengine.bean.workflow.WorkflowStep.ACTION_TYPE_EXECUTE;
 import static io.ontomato.dataengine.bean.workflow.WorkflowStep.INVOCATION_AUTOMATIC;
 import static io.ontomato.dataengine.bean.workflow.WorkflowStep.INVOCATION_MANUAL;
@@ -16,12 +17,17 @@ import io.ontomato.dataengine.bean.workflow.Workflow;
 import io.ontomato.dataengine.bean.workflow.WorkflowStep;
 import io.ontomato.dataengine.service.LangService;
 import io.ontomato.dataengine.service.PanelFormFields;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
 
-final class WorkflowPanelForm {
+public final class WorkflowPanelForm {
+    public static final int NAME_MAX_LENGTH = 255;
+    public static final int RUN_CLASS_NAME_MAX_LENGTH = 255;
     private static final String FIXED = "fixed";
     private static final String DRAFT_07 = "http://json-schema.org/draft-07/schema#";
     private static final List<String> SCOPES = Arrays.stream(GrantScope.Kind.values()).map(Enum::name).toList();
@@ -44,7 +50,7 @@ final class WorkflowPanelForm {
         this.readOnly = readOnly;
     }
 
-    static JSONObject describe(LangService langService, String locale, JSONObject facts, Workflow workflow,
+    public static JSONObject describe(LangService langService, String locale, JSONObject facts, Workflow workflow,
                                Map<String, Object> values) {
         boolean readOnly = workflow != null;
         JSONObject current;
@@ -58,7 +64,114 @@ final class WorkflowPanelForm {
         }
         var form = new WorkflowPanelForm(langService, locale, readOnly);
         return JSONObject.of("fields", form.fields(facts, current), "values", current, "errors", new JSONArray(),
-                "save", JSONObject.of("method", "POST", "path", "/workflow/save", "bodySchema", saveBodySchema()));
+                "save", JSONObject.of("method", "POST", "path", WorkflowPanelOperations.SAVE_PATH, "bodySchema", saveBodySchema()));
+    }
+
+    /** Translate panel form values to the definition accepted by the workflow write endpoint. */
+    static JSONObject definitionForSave(JSONObject values) {
+        var definition = new JSONObject();
+        String name = trim(text(values, "name", ""));
+        requireInput(!name.isEmpty(), "/name", "nameRequired");
+        definition.put("name", name);
+        if (values.containsKey("id")) {
+            requireInput(!input(values, "id", String.class, false, "").isEmpty(), "/id", "invalid");
+            definition.put("id", values.get("id"));
+        }
+        for (String field : List.of("description", "runClassName")) {
+            if (values.containsKey(field)) definition.put(field, text(values, field, ""));
+        }
+        for (String field : List.of("temporary", "caseFormSchema", "runContract")) {
+            Class<?> type = "temporary".equals(field) ? Boolean.class : Map.class;
+            if (values.containsKey(field)) definition.put(field, input(values, field, type, true, ""));
+        }
+        var contract = definition.getJSONObject("runContract");
+        if (contract != null) {
+            for (String field : CONTRACT_FIELDS) text(contract, field, "/runContract");
+            List<?> open = input(contract, "statusOpen", List.class, true, "/runContract");
+            if (open != null) requireInput(open.stream().allMatch(String.class::isInstance), "/runContract/statusOpen", "invalid");
+            String className = contract.getString("className");
+            if (className != null) definition.put("runClassName", className);
+        }
+
+        var steps = new ArrayList<JSONObject>();
+        List<?> submitted = values.containsKey("steps") ? input(values, "steps", List.class, false, "") : List.of();
+        for (int index = 0; index < submitted.size(); index++) {
+            Object item = submitted.get(index);
+            String path = "/steps/" + index;
+            requireInput(item instanceof Map<?, ?>, path, "objectRequired");
+            var step = new JSONObject((Map<String, Object>) item);
+            for (String field : List.of("name", "roleCode", "actionId")) text(step, field, path);
+            choice(step, "scope", SCOPES, true, path);
+            input(step, "caseScoped", Boolean.class, true, path);
+            var stepNo = input(step, "stepNo", Number.class, true, path);
+            requireInput(stepNo == null || (stepNo.doubleValue() > 0 && stepNo.doubleValue() % 1 == 0), path + "/stepNo", "invalid");
+            String invocation = step.containsKey("invocationChoice")
+                    ? choice(step, "invocationChoice", INVOCATIONS, false, path) : INVOCATION_MANUAL;
+            var policy = (Map<String, Object>) input(step, "actorPolicy", Map.class, true, path);
+            String policyPath = path + "/actorPolicy";
+            String mode = policy == null ? null : choice(policy, "mode", POLICY_MODES, true, policyPath);
+            if (policy != null) for (String field : POLICY_TEXT_FIELDS) text(policy, field, policyPath);
+            if (trim(step.getString("roleCode")).isEmpty() && trim(step.getString("actionId")).isEmpty()) continue;
+
+            step.remove("invocationChoice");
+            step.put("stepNo", stepNo == null ? steps.size() + 1 : stepNo);
+            step.put("actionType", FIXED.equals(invocation) ? ACTION_TYPE_EXECUTE : ACTION_TYPE_APPROVE);
+            step.put("invocationMode", FIXED.equals(invocation) ? INVOCATION_MANUAL : invocation);
+            step.put("caseScoped", Boolean.TRUE.equals(step.get("caseScoped")));
+            step.put("actorPolicy", definitionPolicy(mode, policy, policyPath));
+            steps.add(step);
+        }
+        definition.put("steps", steps);
+        return definition;
+    }
+
+    private static JSONObject definitionPolicy(String mode, Map<String, Object> policy, String path) {
+        if (mode == null || MODE_NONE.equals(mode)) return JSONObject.of("mode", MODE_NONE);
+        var result = JSONObject.of("mode", mode);
+        String principal = trim((String) policy.get("executionPrincipalId"));
+        if (!principal.isEmpty()) result.put("executionPrincipalId", principal);
+        if (MODE_RULE.equals(mode)) {
+            for (String field : List.of("metricViewId", "metricRevision")) putTrimmed(result, policy, field);
+            String principalField = trim((String) policy.get("principalField"));
+            result.put("principalField", principalField.isEmpty() ? "principal" : principalField);
+            for (String field : POLICY_OBJECT_FIELDS) {
+                Object object = input(policy, field, Map.class, true, path);
+                result.put(field, object == null ? Map.of() : object);
+            }
+        } else {
+            for (String field : List.of("agentId", "instruction")) putTrimmed(result, policy, field);
+        }
+        return result;
+    }
+
+    private static void putTrimmed(JSONObject result, Map<String, Object> policy, String field) {
+        String value = (String) policy.get(field);
+        if (value != null) result.put(field, trim(value));
+    }
+
+    private static String text(Map<String, Object> owner, String field, String path) {
+        return input(owner, field, String.class, true, path);
+    }
+
+    private static String choice(Map<String, Object> owner, String field, List<String> options, boolean nullable, String path) {
+        String value = input(owner, field, String.class, nullable, path);
+        requireInput(value == null || options.contains(value), path + "/" + field, "invalid");
+        return value;
+    }
+
+    private static <T> T input(Map<String, Object> owner, String field, Class<T> type, boolean nullable, String path) {
+        Object value = owner.get(field);
+        requireInput(type.isInstance(value) || (nullable && value == null), path + "/" + field,
+                type == Map.class ? "objectRequired" : "invalid");
+        return type.cast(value);
+    }
+
+    private static void requireInput(boolean valid, String path, String reason) {
+        if (!valid) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, WorkflowPanelOperations.formError(reason, path));
+    }
+
+    private static String trim(String value) {
+        return value == null ? "" : value.replaceAll("^[\\s\\p{Z}\\uFEFF]+|[\\s\\p{Z}\\uFEFF]+\\z", "");
     }
 
     private JSONArray fields(JSONObject facts, JSONObject values) {
@@ -82,17 +195,21 @@ final class WorkflowPanelForm {
                 "invocationChoice", INVOCATION_MANUAL, "actorPolicy", JSONObject.of("mode", MODE_NONE));
 
         JSONArray contractFields = new JSONArray();
-        for (String name : CONTRACT_FIELDS) contractFields.add(textField(name, name));
+        for (String name : CONTRACT_FIELDS) {
+            contractFields.add("className".equals(name)
+                    ? textField(name, name, RUN_CLASS_NAME_MAX_LENGTH)
+                    : textField(name, name));
+        }
         contractFields.add(field("statusOpen", PanelFormFields.stringArray(), optional(statusOpenSchema())));
         JSONObject contract = PanelFormFields.object(contractFields,
                 JSONObject.of("className", "", "statusOpen", new JSONArray()));
 
         return JSONArray.of(
-                field("name", "name", PanelFormFields.text(false, text("namePlaceholder")), nonemptyText(),
-                        true, null, false),
+                field("name", "name", PanelFormFields.text(false, text("namePlaceholder")),
+                        nonemptyText(NAME_MAX_LENGTH), true, null, false),
                 field("description", multiline(2), optional(nullableType("string"))),
                 field("runContract", contract, optional(nullable(contractSchema(
-                        nullableType("string"), "#/anyOf/1/anyOf/0/properties/className")))),
+                        nullableStringWithMax(RUN_CLASS_NAME_MAX_LENGTH), "#/anyOf/1/anyOf/0/properties/className")))),
                 field("steps", PanelFormFields.objectArray(itemFields, defaultStep, null),
                         stepsSchema(nullableType("string"), "#/items/properties/name")));
     }
@@ -125,6 +242,20 @@ final class WorkflowPanelForm {
 
     private JSONObject textField(String name, String label) {
         return field(name, label, PanelFormFields.text(false), optional(nullableType("string")), false, null, false);
+    }
+
+    private JSONObject textField(String name, String label, int maxLength) {
+        return field(name, label, PanelFormFields.text(false),
+                optional(nullableStringWithMax(maxLength)), false, null, false);
+    }
+
+    public static void requireValidLengths(Workflow workflow, String lang, LangService langService) {
+        if (workflow == null) return;
+        PanelFormFields.requireMaxLength(
+                workflow.getName(), NAME_MAX_LENGTH, "WORKFLOW_NAME_TOO_LONG", "/name", langService, lang);
+        PanelFormFields.requireMaxLength(
+                workflow.getRunClassName(), RUN_CLASS_NAME_MAX_LENGTH,
+                "WORKFLOW_RUN_CLASS_NAME_TOO_LONG", "/runContract/className", langService, lang);
     }
 
     private JSONObject field(String name, JSONObject control, JSONObject valueSchema) {
@@ -218,10 +349,10 @@ final class WorkflowPanelForm {
         JSONObject steps = stepsSchema(ref(descriptionRef), descriptionRef);
         steps.put("default", new JSONArray());
         JSONObject properties = JSONObject.of(
-                "name", nonemptyText(),
+                "name", nonemptyText(NAME_MAX_LENGTH),
                 "description", nullableType("string"),
-                "runClassName", ref(descriptionRef),
-                "runContract", nullable(contractSchema(ref(descriptionRef), descriptionRef)),
+                "runClassName", nullableStringWithMax(RUN_CLASS_NAME_MAX_LENGTH),
+                "runContract", nullable(contractSchema(nullableStringWithMax(RUN_CLASS_NAME_MAX_LENGTH), descriptionRef)),
                 "temporary", nullableType("boolean"),
                 "caseFormSchema", nullable(jsonObjectSchema("#/properties/caseFormSchema/anyOf/0/additionalProperties")),
                 "id", nonemptyText(),
@@ -280,6 +411,14 @@ final class WorkflowPanelForm {
 
     private static JSONObject nonemptyText() {
         return JSONObject.of("type", "string", "minLength", 1);
+    }
+
+    private static JSONObject nonemptyText(int maxLength) {
+        return JSONObject.of("type", "string", "minLength", 1, "maxLength", maxLength);
+    }
+
+    private static JSONObject nullableStringWithMax(int maxLength) {
+        return JSONObject.of("type", JSONArray.of("string", "null"), "maxLength", maxLength);
     }
 
     private static JSONObject nullableType(String type) {

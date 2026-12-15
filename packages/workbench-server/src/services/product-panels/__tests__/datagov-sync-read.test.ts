@@ -11,7 +11,11 @@ const base = {
   entryApplication: { applicationId: 'app-datagov-workbench' },
   credentials: { token: 'fixture-platform-session' },
   params: { request: '/releases?page=1' },
-} as RegisteredDataReadContext;
+  selection: {},
+  inputs: {},
+  projection: {},
+  cache: {},
+} as unknown as RegisteredDataReadContext;
 
 afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
 

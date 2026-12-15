@@ -69,7 +69,7 @@ vi.mock("../catalog", () => ({
 import { en } from "../../../i18n/locales/en";
 import type { PanelOperationHost, PanelRecordTarget, SinglePanelOperationOutcome } from "../server-operations";
 import { applicationGalleryDataReadRegistration } from "../../applications/gallery";
-import { favoriteServerOperations } from "../favorite-panel";
+import { registeredPanelOperation } from "../server-operations";
 
 let availableAgentDefinitions: typeof import("../../assistant/definition-directory-reads").availableAgentDefinitions;
 
@@ -82,7 +82,7 @@ async function readAvailable(params: Record<string, unknown>) {
   return panelRecordQuerySchema.parse(await plan.present([{
     status: "ready",
     payload: state.catalog,
-    visibility: { AGENT: { USE: { all: true, authorId: null, fixed: false, objectIds: [] } } },
+    visibility: { AGENT: { USE: { all: true, authorId: null, objectIds: [] } } },
   }], context));
 }
 
@@ -171,6 +171,7 @@ beforeEach(() => {
       applicationId: "agents",
       icon: "sparkles",
       enabled: true,
+      attachments: { files: true, images: true },
     },
     {
       id: "22222222-2222-4222-8222-222222222222",
@@ -179,6 +180,7 @@ beforeEach(() => {
       applicationId: "agents",
       icon: null,
       enabled: false,
+      attachments: { files: true, images: false },
     },
   ];
 });
@@ -276,8 +278,8 @@ describe("application gallery real-object reads and favorite operations", () => 
     type TargetedAction = {
       execute(host: PanelOperationHost, target: PanelRecordTarget, input: Record<string, unknown>, intentId: string): Promise<SinglePanelOperationOutcome>;
     };
-    const favOp = favoriteServerOperations.find(op => op.handlerRef === "favorites.add") as unknown as TargetedAction;
-    const unfavOp = favoriteServerOperations.find(op => op.handlerRef === "favorites.remove") as unknown as TargetedAction;
+    const favOp = registeredPanelOperation("favorites.add")!.handler as unknown as TargetedAction;
+    const unfavOp = registeredPanelOperation("favorites.remove")!.handler as unknown as TargetedAction;
     const host = {
       initiator: { owner, credentials: viewer },
       executor: { owner, credentials: viewer },

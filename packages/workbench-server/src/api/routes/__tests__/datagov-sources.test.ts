@@ -25,6 +25,6 @@ describe("governance connection projection", () => {
     expect(() => toSourceCatalog({ data: { dataAdapter: "multi", multiDataSource: { dataSources: [
       { id: "a", adapterType: "multi" },
     ] } } })).toThrow(/Invalid multi-source entry/);
-    expect(() => toSourceCatalog({ data: { dataAdapter: "Multi" } })).toEqual([]);
+    expect(toSourceCatalog({ data: { dataAdapter: "Multi" } })).toEqual([]);
   });
 });

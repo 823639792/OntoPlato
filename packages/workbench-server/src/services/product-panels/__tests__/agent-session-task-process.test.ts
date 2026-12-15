@@ -77,7 +77,7 @@ function snapshot(seq: number, stream = streamId, stopped = false): RuntimeRunSn
       id: childRun, sessionId: childSession, domainId: reader.domainId, correlationId: "run-correlation",
       language: "en", status: stopped ? "stopped" : "running", createdAt: time, finishedAt: stopped ? time : null,
       stopReason: stopped ? "stop" : null, errorMessage: null, answerMessageId: stopped ? answerId : null,
-      workspaceCommit: "c".repeat(40), resolvedSkills: [], executionUserId: "private-execution-user",
+      resolvedSkills: [], executionUserId: "private-execution-user",
       definition: {
         systemPrompt: "Private system prompt", modelId: "private-model", reasoningLevel: "low",
         skills: [], sandbox: { limits: codeLimitsSchema.parse({}) }, externalMcp: [],
@@ -266,7 +266,7 @@ it("resumes the admitted child, replaces its cut when required, and releases the
     second.send(frame(20, { type: "message_end", messageId: answerId, messageSeq: 5, contextSeq: 5,
       message: { ...timestampedAnswer, content: [...timestampedAnswer.content] } }, replacementStreamId));
     second.send(frame(22, { type: "agent_end", status: "stopped", stopReason: "stop", errorMessage: null, answerMessageId: answerId,
-      messages: [instruction], workspaceCommit: "c".repeat(40), outcome: { private: "Private result" } }, replacementStreamId));
+      messages: [instruction], outcome: { private: "Private result" } }, replacementStreamId));
     await vi.waitFor(() => expect(second.cancel).toHaveBeenCalledTimes(1));
     await new Promise<void>(resolve => setImmediate(resolve));
     expect(output.calls.at(-1)).toEqual(["append", {
@@ -305,7 +305,7 @@ it("never follows the run named by a forged resume cursor or returns a different
   const { fetch, sources } = runtime(() => latest);
   const forged = sink();
   const releaseForged = await continuous.open(context, encodeAgentSessionRunPosition({ runId: id(30), streamId, seq: 1 }), forged);
-  await vi.waitFor(() => expect(forged.end).toHaveBeenCalledWith(expect.objectContaining({ code: "AGENT_SESSION_RUN_POSITION_INVALID" })));
+  await vi.waitFor(() => expect(forged.end).toHaveBeenCalledWith(expect.objectContaining({ status: "error", error: expect.objectContaining({ code: "AGENT_SESSION_RUN_POSITION_INVALID" }) })));
   expect(forged.append).not.toHaveBeenCalled();
   expect(fetch.mock.calls.map(([url]) => new URL(String(url)).pathname)).toEqual([processPath]);
   releaseForged();
@@ -313,7 +313,7 @@ it("never follows the run named by a forged resume cursor or returns a different
   latest = { ...snapshot(8), cursor: { runId: id(30), streamId, seq: 8 } };
   const invalidCut = sink();
   const releaseInvalidCut = await continuous.open(context, undefined, invalidCut);
-  await vi.waitFor(() => expect(invalidCut.end).toHaveBeenCalledWith(expect.objectContaining({ code: "PANEL_READ_OWNER_RESPONSE_INVALID" })));
+  await vi.waitFor(() => expect(invalidCut.end).toHaveBeenCalledWith(expect.objectContaining({ status: "error", error: expect.objectContaining({ code: "PANEL_READ_OWNER_RESPONSE_INVALID" }) })));
   expect(invalidCut.append).not.toHaveBeenCalled();
   expect(sources).toHaveLength(0);
   releaseInvalidCut();
@@ -324,7 +324,7 @@ it("never follows the run named by a forged resume cursor or returns a different
   await vi.waitFor(() => expect(sources).toHaveLength(1));
   latest = { ...snapshot(9), run: { ...snapshot(9).run, sessionId: id(30) } };
   sources[0]!.send({ type: "snapshot_required", runId: childRun, reason: "stream_replaced" });
-  await vi.waitFor(() => expect(mismatch.end).toHaveBeenCalledWith(expect.objectContaining({ code: "NOT_FOUND" })));
+  await vi.waitFor(() => expect(mismatch.end).toHaveBeenCalledWith(expect.objectContaining({ status: "error", error: expect.objectContaining({ code: "NOT_FOUND" }) })));
   expect(mismatch.append).toHaveBeenCalledTimes(1);
   expect(sources).toHaveLength(1);
   releaseMismatch();

@@ -1,6 +1,7 @@
 import {
   panelRecordFieldText,
   type PanelRecordChildReferenceFieldValue,
+  type PanelRecordDetailsFieldValue,
   type PanelRecordFieldArrayItem,
   type PanelRecordFieldScalar,
   type PanelRecordFieldValue,
@@ -9,7 +10,7 @@ import {
   type PanelRecordReferenceFieldValue,
   type PanelRecordTagFieldValue,
 } from "@ontomato/contracts/panel-projection";
-import type { PlatformChildFieldReference, PlatformFieldReference, PlatformObjectRecord } from "../panel/platform-objects";
+import type { PlatformChildFieldReference, PlatformFieldReference, PlatformObjectRecord } from "@ontomato/panel-runtime/core/platform-objects";
 
 /** Type guard for a clickable object reference stored in `PlatformObjectRecord.fields`. */
 export function isRecordReference(
@@ -37,6 +38,13 @@ export function isRecordFiles(
   value: PanelRecordFieldValue | PanelRecordFieldArrayItem | undefined,
 ): value is PanelRecordFilesFieldValue {
   return typeof value === "object" && value !== null && !Array.isArray(value) && value.kind === "files";
+}
+
+/** Type guard for a collapsible details block stored in `PlatformObjectRecord.fields`. */
+export function isRecordDetails(
+  value: PanelRecordFieldValue | PanelRecordFieldArrayItem | undefined,
+): value is PanelRecordDetailsFieldValue {
+  return typeof value === "object" && value !== null && !Array.isArray(value) && value.kind === "details";
 }
 
 function fileExtension(file: PanelRecordFile): string {

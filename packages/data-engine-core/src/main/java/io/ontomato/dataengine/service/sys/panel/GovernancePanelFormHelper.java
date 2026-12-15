@@ -9,8 +9,10 @@ import io.ontomato.dataengine.service.FormFields;
 import io.ontomato.dataengine.service.PanelFormFields;
 import java.util.Collection;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /** Shared builders for panel records, options, and form descriptions emitted by governance owners. */
 final class GovernancePanelFormHelper {
@@ -87,6 +89,25 @@ final class GovernancePanelFormHelper {
         if (nonBlank(emptyText) != null) control.put("emptyText", emptyText);
         if (defaultItem != null) control.put("defaultItem", defaultItem);
         return control;
+    }
+
+    static JSONObject textField(
+            String path,
+            String label,
+            boolean multiline,
+            Integer maxLength,
+            Integer rows,
+            boolean required,
+            boolean readOnly,
+            String readOnlyReason,
+            String help,
+            String section) {
+        JSONObject field = PanelFormFields.textField(
+                path, label, multiline, null, maxLength, required, readOnly,
+                nonBlank(readOnlyReason), nonBlank(help), false);
+        if (rows != null && rows > 0) field.getJSONObject("control").put("rows", rows);
+        if (nonBlank(section) != null) field.put("section", section);
+        return field;
     }
 
     static JSONObject field(
@@ -199,6 +220,14 @@ final class GovernancePanelFormHelper {
             return PanelFormFields.withSubmitted(saved, request, submittedFields);
         }
         return PanelFormFields.withDraft(saved, request);
+    }
+
+    /** The ids on exactly one side: what a replaced relation gained or lost, whose own records change with it. */
+    static List<String> changedIds(Collection<String> before, Collection<String> after) {
+        Set<String> changed = new LinkedHashSet<>(before);
+        changed.addAll(after);
+        changed.removeIf(id -> before.contains(id) && after.contains(id));
+        return List.copyOf(changed);
     }
 
     static List<String> stringList(Object value) {

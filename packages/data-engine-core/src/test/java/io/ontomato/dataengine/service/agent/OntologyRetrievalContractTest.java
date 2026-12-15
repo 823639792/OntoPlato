@@ -1,5 +1,6 @@
 package io.ontomato.dataengine.service.agent;
 
+import io.ontomato.dataengine.episteme.EpistemeReadService;
 import io.ontomato.dataengine.service.identity.SaTokenIdentityService;
 import io.ontomato.dataengine.service.sys.UserPermissionSvc;
 import io.ontomato.dataengine.service.sys.impl.MemberSubjectAttributeLookup;
@@ -213,15 +214,14 @@ class OntologyRetrievalContractTest {
             outputs,
             jobs,
             quality,
-            authorization, results, mock(AgentChannelRuns.class), changes, retrieverAccess);
+            authorization, results, mock(AgentChannelRuns.class), changes, retrieverAccess, mock(EpistemeReadService.class));
     var host =
         new OntologyAgentHost(
             store,
             runtime,
             retrieval,
             mock(OntologyGenerationService.class),
-            mock(ActionCreationService.class), mock(OntologyAgentLabels.class),
-            mock(io.ontomato.dataengine.service.authorization.AuthorizationService.class));
+            mock(OntologyAgentLabels.class));
     var scheduleIdentity = mock(ScheduleIdentity.class);
     when(scheduleIdentity.dataPermission(owner.domainId(), owner.userId())).thenAnswer(call -> permission);
     when(scheduleIdentity.dataPermission(owner.domainId(), executor.getId())).thenAnswer(call -> executorPermission);
@@ -231,7 +231,7 @@ class OntologyRetrievalContractTest {
     ReflectionTestUtils.setField(callers, "executions", executions);
     var grantFilter = new QueryGrantFilter(grants, executions, identity);
     var channelController = new AgentChannelController(callers, mock(AgentDirectory.class), store, runtime,
-        new WorkbenchServiceAuthentication("fixture-service"), retrieval, tasks, mock(ActionCreationService.class),
+        new WorkbenchServiceAuthentication("fixture-service"), retrieval, tasks,
         mock(OntologyGenerationService.class), authorization);
     http =
         MockMvcBuilders.standaloneSetup(
@@ -728,11 +728,18 @@ class OntologyRetrievalContractTest {
   void datasetExampleIsCompleteAndInvalidSubmissionsIdentifyTheirField() throws Exception {
     var skillFiles = new PlatformSkillLibrary().readSkillFiles("ontoplato-data-retrieval", "en");
     String reference =
-        skillFiles.stream()
-            .filter(file -> "SKILL.md".equals(file.get("path")))
-            .findFirst()
-            .orElseThrow(() -> new IllegalStateException("Missing SKILL.md in ontoplato-data-retrieval"))
-            .get("content");
+        new String(
+            java.util.Base64.getDecoder()
+                .decode(
+                    skillFiles.stream()
+                        .filter(file -> "SKILL.md".equals(file.get("path")))
+                        .findFirst()
+                        .orElseThrow(
+                            () ->
+                                new IllegalStateException(
+                                    "Missing SKILL.md in ontoplato-data-retrieval"))
+                        .get("content")),
+            java.nio.charset.StandardCharsets.UTF_8);
     var example = JSON.parseObject(reference.split("```json\\R", 2)[1].split("```", 2)[0]);
     var labels = example.remove("columnLabels");
     example.put("recipe", JSONObject.of("kind", "files",

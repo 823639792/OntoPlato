@@ -4,7 +4,6 @@ export { default as AgentArtifactPreview } from "./components/AgentArtifactPrevi
 export { default as ArtifactPreviewCore } from "./components/ArtifactPreviewCore.vue";
 export { default as ShellComposer } from "./components/ShellComposer.vue";
 export { default as PageComposer } from "./components/PageComposer.vue";
-export { default as ShellDockRoom } from "./components/ShellDockRoom.vue";
 export { default as AgentAvatar } from "./components/AgentAvatar.vue";
 export { default as AgentPicker } from "./components/AgentPicker.vue";
 export {
@@ -18,11 +17,13 @@ export {
 export { default as ShellNavBody } from "./components/ShellNavBody.vue";
 export { default as ShellColumn } from "./components/ShellColumn.vue";
 export { default as ToolStep } from "./components/ToolStep.vue";
-export { pageDockSpaceKey, pagePaneElementKey, useConversationContinuation, usePageDockSpace } from "./context";
+export { pagePaneElementKey, useConversationContinuation } from "./context";
 export { pageContextLine, pageLineAddress, pageMoved, samePageAddress, writtenText, type PageContext, type PageFormSnapshot, type PageHighlight, type PageLinePrompts, type PageSelection } from "./page-context";
 export { pageCounterKey, usePageCounter, type PageCounter } from "./page-counter";
+export { createAttachmentTray, type AttachmentRefusalReason, type AttachmentTray, type PendingAttachment } from "./composer-attachments";
 export { panelChatHostKey, usePanelChatHost, type PanelChatHost } from "./panel-chat";
 export { entryAgent, servePageComposerKey, type ComposerEntry, type EntryAgentResolution, type PageComposerExpand, type PageComposerRequest, type ServePageComposer } from "./page-composer-entry";
+export { composerCandidatesForbidden, composerInitialAgent, readPageComposerCandidates, type PageComposerCandidates } from "./page-composer-candidates";
 export {
   displayLink,
   useConversationDisplay,
@@ -67,6 +68,7 @@ export type {
   ShellFeedbackTarget,
   ShellFeedbackValue,
   ShellLabels,
+  AttachmentLabels,
   ShellPanelOperationsPort,
   ShellRunChange,
   ShellWorkbenchDeclaration,

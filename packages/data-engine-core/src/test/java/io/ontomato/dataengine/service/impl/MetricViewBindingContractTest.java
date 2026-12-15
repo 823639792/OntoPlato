@@ -1,5 +1,7 @@
 package io.ontomato.dataengine.service.impl;
 
+import io.ontomato.dataengine.productstorage.CoreAssetProductReferences.Asset;
+import io.ontomato.dataengine.productstorage.CoreAssetProductReferences;
 import io.ontomato.dataengine.service.identity.SaTokenIdentityService;
 import io.ontomato.dataengine.service.sys.impl.MemberSubjectAttributeLookup;
 
@@ -28,6 +30,13 @@ import io.ontomato.dataengine.service.*;
 import io.ontomato.dataengine.service.MetricViewService.DomainConfigBinding;
 import io.ontomato.dataengine.service.ai.EmbeddingService;
 import io.ontomato.dataengine.service.authorization.AuthorizationPolicies;
+import io.ontomato.dataengine.service.authorization.AuthorizationService;
+import io.ontomato.dataengine.service.authorization.AuthorizationService.Decision;
+import io.ontomato.dataengine.service.authorization.AuthorizationTypes.Kind;
+import io.ontomato.dataengine.service.authorization.AuthorizationTypes.Verb;
+import io.ontomato.dataengine.service.authorization.CapabilityDefinitionTestSupport;
+import io.ontomato.dataengine.service.authorization.CapabilityDefinitions;
+import io.ontomato.dataengine.service.authorization.ObjectSave;
 import io.ontomato.dataengine.service.sys.bean.permission.UserDataPermission;
 import io.ontomato.dataengine.util.ZipBundleUtil;
 import java.util.*;
@@ -43,6 +52,7 @@ import org.springframework.transaction.support.SimpleTransactionStatus;
 
 /** Service contracts with explicit in-memory persistence and execution boundaries, no models or servers. */
 class MetricViewBindingContractTest {
+  private final CoreAssetProductReferences products = mock(CoreAssetProductReferences.class);
   final MetricViewServiceImpl service = new MetricViewServiceImpl();
   final Map<String, MetricView> metrics = new LinkedHashMap<>();
   final Map<String, Function> functions = new LinkedHashMap<>();
@@ -54,6 +64,7 @@ class MetricViewBindingContractTest {
   final PlatformTransactionManager transactions = mock(PlatformTransactionManager.class);
   final ABCProgramService execution = mock(ABCProgramService.class);
   final FunctionCodeExplanationService explainer = mock(FunctionCodeExplanationService.class);
+  final FunctionExplanations explanations = mock(FunctionExplanations.class);
   final User user = new QueryAccessService.GrantUser("reader", "domain-a");
   private static final String BASE_DSL = "{\"answer\":{\"steps\":[{\"graph\":{\"patterns\":[{\"objects\":[{\"idx\":0,\"variable\":\"e\",\"class\":\"/Employee\"}]}]},\"output\":{\"fields\":[{\"expr\":\"'shared calculation'\",\"as\":\"code\"}]}}]}}";
 
@@ -62,7 +73,7 @@ class MetricViewBindingContractTest {
   @BeforeEach
   void setup() throws Exception {
     when(transactions.getTransaction(any())).thenAnswer(call -> new SimpleTransactionStatus());
-    ReflectionTestUtils.setField(service, "definitions", io.ontomato.dataengine.service.authorization.CapabilityDefinitionTestSupport.allowedDefinitions("domain-a", "user-1"));
+    ReflectionTestUtils.setField(service, "definitions", CapabilityDefinitionTestSupport.allowedDefinitions("domain-a", "user-1"));
     ReflectionTestUtils.setField(service, "firstPublication", mock(io.ontomato.dataengine.service.authorization.AuthorizationPolicies.class));
     ReflectionTestUtils.setField(service, "transactionManager", transactions);
     ReflectionTestUtils.setField(service, "metricViewDao", dao);
@@ -75,9 +86,11 @@ class MetricViewBindingContractTest {
     ReflectionTestUtils.setField(service, "adminService", admin);
     var langService = mock(io.ontomato.dataengine.service.LangService.class);
     when(langService.get(anyString(), anyString())).thenAnswer(call -> call.getArgument(1));
+    ReflectionTestUtils.setField(service, "productReferences", products);
     ReflectionTestUtils.setField(service, "langService", langService);
     ReflectionTestUtils.setField(service, "abcProgramService", execution);
     ReflectionTestUtils.setField(service, "explanationService", explainer);
+    ReflectionTestUtils.setField(service, "explanations", explanations);
     ReflectionTestUtils.setField(service, "subjectValues",
         new SubjectValueResolver(mock(MemberSubjectAttributeLookup.class)));
     List<Map<String, Object>> classDefs = List.of(
@@ -195,6 +208,53 @@ class MetricViewBindingContractTest {
   }
 
   @Test
+  void productReferencesRefuseMetricDeletionAndUnpublishingThroughSave() {
+    MetricView saved = saveExplained(metric("domain-a"));
+    String id = saved.getId();
+    when(products.refusal(any(), eq(Asset.METRIC_VIEW), eq(id), eq("en"), anyBoolean())).thenReturn("Clear the panel");
+    var subject = io.ontomato.dataengine.service.authorization.CapabilityDefinitionTestSupport.subject("domain-a", "user-1");
+
+    assertNull(service.systemDeletionRefusal(id, "en", subject));
+    assertRefusal("METRIC_VIEW_REFERENCED", () -> service.delete(id, "domain-a", "en"));
+    var draft = service.queryById(id, "domain-a");
+    draft.setStatus(MetricView.STATUS_UNUSED);
+    assertRefusal("METRIC_VIEW_REFERENCED", () -> saveExplained(draft));
+    assertEquals(MetricView.STATUS_PUBLISHED, service.queryById(id, "domain-a").getStatus());
+    assertTrue(functions.containsKey(saved.getFunction().getId()));
+  }
+
+  @Test
+  void editingAnAlreadyUnusedMetricSucceedsWhileProductReferencesExist() {
+    var unused = metric("domain-a");
+    unused.setStatus(MetricView.STATUS_UNUSED);
+    var saved = saveExplained(unused);
+    var edit = service.queryById(saved.getId(), "domain-a");
+    edit.setDescription("New description");
+    when(products.refusal(any(), eq(Asset.METRIC_VIEW), eq(saved.getId()), eq("en"), eq(true))).thenReturn("Clear the panel");
+
+    assertEquals("New description", saveExplained(edit).getDescription());
+    verifyNoInteractions(products);
+  }
+
+  @Test
+  void cleanupSkipsAReferencedMetricAndCascadeRetainsAReferencedFunction() {
+    var draft = metric("domain-a");
+    draft.setStatus(MetricView.STATUS_PENDING_REVIEW);
+    var saved = saveExplained(draft);
+    String id = saved.getId();
+    String functionId = saved.getFunction().getId();
+    metrics.get(id).setModifyTimestamp(1_000L);
+    when(products.isReferenced("domain-a", Asset.METRIC_VIEW, id)).thenReturn(true);
+    service.deleteExpiredUnpublishedMetric(id, "domain-a", 100_000L, 10_000L);
+    assertTrue(metrics.containsKey(id));
+
+    when(products.isReferenced("domain-a", Asset.FUNCTION, functionId)).thenReturn(true);
+    service.delete(id, "domain-a", "en");
+    assertFalse(metrics.containsKey(id));
+    assertTrue(functions.containsKey(functionId));
+  }
+
+  @Test
   void fixedTextUsesCurrentParameterTypesAndInvalidTextNeverExecutes() throws Exception {
     MetricView metric = metric("domain-a");
     metric.setBindings(new ArrayList<>());
@@ -276,9 +336,12 @@ class MetricViewBindingContractTest {
       updatedFiles.add(new FunctionFile(file.getPath(), file.getContent().replace("shared calculation", "updated calculation")));
     }
     m.getFunction().setFiles(updatedFiles);
-    // Changing files on a published metric without explanationRef is refused.
+    // Changing files on a published metric without explanationRef explains them on the spot; a failure refuses the save.
     MetricView edited = m;
-    assertRefusal("FUNCTION_EXPLANATION_REQUIRED", () -> service.save(edited, "en"));
+    doThrow(new OwnerRefusal("FUNCTION_EXPLANATION_FAILED", "Code explanation failed: Model request timed out"))
+        .when(explanations).ensure(any(), eq("en"));
+    assertRefusal("FUNCTION_EXPLANATION_FAILED", () -> service.save(edited, "en"));
+    verify(explanations).ensure(any(), eq("en"));
     saveExplained(m);
     for (var b : m.getBindings()) assertEquals("updated calculation", execute(m, b.getId()).getString("code"));
     assertEquals(1, functions.size());
@@ -294,7 +357,7 @@ class MetricViewBindingContractTest {
     String before = JSON.toJSONString(functions);
     m.getFunction().getParameters().get(0).setType(Parameter.TYPE_STRING);
     m.setBindings(null); // Definition-only clients preserve the saved binding collection.
-    assertFieldRefusal("METRIC_VIEW_BINDING_INVALID", "/bindings", "invalid_object", () -> saveExplained(m));
+    assertFieldRefusal("METRIC_VIEW_BINDING_INVALID", "/bindings/0/parameters/amount", "invalid_object", () -> saveExplained(m));
     assertEquals(before, JSON.toJSONString(functions));
     MetricView renamed = service.queryById(m.getId(), "domain-a");
     renamed.getFunction().getParameters().get(0).setName("renamed");
@@ -442,7 +505,7 @@ class MetricViewBindingContractTest {
     second.getParameters().put("amount", "not a number");
     assertFieldRefusal("METRIC_VIEW_BINDING_INVALID", "/bindings/1/parameters", "invalid_object", restore);
     stored.getBindings().get(1).getParameters().put("amount", "not a number");
-    assertFieldRefusal("METRIC_VIEW_BINDING_INVALID", "/bindings", "invalid_object", () -> saveExplained(stored));
+    assertFieldRefusal("METRIC_VIEW_BINDING_INVALID", "/bindings/1/parameters/amount", "invalid_number", () -> saveExplained(stored));
 
     second.getParameters().put("amount", 12);
     second.getParameters().put("optional", "{{acount.id}}");
@@ -541,19 +604,27 @@ class MetricViewBindingContractTest {
   @Test
   void testExecuteRefusesAMetricTheCallerCannotEdit() {
     var candidate = metric("domain-a");
-    candidate.setStatus(MetricView.STATUS_PENDING_REVIEW);
     candidate.setCreatedBy("untrusted-input");
     var saved = saveExplained(candidate);
     assertEquals("user-1", saved.getCreatedBy());
-    var definitions = (io.ontomato.dataengine.service.authorization.CapabilityDefinitions)
-        ReflectionTestUtils.getField(service, "definitions");
-    doThrow(new io.ontomato.dataengine.service.authorization.CapabilityDefinitions.Denied(
-        new io.ontomato.dataengine.service.authorization.AuthorizationService.Decision(false, "OBJECT_FORBIDDEN", "Edit denied")))
-        .when(definitions).require(any(), eq(io.ontomato.dataengine.service.authorization.CapabilityDefinitions.access(
-            saved, io.ontomato.dataengine.service.authorization.AuthorizationTypes.Verb.EDIT)));
+    var authorization = mock(AuthorizationService.class);
+    var subject = CapabilityDefinitionTestSupport.subject(user.getDomainId(), user.getId());
+    when(authorization.resolveSubject(subject.identity())).thenReturn(subject);
+    var use = CapabilityDefinitions.access(saved, Verb.USE);
+    var save = ObjectSave.request(Kind.METRIC);
+    var edit = CapabilityDefinitions.access(saved, Verb.EDIT);
+    when(authorization.decide(subject, use)).thenReturn(new Decision(true, null, null));
+    when(authorization.decide(subject, save)).thenReturn(new Decision(true, null, null));
+    when(authorization.decide(subject, edit)).thenReturn(new Decision(false, "OBJECT_FORBIDDEN", "Edit denied"));
+    ReflectionTestUtils.setField(service, "definitions", new CapabilityDefinitions(authorization, null));
 
-    assertThrows(io.ontomato.dataengine.service.authorization.CapabilityDefinitions.Denied.class,
+    var denied = assertThrows(CapabilityDefinitions.Denied.class,
         () -> service.testExecute(saved, null, new JSONObject(), "en", user, new UserDataPermission(), 1));
+    assertEquals("OBJECT_FORBIDDEN", denied.code());
+    var checks = inOrder(authorization);
+    checks.verify(authorization).decide(subject, use);
+    checks.verify(authorization).decide(subject, save);
+    checks.verify(authorization).decide(subject, edit);
     verifyNoInteractions(execution);
   }
 
@@ -572,7 +643,8 @@ class MetricViewBindingContractTest {
     definition.getFunction().getReturnDef().setSourceAnalysis(det.sourceAnalysis());
     var detail = new MetricView.WorkflowSource("flow", 1, MetricView.WorkflowSource.Purpose.detail);
     definition.setWorkflowSource(detail);
-    assertRefusal("METRIC_VIEW_WORKFLOW_SOURCE", () -> saveExplained(definition));
+    // A save clears request-supplied explanation fields before refusing, so it gets its own copy.
+    assertRefusal("METRIC_VIEW_WORKFLOW_SOURCE", () -> saveExplained(copy(definition, MetricView.class)));
     assertTrue(metrics.isEmpty());
     service.publishWorkflowMetric(definition, "en");
     definition.setWorkflowSource(null);

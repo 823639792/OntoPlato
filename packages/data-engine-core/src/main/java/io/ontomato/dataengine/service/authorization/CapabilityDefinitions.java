@@ -46,12 +46,7 @@ public class CapabilityDefinitions {
     }
 
     private Decision readDecision(SubjectContext subject, ObjectAccess use) {
-        var decision = decide(subject, use);
-        if (decision.allowed()) return decision;
-        var view = decide(subject, new ObjectAccess(use.target(), Verb.VIEW, use.ownerFacts()));
-        if (view.allowed()) return view;
-        var edit = decide(subject, new ObjectAccess(use.target(), Verb.EDIT, use.ownerFacts()));
-        return edit.allowed() ? edit : decision;
+        return decide(subject, new ObjectAccess(use.target(), Verb.VIEW, use.ownerFacts()));
     }
 
     public boolean allows(SubjectContext subject, Request request) {
@@ -61,6 +56,11 @@ public class CapabilityDefinitions {
     public void require(SubjectContext subject, Request request) {
         var decision = decide(subject, request);
         if (!decision.allowed()) throw new Denied(decision);
+    }
+
+    public void requireSave(SubjectContext subject, Kind kind, ObjectAccess existing) {
+        require(subject, ObjectSave.request(kind));
+        if (existing != null) require(subject, existing);
     }
 
     public Decision decide(SubjectContext subject, Request request) {

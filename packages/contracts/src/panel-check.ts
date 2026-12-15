@@ -34,12 +34,13 @@ export {
   registerApplicationPanelUsesRequestSchema, registerProductPanelRequestSchema, registerProductProjectionRequestSchema,
 } from "./product-panels";
 export {
-  directReadDeclaration, directReadRowType, matchPanelRecordItemKey, missingRequiredReadParameters,
-  panelOperationTargetPort, panelReadParameterSchemas, panelRecordItemKey, projectionOperationTargetMatches,
+  directReadDeclaration, directReadRowType, implicitProjectionReadParameters, matchPanelRecordItemKey,
+  missingRequiredReadParameters, panelOperationTargetPort, panelReadParameterSchemas, panelRecordItemKey,
+  projectionOperationTargetMatches,
 } from "./panel-projection";
 export { isSdkGenericPanelReadResult, panelReadResultSchemas, sdkGenericPanelReadResultIds } from "./panel-operations";
 export { PANEL_RESULT_FROM_BINDING, panelComponentAcceptsResult, panelComponentResultsSchema } from "./panel-read-results";
-export { platformObjectTypes } from "./platform-object-types";
+export { draftReadOperationIds, platformObjectTypes } from "./platform-object-types";
 export { platformTypeTableResponseSchema } from "./platform-type-table";
 export { CHART_PROJECTION_SOURCES_PATH } from "./panel-client-requests";
 export { PANEL_NAME_MESSAGE_KEY } from "./product-panels";
@@ -50,9 +51,17 @@ export {
   builtinApplicationPanelUseSchema, builtinNativeEntrySchema, frameConversationEntrySchema, builtinProductPanelInputSchema, builtinProductProjectionInputSchema,
 } from "./product-panels";
 export {
+  componentPackageRef, componentPackageRefSchema, componentReferenceIdSchema,
+  packageComponentId, parseComponentPackageRef, parseComponentReference,
+} from "./component-reference";
+export {
   COMPONENT_PACKAGES_PATH, componentPackageNameSchema, componentPackageManifestSchema,
-  componentPackageComponentsSchema, componentPackageDeclarationSchema, componentPackageResponseSchema,
+  componentPackageComponentsSchema, componentPackageDeclarationSchema, componentPackageResponseSchema, resolvedDomainPackageSchema,
 } from "./component-packages";
+export { COMPONENT_CATALOGUE_PATH, componentCatalogueResponseSchema } from "./component-catalogue";
+export {
+  DOMAIN_COMPONENT_PACKAGE_PATHS, domainPackageResolveRequestSchema, domainPackageResolveResponseSchema,
+} from "./domain-component-packages";
 export {
   APPLICATION_ASSET_ALLOWED_EXTENSIONS, APPLICATION_ASSET_HTML_ATTRIBUTES, APPLICATION_ASSET_MAX_FILE_BYTES,
   APPLICATION_ASSET_MAX_TOTAL_BYTES, APPLICATION_ASSET_PREFIX, APPLICATION_ASSET_ROOT, APPLICATION_ASSET_SCHEME,

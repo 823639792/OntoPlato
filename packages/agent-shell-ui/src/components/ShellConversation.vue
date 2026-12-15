@@ -6,6 +6,8 @@ import type { ShellFeedbackPort } from "../types";
 import { shellContextKey } from "../context";
 import type { ConversationItem } from "../view";
 import ShellComposer from "./ShellComposer.vue";
+import MessageAttachments from "./MessageAttachments.vue";
+import { createAttachmentTray, type AttachmentTray } from "../composer-attachments";
 import type { ComposerEntry } from "../page-composer-entry";
 import { writtenText } from "../page-context";
 import ShellQuestions from "./ShellQuestions.vue";
@@ -34,13 +36,22 @@ const props = defineProps<{
   sending: boolean;
   feedback?: ShellFeedbackPort;
   collapsed?: boolean;
+  /** Only full-page empty conversations display the agent's configured starter prompts. */
+  showStarterPrompts?: boolean;
   greeting?: string;
   description?: string;
   questionDock?: HTMLElement | null;
 }>();
-const emit = defineEmits<{ send: [text: string]; stop: []; retry: []; loadOlder: []; expand: [] }>();
+const emit = defineEmits<{ send: [text: string, attachments: AttachmentTray]; stop: []; retry: []; loadOlder: []; expand: [] }>();
 const draft = defineModel<string>("draft");
 const composerKey = computed(() => `${props.agent?.id ?? ""}:${props.sessionId ?? ""}`);
+/**
+ * The files the message being written carries. They outlive the composer, which is drawn again when the first message
+ * opens the conversation; another agent or another conversation starts without them.
+ */
+const tray = createAttachmentTray(() => props.agent?.attachments ?? null);
+watch(() => props.agent?.id, () => tray.clear());
+watch(() => props.sessionId, (_, previous) => { if (previous !== null) tray.clear(); });
 const shell = inject(shellContextKey)!;
 const labels = computed(() => shell.labels.value);
 const questionHome = ref<HTMLElement | null>(null);
@@ -79,6 +90,17 @@ const PENDING = "pending";
 const empty = computed(
   () => !props.loading && !props.loadError && props.items.length === 0 && !props.pendingInput,
 );
+const emptyComposer = ref<InstanceType<typeof ShellComposer> | null>(null);
+const starterPrompts = computed(() =>
+  props.showStarterPrompts && !props.collapsed && !props.sending
+    ? (props.agent?.starterPrompts ?? [])
+    : [],
+);
+function pickStarterPrompt(prompt: string) {
+  if (!props.agent?.enabled || props.sending) return;
+  draft.value = prompt;
+  void nextTick(() => emptyComposer.value?.focus());
+}
 const lastItem = computed(() => props.items.at(-1));
 /** A run is admitted but has produced no assistant message yet. */
 const waiting = computed(
@@ -218,7 +240,7 @@ async function send(text: string) {
     pinned.value = true;
     pendingTurn.value = true;
   }
-  emit("send", text);
+  emit("send", text, tray);
   if (!starts) return;
   await nextTick();
   pin();
@@ -230,16 +252,33 @@ async function send(text: string) {
     <div v-if="empty && !collapsed" class="empty">
       <div class="empty-inner" :class="{ 'custom-welcome': $slots.welcome }">
         <slot name="welcome" :agent="agent">
-          <div v-if="agent" class="empty-agent">
-            <AgentAvatar :icon="agent.icon" :size="36" />
-            <span>{{ agent.name }}</span>
+          <div class="empty-welcome">
+            <div v-if="agent" class="empty-agent">
+              <AgentAvatar :icon="agent.icon" :size="36" />
+              <div class="empty-agent-copy">
+                <div data-application-identity-host="agent-welcome" :data-application-identity-for="agent.applicationId" />
+                <span class="empty-agent-name">{{ agent.name }}</span>
+              </div>
+            </div>
+            <h1 class="greeting">{{ greeting ?? labels.greeting }}</h1>
+            <p v-if="description ?? agent?.description" class="agent-description">{{ description ?? agent?.description }}</p>
           </div>
-          <h1 class="greeting">{{ greeting ?? labels.greeting }}</h1>
-          <p v-if="description ?? agent?.description" class="agent-description">{{ description ?? agent?.description }}</p>
         </slot>
         <div ref="questionHome" style="display: contents" />
         <div v-if="$slots['composer-context']" class="composer-context"><slot name="composer-context" /></div>
-        <ShellComposer :key="composerKey" v-model:draft="draft" :busy="busy" :sending="sending" :disabled="!agent?.enabled" autofocus :labels="labels" :entry="entry" @send="send" @stop="emit('stop')" />
+        <ShellComposer ref="emptyComposer" :key="composerKey" v-model:draft="draft" :busy="busy" :sending="sending" :disabled="!agent?.enabled" autofocus :labels="labels" :tray="tray" :entry="entry" @send="send" @stop="emit('stop')" />
+        <div v-if="starterPrompts.length" class="starter-prompts">
+          <button
+            v-for="(prompt, index) in starterPrompts"
+            :key="`${index}:${prompt}`"
+            type="button"
+            class="starter-prompt"
+            :disabled="!agent?.enabled || sending"
+            @click="pickStarterPrompt(prompt)"
+          >
+            {{ prompt }}
+          </button>
+        </div>
         <p v-if="sendError" class="send-error" role="alert"><CircleAlert :size="14" />{{ sendError }}</p>
       </div>
     </div>
@@ -268,6 +307,7 @@ async function send(text: string) {
           </div>
           <template v-for="item in items" :key="item.key">
             <div v-if="item.kind === 'user'" class="user-turn" :class="{ queued: item.queued }" :data-pin="item.key === pinTarget || undefined">
+              <MessageAttachments v-if="item.attachments" :files="item.attachments" />
               <div v-if="item.answer" class="user-bubble">
                 <QuestionAnswer :text="written(item.text)" :question="item.question" />
               </div>
@@ -305,7 +345,7 @@ async function send(text: string) {
         <div ref="questionHome" style="display: contents" />
         <div v-if="$slots['composer-context']" class="composer-context"><slot name="composer-context" /></div>
         <div @click="expandFromComposer">
-          <ShellComposer :key="composerKey" v-model:draft="draft" :busy="busy" :sending="sending" :disabled="!agent?.enabled" :floating="collapsed" :min-lines="collapsed ? 1 : undefined" :labels="labels" :entry="entry" @send="send" @stop="emit('stop')" />
+          <ShellComposer :key="composerKey" v-model:draft="draft" :busy="busy" :sending="sending" :disabled="!agent?.enabled" :floating="collapsed" :min-lines="collapsed ? 1 : undefined" :labels="labels" :tray="tray" :entry="entry" @send="send" @stop="emit('stop')" />
         </div>
       </div>
     </template>
@@ -328,8 +368,10 @@ async function send(text: string) {
 }
 .empty {
   flex: 1;
+  min-height: 0;
+  overflow-y: auto;
   display: flex;
-  align-items: center;
+  align-items: safe center;
   justify-content: center;
   padding: 24px;
 }
@@ -554,6 +596,41 @@ async function send(text: string) {
 }
 .empty .send-error {
   margin-top: 10px;
+}
+.starter-prompts {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--spacing-sm);
+  margin-top: var(--spacing-md);
+}
+.starter-prompt {
+  max-width: 100%;
+  padding: 8px 14px;
+  border: 1px solid var(--el-border-color-light, var(--el-border-color));
+  border-radius: var(--radius-md);
+  background: var(--el-bg-color);
+  color: var(--el-text-color-regular);
+  font: inherit;
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm, 1.45);
+  text-align: start;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+  transition: border-color var(--transition-fast), background-color var(--transition-fast), color var(--transition-fast);
+}
+.starter-prompt:hover:not(:disabled) {
+  border-color: var(--el-color-primary-light-5, var(--el-color-primary));
+  background: var(--el-fill-color-lighter);
+  color: var(--el-text-color-primary);
+}
+.starter-prompt:focus-visible {
+  outline: 2px solid var(--el-color-primary);
+  outline-offset: 2px;
+}
+.starter-prompt:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 @keyframes pulse {
   0%,

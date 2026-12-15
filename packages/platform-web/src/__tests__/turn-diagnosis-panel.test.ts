@@ -1,17 +1,18 @@
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { builtinPanelDir } from "@ontomato/builtin-panels";
 import { mount } from "@vue/test-utils";
 import { afterEach, expect, it, vi } from "vitest";
 import { shallowRef } from "vue";
-import { PanelHost } from "@ontomato/platform-shell";
+import { PanelHost } from "@ontomato/panel-runtime";
 import type { AgentHostSessionRunFrame } from "@ontomato/contracts/agent-host";
 import { createMemoryHistory, createRouter } from "vue-router";
 import { useConversationDisplay, type ShellFeedbackPort } from "@ontomato/agent-shell-ui";
 import { AGENT_DEFINITION, AGENT_SESSION, DIAGNOSE_AGENT_SESSION_TURN } from "@ontomato/contracts/platform-object-identifiers";
 import { applicationPanelUseSchema, productPanelResponseSchema, type ApplicationOpenResponse } from "@ontomato/contracts/product-panels";
-import { workbenchApplications } from "../../../workbench-server/src/services/applications/builtins";
-import { workbenchI18n } from "@ontomato/workbench-ui/i18n";
+import { builtinApplications } from "./fixtures";
+import { workbenchI18n } from "@ontomato/platform-core/i18n";
 import { installPlatform, nothingAt } from "./panel-frame";
 import { resetApplicationCatalog } from "../catalog";
 import NativeConversationPanel from "../pages/NativeConversationPanel.vue";
@@ -31,7 +32,7 @@ afterEach(() => {
 async function mountDiagnosis(mode: "success" | "unavailable" | "refusal", options: {
   twoReplies?: boolean; duplicateButton?: boolean; confirmPageAction?: boolean;
 } = {}) {
-  const directory = join(__dirname, "../../../workbench-ui/resources/builtin-panels/agents-conversation");
+  const directory = builtinPanelDir("agents-conversation");
   const read = (name: string) => readFileSync(join(directory, name), "utf8");
   const metadata = { domainId: null, ownerId: null, editable: false, revision: 1, createdAt: date, updatedAt: date };
   const panel = { ...JSON.parse(read("registration.json")).panels[0].input, ...JSON.parse(read("panel.json")),
@@ -48,7 +49,7 @@ async function mountDiagnosis(mode: "success" | "unavailable" | "refusal", optio
   expect(chat.projection.operations?.diagnoseTurn).toEqual({
     operation: { kind: "PlatformOperation", id: DIAGNOSE_AGENT_SESSION_TURN }, target: { input: "sessionTarget" },
   });
-  const usesOf = (appId: string) => workbenchApplications.find(app => app.id === appId)!.declaration.panelUses!;
+  const usesOf = (appId: string) => builtinApplications().find(app => app.id === appId)!.declaration.panelUses!;
   const use = applicationPanelUseSchema.parse(usesOf("agents").find(entry => entry.id === "agents"));
   const path = use.path;
   const diagnosisPath = usesOf("operations").find(entry => entry.id === "ops-diagnosis")!.path;
@@ -65,7 +66,7 @@ async function mountDiagnosis(mode: "success" | "unavailable" | "refusal", optio
   const session = { id: sessionId, agentId, applicationId: "agents", title: "Original conversation",
     createdAt: date, updatedAt: date, latestRun: { id: options.twoReplies ? secondRun : runId, status: "stopped", stopReason: "stop" } };
   const run = { id: runId, status: "stopped", stopReason: "stop", createdAt: date, finishedAt: date,
-    errorMessage: null, answerMessageId: messageId, workspaceCommit: null, process: [] };
+    errorMessage: null, answerMessageId: messageId, process: [] };
   const notices = shallowRef<AgentHostSessionRunFrame | null>(null);
   let showFirst = true;
   const preparation = { operationId: "chat.diagnoseTurn", label: title, confirmation: { kind: "none" } };
@@ -86,7 +87,7 @@ async function mountDiagnosis(mode: "success" | "unavailable" | "refusal", optio
       const body = request.body as { operations?: boolean; dataName?: string };
       if (body.operations) return value({ diagnoseTurn: descriptor });
       if (body.dataName === "candidates") return value([
-        { className: AGENT_DEFINITION, primaryKey: agentId, label: "Assistant", fields: {}, outputs: { applicationId: "agents", kind: "regular" } },
+        { className: AGENT_DEFINITION, primaryKey: agentId, label: "Assistant", fields: {}, outputs: { applicationId: "agents", kind: "regular", attachmentFiles: true, attachmentImages: true } },
       ]);
       if (body.dataName === "taskSnapshot") return value({ sessionId, tasks: [], queuedRuns: [], preparationFailures: [] });
       if (body.dataName === "history") return value({
@@ -165,7 +166,7 @@ it("dispatches the registered diagnosis for this reply once and navigates with o
   expect((chat.intents()[0]?.body as { call: { input: unknown } }).call.input).toEqual({ runId: chat.runId });
   chat.finish();
   await vi.waitFor(() => expect(chat.router.currentRoute.value.path).toBe(chat.diagnosisPath));
-  expect(chat.router.currentRoute.value.query).toEqual({ "frame.sessionId": chat.diagnosisId });
+  expect(chat.router.currentRoute.value.query).toEqual({ sessionId: chat.diagnosisId });
   expect(chat.sent.some(request => request.method === "POST" && request.path.startsWith("/api/assistant/sessions"))).toBe(false);
 });
 
@@ -184,7 +185,9 @@ it("shows the registered refusal and leaves the reader on the original reply", a
   await vi.waitFor(() => expect(chat.button().exists()).toBe(true));
   await chat.button().trigger("click");
   chat.finish();
-  await vi.waitFor(() => expect(chat.app.text()).toContain(refusal));
+  await vi.waitFor(() => expect(
+    [...document.querySelectorAll(".el-message")].map(entry => entry.textContent?.trim()),
+  ).toContain(refusal));
   expect(chat.router.currentRoute.value.path).toBe(chat.path);
   expect(chat.app.text()).toContain(responseText);
 });
@@ -210,10 +213,18 @@ it.each([
   const reason = match === "absent" ? "Run not found" : "Owner refused " + id;
   chat.finish();
   if (inline) {
+    let expectedCalls = 0;
     for (const [button, runId] of [[a!, chat.runId], [b!, chat.secondRun]] as const) {
+      expectedCalls += 1;
+      await vi.waitFor(() => expect(button.element.disabled).toBe(false));
       await button.trigger("click");
-      await vi.waitFor(() => expect(button.element.closest(".sdk-operation-button")?.textContent).toContain(refusal));
+      await vi.waitFor(() => expect(sentCalls()).toHaveLength(expectedCalls));
       expect(sentCalls().at(-1)).toEqual({ target, input: { runId } });
+      await vi.waitFor(() => expect(
+        [...document.querySelectorAll(".el-message")].map(entry => entry.textContent?.trim()),
+      ).toContain(refusal));
+      await vi.waitFor(() => expect(button.element.disabled).toBe(false));
+      expect(button.element.closest(".sdk-operation-button")?.querySelector('[role="alert"]')).toBeNull();
     }
     expect(await act({})).toMatchObject({ ok: false, reason: "input_required" });
     expect(await act({ runId: id }, observed(), { ...target, primaryKey: randomUUID() })).toMatchObject({ ok: false, reason: "stale" });
@@ -232,8 +243,11 @@ it.each([
     expect(alerts()).not.toContain(reason);
     return;
   }
-  expect(b!.element.closest(".sdk-operation-button")?.textContent).toContain(reason);
-  expect(a!.element.closest(".sdk-operation-button")?.textContent).not.toContain(reason);
+  await vi.waitFor(() => expect(
+    [...document.querySelectorAll(".el-message")].map(entry => entry.textContent?.trim()),
+  ).toContain(reason));
+  expect(b!.element.closest(".sdk-operation-button")?.querySelector('[role="alert"]')).toBeNull();
+  expect(a!.element.closest(".sdk-operation-button")?.querySelector('[role="alert"]')).toBeNull();
   chat.removeFirstAction();
   await vi.waitFor(() => expect(buttons()).toHaveLength(1));
   expect(buttons()[0]!.element).toBe(b!.element);

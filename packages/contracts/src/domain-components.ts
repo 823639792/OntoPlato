@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { componentDeclarationSchema } from "./apps-sdk";
 import { domainComponentIdSchema, domainComponentSourceSchema } from "./domain-component-runtime";
-import { objectPublicationAccessSchema } from "./object-publication";
+import { firstPublicationAccessSchema } from "./object-publication";
 import { productCurrentIdParamsSchema } from "./product-record-id";
 
 export const DOMAIN_COMPONENTS_PATH = "/api/domain-components";
@@ -21,14 +21,13 @@ export const domainComponentInputSchema = z.object({
 export type DomainComponentInput = z.infer<typeof domainComponentInputSchema>;
 
 export const registerDomainComponentRequestSchema = domainComponentInputSchema.extend({
-  publicationAccess: objectPublicationAccessSchema,
+  publicationAccess: firstPublicationAccessSchema.optional(),
   declaration: declaration.extend({ componentId: domainComponentIdSchema.optional() }),
 });
 export const updateDomainComponentRequestSchema = domainComponentInputSchema.extend({ revision });
 export const domainComponentRevisionQuerySchema = z.object({ revision: z.coerce.number().int().positive() }).strict();
 
 const currentFields = { domainId: id, revision, editable: z.boolean() };
-export const domainComponentSummarySchema = domainComponentInputSchema.omit({ source: true }).extend(currentFields);
 export const domainComponentRecordSchema = domainComponentInputSchema.extend({
   ...currentFields,
   ownerId: id.nullable(),
@@ -36,7 +35,6 @@ export const domainComponentRecordSchema = domainComponentInputSchema.extend({
   updatedAt: z.string(),
 });
 export const domainComponentResponseSchema = z.object({ component: domainComponentRecordSchema }).strict();
-export const domainComponentListResponseSchema = z.object({ components: z.array(domainComponentSummarySchema) }).strict();
 
 export const domainComponentUseSchema = z.object({ id }).strict();
 export const domainComponentUsedBySchema = z.object({

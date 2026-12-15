@@ -2,11 +2,16 @@ import express from 'express';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createDatagovSyncRouter } from '../datagov-sync';
 import type { AuthenticatedRequest } from '../../../utils/request-identity';
+import type { SyncReadRequest } from '../../../services/datagov-sync-reader';
 
 const stops: (() => void)[] = [];
 afterEach(() => stops.splice(0).forEach(stop => stop()));
 
-async function listen(origin: string, request = vi.fn<typeof fetch>()) {
+function mockRequest() {
+  return vi.fn(async (_url: string, _init: RequestInit) => new Response()) as ReturnType<typeof vi.fn> & SyncReadRequest;
+}
+
+async function listen(origin: string, request = mockRequest()) {
   const app = express();
   app.use((req, _res, next) => {
     Object.assign(req as AuthenticatedRequest, { domainId: 'test-domain', token: req.header('tk') });

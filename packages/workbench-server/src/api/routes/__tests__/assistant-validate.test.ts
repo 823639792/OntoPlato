@@ -8,7 +8,7 @@ import { errorHandler } from "../../middleware/error-handler";
 import { HttpError } from "../../../utils/errors";
 
 const mocks = vi.hoisted(() => ({ model: vi.fn(), skills: vi.fn(), references: vi.fn(),
-  grant: vi.fn(), canEdit: vi.fn(), setting: vi.fn(), options: vi.fn(), skillView: vi.fn(), hiddenSkills: vi.fn(), visibleSkills: vi.fn(), prepare: vi.fn(), agent: vi.fn(), pool: vi.fn(), choices: vi.fn() }));
+  grant: vi.fn(), save: vi.fn(), canEdit: vi.fn(), setting: vi.fn(), options: vi.fn(), skillView: vi.fn(), hiddenSkills: vi.fn(), visibleSkills: vi.fn(), prepare: vi.fn(), agent: vi.fn(), pool: vi.fn(), choices: vi.fn(), knowledgeSpaces: vi.fn(), firstPublicationOptions: vi.fn() }));
 vi.mock("../../../platform/agent-runtime/model-selection", () => ({ validateModelSelection: mocks.model }));
 vi.mock("../../../services/assistant/skills", () => ({
   readAssistantSkillView: mocks.skillView,
@@ -20,22 +20,41 @@ vi.mock("../../../services/assistant/skill-references", () => ({ resolveAssistan
 vi.mock("../../../services/assistant/execution-setting", () => ({ validateExecutionSetting: mocks.setting, prepareExecutionSetting: mocks.prepare, readExecutionOptions: mocks.options }));
 vi.mock("../../../services/assistant/store", () => ({ assistantStore: { agent: mocks.agent } }));
 vi.mock("../../../services/assistant/model-panel-form", async original => ({
-  ...await original<typeof import("../../../services/assistant/model-panel-form")>(), readModelChoices: mocks.choices,
+  ...await original<typeof import("../../../services/assistant/model-panel-form")>(),
+  readModelChoices: mocks.choices,
+  readKnowledgeSpaceOptions: mocks.knowledgeSpaces,
 }));
 vi.mock("../../../infrastructure/postgres", () => ({ getPostgresPool: mocks.pool }));
 vi.mock("../../../services/skills/operations", () => ({ withDomainSkills: async (_domain: string, work: () => Promise<unknown>) => work() }));
 vi.mock("../../../services/assistant/authorization", () => ({
   requireAgent: mocks.grant,
   agentAllowed: mocks.canEdit,
-  requireAgentCreation: async ({ token }: { token?: string }) => {
-    if (token === "bob") throw new HttpError(403, "Denied", "CREATE_FORBIDDEN");
-  },
+  requireAgentCreation: mocks.save,
+}));
+vi.mock("../../../services/product-governance/authorization", async original => ({
+  ...await original<typeof import("../../../services/product-governance/authorization")>(),
+  readFirstPublicationOptions: mocks.firstPublicationOptions,
 }));
 import assistantRouter from "../assistant";
 
 const followChoice = { value: { modelId: null }, label: "Follow domain default", description: null, disabled: false, disabledReason: null };
+const defaultFirstPublicationOptions = {
+  defaultKind: "self" as const,
+  fieldLabel: "Visible to on first publication",
+  fieldHelp: "Only applies on first publication.",
+  policyFieldLabel: "Permission policy",
+  noPoliciesHelp: "No permission policies.",
+  canSelectPolicy: false,
+  options: [
+    { kind: "self" as const, label: "Only me", description: null, disabled: false, disabledReason: null },
+    { kind: "domain" as const, label: "Everyone in domain", description: null, disabled: false, disabledReason: null },
+  ],
+  policies: [],
+};
 beforeEach(() => {
   mocks.choices.mockResolvedValue({ options: [followChoice] });
+  mocks.knowledgeSpaces.mockResolvedValue([]);
+  mocks.firstPublicationOptions.mockResolvedValue(defaultFirstPublicationOptions);
   mocks.skillView.mockResolvedValue({});
   mocks.canEdit.mockResolvedValue(true);
   mocks.hiddenSkills.mockReturnValue(false);
@@ -45,6 +64,9 @@ const servers: Server[] = [];
 afterEach(async () => {
   for (const server of servers.splice(0)) await new Promise<void>((resolve) => server.close(() => resolve()));
   vi.resetAllMocks();
+  mocks.save.mockImplementation(async ({ token }: { token?: string }) => {
+    if (token === "bob") throw new HttpError(403, "Denied", "MANAGEMENT_FORBIDDEN");
+  });
 });
 const createDraftTarget = { objectType: AGENT_DEFINITION };
 const form = { name: "Agent", description: "", icon: null, enabled: true, systemPrompt: "Prompt", skills: [] };
@@ -111,9 +133,13 @@ it("opens a create form in preview without validating empty values", async () =>
   expect(response.status).toBe(200);
   const opened = await response.json();
   expect(opened).toMatchObject({
-    values: { name: "", enabled: true, modelSelection: { modelId: null }, skills: [], classNames: [], executionUserId: null },
+    values: { name: "", enabled: true, modelSelection: { modelId: null }, skills: [], classNames: [], executionUserId: null, publicationAccess: { kind: "self" } },
     save: { method: "POST", path: "/assistant/agent-definitions" },
   });
+  expect(opened.fields).toContainEqual(expect.objectContaining({
+    path: "/publicationAccess/kind",
+    defaultValue: "self",
+  }));
   expect(opened.values).not.toHaveProperty("sortOrder");
   expect(opened.save.bodySchema.properties).not.toHaveProperty("sortOrder");
   expect(opened.fields).toContainEqual(expect.objectContaining({
@@ -270,6 +296,7 @@ it("opens a view-only object form without menu permission and refuses edit valid
   expect(opened.fields.every((field: { readOnly: boolean }) => field.readOnly)).toBe(true);
   expect(mocks.grant).toHaveBeenCalledWith(expect.any(Object), "VIEW", expect.objectContaining({ token: "bob" }));
 
+  mocks.save.mockResolvedValueOnce(undefined);
   mocks.grant.mockRejectedValueOnce(new HttpError(403, "Product edit Grant required", "PRODUCT_FORBIDDEN"));
   const denied = await request({ target: { ...createDraftTarget, id }, form }, "bob");
   expect(denied.status).toBe(403);

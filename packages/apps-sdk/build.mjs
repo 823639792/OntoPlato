@@ -1,5 +1,5 @@
 import { PREVIEW_SDK_CAPABILITY } from "../contracts/src/execution-context.ts";
-// Builds one product's apps SDK: `node build.mjs <edition module> <output root>`. The output root then holds exactly
+// Builds the apps SDK: `node build.mjs <output root>`. The output root then holds exactly
 // current.json and one release directory with the browser modules, the stylesheet, the docs, the examples and the Node
 // module a check of panel sources runs. A platform serves the one release it ships at `/apps-sdk/current/`. The source
 // facts come from the image builder in APPS_SDK_BUILD (scripts/workbench/build-images.mjs).
@@ -7,7 +7,7 @@ import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "nod
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { build, normalizePath } from "vite";
+import { build } from "vite";
 import { finalizeSdk, VERSION_PLACEHOLDER } from "./content-version.mjs";
 import { CHECK, ENTRIES, STYLESHEET } from "./release-entries.mjs";
 import { workbenchBrowserPlugins } from "./workbench-web-plugins.mjs";
@@ -26,9 +26,13 @@ import {
   uiPrimitivesMarkdown,
 } from "./reference.mjs";
 import { buildUiCatalogue } from "./ui-catalogue.mjs";
+import { baseComponents } from "./src/base-components.ts";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const require = createRequire(import.meta.url);
+
+// Direct panels install Projection themselves, then the SDK's template loaders.
+const templateComponents = new Set(["Projection", ...Object.keys(baseComponents)]);
 
 /** The third-party libraries apps program against directly; their versions are part of an SDK version's contract. */
 const LIBRARIES = ["vue", "element-plus", "echarts"];
@@ -98,8 +102,12 @@ const CHECK_EXPORTS = [
   "checkProjectionConfigSources", "projectionPlacementGuidance",
   "SDK_UI_COMPONENTS", "SDK_UI_DIRECTIVES", "SDK_THEME_TOKENS", "SDK_RENAMED_EXPORTS", "SDK_UI_ENTRY_SPECIFIER",
   "applicationIconKeys", "domainApplicationIconKeys", "applicationCatalogueRecordSchema", "applicationIdentityUpdateSchema", "draftReadOperationIds",
+  "componentPackageRef", "componentPackageRefSchema", "componentReferenceIdSchema",
+  "packageComponentId", "parseComponentPackageRef", "parseComponentReference",
   "COMPONENT_PACKAGES_PATH", "componentPackageNameSchema",
-  "componentPackageDeclarationSchema", "componentPackageResponseSchema",
+  "componentPackageDeclarationSchema", "componentPackageResponseSchema", "resolvedDomainPackageSchema",
+  "COMPONENT_CATALOGUE_PATH", "componentCatalogueResponseSchema", "DOMAIN_COMPONENT_PACKAGE_PATHS",
+  "domainPackageResolveRequestSchema", "domainPackageResolveResponseSchema",
   "APPLICATION_ASSET_ALLOWED_EXTENSIONS", "APPLICATION_ASSET_HTML_ATTRIBUTES", "APPLICATION_ASSET_MAX_FILE_BYTES",
   "APPLICATION_ASSET_MAX_TOTAL_BYTES", "APPLICATION_ASSET_PREFIX", "APPLICATION_ASSET_ROOT", "APPLICATION_ASSET_SCHEME",
   "APPLICATION_ASSET_TYPES", "APPLICATION_ASSETS_API_PATH", "applicationAssetDigestSchema", "applicationAssetEntrySchema",
@@ -109,34 +117,19 @@ const CHECK_EXPORTS = [
   "validateApplicationAssetBytes", "validateApplicationAssetPath", "validateApplicationSourceTotalSize",
 ];
 
-/** Only the draft requirement of registered platform operations is needed by the offline checker. */
-async function draftReadOperationIds() {
-  const contracts = join(HERE, "../contracts");
-  const contractsRequire = createRequire(join(contracts, "package.json"));
-  const { register } = await import(pathToFileURL(contractsRequire.resolve("tsx/esm/api")).href);
-  const unregister = register();
-  try {
-    const { platformTypeEntries } = await import("../workbench-server/src/services/product-panels/type-table.ts");
-    return [...platformTypeEntries().values()].flatMap(({ operations = [] }) =>
-      operations.filter(({ effect, target }) => effect === "read" && target.source === "draft").map(({ id }) => id));
-  } finally {
-    unregister();
-  }
-}
-
 /**
  * The contracts' panel check as one Node module with its dependencies inside, so a command line runs the release's own
  * parsers and declarations without the platform's sources. It is loaded once here, as a command line loads it.
  */
 async function buildCheck(outDir) {
-  const drafts = await draftReadOperationIds();
   await build({
     configFile: false,
     root: HERE,
+    define: { "import.meta.env.PANEL_TEMPLATE_COMPONENTS": JSON.stringify([...templateComponents]) },
     logLevel: "warn",
     ssr: { noExternal: true, target: "node" },
     build: {
-      ssr: join(HERE, "../contracts/src/panel-check.ts"),
+      ssr: join(HERE, "panel-check.mjs"),
       outDir: join(outDir, dirname(CHECK)),
       emptyOutDir: false,
       target: "node22",
@@ -145,7 +138,6 @@ async function buildCheck(outDir) {
       rollupOptions: {
         output: {
           format: "es", entryFileNames: CHECK.slice(dirname(CHECK).length + 1), inlineDynamicImports: true,
-          footer: `export const draftReadOperationIds = ${JSON.stringify(drafts)};`,
         },
       },
     },
@@ -157,8 +149,8 @@ async function buildCheck(outDir) {
 }
 
 async function main() {
-  const [editionArg, outArg] = process.argv.slice(2);
-  if (!editionArg || !outArg) throw new Error("usage: node build.mjs <edition module> <output root>");
+  const [outArg] = process.argv.slice(2);
+  if (!outArg) throw new Error("usage: node build.mjs <output root>");
   const facts = readFacts(process.env.APPS_SDK_BUILD);
   const base = JSON.parse(readFileSync(join(HERE, "package.json"), "utf8")).version;
   const version = VERSION_PLACEHOLDER;
@@ -170,13 +162,12 @@ async function main() {
     configFile: false,
     root: HERE,
     base: "./",
-    plugins: await workbenchBrowserPlugins(resolve(editionArg), { additional: [oneVueRuntime()] }),
+    plugins: workbenchBrowserPlugins({ additional: [oneVueRuntime()] }),
     define: { "process.env.NODE_ENV": JSON.stringify("production") },
     resolve: {
       alias: [
         // The full build: apps write their templates in HTML, so the browser compiles them.
         { find: /^vue$/, replacement: require.resolve("vue/dist/vue.esm-bundler.js") },
-        { find: /^apps-sdk:edition$/, replacement: resolve(editionArg) },
       ],
       dedupe: ["element-plus", "echarts", "vue-i18n"],
     },
@@ -191,10 +182,6 @@ async function main() {
         input: Object.fromEntries(ENTRIES.map((entry) => [entry.file.replace(/\.js$/, ""), join(HERE, entry.source)])),
         // These are browser-ready modules. Use Vite's full JS minification and keep the published entry exports.
         preserveEntrySignatures: "strict",
-        treeshake: {
-          // The Manager API also imports this factory for its own pages. The SDK needs its schemas only when it calls the factory.
-          moduleSideEffects: (id) => id !== normalizePath(resolve(HERE, "../ontology-manager/src/clients/products.ts")),
-        },
         output: {
           format: "es",
           entryFileNames: "[name].js",
@@ -250,12 +237,12 @@ async function main() {
   // Two-layer component docs: a compact overview (`docs/components.md`) listing panel-usable components by group, plus
   // one standalone page per component (`docs/components/<ComponentId>.md`) with full data, config, slots, and events.
   const configTypes = exportedTypeDefinitions({ root: HERE, tsconfig: join(HERE, "tsconfig.json"), entries: publicEntries });
-  writeFileSync(join(outDir, "docs/components.md"), render(catalogueMarkdown(version, catalogue), version));
+  writeFileSync(join(outDir, "docs/components.md"), render(catalogueMarkdown(version, catalogue, templateComponents), version));
   mkdirSync(join(outDir, "docs/components"), { recursive: true });
   for (const component of catalogue.components) {
     writeFileSync(
       join(outDir, "docs/components", `${component.componentId}.md`),
-      render(componentPageMarkdown(version, component, configTypes), version),
+      render(componentPageMarkdown(version, component, templateComponents, configTypes), version),
     );
   }
   writeFileSync(join(outDir, "docs/components/ui-primitives.md"), render(uiPrimitivesMarkdown(version, catalogue), version));

@@ -11,6 +11,7 @@ import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -28,6 +29,7 @@ import io.ontomato.dataengine.dao.sys.SysOrgPosition;
 import io.ontomato.dataengine.dao.sys.SysOrgPositionAssignment;
 import io.ontomato.dataengine.dao.sys.SysOrgRoleGrant;
 import io.ontomato.dataengine.dao.sys.SysOrgUnit;
+import io.ontomato.dataengine.dao.sys.SysRole;
 import io.ontomato.dataengine.dao.sys.SysRoleDao;
 import io.ontomato.dataengine.dao.sys.SysUser;
 import io.ontomato.dataengine.dao.sys.SysUserDao;
@@ -42,9 +44,11 @@ import io.ontomato.dataengine.service.authorization.AuthorizationService.Subject
 import io.ontomato.dataengine.service.authorization.AuthorizationService.VerifiedIdentity;
 import io.ontomato.dataengine.service.sys.OrganizationSvc;
 import io.ontomato.dataengine.service.sys.bean.OrganizationSnapshot;
+import io.ontomato.dataengine.service.sys.panel.GovernanceFormContractOutput;
 import io.ontomato.dataengine.service.sys.panel.GovernancePanelCopy;
 import io.ontomato.dataengine.service.sys.panel.GovernancePanelRefusal;
 import io.ontomato.dataengine.service.sys.panel.OrganizationGovernancePanelSvc;
+import io.ontomato.dataengine.service.sys.panel.PermissionAttributeGovernancePanelSvc;
 import io.ontomato.dataengine.service.sys.panel.PermissionPolicyGovernancePanelSvc;
 import io.ontomato.dataengine.service.sys.panel.RoleGovernancePanelSvc;
 import io.ontomato.dataengine.service.sys.panel.UserGovernancePanelSvc;
@@ -54,6 +58,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.http.MediaType;
 import org.springframework.http.converter.json.MappingJackson2HttpMessageConverter;
@@ -67,7 +72,8 @@ class GovernancePanelReadsTest {
     private final PermissionPolicyGovernancePanelSvc policies = mock(PermissionPolicyGovernancePanelSvc.class);
     private final AuthorizationService authorization = mock(AuthorizationService.class);
     private final PolicyEntryRoots entryRoots = mock(PolicyEntryRoots.class);
-    private final GovernancePanelReads reads = new GovernancePanelReads(authorization, roles, organization, policies, entryRoots);
+    private final PermissionAttributeGovernancePanelSvc attributes = mock(PermissionAttributeGovernancePanelSvc.class);
+    private final GovernancePanelReads reads = new GovernancePanelReads(authorization, roles, organization, policies, entryRoots, attributes);
     private final SubjectContext subject = new SubjectContext(new VerifiedIdentity(DOMAIN, "viewer",
             CredentialLimit.UNRESTRICTED), null, Map.of(), Set.of(), Set.of());
 
@@ -322,6 +328,211 @@ class GovernancePanelReadsTest {
     }
 
     @Test
+    void createUnitFormDefaultsToRootInAnEmptyOrganizationTree() {
+        var organizationSvc = mock(OrganizationSvc.class);
+        var domainMemberships = mock(SysDomainMembershipDao.class);
+        var users = mock(SysUserDao.class);
+        var roleDao = mock(SysRoleDao.class);
+        var owner = new OrganizationGovernancePanelSvc(organizationSvc, domainMemberships, users, roleDao);
+        var copy = GovernancePanelCopy.of("en");
+        when(organizationSvc.getSnapshot(DOMAIN)).thenReturn(new OrganizationSnapshot(
+                List.of(), List.of(), List.of(), List.of(), List.of(), List.of()));
+        when(domainMemberships.queryList(any())).thenReturn(List.of());
+        when(roleDao.queryList(any())).thenReturn(List.of());
+
+        var form = owner.unitCreateForm(DOMAIN, "", null, copy);
+
+        assertEquals(SystemUtils.ROOT_PARENT_ID, form.getJSONObject("values").getString("parentId"));
+        var parentField = form.getJSONArray("fields").stream()
+                .map(item -> (JSONObject) item)
+                .filter(item -> "/parentId".equals(item.getString("path")))
+                .findFirst().orElseThrow();
+        var rootOption = parentField.getJSONObject("control").getJSONArray("options").stream()
+                .map(item -> (JSONObject) item)
+                .filter(item -> SystemUtils.ROOT_PARENT_ID.equals(item.getString("value")))
+                .findFirst().orElseThrow();
+        assertEquals(false, rootOption.getBoolean("disabled"));
+        assertNull(rootOption.getString("disabledReason"));
+    }
+
+    @Test
+    void createUnitFormAndSaveKeepTheRequestedParentContext() {
+        var organizationSvc = mock(OrganizationSvc.class);
+        var domainMemberships = mock(SysDomainMembershipDao.class);
+        var users = mock(SysUserDao.class);
+        var roleDao = mock(SysRoleDao.class);
+        var owner = new OrganizationGovernancePanelSvc(organizationSvc, domainMemberships, users, roleDao);
+        var copy = GovernancePanelCopy.of("en");
+        var root = SysOrgUnit.builder().id("root").parentId(SystemUtils.ROOT_PARENT_ID).name("Root").domainId(DOMAIN).sort(0).build();
+        var child = SysOrgUnit.builder().id("child").parentId("root").name("Child").domainId(DOMAIN).sort(0).build();
+        var created = SysOrgUnit.builder().id("new-org").parentId("child").name("New").domainId(DOMAIN).sort(0).build();
+        when(organizationSvc.getSnapshot(DOMAIN)).thenReturn(new OrganizationSnapshot(
+                List.of(root, child, created), List.of(), List.of(), List.of(), List.of(), List.of()));
+        when(domainMemberships.queryList(any())).thenReturn(List.of());
+        when(roleDao.queryList(any())).thenReturn(List.of());
+        when(organizationSvc.saveOrgUnit(any(), eq(DOMAIN))).thenReturn("new-org");
+
+        var form = owner.unitCreateForm(DOMAIN, "child", null, copy);
+        assertEquals("child", form.getJSONObject("values").getString("parentId"));
+        var parentField = form.getJSONArray("fields").stream()
+                .map(item -> (JSONObject) item)
+                .filter(item -> "/parentId".equals(item.getString("path")))
+                .findFirst().orElseThrow();
+        var rootOption = parentField.getJSONObject("control").getJSONArray("options").stream()
+                .map(item -> (JSONObject) item)
+                .filter(item -> SystemUtils.ROOT_PARENT_ID.equals(item.getString("value")))
+                .findFirst().orElseThrow();
+        assertEquals(true, rootOption.getBoolean("disabled"));
+        assertEquals(copy.get("org.unit.parent.rootDisabled"), rootOption.getString("disabledReason"));
+
+        var missingParent = assertThrows(GovernancePanelRefusal.class, () -> owner.saveUnit(DOMAIN, null, JSONObject.of(
+                "values", JSONObject.of("parentId", "deleted-parent", "name", "New", "description", "", "sort", 0),
+                "submittedFields", List.of("/name")), copy));
+        assertEquals(true, missingParent.fieldErrors().stream().anyMatch(error ->
+                "/parentId".equals(error.get("field").asText())
+                        && copy.get("org.unit.error.parentNotFound").equals(error.get("message").asText())));
+        var implicitSecondRoot = assertThrows(GovernancePanelRefusal.class, () -> owner.saveUnit(DOMAIN, null, JSONObject.of(
+                "values", JSONObject.of("name", "New", "description", "", "sort", 0),
+                "submittedFields", List.of("/name")), copy));
+        assertEquals(true, implicitSecondRoot.fieldErrors().stream().anyMatch(error ->
+                "/parentId".equals(error.get("field").asText())
+                        && copy.get("org.unit.error.singleRoot").equals(error.get("message").asText())));
+
+        owner.saveUnit(DOMAIN, null, JSONObject.of(
+                "values", JSONObject.of("parentId", "child", "name", "New", "description", "", "sort", 0),
+                "submittedFields", List.of("/name")), copy);
+        var saved = org.mockito.ArgumentCaptor.forClass(SysOrgUnit.class);
+        org.mockito.Mockito.verify(organizationSvc).saveOrgUnit(saved.capture(), eq(DOMAIN));
+        assertEquals("child", saved.getValue().getParentId());
+    }
+
+    /**
+     * A grant's data scope is edited as one relative choice counted from where the recipient sits plus fixed targets;
+     * stored relative scopes fold into the one covering the same people, and the form says whose data is shared.
+     */
+    @Test
+    void grantFormFoldsRelativeScopesAndPreviewsWhoseDataIsShared() throws Exception {
+        var organizationSvc = mock(OrganizationSvc.class);
+        var domainMemberships = mock(SysDomainMembershipDao.class);
+        var users = mock(SysUserDao.class);
+        var roleDao = mock(SysRoleDao.class);
+        var owner = new OrganizationGovernancePanelSvc(organizationSvc, domainMemberships, users, roleDao);
+        var copy = GovernancePanelCopy.of("en");
+        var company = SysOrgUnit.builder().id("company").name("Company").domainId(DOMAIN).sort(0).build();
+        var sales = SysOrgUnit.builder().id("sales").name("Sales").parentId("company").domainId(DOMAIN).sort(0).build();
+        var east = SysOrgUnit.builder().id("east").name("East").parentId("sales").domainId(DOMAIN).sort(0).build();
+        var south = SysOrgUnit.builder().id("south").name("South").parentId("sales").domainId(DOMAIN).sort(1).build();
+        var lead = SysOrgPosition.builder().id("pos-lead").domainId(DOMAIN).orgId("east").name("Lead").build();
+        var memberships = List.of(
+                SysOrgMembership.builder().domainId(DOMAIN).orgId("company").userId("u-ceo").locked(0).build(),
+                SysOrgMembership.builder().domainId(DOMAIN).orgId("sales").userId("u-dir").locked(0).build(),
+                SysOrgMembership.builder().domainId(DOMAIN).orgId("east").userId("u-lead").locked(0).build(),
+                SysOrgMembership.builder().domainId(DOMAIN).orgId("east").userId("u-e1").locked(0).build(),
+                SysOrgMembership.builder().domainId(DOMAIN).orgId("south").userId("u-s1").locked(0).build());
+        var scopes = List.of(
+                SysOrgGrantScope.builder().domainId(DOMAIN).grantType(SysOrgRoleGrant.POSITION).sourceId("pos-lead")
+                        .scopeType(SysOrgGrantScope.SELF_ORGANIZATION).build(),
+                SysOrgGrantScope.builder().domainId(DOMAIN).grantType(SysOrgRoleGrant.POSITION).sourceId("pos-lead")
+                        .scopeType(SysOrgGrantScope.SELF_DESCENDANTS).build(),
+                SysOrgGrantScope.builder().domainId(DOMAIN).grantType(SysOrgRoleGrant.POSITION).sourceId("pos-lead")
+                        .scopeType(SysOrgGrantScope.MEMBER).targetId("south").userId("u-s1").build());
+        when(organizationSvc.getSnapshot(DOMAIN)).thenReturn(new OrganizationSnapshot(
+                List.of(company, sales, east, south), memberships, List.of(lead),
+                List.of(SysOrgPositionAssignment.builder().positionId("pos-lead").userId("u-lead").build()),
+                List.of(), scopes));
+        when(domainMemberships.queryList(any())).thenReturn(List.of("u-ceo", "u-dir", "u-lead", "u-e1", "u-s1").stream()
+                .map(id -> SysDomainMembership.builder().domainId(DOMAIN).userId(id).build()).toList());
+        when(users.getByIds(any())).thenReturn(List.of(user("u-ceo", "Cleo", "cleo", 1), user("u-dir", "Dana", "dana", 1),
+                user("u-lead", "Lee", "lee", 1), user("u-e1", "Eve", "eve", 1), user("u-s1", "Sam", "sam", 1)));
+        when(roleDao.queryList(any())).thenReturn(List.of());
+
+        var form = owner.grantForm(DOMAIN, "position:pos-lead", null, copy);
+        GovernanceFormContractOutput.write("organization-grant", form);
+        var values = form.getJSONObject("values");
+        assertEquals(SysOrgGrantScope.SELF_SUBTREE, values.getString("relativeScope"));
+        assertEquals(List.of("member:south:u-s1"), values.getJSONArray("targets"));
+        var fields = form.getJSONArray("fields");
+        assertEquals(List.of("/roleIds", "/relativeScope", "/targets"),
+                fields.stream().map(field -> ((JSONObject) field).getString("path")).toList());
+        var relative = fields.getJSONObject(1);
+        assertEquals("radio", relative.getJSONObject("control").getString("presentation"));
+        assertEquals(List.of("No extra sharing", "Direct members of East (2)", "All members of East and descendants (2)",
+                        "Descendant organizations of East only (no descendant organizations)"),
+                relative.getJSONObject("control").getJSONArray("options").stream()
+                        .map(option -> ((JSONObject) option).getString("label")).toList());
+        assertEquals("Follows organization changes automatically, counted from East, where this position sits.",
+                relative.getString("help"));
+        assertEquals("After saving, besides data within their own roles, they also see data of these people (3): Eve, Lee, Sam.",
+                fields.getJSONObject(2).getString("help"));
+
+        var unshared = owner.grantForm(DOMAIN, "position:pos-lead",
+                JSONObject.of("relativeScope", "none", "targets", List.of()), copy);
+        assertEquals(copy.get("org.grant.preview.none"), unshared.getJSONArray("fields").getJSONObject(2).getString("help"));
+
+        var subtree = owner.grantForm(DOMAIN, "subtree:sales",
+                JSONObject.of("relativeScope", SysOrgGrantScope.SELF_ORGANIZATION), copy);
+        var subtreeFields = subtree.getJSONArray("fields");
+        assertEquals("Own organization only", subtreeFields.getJSONObject(1).getJSONObject("control")
+                .getJSONArray("options").getJSONObject(1).getString("label"));
+        assertEquals("After saving, this is counted from each person's own organization: "
+                        + "Sales members: +1; East members: +2; South members: +1.",
+                subtreeFields.getJSONObject(2).getString("help"));
+
+        var rows = owner.unitGrants(DOMAIN, "east", copy);
+        assertEquals(List.of("subtree:east", "organization:east", "position:pos-lead"), rows.stream()
+                .map(row -> ((JSONObject) row).getString("primaryKey")).toList());
+        var positionRow = rows.getJSONObject(2);
+        assertEquals(List.of("Direct members of East", "Descendant organizations of East only", "Member: Company / Sales / South / Sam (sam)"),
+                positionRow.getJSONObject("tags").getJSONArray("scopes"));
+        var display = positionRow.getJSONObject("fields").getJSONObject("recipientDisplay").getJSONObject("value");
+        assertEquals("Position \"Lead\"", display.getString("label"));
+        assertEquals("Lee (1 in total)", display.getString("people"));
+        assertEquals("Lee (1 in total)", positionRow.getString("subtitle"));
+
+        owner.saveGrant(DOMAIN, "position:pos-lead", JSONObject.of("values", JSONObject.of(
+                "relativeScope", SysOrgGrantScope.SELF_DESCENDANTS,
+                "targets", List.of("subtree:sales", "position:pos-lead", "member:east:u-e1"))), copy);
+        var saved = ArgumentCaptor.forClass(OrganizationSvc.GrantDraft.class);
+        verify(organizationSvc).saveGrant(saved.capture(), eq(DOMAIN));
+        assertEquals(Set.of(
+                new OrganizationSvc.GrantScope(SysOrgGrantScope.SELF_DESCENDANTS, null, null),
+                new OrganizationSvc.GrantScope(SysOrgRoleGrant.SUBTREE, "sales", null),
+                new OrganizationSvc.GrantScope(SysOrgRoleGrant.POSITION, "pos-lead", null),
+                new OrganizationSvc.GrantScope(SysOrgGrantScope.MEMBER, "east", "u-e1")), saved.getValue().scopes());
+    }
+
+    /** A write's answer names the unit or position it belongs to, whose own reads change with it. */
+    @Test
+    void organizationWritesNameTheUnitOrPositionTheyBelongTo() {
+        var organizationSvc = mock(OrganizationSvc.class);
+        var domainMemberships = mock(SysDomainMembershipDao.class);
+        var roleDao = mock(SysRoleDao.class);
+        var owner = new OrganizationGovernancePanelSvc(organizationSvc, domainMemberships, mock(SysUserDao.class), roleDao);
+        var copy = GovernancePanelCopy.of("en");
+        var unit = SysOrgUnit.builder().id("org-1").name("Finance").domainId(DOMAIN).sort(0).build();
+        var position = SysOrgPosition.builder().id("pos-1").domainId(DOMAIN).orgId("org-1").name("Head").build();
+        var role = new SysRole();
+        role.setId("r-1");
+        role.setRoleName("Analyst");
+        when(organizationSvc.getSnapshot(DOMAIN)).thenReturn(new OrganizationSnapshot(
+                List.of(unit), List.of(), List.of(position), List.of(), List.of(), List.of()));
+        when(domainMemberships.queryList(any())).thenReturn(List.of());
+        when(roleDao.queryList(any())).thenReturn(List.of(role));
+        when(organizationSvc.savePosition(any(), eq(DOMAIN))).thenReturn("pos-1");
+        var unitIdentity = JSONObject.of("objectType", "platform:OrgUnit", "primaryKey", "org-1");
+        var positionIdentity = JSONObject.of("objectType", "platform:OrgPosition", "primaryKey", "pos-1");
+
+        assertEquals("org-1", owner.savePosition(DOMAIN, null,
+                JSONObject.of("values", JSONObject.of("orgId", "org-1", "name", "Lead")), copy).getString("orgId"));
+        assertEquals("org-1", owner.deletePosition(DOMAIN, "pos-1", copy).getString("orgId"));
+        assertEquals(positionIdentity, owner.saveGrant(DOMAIN, "position:pos-1",
+                JSONObject.of("values", JSONObject.of("roleIds", List.of("r-1"))), copy).get("recipient"));
+        assertEquals(unitIdentity, owner.saveGrant(DOMAIN, "organization:org-1",
+                JSONObject.of("values", JSONObject.of("roleIds", List.of())), copy).get("recipient"));
+        assertEquals(unitIdentity, owner.deleteGrant(DOMAIN, "organization:org-1", copy).get("recipient"));
+    }
+
+    @Test
     void roleOptionsAndResolveUseTheRoleOwnerAndRolesReadGate() throws Exception {
         allow("roles.read");
         var options = JSONObject.of("options", JSONArray.of(JSONObject.of("value", "r1", "label", "Analyst")));
@@ -394,18 +605,18 @@ class GovernancePanelReadsTest {
         var roleGate = RoleController.Operations.READ;
         var denied = new Decision(false, "MANAGEMENT_FORBIDDEN", "denied");
 
-        var outputs = JSONObject.of("entryCount", 1, "systemInterfaceCount", 2, "productObjectCount", 3,
-                "capabilityObjectCount", 4, "businessDataCount", 5, "workflowStepCount", 6, "totalCount", 21);
+        var outputs = JSONObject.of("entryCount", 1, "systemInterfaceCount", 2, "objectCount", 7,
+                "businessDataCount", 5, "workflowStepCount", 6, "totalCount", 21);
         var roleCounts = JSONObject.of("primaryKey", "r1", "label", "Analyst", "fields", new JSONObject(), "outputs", outputs);
         var memberCounts = JSONObject.of("primaryKey", "u1", "label", "Member", "fields", new JSONObject(), "outputs", outputs);
         var entries = JSONArray.of(JSONObject.of("primaryKey", "entry:home", "label", "Home"));
-        var products = JSONArray.of(JSONObject.of("primaryKey", "product:panel", "label", "Named panel"));
+        var objects = JSONArray.of(JSONObject.of("primaryKey", "object:PANEL:panel", "label", "Named panel"));
         var catalog = Map.<String, Object>of("panels", List.of(Map.of("id", "panel", "label", "Named panel")));
         when(roles.effectiveAccess(eq(subject), eq("r1"), eq("entry"), isNull(), any())).thenReturn(entries);
         when(roles.effectiveAccessCounts(eq(DOMAIN), eq("r1"), any())).thenReturn(roleCounts);
-        when(members.effectiveAccess(eq(subject), eq("u1"), eq("productObject"), eq(new JSONObject(catalog)), any()))
-                .thenReturn(products);
-        when(members.effectiveAccessCounts(eq(DOMAIN), eq("u1"), any())).thenReturn(memberCounts);
+        when(members.effectiveAccess(eq(subject), eq("u1"), eq("object"), eq(new JSONObject(catalog)), any()))
+                .thenReturn(objects);
+        when(members.effectiveAccessCounts(eq(DOMAIN), eq("u1"), isNull(), any())).thenReturn(memberCounts);
 
         allow(roleGate);
         when(authorization.decide(subject, new Management(memberGate))).thenReturn(denied);
@@ -426,8 +637,8 @@ class GovernancePanelReadsTest {
                     () -> read.handler().read(subject, Map.of("primaryKey", "r1"))).getStatusCode().value());
         }
         verifyNoInteractions(roles);
-        assertSame(products, memberReads.memberEffectiveAccess().handler().read(subject,
-                Map.of("primaryKey", "u1", "category", "productObject", "workbenchCatalog", catalog, "domainId", "outside")));
+        assertSame(objects, memberReads.memberEffectiveAccess().handler().read(subject,
+                Map.of("primaryKey", "u1", "category", "object", "workbenchCatalog", catalog, "domainId", "outside")));
         assertSame(memberCounts, memberReads.memberEffectiveAccessCounts().handler().read(subject, Map.of("primaryKey", "u1")));
     }
 
@@ -465,9 +676,59 @@ class GovernancePanelReadsTest {
                 var batch = readsByName.get(name).handler().read(subject, Map.of("primaryKey", "reserved"));
                 assertEquals(new JSONArray(), batch);
             }
-            assertSame(available, readsByName.get("assignRefusal").handler().read(subject, selected));
-            assertSame(reserved, readsByName.get("assignRefusal").handler().read(subject, Map.of("primaryKey", "reserved")));
+            assertEquals(java.util.Collections.singletonList(null), readsByName.get("assignRefusal").handler().read(subject,
+                    Map.of("operation", "roles.addMembers", "primaryKeys", List.of("r1"), "domainId", "other")));
+            assertEquals(List.of("Managed by domain membership"), readsByName.get("assignRefusal").handler().read(subject,
+                    Map.of("operation", "roles.addMembers", "primaryKeys", List.of("reserved"))));
         }
+    }
+
+    @Test
+    void definingDerivedAttributesNeedsTheManagementOperationAndTheOwnersDefinerRule() {
+        var define = new Management(UserController.Operations.ATTRIBUTES_DEFINE);
+        var denied = new Decision(false, "MANAGEMENT_FORBIDDEN", "denied");
+        when(authorization.decide(subject, define)).thenReturn(denied);
+        assertEquals(List.of("denied"), reads.permissionAttributeDefineAccess().handler().read(subject, Map.of("operation", "platform:PermissionAttribute.save")));
+        verifyNoInteractions(attributes);
+
+        var allowed = new Decision(true, null, null);
+        when(authorization.decide(subject, define)).thenReturn(allowed);
+        when(attributes.defineRefusal(eq(DOMAIN), eq("viewer"), any())).thenReturn("Only administrators");
+        assertEquals(List.of("Only administrators"),
+                reads.permissionAttributeDefineAccess().handler().read(subject, Map.of("operation", "platform:PermissionAttribute.save")));
+        assertEquals(List.of("Only administrators", "Only administrators"),
+                reads.permissionAttributeDefineAccess().handler().read(subject,
+                        Map.of("operation", "permissionAttributes.delete", "primaryKeys", List.of("a1", "a2"))));
+
+        when(attributes.defineRefusal(eq(DOMAIN), eq("viewer"), any())).thenReturn(null);
+        assertEquals(java.util.Collections.singletonList(null),
+                reads.permissionAttributeDefineAccess().handler().read(subject, Map.of("operation", "platform:PermissionAttribute.save")));
+
+        allow(UserController.Operations.ATTRIBUTES_READ);
+        var queryPayload = JSONObject.of("rows", JSONArray.of(JSONObject.of("primaryKey", "empNo")), "total", 1);
+        when(attributes.query(eq(DOMAIN), isNull(), eq(1), eq(20), any())).thenReturn(queryPayload);
+        when(attributes.defineRefusal(eq(DOMAIN), eq("viewer"), any())).thenReturn("Only administrators");
+        var queryHandler = (WorkbenchPanelRead.RowOperationsHandler) reads.permissionAttributePanelQuery().handler();
+        var withRowOps = (WorkbenchPanelRead.RowOperationsResult) queryHandler.read(subject, Map.of(),
+                List.of("permissionAttributes.delete"));
+        assertSame(queryPayload, withRowOps.payload());
+        assertEquals(
+                Map.of("platform:PermissionAttribute", Map.of("empNo", Map.of("permissionAttributes.delete",
+                        new WorkbenchPanelRead.RowOperationAvailability("Only administrators")))),
+                withRowOps.rowOperations());
+    }
+
+    @Test
+    void derivedAttributeReadsNeedTheAttributeReadOperation() {
+        when(authorization.decide(subject, new Management(UserController.Operations.ATTRIBUTES_READ)))
+                .thenReturn(new Decision(false, "MANAGEMENT_FORBIDDEN", "denied"));
+        for (var read : List.of(reads.permissionAttributePanelQuery(), reads.permissionAttributePanelRecord(),
+                reads.permissionAttributePanelForm(), reads.permissionAttributePanelCreateForm())) {
+            var refused = assertThrows(ResponseStatusException.class,
+                    () -> read.handler().read(subject, Map.of("primaryKey", "empNo")));
+            assertEquals(403, refused.getStatusCode().value());
+        }
+        verifyNoInteractions(attributes);
     }
 
     @Test
@@ -501,6 +762,11 @@ class GovernancePanelReadsTest {
         when(policies.resolve(eq(DOMAIN), eq(values), any())).thenReturn(selected);
         var resolved = reads.policyPanelResolve().handler().read(subject, Map.of("values", values));
         assertSame(selected, resolved);
+
+        var objectOptions = JSONObject.of("options", List.of(JSONObject.of("value", "p-obj", "label", "Object Access")));
+        when(policies.objectPolicyOptions(eq(DOMAIN), any())).thenReturn(objectOptions);
+        var candidates = reads.policyPanelObjectPolicyOptions().handler().read(subject, Map.of("domainId", "other"));
+        assertSame(objectOptions, candidates);
     }
 
     @Test
@@ -513,7 +779,7 @@ class GovernancePanelReadsTest {
             var policyReads = context.getBeansOfType(WorkbenchPanelRead.class).values().stream()
                     .filter(read -> read.type().equals("platform:PermissionPolicy"))
                     .collect(java.util.stream.Collectors.toMap(WorkbenchPanelRead::name, read -> read));
-            for (String name : List.of("query", "record", "form", "createForm", "options", "resolve",
+            for (String name : List.of("query", "record", "form", "createForm", "options", "objectPolicyOptions", "resolve",
                     "objectGrantCandidates", "dataClassCandidates")) {
                 var read = policyReads.get(name);
                 assertEquals(403, assertThrows(ResponseStatusException.class,
@@ -610,24 +876,24 @@ class GovernancePanelReadsTest {
         when(organization.inspectMembershipRemove(eq(DOMAIN), eq("member-1"), any())).thenReturn(JSONObject.of("available", true));
         when(organization.inspectPositionDelete(eq(DOMAIN), eq("position-1"), any())).thenReturn(JSONObject.of(
                 "available", false, "reason", "Position has assignments"));
-        assertEquals(JSONObject.of("reason", "Role has members"),
-                role.handler().read(subject, Map.of("primaryKey", "r1", "domainId", "outside")));
-        assertEquals(JSONObject.of("reason", "Reserved policy"),
-                policy.handler().read(subject, Map.of("primaryKey", "p1")));
+        assertEquals(List.of("Role has members"),
+                role.handler().read(subject, Map.of("operation", "roles.delete", "primaryKeys", List.of("r1"), "domainId", "outside")));
+        assertEquals(List.of("Reserved policy"),
+                policy.handler().read(subject, Map.of("operation", "permissionPolicies.delete", "primaryKeys", List.of("p1"))));
         var inspection = publicData("/panel/governance/org-units/delete/inspect", "{\"id\":\"org-1\"}");
         assertEquals(true, inspection.getBoolean("available"));
         assertEquals(1, inspection.getInteger("descendantCount"));
-        assertEquals(JSONObject.of("reason", null), unit.handler().read(subject, Map.of("primaryKey", "org-1")));
-        assertEquals(JSONObject.of("reason", null), unit.handler().read(subject, Map.of("primaryKey", "org-2")));
-        assertEquals(JSONObject.of("reason", null),
-                membership.handler().read(subject, Map.of("primaryKey", "member-1")));
-        assertEquals(JSONObject.of("reason", "Position has assignments"),
-                position.handler().read(subject, Map.of("primaryKey", "position-1")));
+        assertEquals(java.util.Arrays.asList(null, null),
+                unit.handler().read(subject, Map.of("operation", "orgUnits.delete", "primaryKeys", List.of("org-1", "org-2"))));
+        assertEquals(java.util.Collections.singletonList(null),
+                membership.handler().read(subject, Map.of("operation", "orgMemberships.remove", "primaryKeys", List.of("member-1"))));
+        assertEquals(List.of("Position has assignments"),
+                position.handler().read(subject, Map.of("operation", "orgPositions.delete", "primaryKeys", List.of("position-1"))));
 
         var missing = new GovernancePanelRefusal("ORG_UNIT_NOT_FOUND", "Organization not found");
         when(organization.unitDeleteRefusal(eq(DOMAIN), eq("outside"), any())).thenThrow(missing);
-        assertSame(missing, assertThrows(GovernancePanelRefusal.class,
-                () -> unit.handler().read(subject, Map.of("primaryKey", "outside"))));
+        assertEquals(List.of("Organization not found"),
+                unit.handler().read(subject, Map.of("operation", "orgUnits.delete", "primaryKeys", List.of("outside"))));
     }
 
     @Test
@@ -678,6 +944,7 @@ class GovernancePanelReadsTest {
         context.registerBean(PermissionPolicyGovernancePanelSvc.class, () -> policies);
         context.registerBean(AuthorizationService.class, () -> authorization);
         context.registerBean(PolicyEntryRoots.class, () -> entryRoots);
+        context.registerBean(PermissionAttributeGovernancePanelSvc.class, () -> attributes);
         context.register(GovernancePanelReads.class);
         context.refresh();
     }
@@ -689,7 +956,7 @@ class GovernancePanelReadsTest {
     private Object publicPayload(String path, String body) throws Exception {
         var actor = mock(User.class);
         when(actor.getDomainId()).thenReturn(DOMAIN);
-        var mvc = MockMvcBuilders.standaloneSetup(new GovernancePanelController(null, roles, policies, organization, null))
+        var mvc = MockMvcBuilders.standaloneSetup(new GovernancePanelController(null, roles, policies, organization, null, null))
                 .setMessageConverters(new MappingJackson2HttpMessageConverter()).build();
         try (var identity = mockStatic(SystemUtils.class)) {
             identity.when(SystemUtils::getCurUser).thenReturn(actor);

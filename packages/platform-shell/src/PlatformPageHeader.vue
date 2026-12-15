@@ -33,7 +33,7 @@ const props = withDefaults(
     labels?: { save: string; discard: string; unsavedChanges: string; more?: string };
     /** The way back, named, for a page the reader reached from elsewhere; absent for a page its menu reaches. */
     backLabel?: string;
-    /** What the header's "more" holds (the entry's external link): items of the host's, behind one button. */
+    /** What the header's "more" holds: items of the host's, behind one button. */
     more?: readonly PlatformPageAction[];
     /** The "more" button's accessible name. */
     moreLabel?: string;
@@ -139,6 +139,7 @@ watch(moreOpen, (open, _previous, onCleanup) => {
   <header class="platform-page-header platform-page-gutter" :class="{ compact }">
     <div v-if="title || description || partitionedActions.visible.length || draft || hasMore || $slots.actions" class="header-row">
       <div class="header-text">
+        <span v-if="title" :data-application-identity-host="backLabel ? 'detail' : 'page'" />
         <!-- What stands for the page's subject before its name (an agent's avatar). -->
         <span v-if="$slots.leading" class="header-leading"><slot name="leading" /></span>
         <button v-if="backLabel" type="button" class="page-back" @click="emit('back')">
@@ -192,20 +193,21 @@ watch(moreOpen, (open, _previous, onCleanup) => {
             <MoreHorizontal :size="16" aria-hidden="true" />
           </button>
           <div v-if="moreOpen" class="page-more-menu" role="menu">
-            <button
-              v-for="action in partitionedActions.moreRegular"
-              :key="action.id"
-              type="button"
-              role="menuitem"
-              class="page-more-item"
-              :disabled="action.disabled || action.loading"
-              :aria-busy="action.loading || undefined"
-              @click="pick(action)"
-            >
-              <LoaderCircle v-if="action.loading" class="action-spinner" :size="16" aria-hidden="true" />
-              <component :is="action.icon" v-else-if="action.icon" :size="16" aria-hidden="true" />
-              <span>{{ action.label }}</span>
-            </button>
+            <template v-for="(action, index) in partitionedActions.moreRegular" :key="action.id">
+              <div v-if="index > 0 && action.dividerBefore" role="separator" class="page-more-divider" />
+              <button
+                type="button"
+                role="menuitem"
+                class="page-more-item"
+                :disabled="action.disabled || action.loading"
+                :aria-busy="action.loading || undefined"
+                @click="pick(action)"
+              >
+                <LoaderCircle v-if="action.loading" class="action-spinner" :size="16" aria-hidden="true" />
+                <component :is="action.icon" v-else-if="action.icon" :size="16" aria-hidden="true" />
+                <span>{{ action.label }}</span>
+              </button>
+            </template>
             <div
               v-if="partitionedActions.moreRegular.length && partitionedActions.moreDanger.length"
               role="separator"
@@ -388,7 +390,7 @@ watch(moreOpen, (open, _previous, onCleanup) => {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  min-height: var(--control-height);
+  min-height: var(--page-action-height);
   max-width: 100%;
   padding: var(--spacing-xs) var(--spacing-md);
   border-radius: var(--radius-sm);
@@ -408,7 +410,7 @@ watch(moreOpen, (open, _previous, onCleanup) => {
 }
 .action.icon-action {
   justify-content: center;
-  width: var(--control-height);
+  width: var(--page-action-height);
   padding: 0;
   border-color: transparent;
   background: transparent;
@@ -460,7 +462,7 @@ watch(moreOpen, (open, _previous, onCleanup) => {
   border-bottom: 1px solid var(--el-border-color);
 }
 .compact .header-row {
-  min-height: var(--control-height);
+  min-height: var(--page-action-height);
   align-items: center;
   gap: var(--component-gap) var(--spacing-lg);
   padding: 0;

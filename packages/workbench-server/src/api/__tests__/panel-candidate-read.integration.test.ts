@@ -11,6 +11,7 @@ import express from "express";
 import pg from "pg";
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { writeBundledAppSdkFixture } from "../../__tests__/fixtures/bundled-app-sdk";
+import { createFakeJavaProductStorage } from "../../__tests__/fixtures/java-product-storage";
 import { config } from "../../config/application";
 import { overrideContentPaths } from "../../content/layout";
 import { en } from "../../i18n/locales/en";
@@ -49,6 +50,8 @@ beforeAll(async () => {
   const { productPanelsRouter, productProjectionsRouter } = await import("../routes/product-panels");
   const app = express();
   app.use(express.json());
+  const fakeStorage = createFakeJavaProductStorage();
+  fakeStorage.mount(app, { prefix: "/java", token: "fixture-service" });
   const runtime = express.Router();
   runtime.use((req, res, next) => {
     expect(req.header("authorization")).toBe("Bearer runtime-service");
@@ -76,8 +79,10 @@ beforeAll(async () => {
   }] }));
   mountCurrentProductDecisions(app, {
     prefix: "/java", token: "fixture-service", domain: "domain",
-    allow: ({ target, ownerFacts, verb }, caller) =>
-      target.id === projectionId && ownerFacts.ownerId === "alice" && caller === "alice" && (verb === "EDIT" || canUseProjection),
+    kinds: ["PANEL", "PROJECTION", "COMPONENT"],
+    allow: ({ target, ownerFacts, verb }, caller) => caller === "alice" && (target.kind === "COMPONENT"
+      ? target.id === "@ontomato/sdk:ObjectSummary" && verb === "USE"
+      : target.id === projectionId && ownerFacts.ownerId === "alice" && (verb === "EDIT" || canUseProjection)),
   });
   app.post("/java/product-governance/register", (req, res) => {
     expect(req.header("X-Ontomato-Query-Service-Token")).toBe("fixture-service");
@@ -173,7 +178,7 @@ it("reads an authored candidate member live", async () => {
 
 it("refuses a missing member, an off-workspace caller and a projection without use", async () => {
   expect(await readCandidate("invented")).toEqual({ status: "forbidden", reason: expect.stringMatching(/\S/u) });
-  expect(await readCandidate("result", "bob")).toMatchObject({ status: "error", message: "Workspace not found" });
+  expect(await readCandidate("result", "bob")).toMatchObject({ status: "error", error: { message: "Workspace not found" } });
   canUseProjection = false;
   expect(await readCandidate()).toEqual({ status: "forbidden", reason: expect.stringMatching(/\S/u) });
   expect(ownerReads).toBe(0);

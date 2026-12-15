@@ -24,14 +24,15 @@ import type {
   GraphCanvasNodeViewportBox,
   GraphCanvasStyleOverrides,
 } from "@ontomato/foundation-ui/graph/g6";
-import { hasOpenOverlay, provideUnsavedChanges } from "@ontomato/platform-shell";
+import { provideUnsavedChanges } from "@ontomato/platform-shell";
+import { hasOpenOverlay } from "@ontomato/panel-runtime";
 import { PENDING_GRAPH_EDGE_ID } from "../../../../../packages/apps-sdk/src/base/object-graph-export";
 import { components } from "../../../../../packages/apps-sdk/src/catalogue";
 import { useApplicationCatalog } from "../../../../../packages/platform-web/src/catalog";
 import PanelApplicationRoute from "../../../../../packages/platform-web/src/pages/PanelApplicationRoute.vue";
-import source from "../../../../../packages/ontology-manager/resources/builtin-panels/ontology-visual-modeling/panel.json";
-import html from "../../../../../packages/ontology-manager/resources/builtin-panels/ontology-visual-modeling/panel.html?raw";
-import module from "../../../../../packages/ontology-manager/resources/builtin-panels/ontology-visual-modeling/panel.mjs?raw";
+import source from "../../../../../packages/builtin-panels/ontology/ontology-visual-modeling/panel.json";
+import html from "../../../../../packages/builtin-panels/ontology/ontology-visual-modeling/panel.html?raw";
+import module from "../../../../../packages/builtin-panels/ontology/ontology-visual-modeling/panel.mjs?raw";
 import {
   installPlatform,
   leaveFrame,
@@ -49,6 +50,7 @@ beforeAll(() => warmPanelComponents("RecordGraph"));
 
 const canvasState = {
   nodes: [] as readonly GraphCanvasNode[],
+  fitCalls: [] as Array<{ nodes: string[]; options: Record<string, unknown> }>,
   edges: [] as readonly GraphCanvasEdge[],
   styleOverrides: undefined as GraphCanvasStyleOverrides | undefined,
   emit: null as null | ((event: string, ...args: unknown[]) => void),
@@ -76,7 +78,10 @@ vi.mock("@ontomato/foundation-ui/graph/g6", async () => {
     setup(props, { emit, expose }) {
       canvasState.emit = emit as never;
       expose({
-        fit: async () => true,
+        fit: async (options: Record<string, unknown>) => {
+          canvasState.fitCalls.push({ nodes: (props.nodes as GraphCanvasNode[]).map(node => node.id), options });
+          return true;
+        },
         focus: async () => undefined,
         zoomBy: async () => 1,
         relayout: async () => undefined,
@@ -379,6 +384,7 @@ function mountVisualModeling(options: {
   confirmLeave?: () => boolean | Promise<boolean>;
 } = {}) {
   canvasState.nodes = [];
+  canvasState.fitCalls = [];
   canvasState.edges = [];
   canvasState.styleOverrides = undefined;
   canvasState.emit = null;
@@ -479,14 +485,14 @@ function mountVisualModeling(options: {
         const found = sampleNodes.find((item) => item.primaryKey === key);
         return found
           ? Response.json({ status: "ready", value: found })
-          : Response.json({ status: "error", message: "Not found" });
+          : Response.json({ status: "error", error: { code: "PANEL_READ_FAILED", message: "Not found" } });
       }
       if (member === "edgeHeader" && body.dataName === "record") {
         const key = (body.inputs.target as { primaryKey?: string } | undefined)?.primaryKey ?? "";
         const found = sampleEdges.find((item) => item.primaryKey === key);
         return found
           ? Response.json({ status: "ready", value: found })
-          : Response.json({ status: "error", message: "Not found" });
+          : Response.json({ status: "error", error: { code: "PANEL_READ_FAILED", message: "Not found" } });
       }
       if (member === "attributes" && body.dataName === "rows") {
         const cls = body.inputs.className;
@@ -613,6 +619,34 @@ afterEach(() => {
 });
 
 describe("ontology-visual-modeling builtin panel", () => {
+  it("fits the full model after changing layers without resetting the view when a node moves", async () => {
+    const documents = [
+      { primaryKey: "episteme_document", label: "Document", fields: { className: "episteme_document" } },
+      { primaryKey: "episteme_version", label: "Version", fields: { className: "episteme_version" } },
+    ];
+    const harness = mountVisualModeling({ onRead(body) {
+      if (body.memberPath[0]?.member !== "graph") return;
+      return Response.json({ status: "ready", value: body.dataName === "edges" ? []
+        : body.inputs.modelLayer === "knowledge" ? documents : sampleNodes });
+    } });
+    const { app } = await harness.open();
+    try {
+      await vi.waitFor(() => expect(canvasState.fitCalls.some(call => call.nodes.includes("Order"))).toBe(true));
+      harness.controller()!.applyState({ modelLayer: "knowledge" });
+      await vi.waitFor(() => expect(canvasState.fitCalls.some(call =>
+        call.nodes.includes("episteme_document") && call.options.keepNames !== true,
+      )).toBe(true));
+      const fitCount = canvasState.fitCalls.length;
+      canvasState.emit!("move", "episteme_document", { x: 240, y: 160 });
+      await nextTick();
+      await nextTick();
+      expect(canvasState.nodes.find(node => node.id === "episteme_document")).toMatchObject({ x: 240, y: 160 });
+      expect(canvasState.fitCalls).toHaveLength(fitCount);
+    } finally {
+      app.unmount();
+    }
+  });
+
   it("composes exclusively from official projections with zero PanelData or DOM fit hacks", () => {
     expect(module).not.toContain("usePanelData");
     expect(module).not.toContain("querySelector");
@@ -869,7 +903,7 @@ describe("ontology-visual-modeling builtin panel", () => {
       },
       onRead: (body) => {
         if (body.memberPath[0]?.member === "nodeHeader" && body.dataName === "record" && failing) {
-          return Response.json({ status: "error", message: "Temporary read failure" });
+          return Response.json({ status: "error", error: { code: "PANEL_READ_FAILED", message: "Temporary read failure" } });
         }
         return undefined;
       },

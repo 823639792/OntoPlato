@@ -12,6 +12,7 @@ import {
 } from "@ontomato/contracts/platform-object-types";
 import { en } from "../../../i18n/locales/en";
 import { HttpError } from "../../../utils/errors";
+import { getOwnedDashboard } from "../../dashboard/access";
 import type { PanelOperationHost, PanelRecordTarget } from "../server-operations";
 
 const state = vi.hoisted(() => ({
@@ -27,7 +28,7 @@ const state = vi.hoisted(() => ({
 
 vi.mock("../../platform-home/store", () => ({
   platformHomeStore: {
-    preferences: vi.fn(async () => ({ favorites: [...state.favorites], dashboardIds: [...state.dashboardIds] })),
+    preferences: vi.fn(async () => ({ favorites: [...state.favorites], dashboardIds: [...state.dashboardIds], builtAppOrder: [] })),
     saveFavorites: vi.fn(async (_owner, items: HomeItemRef[]) => { state.favorites = [...items]; }),
     saveDashboards: vi.fn(async (_owner, ids: string[]) => { state.dashboardIds = [...ids]; }),
     dashboardCards: vi.fn(async () => ({ ...state.dashboardCards })),
@@ -96,7 +97,7 @@ vi.mock("../../assistant/store", () => ({
 
 import { favoriteDataReadRegistrations, readFavoriteStatus } from "../../platform-home/panel-reads";
 import { readViaJava, type JavaPanelReadResult } from "../java-panel-reads";
-import { favoriteServerOperations } from "../favorite-panel";
+import { registeredPanelOperation } from "../server-operations";
 import { PanelReadBatchCache } from "../member-path";
 
 
@@ -133,7 +134,11 @@ async function listFavorites(targetGroup: "objects" | "sessions" | "dashboardCar
     : [];
   return await presentFavoriteRead("list", { targetGroup }, facts) as PanelRecord[];
 }
-const [addOp, removeOp, moveOp] = favoriteServerOperations;
+const [addOp, removeOp, moveOp] = [ADD_FAVORITE, REMOVE_FAVORITE, MOVE_FAVORITE].map(id => {
+  const handler = registeredPanelOperation(id)!.handler;
+  if (handler.effect !== "write" || handler.kind !== "action" || !handler.targetInput) throw new Error(id);
+  return handler;
+});
 
 beforeEach(() => {
   state.favorites = [];
@@ -195,7 +200,7 @@ it("lists real object identities, checks status, and adds/removes/reorders acros
       label: "Order #ord-1",
       outputs: {
         favorited: true,
-        openPath: "/browser/views/Order?key=ord-1&from=workspace",
+        openPath: "/home/object-detail?selected=Order~ord-1",
         canMoveUp: false,
         canMoveDown: false,
         unavailable: false,
@@ -302,4 +307,111 @@ it("stops a favorite write when the record owner fails", async () => {
   vi.mocked(readViaJava).mockResolvedValueOnce({ viewer: owner, results: [{ status: "error", error: "Record owner failed" }] });
   await expect(addOp.execute(host, target as never, {}, "intent")).rejects.toMatchObject({ status: 502 });
   expect(state.pinnedObjects).toEqual([]);
+});
+
+it.each([403, 404])("keeps a favorite removable by key when its owner returns %i", async status => {
+  const target = { kind: "object" as const, objectType: DASHBOARD, primaryKey: "unavailable" };
+  state.dashboardIds = [target.primaryKey, "visible"];
+  state.dashboardsById[target.primaryKey] = new HttpError(status, "Target is unavailable", "TARGET_UNAVAILABLE");
+
+  expect(await removeOp.targetLabel(host, target)).toBe(target.primaryKey);
+  expect(await removeOp.execute(host, target, {}, "remove")).toMatchObject({ kind: "success", data: { favorited: false } });
+  expect(state.dashboardIds).toEqual(["visible"]);
+  expect(await addOp.execute(host, target, {}, "add")).toMatchObject({ kind: "refusal", code: "TARGET_UNAVAILABLE" });
+  expect(state.dashboardIds).toEqual(["visible"]);
+});
+
+it.each([
+  new HttpError(500, "Dashboard service failed"),
+  new DOMException("Dashboard lookup timed out", "TimeoutError"),
+  new TypeError("Invalid dashboard response"),
+])("reports the original label error for one favorite: %s", async error => {
+  const target = { kind: "object" as const, objectType: DASHBOARD, primaryKey: "broken" };
+  state.dashboardIds = [target.primaryKey, "visible"];
+  vi.mocked(getOwnedDashboard).mockRejectedValueOnce(error);
+  await Promise.all([
+    expect(removeOp.targetLabel(host, target)).rejects.toBe(error),
+    expect(removeOp.targetLabel(host, { ...target, primaryKey: "visible" })).resolves.toBe("Board visible"),
+  ]);
+  expect(state.dashboardIds).toEqual(["broken", "visible"]);
+});
+
+it("isolates 403/404 unavailable keys and 5xx/timeout row errors alongside healthy favorites", async () => {
+  state.pinnedObjects = [
+    { className: "Customer", primaryKey: "cust-ok", title: "Saved ok" },
+    { className: "Customer", primaryKey: "cust-403", title: "Revoked secret title" },
+    { className: "Order", primaryKey: "ord-404", title: "Deleted order title" },
+    { className: "Order", primaryKey: "ord-500", title: "Broken upstream" },
+    { className: "Invoice", primaryKey: "inv-timeout", title: "Slow upstream" },
+  ];
+  const rows = await presentFavoriteRead("list", { targetGroup: "objects" }, [
+    { status: "ready", payload: { className: "Customer", primaryKey: "cust-ok", label: "Acme Corp", fields: { name: "Acme Corp" } } },
+    { status: "forbidden", code: "CUSTOMER_DATA_PERMISSION", error: "Access denied" },
+    { status: "error", code: "OBJECT_NOT_FOUND", error: "Not found" },
+    { status: "error", code: "CUSTOMER_OBJECT_READ_FAILED", error: "HTTP 500: Internal database error" },
+    { status: "error", code: "UPSTREAM_TIMEOUT", error: "ETIMEDOUT querying upstream" },
+  ]) as PanelRecord[];
+
+  expect(rows).toHaveLength(5);
+  expect(rows[0]).toMatchObject({
+    className: "Customer",
+    primaryKey: "cust-ok",
+    label: "Acme Corp",
+    fields: { title: "Acme Corp", unavailable: false, canMoveUp: false, canMoveDown: true },
+    outputs: { openPath: "/home/object-detail?selected=Customer~cust-ok", unavailable: false },
+  });
+  expect(rows[0]!.error).toBeUndefined();
+
+  expect(rows[1]).toMatchObject({
+    className: "Customer",
+    primaryKey: "cust-403",
+    label: "cust-403",
+    fields: { title: "cust-403", status: en["panels.favorite.unavailable"], unavailable: true },
+    tones: { status: "warning" },
+    outputs: { openPath: "", unavailable: true },
+  });
+  expect(rows[1]!.error).toBeUndefined();
+  expect(JSON.stringify(rows[1])).not.toContain("Revoked secret title");
+
+  expect(rows[2]).toMatchObject({
+    className: "Order",
+    primaryKey: "ord-404",
+    label: "ord-404",
+    fields: { title: "ord-404", status: en["panels.favorite.unavailable"], unavailable: true },
+    tones: { status: "warning" },
+    outputs: { openPath: "", unavailable: true },
+  });
+  expect(rows[2]!.error).toBeUndefined();
+
+  expect(rows[3]).toMatchObject({
+    className: "Order",
+    primaryKey: "ord-500",
+    label: "",
+    fields: { unavailable: false },
+    outputs: { openPath: "", unavailable: false },
+    error: { code: "CUSTOMER_OBJECT_READ_FAILED", detail: "HTTP 500: Internal database error" },
+  });
+  expect(rows[3]!.error?.message).toBeUndefined();
+
+  expect(rows[4]).toMatchObject({
+    className: "Invoice",
+    primaryKey: "inv-timeout",
+    label: "",
+    fields: { unavailable: false, canMoveUp: true, canMoveDown: false },
+    outputs: { openPath: "", unavailable: false },
+    error: { code: "UPSTREAM_TIMEOUT", detail: "ETIMEDOUT querying upstream" },
+  });
+  expect(rows[4]!.error?.message).toBeUndefined();
+});
+
+it("surfaces whole-group dashboard and session lookup failures directly for DataState instead of fabricating duplicate error rows", async () => {
+  const { listDashboards } = await import("../../dashboard/store");
+  const { assistantStore } = await import("../../assistant/store");
+  state.dashboardIds = ["dash-1", "dash-2"];
+  state.pinnedSessions = ["aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"];
+  vi.mocked(listDashboards).mockRejectedValueOnce(new HttpError(500, "Dashboard store unavailable", "DASHBOARD_STORE_ERROR"));
+  vi.mocked(assistantStore.ownedSessionsByIds).mockRejectedValueOnce(new Error("ETIMEDOUT reading sessions"));
+
+  await expect(presentFavoriteRead("list", { targetGroup: "dashboards" })).rejects.toThrow("Dashboard store unavailable");
+  await expect(presentFavoriteRead("list", { targetGroup: "sessions" })).rejects.toThrow("ETIMEDOUT reading sessions");
 });

@@ -1,3 +1,4 @@
+import { isDomainOwnedComponent } from "./component-reference";
 import {
   id, path, applicationPanelUsePathSchema, productNameSchema, editableDefinitionFields,
   applicationPanelUseSchema, type ApplicationPanelUse, type BuiltinNativeEntry,
@@ -6,9 +7,10 @@ import {
   applicationEntrySettings, productProjectionUsedBySchema, productPanelUsedBySchema,
 } from "./product-catalogue-values";
 import { z } from "zod";
+import { platformErrorBodySchema } from "./error-body";
 import { initialEntryRootSchema } from "./entry-dependencies";
-import { objectPublicationAccessSchema } from "./object-publication";
-import { domainComponentIdSchema, domainComponentRuntimeSchema } from "./domain-component-runtime";
+import { firstPublicationAccessSchema } from "./object-publication";
+import { domainComponentRuntimeSchema, panelTemplateComponentsSchema } from "./domain-component-runtime";
 import { runtimeSkillRefSchema } from "./agent-runtime-skills";
 import {
   panelChildObjectIdentitySchema, panelFormTargetSchema, panelManifestSchema, panelMessageKeySchema,
@@ -27,7 +29,7 @@ import { type RuntimeJsonValue } from "./agent-runtime-values";
 import { dashboardCardRequestSchema, dashboardChartFileSchema } from "./dashboard";
 import { productCatalogCursorSchema } from "./product-catalog-query";
 import {
-  builtinProductIdSchema, domainProductIdParamsSchema, domainProductIdSchema, isDomainComponentId,
+  builtinProductIdSchema, domainProductIdParamsSchema, domainProductIdSchema,
 } from "./product-record-id";
 export {
   applicationPanelUsePathSchema, productVisibilitySchema, type ProductVisibility,
@@ -113,7 +115,7 @@ function containsObjectIdentity(value: RuntimeJsonValue): boolean {
 
 const domainProjectionBinding = (field: string) => `Platform-supplied projections cannot bind a domain object: ${field}`;
 /** Read parameters whose literal is the identity of an existing object within its owner. */
-const domainIdentityParameters: ReadonlySet<string> = new Set(["scheduledRunId", "taskId", "runId"]);
+const domainIdentityParameters: ReadonlySet<string> = new Set(["scheduledRunId", "taskId", "runId", "agentSessionId"]);
 
 function validateBuiltinProjection(projection: DirectProjectionPorts, ctx: z.RefinementCtx) {
   validateDirectProjection(projection, ctx);
@@ -163,7 +165,7 @@ function validateBuiltinProjection(projection: DirectProjectionPorts, ctx: z.Ref
 const builtinProjectionDefinition = projectionDefinition.extend({
   visibility: builtinVisibility,
   componentId: projectionDefinition.shape.componentId.refine(
-    componentId => !isDomainComponentId(componentId), domainProjectionBinding("componentId"),
+    componentId => !isDomainOwnedComponent(componentId), domainProjectionBinding("componentId"),
   ),
 });
 export const builtinProductProjectionInputSchema = builtinProjectionDefinition.superRefine(validateBuiltinProjection);
@@ -248,8 +250,8 @@ function validateBuiltinPanel(panel: PanelDefinitionContent, ctx: z.RefinementCt
   for (const [name, state] of Object.entries(panel.manifest.state)) {
     if (state.default !== undefined && containsObjectIdentity(state.default)) reject(["manifest", "state", name, "default"]);
   }
-  for (const name of Object.keys(panel.manifest.components ?? {})) {
-    reject(["manifest", "components", name]);
+  for (const [name, componentId] of Object.entries(panel.manifest.components ?? {})) {
+    if (isDomainOwnedComponent(componentId)) reject(["manifest", "components", name]);
   }
 }
 
@@ -311,6 +313,12 @@ export const applicationEntryResolutionSchema = z.object({
 }).strict();
 export type ApplicationEntryResolution = z.infer<typeof applicationEntryResolutionSchema>;
 
+/** Internal candidate resolution additionally returns every active entry, including entries hidden from the menu. */
+export const applicationCandidateEntryResolutionSchema = applicationEntryResolutionSchema.extend({
+  uses: z.array(applicationMenuEntrySchema),
+}).strict();
+export type ApplicationCandidateEntryResolution = z.infer<typeof applicationCandidateEntryResolutionSchema>;
+
 /** Only the host hands this context to an application's frame. */
 export const currentApplicationEntrySchema = panelUseRefSchema.extend({
   pageKey: applicationPanelUseSchema.shape.pageKey,
@@ -335,15 +343,6 @@ export function applicationFrameContextOf({ applicationId, use, menu }: Applicat
 /** Origin of reads on a frame's own members. Resolve the granted frame from the application use. */
 export const applicationFrameSourceSchema = panelUseRefSchema.extend({ kind: z.literal("frame") });
 export type ApplicationFrameSource = z.infer<typeof applicationFrameSourceSchema>;
-
-export const APPLICATION_PANEL_REFERENCES_PATH = "/internal/product-panels/validate-references";
-/** The platform service authenticates the Java caller. The independently authenticated registrant must match this header. */
-export const APPLICATION_REGISTRANT_HEADER = "X-Ontomato-Application-Registrant";
-export const applicationIconValidationRequestSchema = z.object({
-  kind: z.literal("icon"),
-  domainId: id,
-  icon: domainApplicationIconSchema,
-}).strict();
 
 /** Registration requires the registrant's USE of the declared roots and frame, and validates the fixed closure. */
 export const applicationPanelReferencesRequestSchema = z.object({
@@ -390,7 +389,7 @@ export type ProductPanelGetQuery = z.infer<typeof productPanelGetQuerySchema>;
 
 /** The source card owner creates chart projections; ordinary updates may only edit chart metadata. */
 export const registerProductProjectionRequestSchema = z.union([
-  ordinaryProjectionDefinition.extend({ revision: z.number().int().nonnegative(), publicationAccess: objectPublicationAccessSchema.optional() }).superRefine(validateDirectProjection),
+  ordinaryProjectionDefinition.extend({ revision: z.number().int().nonnegative(), publicationAccess: firstPublicationAccessSchema.optional() }).superRefine(validateDirectProjection),
   z.object({ ...editableDefinitionFields, componentId: z.literal(METRIC_CHART_COMPONENT), revision: currentRecordFields.revision }).strict(),
 ]);
 export type RegisterProductProjectionRequest = z.infer<typeof registerProductProjectionRequestSchema>;
@@ -429,13 +428,12 @@ export const updateChartProjectionSourceRequestSchema = z.object({
 export const CHART_SOURCE_IN_USE = "CHART_SOURCE_IN_USE";
 export const chartSourceInUseErrorSchema = z.object({
   success: z.literal(false),
-  error: z.string(),
-  code: z.literal(CHART_SOURCE_IN_USE),
+  error: platformErrorBodySchema.extend({ code: z.literal(CHART_SOURCE_IN_USE) }).strict(),
   details: z.object({ projectionIds: z.array(id).nonempty() }).strict(),
 }).strict();
 
 export const registerProductPanelRequestSchema = productPanelInputSchema.extend({
-  publicationAccess: objectPublicationAccessSchema.optional(),
+  publicationAccess: firstPublicationAccessSchema.optional(),
   revision: z.number().int().nonnegative(),
 });
 export type RegisterProductPanelRequest = z.infer<typeof registerProductPanelRequestSchema>;
@@ -464,7 +462,7 @@ export const productPanelResponseSchema = z.object({
   panel: currentPanelRecordSchema,
   projections: z.record(id, bundledPanelProjectionSchema).optional(),
   /** Author-registered components declared in `panel.manifest.components` for direct template/slot rendering. */
-  domainComponents: z.record(domainComponentIdSchema, domainComponentRuntimeSchema).optional(),
+  domainComponents: panelTemplateComponentsSchema.optional(),
   /** Current published asset manifest for the consuming application, when read in an application context. */
   applicationAssets: applicationAssetManifestSchema.optional(),
 }).strict();
@@ -661,8 +659,7 @@ export const PROJECTION_REUSE_PANEL_HEADER = "X-Ontomato-Projection-Reuse-Panel"
 export const PRODUCT_IN_USE = "PRODUCT_IN_USE";
 const productInUseErrorSchema = z.object({
   success: z.literal(false),
-  error: z.string(),
-  code: z.literal(PRODUCT_IN_USE),
+  error: platformErrorBodySchema.extend({ code: z.literal(PRODUCT_IN_USE) }).strict(),
 }).strict();
 export const productProjectionInUseErrorSchema = productInUseErrorSchema.extend({
   details: productProjectionUsedBySchema,

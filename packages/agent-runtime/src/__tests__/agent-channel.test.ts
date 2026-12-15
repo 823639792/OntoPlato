@@ -290,6 +290,7 @@ it("refreshes and forwards page binding on human confirmation and question answe
   const confirmBinding = { viewId: "99999999-9999-4999-8999-999999999991", initialPage: answerInitialPage };
   const priorIntent: AgentRunIntent = {
     id: runId, session: source.session, channel: humanChannel, language: "en", inputId: runId,
+    context: { appId: "application-under-edit" },
     status: "completed", createdAt: new Date(0).toISOString(), error: null, cancelled: false,
   };
   confirm.intents.set(runId, priorIntent);
@@ -330,6 +331,7 @@ it("refreshes and forwards page binding on human confirmation and question answe
     presentationBinding: confirmBinding,
     actor: freshActor,
     userRecipient: { session: source.session, actor: freshActor },
+    context: { appId: "application-under-edit" },
   });
   expect(confirm.starts.mock.calls[0]?.[5]).toMatchObject({ presentationCallback: callback });
 });
@@ -431,7 +433,14 @@ it.each([200, 404])("cancels only admitted executions when the child host return
   const rejected = child(inputId, "failed");
   const running = child("44444444-4444-4444-8444-444444444444", "running");
   const failedAfterAdmission = child("55555555-5555-4555-8555-555555555555", "failed");
+  // The failed execution still has unsettled work at its provider.
+  const directory = mockStartDirectory(port);
+  vi.spyOn(port.facts, "reserve").mockResolvedValueOnce(failedAfterAdmission);
+  vi.spyOn(port, "prepare").mockResolvedValue();
+  await port.execute(scope, run, { op: "start", agent: context.agent, message: "Inspect" });
+  directory.mockRestore();
   const children = [preparing, rejected, running, failedAfterAdmission];
+  const deliver = vi.spyOn(port, "deliver");
   const intents = new Map([parent, ...children].map(intent => [intent.id, intent]));
   const admitted = new Set([parent.id, running.id, failedAfterAdmission.id]);
   vi.mocked(port.facts.intent).mockImplementation(async (_scope, id) => intents.get(id)!);
@@ -465,6 +474,7 @@ it.each([200, 404])("cancels only admitted executions when the child host return
   expect(runtime.cancel).toHaveBeenCalledWith(scope, parent.id, true);
   expect(preparing).toMatchObject({ status: "cancelled", cancelled: true });
   expect(rejected.cancelled).toBe(true);
+  expect(deliver).not.toHaveBeenCalled();
 });
 
 it("cannot prepare a bound run again after its delivery has settled", async () => {
@@ -1020,6 +1030,34 @@ it("wait wakes for a delivered result notification after its engine handoff with
   expect(callback).not.toHaveBeenCalled();
 });
 
+it.each(["starting", "running"] as const)("wakes the waiting parent when a %s child is cancelled alone", async status => {
+  const { port, runtime, intents, activeRun } = currentRun(humanChannel, "running");
+  const child = delegatedChild(status);
+  intents.set(child.id, child);
+  vi.mocked(port.facts.hasRun).mockResolvedValue(status === "running");
+  vi.spyOn(port.facts, "delivered").mockResolvedValue(undefined);
+  vi.spyOn(port, "callback").mockImplementation(async (_intent, action) => action === "read"
+    ? { status: "cancelled", settled: true, process: { mode: "none" }, results: [], files: [] }
+    : { accepted: true });
+  runtime.cancel = vi.fn(async () => {
+    const stopped = { ...run, id: child.id, sessionId: child.session.sessionId, channel: child.channel,
+      status: "stopped" as const, stopReason: "aborted" as const, errorMessage: "Run cancelled", answerMessageId: null };
+    await port.stopped(scope, stopped, await port.nextLocked(scope, stopped));
+    return { run: stopped };
+  });
+  vi.mocked(runtime.inputReceived).mockImplementation(async (_scope, _id, row) => {
+    vi.mocked(runtime.inputInFlight).mockReturnValue([row]);
+    port.inputHandedOff(scope, sessionId);
+  });
+
+  const waiting = port.execute(scope, activeRun, { op: "wait", taskId: child.id });
+  await port.cancel(scope, child);
+  expect(runtime.inputReceived).toHaveBeenCalledTimes(1);
+  await expect(waiting).resolves.toMatchObject({
+    state: "input-available", input: { kind: "agent-result", taskId: child.id, outcome: "cancelled" },
+  });
+});
+
 it("wait returns when a question or user input reaches the waiting run", async () => {
   const { runtime, channel: port } = channel();
   const child = delegatedChild();
@@ -1522,7 +1560,7 @@ it("releases the credential when explicit cancellation removes a queued root bef
   expect(() => port.credential(queuedRoot)).toThrow(expect.objectContaining({ code: "CALLER_CREDENTIAL_INVALID" }));
 });
 
-it.each(["before", "after"] as const)("cancels a queued delegate %s the root stops", async order => {
+it.each(["sealing", "idle", "cancelled", "subtree", "model"] as const)("routes a cancelled delegate's result when the parent is %s", async phase => {
   const { runtime, port, intents, receipts, submit } = presentationAdmission();
   await submit();
   const root = intents.get(runId)!;
@@ -1535,24 +1573,60 @@ it.each(["before", "after"] as const)("cancels a queued delegate %s the root sto
     agent: context.agent, actor: context.actor, parent: id === sessionId ? null : source,
   }));
   vi.mocked(runtime.store.session).mockImplementation(async (_scope, id) =>
-    ({ activeRunId: id === oldChild.session.sessionId ? oldChild.id : root.id }) as Awaited<ReturnType<typeof runtime.store.session>>);
+    ({ activeRunId: id === oldChild.session.sessionId ? oldChild.id : root.status === "running" ? root.id : null }) as Awaited<ReturnType<typeof runtime.store.session>>);
   runtime.store.run = vi.fn().mockResolvedValue({ run });
   const sent = await port.execute(scope, run, { op: "send", session: oldChild.session, message: "Use the revised scope", steer: true }) as { taskId: string };
   const queued = intents.get(sent.taskId)!;
   expect(queued.status).toBe("starting");
-  vi.spyOn(port.facts, "latestInChain").mockResolvedValue(root.id);
+  vi.spyOn(port.facts, "delivered").mockResolvedValue(undefined);
   vi.spyOn(port, "callback").mockImplementation(async (_intent, op) => op === "read"
     ? { status: "completed", settled: true, files: [], process: { mode: "none" }, results: [] }
     : { accepted: true });
-
-  const finishedRoot = { ...run, stopReason: "stop" as const, errorMessage: null };
-  const stopRoot = async () => port.stopped(scope, finishedRoot, await port.nextLocked(scope, finishedRoot));
-  const cancelQueued = async () => port.cancel(scope, queued);
-  const [first, second] = order === "before" ? [cancelQueued, stopRoot] : [stopRoot, cancelQueued];
-  await first();
-  await expect(port.chainStatus(scope, sessionId, runId)).resolves.toEqual({ settled: false, latestRunId: runId });
-  await second();
-  await expect(port.chainStatus(scope, sessionId, runId)).resolves.toEqual({ settled: true, latestRunId: runId });
+  const prepare = vi.spyOn(port, "prepare").mockResolvedValue();
+  const stopped = { ...run, stopReason: "stop" as const, errorMessage: null };
+  const stopRoot = async () => port.stopped(scope, stopped, await port.nextLocked(scope, stopped));
+  if (phase !== "sealing") await stopRoot();
+  await expect(port.chainStatus(scope, sessionId, runId)).resolves.toMatchObject({ settled: false });
+  if (phase !== "idle" && phase !== "sealing") {
+    vi.mocked(port.facts.children).mockImplementation(async (_domain, ref) =>
+      ref.runId === root.id ? [{ scope, intent: queued }] : []);
+    vi.mocked(port.facts.hasRun).mockImplementation(async (_scope, id) => id === root.id);
+    runtime.cancel = vi.fn();
+    if (phase === "cancelled") await port.cancelChain(scope, sessionId, runId);
+    else if (phase === "subtree") await port.cancel(scope, root);
+    else await port.stopModel(scope, root.id);
+    expect(root.status).toBe("completed");
+    expect(queued.status).toBe("cancelled");
+    expect(port.callback).not.toHaveBeenCalledWith(root, "cancel");
+    expect(prepare).not.toHaveBeenCalled();
+    expect(await port.facts.pending(scope, sessionId)).toEqual([]);
+  } else {
+    await port.cancel(scope, queued);
+    if (phase === "sealing") await stopRoot();
+    expect(prepare).toHaveBeenCalledTimes(1);
+    const [next] = prepare.mock.calls[0];
+    expect(next.channel.root).toEqual(source);
+    expect(receipts.get(next.inputId)?.message).toMatchObject({
+      kind: "agent-result", source: { runId: queued.id }, outcome: "cancelled",
+    });
+    receipts.get(next.inputId)!.runId = next.id;
+    const finished = { ...stopped, id: next.id };
+    await port.stopped(scope, finished, await port.nextLocked(scope, finished));
+  }
+  await expect(port.chainStatus(scope, sessionId, runId)).resolves.toMatchObject({ settled: true });
+  if (phase === "cancelled") {
+    const id = randomUUID();
+    const channel = { ...humanChannel, root: { ...source, runId: id } };
+    await port.request(scope, sessionId, id, channel, userInput, "en", undefined, initiatingCredential);
+    const resumed = { ...run, id, channel };
+    runtime.store.run = vi.fn().mockResolvedValue({ run: resumed });
+    const sent = await port.execute(scope, resumed, {
+      op: "send", session: oldChild.session, message: "Continue", steer: true,
+    }) as { taskId: string };
+    expect(intents.get(sent.taskId)).toMatchObject({
+      cancelled: false, channel: { requestedBy: channel.root, root: channel.root },
+    });
+  }
 });
 
 it("turns an expired initiating credential into an explicit restart instruction",async()=>{
@@ -1722,6 +1796,75 @@ it("records a real option and forwards the ordinary user answer outside the rece
  const replay=await port.request(scope,sessionId,runId,{...context,actor:laterActor},input,"en",undefined,{token:"new-human-credential",apiKey:null});
  expect(replay.replayed).toBe(true);expect(replay.input.message).toMatchObject({respondent:context.actor});
  await expect(port.request(scope,sessionId,runId,{...context,actor:laterActor},{...input,selectedOption:0},"en",undefined,{token:"new-human-credential",apiKey:null})).rejects.toMatchObject({code:"IDEMPOTENCY_CONFLICT"});
+});
+
+it("stores a same-session user-question answer once instead of duplicating it in the human conversation", async () => {
+  const { port, receipts, intents, prepares } = presentationAdmission();
+  const questionId = "77777777-7777-4777-8777-777777777781";
+  const answerId = "77777777-7777-4777-8777-777777777782";
+  const secondAnswerId = "77777777-7777-4777-8777-777777777783";
+  const priorIntent: AgentRunIntent = {
+    id: runId, session: source.session, channel: humanChannel, language: "en", inputId: runId,
+    context: { appId: "app-1" }, status: "completed", createdAt: new Date(0).toISOString(), error: null, cancelled: false,
+  };
+  intents.set(runId, priorIntent);
+  const question: AgentNotification = {
+    role: "notification", kind: "agent-question", recipient: "user", source,
+    content: "Publish this application?", defaultAssumption: "Cancel",
+    options: [{ label: "Cancel", isDefault: true }, { label: "Execute this operation" }], timestamp: 1,
+  };
+  vi.spyOn(port.facts, "question").mockResolvedValue(question);
+  vi.spyOn(port.facts, "userQuestion").mockResolvedValue({
+    scope, sessionId, record: { id: questionId, runId, messageSeq: 2, contextSeq: null, message: question },
+  });
+  vi.spyOn(port.facts, "pendingQuestions").mockImplementation(async () =>
+    [...receipts.values()].some(row => row.message.role === "notification" && row.message.kind === "agent-answer" && row.message.replyTo === questionId)
+      ? []
+      : [{ requestId: questionId, source, message: question.content, defaultAssumption: "Cancel", options: question.options }],
+  );
+  let prepareResolved!: () => void;
+  const preparedFollowUp = new Promise<void>(resolve => { prepareResolved = resolve; });
+  const basePrepare = port.prepare.bind(port);
+  vi.spyOn(port, "prepare").mockImplementation(async (intent) => {
+    await basePrepare(intent);
+    prepareResolved();
+  });
+
+  const answerInput: AgentNotification = {
+    role: "notification", kind: "agent-answer", source: { kind: "user" }, replyTo: questionId,
+    selectedOption: 1, content: "Execute this operation [intent=1: executed - Completed successfully.]", timestamp: 3, respondent: humanChannel.actor,
+  };
+  const first = await port.request(scope, sessionId, answerId, humanChannel, answerInput, "en", undefined, initiatingCredential);
+  await preparedFollowUp;
+
+  // Exactly one message row exists in the conversation, carrying both the receipt id and answerId.
+  expect(receipts.size).toBe(1);
+  expect(receipts.get(answerId)?.message).toMatchObject({
+    role: "notification",
+    kind: "agent-answer",
+    source: { kind: "user" },
+    replyTo: questionId,
+    selectedOption: 1,
+    answerId,
+    content: answerInput.content,
+  });
+  expect(first.replayed).toBe(false);
+  expect(first.input.id).toBe(answerId);
+  expect(first.pendingQuestions).toEqual([]);
+  expect(prepares).toHaveLength(1);
+  expect(prepares[0]).toMatchObject({ inputId: answerId, context: { appId: "app-1" } });
+
+  // Replaying with the same idempotency key does not insert a second row or launch another run.
+  const replay = await port.request(scope, sessionId, answerId, humanChannel, answerInput, "en", undefined, initiatingCredential);
+  expect(replay.replayed).toBe(true);
+  expect(receipts.size).toBe(1);
+  expect(prepares).toHaveLength(1);
+
+  // Conflicting replay is rejected and a new idempotency key for the already-answered question is rejected.
+  await expect(port.request(scope, sessionId, answerId, humanChannel, { ...answerInput, selectedOption: 0 }, "en", undefined, initiatingCredential))
+    .rejects.toMatchObject({ code: "IDEMPOTENCY_CONFLICT" });
+  await expect(port.request(scope, sessionId, secondAnswerId, humanChannel, answerInput, "en", undefined, initiatingCredential))
+    .rejects.toMatchObject({ code: "INVALID_REPLY" });
 });
 
 it("wakes an idle questioning session for the ordinary user answer with the human's fresh actor",async()=>{
@@ -1928,7 +2071,7 @@ it.each([
   const wake = vi.fn();
   const held = new Map<string, Promise<unknown>>();
   Object.assign(runtime, {
-    channel: port, workspaces: { saveSession: async () => null }, sessionEngines: { settled: async () => {} },
+    channel: port, sessionEngines: { settled: async () => {} },
     locked: AgentRuntime.prototype.locked, locks: held, waiters: new Map([[canonical([scope.hostId, scope.domainId, runId]), new Set([wake])]]),
   });
   const directory = mockStartDirectory(port);
@@ -2505,4 +2648,85 @@ describe("delegation target narrowing", () => {
       message: "Ping",
     })).rejects.toMatchObject({ status: 404, code: "AGENT_NOT_FOUND" });
   });
+});
+
+it("records a display-only session notice closing a pending question without waking a run and includes it in model history", async () => {
+  const { runtime, channel: port } = channel();
+  const questionId = "77777777-7777-4777-8777-777777777781";
+  const noticeId = "77777777-7777-4777-8777-777777777782";
+  const questionMessage: AgentNotification = {
+    role: "notification",
+    kind: "agent-question",
+    recipient: "user",
+    source,
+    content: "Publish Demo App at commit abc1234?",
+    defaultAssumption: "Do not execute",
+    options: [{ label: "Do not execute", isDefault: true }, { label: "Execute this operation" }],
+    timestamp: 1,
+  };
+  const stored = new Map<string, { id: string; sessionId: string; runId: string | null; intentId: string | null; messageSeq: number; contextSeq: number | null; message: AgentNotification }>();
+  stored.set(questionId, { id: questionId, sessionId, runId, intentId: null, messageSeq: 2, contextSeq: null, message: questionMessage });
+
+  runtime.store.session = vi.fn().mockResolvedValue({ id: sessionId, activeRunId: null });
+  runtime.sessionContextChanged = vi.fn().mockResolvedValue(undefined);
+  vi.spyOn(port.facts, "receipt").mockImplementation(async (_scope, id) => stored.get(id) ?? null);
+  vi.spyOn(port.facts, "question").mockResolvedValue(questionMessage);
+  const recordNotice = vi.spyOn(port.facts, "recordNotice").mockImplementation(async (_scope, sid, message, id) => {
+    const row = { id, sessionId: sid, runId: null, intentId: null, messageSeq: 3, contextSeq: 3, message };
+    stored.set(id, row);
+    return row;
+  });
+  vi.spyOn(port.facts, "pendingQuestions").mockImplementation(async () => {
+    const closed = [...stored.values()].some(
+      row => row.message.kind === "session-notice" && row.message.replyTo === questionId,
+    );
+    return closed ? [] : [{ requestId: questionId, source, message: questionMessage.content, defaultAssumption: questionMessage.defaultAssumption!, options: questionMessage.options }];
+  });
+  const deliver = vi.spyOn(port, "deliver");
+  const prepare = vi.spyOn(port, "prepare");
+
+  const result = await port.sessionNotice(scope, sessionId, noticeId, {
+    content: "这次发布已经在抽屉里完成",
+    replyTo: questionId,
+  });
+
+  expect(result).toMatchObject({
+    replayed: false,
+    pendingQuestions: [],
+    notice: {
+      id: noticeId,
+      runId: null,
+      contextSeq: 3,
+      message: {
+        role: "notification",
+        kind: "session-notice",
+        source: { kind: "external" },
+        replyTo: questionId,
+        content: "这次发布已经在抽屉里完成",
+      },
+    },
+  });
+  expect(recordNotice).toHaveBeenCalledTimes(1);
+  expect(runtime.sessionContextChanged).toHaveBeenCalledWith(scope, sessionId);
+  expect(runtime.questionsChanged).toHaveBeenCalledWith(scope, sessionId);
+  expect(deliver).not.toHaveBeenCalled();
+  expect(prepare).not.toHaveBeenCalled();
+
+  // Replaying with the same idempotency key is idempotent; changing content conflicts.
+  const replayed = await port.sessionNotice(scope, sessionId, noticeId, {
+    content: "这次发布已经在抽屉里完成",
+    replyTo: questionId,
+  });
+  expect(replayed.replayed).toBe(true);
+  expect(recordNotice).toHaveBeenCalledTimes(1);
+  await expect(port.sessionNotice(scope, sessionId, noticeId, {
+    content: "Changed notice",
+    replyTo: questionId,
+  })).rejects.toMatchObject({ code: "IDEMPOTENCY_CONFLICT" });
+
+  // Next run's modelMessage includes both the original question and the notice text.
+  const modelMsg = await port.modelMessage(scope.domainId, result.notice.message);
+  expect(modelMsg).toMatchObject({ role: "user" });
+  expect(typeof modelMsg.content === "string" && modelMsg.content).toContain("Publish Demo App at commit abc1234?");
+  expect(typeof modelMsg.content === "string" && modelMsg.content).toContain("这次发布已经在抽屉里完成");
 });

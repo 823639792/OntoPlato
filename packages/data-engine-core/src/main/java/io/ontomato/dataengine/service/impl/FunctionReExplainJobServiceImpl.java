@@ -57,7 +57,7 @@ public class FunctionReExplainJobServiceImpl implements FunctionReExplainJobServ
   private final AuditLogDao audit;
   private final ActionDao actions;
   private final JSONRuleDao schemas;
-  @Autowired(required = false) private FunctionExplanationStatus explanationStatus;
+  @Autowired private FunctionExplanationStatus explanationStatus;
 
   private record Job(UUID id, String domain, String actorId, String actorName, User domainEditor,
       Consumer<Function> authorizeEdit) {
@@ -287,14 +287,14 @@ public class FunctionReExplainJobServiceImpl implements FunctionReExplainJobServ
           continue;
         }
         runningHash = FunctionPackage.hash(function.getFiles());
-        if (explanationStatus != null) explanationStatus.markRunning(job.domain(), function.getId(), runningHash);
         FunctionCodeExplanationService.ExplainedFunction reused = null;
         if (missingOnly) {
           JSONObject labels = function.getReturnDef() == null ? null : function.getReturnDef().getColumnLabels();
           reused = explanations.findReusableExplanation(
               job.domain(), function.getOperation(), function.getFiles(), labels);
         }
-        final var explanation = reused != null ? reused : explanations.explainFunction(function, lang);
+        final var explanation = reused != null ? reused : FunctionExplanationStatus.await(
+            explanationStatus.run(function, () -> explanations.explainFunction(function, lang)));
         previousModelFailure = null;
         consecutiveModelFailures = 0;
         boolean recorded = store.transaction(() -> {
@@ -339,10 +339,6 @@ public class FunctionReExplainJobServiceImpl implements FunctionReExplainJobServ
         if (!recorded) return false;
         state.putAll(next);
         if (stopDomain) return true;
-      } finally {
-        if (explanationStatus != null && runningHash != null) {
-          explanationStatus.clearRunning(job.domain(), candidate.getId(), runningHash);
-        }
       }
     }
     return false;
@@ -369,14 +365,12 @@ public class FunctionReExplainJobServiceImpl implements FunctionReExplainJobServ
 
   private static String modelFailureCode(Exception error) {
     if (!(error instanceof AgentHttpException agent)) return null;
-    if ("MODEL_NOT_CONFIGURED".equals(agent.code()) || "MODEL_REASONING_WIRE_UNAVAILABLE".equals(agent.code()))
+    if ("MODEL_NOT_CONFIGURED".equals(agent.code())
+        || "MODEL_REASONING_WIRE_UNAVAILABLE".equals(agent.code())
+        || "MODEL_PROVIDER_AUTH_REJECTED".equals(agent.code()))
       return agent.code();
     if (!"MODEL_CHAT_FAILED".equals(agent.code())) return null;
-    return switch (agent.status()) {
-      case 401, 403 -> "MODEL_PROVIDER_AUTH_REJECTED";
-      case 404 -> "MODEL_PROVIDER_NOT_FOUND";
-      default -> null;
-    };
+    return agent.status() == 404 ? "MODEL_PROVIDER_NOT_FOUND" : null;
   }
 
   private boolean lockRunning(UUID id) {

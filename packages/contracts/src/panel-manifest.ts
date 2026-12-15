@@ -12,6 +12,7 @@ import {
 } from "./panel-object-ref";
 import { PRODUCT_PANEL, PRODUCT_PROJECTION, platformHasChildCollection, platformObjectTypes } from "./platform-object-types";
 import { domainComponentIdSchema } from "./domain-component-runtime";
+import { componentReferenceIdSchema, componentPackageNameSchema, parseComponentReference } from "./component-reference";
 export {
   panelObjectIdentitySchema, type PanelObjectIdentity, panelMessageKeySchema,
   ontologyChildObjectTypeSchema, type OntologyChildObjectType, ontologyObjectUnionTypeSchema,
@@ -635,9 +636,17 @@ export const panelStateFieldSchema = z.object({
   deepLink: z.boolean().default(false),
   external: z.boolean().default(false),
   default: runtimeJsonValueSchema.optional(),
+  /**
+   * On the field holding the object a detail page is about: the string state field holding the address the page leaves
+   * for once a write this panel instance runs reports that object removed (a delete it started succeeded).
+   */
+  leaveWhenRemoved: key.optional(),
 }).strict().superRefine((field, ctx) => {
   if (field.default !== undefined && !matchesDirectPanelValue(field.type, field.default)) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["default"], message: "Invalid default value for the declared state type" });
+  }
+  if (field.leaveWhenRemoved !== undefined && field.type.kind !== "object" && field.type.kind !== "object-union") {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["leaveWhenRemoved"], message: "Only a field holding one object can leave when it is removed" });
   }
 });
 export type PanelStateField = z.infer<typeof panelStateFieldSchema>;
@@ -652,7 +661,12 @@ export function panelTemplatePlacedMemberKeys(manifest: Pick<PanelManifest, "mem
 }
 
 /** Author-registered components used directly in the panel's template/slots without being projections. */
-export const panelDeclaredComponentsSchema = z.record(key, domainComponentIdSchema);
+const templateComponentIdSchema = componentReferenceIdSchema.refine(id => {
+  const ref = parseComponentReference(id);
+  if (ref.source === "domain-component") return domainComponentIdSchema.safeParse(id).success;
+  return ref.source !== "sdk" && componentPackageNameSchema.safeParse(ref.packageName).success;
+}, "Expected an individual domain component or a component from an installed package");
+export const panelDeclaredComponentsSchema = z.record(key, templateComponentIdSchema);
 export type PanelDeclaredComponents = z.infer<typeof panelDeclaredComponentsSchema>;
 
 export const panelManifestSchema = z.object({
@@ -665,6 +679,13 @@ export const panelManifestSchema = z.object({
   }
   function requireName(scope: Record<string, unknown>, name: string, path: string[]) {
     if (!Object.hasOwn(scope, name)) issue(path, `Undeclared reference '${name}'`);
+  }
+  for (const [name, { leaveWhenRemoved }] of Object.entries(state)) {
+    if (leaveWhenRemoved === undefined) continue;
+    const path = ["state", name, "leaveWhenRemoved"];
+    const to = state[leaveWhenRemoved]?.type;
+    if (!to) requireName(state, leaveWhenRemoved, path);
+    else if (to.kind !== "scalar" || to.type !== "string") issue(path, `State '${leaveWhenRemoved}' must be a string address`);
   }
   for (const [member, declaration] of Object.entries(members)) {
     const path = ["members", member];

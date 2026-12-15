@@ -85,14 +85,6 @@ public class OntologyAgentDefinitions {
     return publishGenerationSkills(GENERATION_SKILL, language);
   }
 
-  public List<SkillVersion> publishActionCreation() throws Exception {
-    return publishActionCreation("en");
-  }
-
-  public List<SkillVersion> publishActionCreation(String language) throws Exception {
-    return publishGenerationSkills(GENERATION_SKILL, language);
-  }
-
   private List<SkillVersion> publishGenerationSkills(Map<String, Object> generator, String language)
       throws Exception {
     return List.of(
@@ -174,39 +166,35 @@ public class OntologyAgentDefinitions {
     return definition;
   }
 
+  /** The platform skills every retriever run carries, in the order its runs publish them; each is loaded at the start. */
+  public static final List<Map<String, Object>> RETRIEVER_SKILLS = List.of(RuntimeCodeClient.SKILL, DATASET_SKILL);
+
+  /** The retriever's instructions, as its runs are given them. */
+  public String retrieverSystemPrompt(String language) {
+    return prompt(language, "data-retrieval", "system") + "\n\n"
+        + JSON.parseObject(resource("ontology-contracts/agent-artifact-markdown-prompt.json"), String.class);
+  }
+
+  /**
+   * What the retriever runs with, for showing it: the platform defines it, so the agent page shows it read-only. It
+   * delegates to no other agent.
+   */
+  public JSONObject retrieverDefinition(String language) {
+    var shown = RETRIEVER_SKILLS.stream().map(skill -> {
+      var preloaded = new LinkedHashMap<String, Object>(skill);
+      preloaded.put("preload", true);
+      return preloaded;
+    }).toList();
+    return JSONObject.of("systemPrompt", retrieverSystemPrompt(language), "skills", shown, "delegationTargets", List.of());
+  }
+
   public JSONObject definition(String domain, String language, long remainingMs, List<SkillVersion> skills) {
-    String markdown =
-        JSON.parseObject(
-            resource("ontology-contracts/agent-artifact-markdown-prompt.json"), String.class);
-    var definition = baseDefinition(domain, remainingMs, preload(preload(skills, DATASET_SKILL), RuntimeCodeClient.SKILL));
+    var loaded = skills;
+    for (var skill : RETRIEVER_SKILLS) loaded = preload(loaded, skill);
+    var definition = baseDefinition(domain, remainingMs, loaded);
     definition.put("agentId", OntologyAgentStore.RETRIEVER);
-    definition.put(
-        "systemPrompt",
-        prompt(language, "data-retrieval", "system") + "\n\n"
-            + markdown);
+    definition.put("systemPrompt", retrieverSystemPrompt(language));
     definition.putAll(models.selection(domain, OntologyAgentStore.RETRIEVER));
     return definition;
   }
-  /**
-   * The conversational action creator: the action maker task prompt plus the generation skill, in
-   * a persistent session. It has a write sandbox and can revise the files from the previous turn.
-   */
-  public JSONObject actionCreation(String domain, String prompt, String language, long remainingMs, List<SkillVersion> skills) {
-    var value = baseDefinition(domain, remainingMs, preload(skills, GENERATION_SKILL));
-    value.put("toolCallPolicy", TOOL_LOOP_POLICY);
-    value.put("agentId", ActionCreationService.AGENT);
-    value.putAll(models.selection(domain, ActionCreationService.AGENT));
-    // The conversation guardrails go last: they are the rules the model must apply after reading
-    // the action-maker task and the generation skill, not before them.
-    value.put(
-        "systemPrompt",
-        prompt
-            + "\n\n"
-            + JSON.parseObject(
-                resource("ontology-contracts/agent-artifact-markdown-prompt.json"), String.class)
-            + "\n\n"
-            + prompt(language, "generation", "action_creation"));
-    return value;
-  }
-
 }

@@ -1,0 +1,1093 @@
+import { computed, ref, watch } from "vue";
+import {
+  mountPanel,
+  panelAddress,
+  usePanelContext,
+  usePanelFormDraft,
+  usePanelOperation,
+  usePanelOutput,
+} from "@ontomato/sdk/panel";
+
+const RELATIVE_SCOPE_KINDS = new Set([
+  "initiated_by_self",
+  "assigned_to_self",
+  "self_organization",
+  "self_subtree",
+  "self_descendants",
+]);
+
+const TIER_RANK = {
+  none: 0,
+  use: 1,
+  view: 2,
+  edit: 3,
+};
+
+const LAYER_ORDER = ["PRODUCT", "CAPABILITY"];
+
+const READ_ONLY_VALUE_KEYS = new Set([
+  "managementOperationCatalog",
+  "objectCatalog",
+  "entryTree",
+  "grantRestrictionNotice",
+  "usageRoles",
+  "usageRoleCount",
+  "usageUserCount",
+  "entryUsage",
+  "dataClassSummaries",
+]);
+
+function escapePointer(segment) {
+  return String(segment).replaceAll("~", "~0").replaceAll("/", "~1");
+}
+
+function fieldNameOf(pointer) {
+  return pointer.replace(/^\//u, "");
+}
+
+function objectDependencyKey(obj) {
+  return `${obj.kind}:${obj.id}:${obj.requiredVerb}`;
+}
+
+function effectiveLevels(obj) {
+  return obj.builtin
+    ? obj.levels.filter((level) => level.id === "none" || level.id === "use")
+    : obj.levels;
+}
+
+function requiredTierFor(obj) {
+  const levels = effectiveLevels(obj);
+  const preferred = obj.requiredVerb.toLowerCase();
+  if (levels.some((level) => level.id === preferred)) return preferred;
+  return levels.find((level) => level.id !== "none")?.id ?? "use";
+}
+
+await mountPanel({
+  setup() {
+    const ctx = usePanelContext();
+    const { instance, navigateBack } = ctx;
+    const { state } = instance;
+    const t = ctx.t ?? ((key) => key);
+
+    const selected = computed(() => state.values.value.selected ?? null);
+    const selectedKey = computed(() => selected.value?.primaryKey ?? "");
+
+    const headerStatus = usePanelOutput("header", "status");
+    const headerError = usePanelOutput("header", "errorMessage");
+
+    const recordStatus = computed(() => {
+      if (!selectedKey.value) return "empty";
+      return headerStatus.value ?? "loading";
+    });
+    const detailReady = computed(() => Boolean(selectedKey.value) && recordStatus.value === "ready");
+    const recordErrorText = computed(() => {
+      const message = typeof headerError.value === "string" ? headerError.value.trim() : "";
+      return message || t("detail.loadError");
+    });
+
+    const formDraft = usePanelFormDraft("policyForm", { when: detailReady });
+    const savePolicyOp = usePanelOperation("policyForm", "save", { entry: false });
+    const savePolicyUnavailableReason = savePolicyOp.unavailableReason;
+    const formHandle = computed(() => (detailReady.value ? instance.forms.handle("policyForm") ?? null : null));
+    const formFields = computed(() => formHandle.value?.fields.value ?? []);
+    const formValues = computed(() => formHandle.value?.values.value ?? {});
+
+    function findField(path) {
+      return formFields.value.find((field) => field.path === path) ?? null;
+    }
+
+    function isFieldReadOnly(path) {
+      return Boolean(findField(path)?.readOnly);
+    }
+
+    function canEditField(path) {
+      return !savePolicyUnavailableReason.value && !isFieldReadOnly(path);
+    }
+
+    function fieldHasError(path) {
+      const errors = formHandle.value?.errors.value;
+      if (!errors) return false;
+      return Object.keys(errors).some((key) => key === path || key.startsWith(`${path}/`));
+    }
+
+    // -------------------------------------------------------------------------
+    // Interface policy (postType === 1): group-rooted per-operation tree
+    // -------------------------------------------------------------------------
+    const hasManagementOperationsField = computed(() => Boolean(findField("/managementOperations")));
+    const managementOperationGroups = computed(() => formValues.value.managementOperationCatalog?.groups ?? []);
+    const selectedManagementOpSet = computed(() => new Set(formValues.value.managementOperations ?? []));
+
+    const expandedOpGroups = ref(new Set());
+    function toggleOpGroupExpanded(groupId) {
+      const next = new Set(expandedOpGroups.value);
+      if (next.has(groupId)) next.delete(groupId);
+      else next.add(groupId);
+      expandedOpGroups.value = next;
+    }
+
+    const managementGroupRows = computed(() => {
+      const selectedSet = selectedManagementOpSet.value;
+      return managementOperationGroups.value.map((group) => {
+        const opIds = group.operations.map((op) => op.id);
+        const selectedCount = opIds.filter((id) => selectedSet.has(id)).length;
+        return {
+          id: group.id,
+          label: group.label,
+          description: group.description?.trim() ?? "",
+          operations: group.operations,
+          opIds,
+          selectedCount,
+          totalCount: opIds.length,
+          allSelected: opIds.length > 0 && selectedCount === opIds.length,
+          partialSelected: selectedCount > 0 && selectedCount < opIds.length,
+        };
+      });
+    });
+
+    const orderedManagementOpIds = computed(() =>
+      managementOperationGroups.value.flatMap((group) => group.operations.map((op) => op.id)),
+    );
+
+    const managementOperationStats = computed(() => ({
+      selected: selectedManagementOpSet.value.size,
+      total: orderedManagementOpIds.value.length,
+    }));
+
+    function commitManagementOperations(nextSet) {
+      const handle = formHandle.value;
+      if (!handle || !canEditField("/managementOperations")) return;
+      const ordered = orderedManagementOpIds.value.filter((id) => nextSet.has(id));
+      for (const id of nextSet) {
+        if (!ordered.includes(id)) ordered.push(id);
+      }
+      handle.set("/managementOperations", ordered);
+    }
+
+    function toggleManagementGroup(group, checked) {
+      const next = new Set(selectedManagementOpSet.value);
+      for (const id of group.opIds) {
+        if (checked) next.add(id);
+        else next.delete(id);
+      }
+      commitManagementOperations(next);
+    }
+
+    function toggleManagementOperation(opId, checked) {
+      const next = new Set(selectedManagementOpSet.value);
+      if (checked) next.add(opId);
+      else next.delete(opId);
+      commitManagementOperations(next);
+    }
+
+    function applyManagementReadOnly() {
+      const next = new Set();
+      for (const group of managementOperationGroups.value) {
+        for (const op of group.operations) {
+          if (op.access === "READ") next.add(op.id);
+        }
+      }
+      commitManagementOperations(next);
+    }
+
+    function clearManagementOperations() {
+      commitManagementOperations(new Set());
+    }
+
+    // -------------------------------------------------------------------------
+    // Entry-and-object policy (postType === 3): shared draft across Entry & Object tabs
+    // -------------------------------------------------------------------------
+    const entryField = computed(() => findField("/entryIds"));
+    const entryTree = computed(() => formValues.value.entryTree ?? null);
+    const objectCatalog = computed(() => formValues.value.objectCatalog ?? []);
+    const hasObjectGrants = computed(
+      () => formValues.value.postType === 3 && Boolean(entryField.value),
+    );
+    const grantRestrictionNotice = computed(() => {
+      const text = formValues.value.grantRestrictionNotice;
+      return typeof text === "string" ? text.trim() : "";
+    });
+
+    const activeTab = computed(() => {
+      const current = state.values.value.tab;
+      return current === "object" ? "object" : "entry";
+    });
+
+    function setTab(nextTab) {
+      if (nextTab !== "entry" && nextTab !== "object") return;
+      state.set("tab", nextTab);
+    }
+
+    const scopeKindOptions = computed(() => {
+      const itemFields = findField("/actionGrants")?.control?.itemFields ?? [];
+      const scopeField = itemFields.find((item) => item.path === "/scopeKind");
+      return scopeField?.control?.options ?? [];
+    });
+
+    function isRelativeScope(kind) {
+      return RELATIVE_SCOPE_KINDS.has(kind);
+    }
+
+    function draftObjectTier(obj) {
+      const fieldMap = formValues.value[fieldNameOf(obj.field)];
+      return fieldMap?.[obj.id] ?? "none";
+    }
+
+    function draftActionExecRow(obj) {
+      const rows = formValues.value[fieldNameOf(obj.field)] ?? [];
+      return rows.find((item) => item.actionId === obj.id) ?? null;
+    }
+
+    function draftActionEdit(obj) {
+      if (!obj.editField) return false;
+      const tier = formValues.value[fieldNameOf(obj.editField)]?.[obj.id];
+      return Boolean(tier && tier !== "none");
+    }
+
+    function isObjectGrantedInDraft(obj) {
+      if (obj.kind === "ACTION") {
+        return Boolean(draftActionExecRow(obj)) || draftActionEdit(obj);
+      }
+      return draftObjectTier(obj) !== "none";
+    }
+
+    function isObjectSatisfiedInDraft(obj) {
+      if (obj.kind === "ACTION") {
+        if (obj.requiredVerb === "EXECUTE") return Boolean(draftActionExecRow(obj));
+        if (obj.requiredVerb === "EDIT") return draftActionEdit(obj);
+        return Boolean(draftActionExecRow(obj)) || draftActionEdit(obj);
+      }
+      const currentRank = TIER_RANK[draftObjectTier(obj)] ?? 0;
+      const requiredRank = TIER_RANK[obj.requiredVerb.toLowerCase()] ?? 1;
+      return currentRank >= requiredRank;
+    }
+
+    function canActionExecute(obj) {
+      return !isFieldReadOnly(obj.field);
+    }
+
+    function canActionEdit(obj) {
+      return Boolean(obj.editField) && !obj.builtin && !isFieldReadOnly(obj.editField);
+    }
+
+    function setObjectTier(obj, tier) {
+      const handle = formHandle.value;
+      if (!handle || !canEditField(obj.field)) return;
+      const fieldName = fieldNameOf(obj.field);
+      const next = { ...(formValues.value[fieldName] ?? {}) };
+      if (!tier || tier === "none") delete next[obj.id];
+      else next[obj.id] = tier;
+      handle.set(obj.field, next);
+    }
+
+    function toggleActionExecute(obj, checked) {
+      const handle = formHandle.value;
+      if (!handle || !canEditField(obj.field)) return;
+      const fieldName = fieldNameOf(obj.field);
+      const rows = [...(formValues.value[fieldName] ?? [])];
+      if (checked) {
+        if (rows.some((item) => item.actionId === obj.id)) return;
+        rows.push({ actionId: obj.id, scopeKind: "all", className: "", field: "" });
+        handle.set(obj.field, rows);
+      } else {
+        handle.set(obj.field, rows.filter((item) => item.actionId !== obj.id));
+      }
+    }
+
+    function updateActionScope(obj, patch) {
+      const handle = formHandle.value;
+      if (!handle || !canEditField(obj.field)) return;
+      const fieldName = fieldNameOf(obj.field);
+      const rows = [...(formValues.value[fieldName] ?? [])];
+      const idx = rows.findIndex((item) => item.actionId === obj.id);
+      if (idx < 0) return;
+      const current = rows[idx];
+      const nextKind = patch.scopeKind ?? current.scopeKind ?? "all";
+      const nextClassName = nextKind === "all" ? "" : (patch.className ?? (current.className || obj.targetClass || ""));
+      const nextField = nextKind === "all" ? "" : (patch.field ?? (current.field || obj.targetKeyField || ""));
+      rows[idx] = { ...current, scopeKind: nextKind, className: nextClassName, field: nextField };
+      handle.set(obj.field, rows);
+    }
+
+    function toggleActionEdit(obj, checked) {
+      const handle = formHandle.value;
+      if (!handle || !obj.editField || obj.builtin || !canEditField(obj.editField)) return;
+      const fieldName = fieldNameOf(obj.editField);
+      const next = { ...(formValues.value[fieldName] ?? {}) };
+      if (checked) next[obj.id] = "edit";
+      else delete next[obj.id];
+      handle.set(obj.editField, next);
+    }
+
+    function fillObjectGap(obj) {
+      if (!obj.grantable) return;
+      if (obj.kind === "ACTION") {
+        if (obj.requiredVerb === "EDIT") toggleActionEdit(obj, true);
+        else toggleActionExecute(obj, true);
+        return;
+      }
+      setObjectTier(obj, requiredTierFor(obj));
+    }
+
+    // -------------------------------------------------------------------------
+    // Entry tab: Application -> Entry -> Objects file tree
+    // -------------------------------------------------------------------------
+    const selectedEntrySet = computed(() => new Set(formValues.value.entryIds ?? []));
+    const collapsedEntryApps = ref(new Set());
+    const expandedEntries = ref(new Set());
+    const lastEntryRevoke = ref(null);
+
+    function toggleEntryAppExpanded(appId) {
+      const next = new Set(collapsedEntryApps.value);
+      if (next.has(appId)) next.delete(appId);
+      else next.add(appId);
+      collapsedEntryApps.value = next;
+    }
+
+    function isEntryAppExpanded(appId) {
+      return !collapsedEntryApps.value.has(appId);
+    }
+
+    function toggleEntryExpanded(entryId) {
+      const next = new Set(expandedEntries.value);
+      if (next.has(entryId)) next.delete(entryId);
+      else next.add(entryId);
+      expandedEntries.value = next;
+    }
+
+    function isEntryObjectGap(entry, obj) {
+      return selectedEntrySet.value.has(entry.id)
+        && !isObjectSatisfiedInDraft(obj)
+        && (obj.grantable || obj.gap);
+    }
+
+    function entryGapCount(entry) {
+      if (!selectedEntrySet.value.has(entry.id)) return 0;
+      return entry.objects.filter((obj) => isEntryObjectGap(entry, obj)).length;
+    }
+
+    const entryApplications = computed(() => {
+      const apps = entryTree.value?.applications ?? [];
+      const selectedSet = selectedEntrySet.value;
+      return apps.map((app) => {
+        const entryIds = app.entries.map((entry) => entry.id);
+        const selectedCount = entryIds.filter((id) => selectedSet.has(id)).length;
+        const gapCount = app.entries.reduce((sum, entry) => sum + entryGapCount(entry), 0);
+        return {
+          id: app.id,
+          label: app.label,
+          entries: app.entries,
+          entryIds,
+          selectedCount,
+          totalCount: entryIds.length,
+          allSelected: entryIds.length > 0 && selectedCount === entryIds.length,
+          partialSelected: selectedCount > 0 && selectedCount < entryIds.length,
+          gapCount,
+        };
+      });
+    });
+
+    const entryById = computed(() => {
+      const map = new Map();
+      for (const app of entryTree.value?.applications ?? []) {
+        for (const entry of app.entries) {
+          map.set(entry.id, entry);
+        }
+      }
+      return map;
+    });
+
+    const allOrderedEntryIds = computed(() => [...entryById.value.keys()]);
+
+    const entryStats = computed(() => ({
+      selected: selectedEntrySet.value.size,
+      total: allOrderedEntryIds.value.length,
+    }));
+
+    function applyEntrySelection(targetIds, checked) {
+      const handle = formHandle.value;
+      if (!handle || !targetIds.length || !canEditField("/entryIds")) return;
+      const currentSet = selectedEntrySet.value;
+      const nextSet = new Set(currentSet);
+      const addedIds = [];
+      const removedIds = [];
+      for (const id of targetIds) {
+        if (checked) {
+          if (!currentSet.has(id)) addedIds.push(id);
+          nextSet.add(id);
+        } else {
+          if (currentSet.has(id)) removedIds.push(id);
+          nextSet.delete(id);
+        }
+      }
+      const orderedNext = allOrderedEntryIds.value.filter((id) => nextSet.has(id));
+      for (const id of nextSet) {
+        if (!orderedNext.includes(id)) orderedNext.push(id);
+      }
+      handle.set("/entryIds", orderedNext);
+
+      if (addedIds.length > 0) {
+        lastEntryRevoke.value = null;
+        const pendingMaps = new Map();
+        let nextActionRows = null;
+
+        for (const entryId of addedIds) {
+          const entry = entryById.value.get(entryId);
+          if (!entry) continue;
+          for (const obj of entry.objects) {
+            if (!obj.grantable) continue;
+            if (obj.kind === "ACTION") {
+              if (obj.requiredVerb === "EXECUTE" && canEditField(obj.field)) {
+                if (!nextActionRows) nextActionRows = [...(formValues.value[fieldNameOf(obj.field)] ?? [])];
+                if (!nextActionRows.some((item) => item.actionId === obj.id)) {
+                  nextActionRows.push({ actionId: obj.id, scopeKind: "all", className: "", field: "" });
+                }
+              } else if (obj.requiredVerb === "EDIT" && obj.editField && canActionEdit(obj)) {
+                const pointer = obj.editField;
+                if (!pendingMaps.has(pointer)) {
+                  pendingMaps.set(pointer, { ...(formValues.value[fieldNameOf(pointer)] ?? {}) });
+                }
+                pendingMaps.get(pointer)[obj.id] = "edit";
+              }
+            } else if (canEditField(obj.field)) {
+              const pointer = obj.field;
+              if (!pendingMaps.has(pointer)) {
+                pendingMaps.set(pointer, { ...(formValues.value[fieldNameOf(pointer)] ?? {}) });
+              }
+              const map = pendingMaps.get(pointer);
+              const targetTier = requiredTierFor(obj);
+              const currentRank = TIER_RANK[map[obj.id] ?? "none"] ?? 0;
+              if (currentRank < (TIER_RANK[targetTier] ?? 1)) {
+                map[obj.id] = targetTier;
+              }
+            }
+          }
+        }
+        for (const [pointer, map] of pendingMaps) {
+          handle.set(pointer, map);
+        }
+        if (nextActionRows) {
+          handle.set("/actionGrants", nextActionRows);
+        }
+      }
+
+      if (removedIds.length > 0) {
+        const remainingKeys = new Set();
+        for (const entryId of orderedNext) {
+          const entry = entryById.value.get(entryId);
+          for (const obj of entry?.objects ?? []) {
+            if (obj.grantable) remainingKeys.add(objectDependencyKey(obj));
+          }
+        }
+        const pendingMaps = new Map();
+        let nextActionRows = null;
+        let actionFieldPointer = null;
+        const revokedObjects = [];
+        const seenRevoked = new Set();
+
+        for (const entryId of removedIds) {
+          const entry = entryById.value.get(entryId);
+          for (const obj of entry?.objects ?? []) {
+            if (!obj.grantable) continue;
+            const depKey = objectDependencyKey(obj);
+            if (remainingKeys.has(depKey) || seenRevoked.has(depKey)) continue;
+            if (obj.kind === "ACTION") {
+              if (obj.requiredVerb === "EXECUTE" && canEditField(obj.field)) {
+                const rows = nextActionRows ?? [...(formValues.value[fieldNameOf(obj.field)] ?? [])];
+                const existing = rows.find((item) => item.actionId === obj.id);
+                if (existing) {
+                  actionFieldPointer = obj.field;
+                  nextActionRows = rows.filter((item) => item.actionId !== obj.id);
+                  seenRevoked.add(depKey);
+                  revokedObjects.push({
+                    kind: obj.kind,
+                    id: obj.id,
+                    label: obj.label,
+                    field: obj.field,
+                    prevExecRow: { ...existing },
+                  });
+                }
+              }
+            } else if (canEditField(obj.field)) {
+              const pointer = obj.field;
+              const map = pendingMaps.get(pointer) ?? { ...(formValues.value[fieldNameOf(pointer)] ?? {}) };
+              const currentTier = map[obj.id] ?? "none";
+              if (currentTier === requiredTierFor(obj)) {
+                delete map[obj.id];
+                pendingMaps.set(pointer, map);
+                seenRevoked.add(depKey);
+                revokedObjects.push({
+                  kind: obj.kind,
+                  id: obj.id,
+                  label: obj.label,
+                  field: pointer,
+                  prevTier: currentTier,
+                });
+              }
+            }
+          }
+        }
+        for (const [pointer, map] of pendingMaps) {
+          handle.set(pointer, map);
+        }
+        if (actionFieldPointer && nextActionRows) {
+          handle.set(actionFieldPointer, nextActionRows);
+        }
+        lastEntryRevoke.value = { entryIds: removedIds, revokedObjects };
+      }
+    }
+
+    function toggleEntry(entryId, checked) {
+      applyEntrySelection([entryId], checked);
+    }
+
+    function toggleEntryAppGroup(appGroup, checked) {
+      applyEntrySelection(appGroup.entryIds, checked);
+    }
+
+    function selectAllEntries() {
+      applyEntrySelection(allOrderedEntryIds.value, true);
+    }
+
+    function clearAllEntries() {
+      applyEntrySelection([...selectedEntrySet.value], false);
+    }
+
+    function undoEntryRevoke() {
+      const handle = formHandle.value;
+      const snapshot = lastEntryRevoke.value;
+      if (!handle || !snapshot) return;
+      const nextSet = new Set(selectedEntrySet.value);
+      for (const id of snapshot.entryIds) nextSet.add(id);
+      const orderedNext = allOrderedEntryIds.value.filter((id) => nextSet.has(id));
+      for (const id of nextSet) {
+        if (!orderedNext.includes(id)) orderedNext.push(id);
+      }
+      handle.set("/entryIds", orderedNext);
+
+      const pendingMaps = new Map();
+      let nextActionRows = null;
+      let actionFieldPointer = null;
+      for (const item of snapshot.revokedObjects) {
+        if (item.prevExecRow) {
+          actionFieldPointer = item.field;
+          const rows = nextActionRows ?? [...(formValues.value[fieldNameOf(item.field)] ?? [])];
+          if (!rows.some((row) => row.actionId === item.id)) {
+            rows.push(item.prevExecRow);
+          }
+          nextActionRows = rows;
+        } else if (item.prevTier) {
+          const map = pendingMaps.get(item.field) ?? { ...(formValues.value[fieldNameOf(item.field)] ?? {}) };
+          map[item.id] = item.prevTier;
+          pendingMaps.set(item.field, map);
+        }
+      }
+      for (const [pointer, map] of pendingMaps) {
+        handle.set(pointer, map);
+      }
+      if (actionFieldPointer && nextActionRows) {
+        handle.set(actionFieldPointer, nextActionRows);
+      }
+      lastEntryRevoke.value = null;
+    }
+
+    // -------------------------------------------------------------------------
+    // Object tab: full domain catalog grouped by Layer -> Kind, IME search, Granted-only
+    // -------------------------------------------------------------------------
+    const grantSearch = ref("");
+    const grantSearchDraft = ref("");
+    const grantSearchComposing = ref(false);
+    const onlyGranted = ref(false);
+    const expandedObjectKinds = ref(new Set());
+
+    function onGrantSearchInput(value) {
+      grantSearchDraft.value = typeof value === "string" ? value : "";
+      if (!grantSearchComposing.value) {
+        grantSearch.value = grantSearchDraft.value;
+      }
+    }
+
+    function onGrantSearchCompositionStart() {
+      grantSearchComposing.value = true;
+    }
+
+    function onGrantSearchCompositionEnd(event) {
+      grantSearchComposing.value = false;
+      const value = event?.target && typeof event.target.value === "string"
+        ? event.target.value
+        : grantSearchDraft.value;
+      grantSearchDraft.value = value;
+      grantSearch.value = value;
+    }
+
+    function onGrantSearchClear() {
+      grantSearchComposing.value = false;
+      grantSearchDraft.value = "";
+      grantSearch.value = "";
+    }
+
+    function toggleObjectKindExpanded(kind) {
+      const next = new Set(expandedObjectKinds.value);
+      if (next.has(kind)) next.delete(kind);
+      else next.add(kind);
+      expandedObjectKinds.value = next;
+    }
+
+    function isObjectKindExpanded(kind) {
+      return grantSearch.value.trim().length > 0 || expandedObjectKinds.value.has(kind);
+    }
+
+    const grantedObjectCount = computed(() =>
+      objectCatalog.value.filter((obj) => isObjectGrantedInDraft(obj)).length,
+    );
+
+    const objectCatalogStats = computed(() => ({
+      granted: grantedObjectCount.value,
+      total: objectCatalog.value.length,
+    }));
+
+    const objectLayerGroups = computed(() => {
+      const keyword = grantSearch.value.trim().toLowerCase();
+      const filterGranted = onlyGranted.value;
+      const byLayer = new Map(LAYER_ORDER.map((layer) => [layer, new Map()]));
+
+      for (const obj of objectCatalog.value) {
+        const granted = isObjectGrantedInDraft(obj);
+        if (filterGranted && !granted) continue;
+        if (
+          keyword
+          && !obj.label.toLowerCase().includes(keyword)
+          && !obj.id.toLowerCase().includes(keyword)
+          && !obj.kindLabel.toLowerCase().includes(keyword)
+        ) {
+          continue;
+        }
+        const kindMap = byLayer.get(obj.layer);
+        if (!kindMap) continue;
+        let group = kindMap.get(obj.kind);
+        if (!group) {
+          group = { kind: obj.kind, kindLabel: obj.kindLabel, items: [], grantedCount: 0, totalCount: 0 };
+          kindMap.set(obj.kind, group);
+        }
+        group.items.push(obj);
+        group.totalCount += 1;
+        if (granted) group.grantedCount += 1;
+      }
+
+      const layers = [];
+      for (const layer of LAYER_ORDER) {
+        const kinds = [...byLayer.get(layer).values()];
+        if (kinds.length > 0) {
+          layers.push({
+            layer,
+            label: layer === "PRODUCT" ? t("detail.layerProduct") : t("detail.layerCapability"),
+            kinds,
+          });
+        }
+      }
+      return layers;
+    });
+
+    const tabOptions = computed(() => [
+      { value: "entry", label: t("detail.tabEntries"), grantedCount: selectedEntrySet.value.size },
+      { value: "object", label: t("detail.tabObjects"), grantedCount: grantedObjectCount.value },
+    ]);
+
+    // -------------------------------------------------------------------------
+    // Business data policy (postType === 2): data permissions per class
+    // -------------------------------------------------------------------------
+    const dataPermissionsField = computed(() => findField("/dataPermissions"));
+    const hasDataPermissions = computed(() => Boolean(dataPermissionsField.value));
+
+    const dataClasses = computed(() => {
+      const field = dataPermissionsField.value;
+      if (!field) return [];
+      return field.control.fields.map((classField) => {
+        const className = classField.help;
+        const matrixField = classField.control.fields.find((sub) => sub.path === "/fieldPermissions");
+        return {
+          className,
+          pointer: `/dataPermissions/${escapePointer(className)}`,
+          label: classField.label,
+          rowCount: matrixField.control.rows.length,
+          matrixRows: matrixField.control.rows,
+        };
+      });
+    });
+
+    const dataClassSummaryMap = computed(() => {
+      const summaries = formValues.value.postType === 2 ? formValues.value.dataClassSummaries : [];
+      return new Map(summaries.map((item) => [item.className, item]));
+    });
+
+    const selectedDataClass = ref("");
+    const activeClass = computed(() => {
+      if (selectedDataClass.value && dataClasses.value.some((item) => item.className === selectedDataClass.value)) {
+        return selectedDataClass.value;
+      }
+      return "";
+    });
+    const activeClassMeta = computed(
+      () => dataClasses.value.find((item) => item.className === activeClass.value) ?? null,
+    );
+    const activeClassParent = computed(() =>
+      activeClass.value ? `/dataPermissions/${escapePointer(activeClass.value)}` : "",
+    );
+
+    function selectClass(className) {
+      selectedDataClass.value = className || "";
+    }
+
+    function classDraftEntry(className) {
+      return formValues.value.dataPermissions?.[className] ?? null;
+    }
+
+    function primaryKeyOf(className) {
+      const meta = dataClasses.value.find((item) => item.className === className);
+      return meta?.matrixRows.find((row) => row.disabled)?.key ?? null;
+    }
+
+    function hasColumnConfig(className) {
+      const entry = classDraftEntry(className);
+      if (!entry?.fieldPermissions) return false;
+      const pkKey = primaryKeyOf(className);
+      return Object.entries(entry.fieldPermissions).some(([key, value]) => key !== pkKey && value !== 0);
+    }
+
+    function hasRowConfig(className) {
+      const entry = classDraftEntry(className);
+      return typeof entry?.rowPermission === "string" && entry.rowPermission.trim().length > 0;
+    }
+
+    function classHasError(className) {
+      return fieldHasError(`/dataPermissions/${escapePointer(className)}`);
+    }
+
+    const dataPermissionsError = computed(() => formHandle.value?.errors.value?.["/dataPermissions"] ?? "");
+
+    function initialClassDraftEntry(className) {
+      const existing = classDraftEntry(className);
+      if (existing) return JSON.parse(JSON.stringify(existing));
+      const meta = dataClasses.value.find((item) => item.className === className);
+      const fieldPermissions = Object.fromEntries((meta?.matrixRows ?? []).map((row) => [row.key, 0]));
+      return { fieldPermissions, rowPermission: "" };
+    }
+
+    const configuredDataClasses = computed(() =>
+      dataClasses.value.filter((item) => Boolean(classDraftEntry(item.className))),
+    );
+    const dataDrawerOpen = ref(false);
+
+    function openDataClassPicker() {
+      if (savePolicyUnavailableReason.value) return;
+      instance.state.setState({ pickedDataClasses: [], addingDataClasses: true });
+    }
+
+    function confirmDataClassPicker(keys) {
+      const handle = formHandle.value;
+      if (!handle || !keys.length) return;
+      for (const className of keys) {
+        handle.set(`/dataPermissions/${escapePointer(className)}`, initialClassDraftEntry(className));
+      }
+      selectClass(keys[0]);
+      dataDrawerOpen.value = true;
+      instance.state.set("pickedDataClasses", []);
+    }
+
+    function openDataClassDrawer(className) {
+      if (savePolicyUnavailableReason.value) return;
+      selectClass(className);
+      dataDrawerOpen.value = true;
+    }
+
+    function isSavedDataClass(className) {
+      return dataClassSummaryMap.value.has(className);
+    }
+
+    function isUnconfiguredDataClass(item) {
+      return !isSavedDataClass(item.className) && !hasColumnConfig(item.className) && !hasRowConfig(item.className);
+    }
+
+    function canRemoveDataClass(item) {
+      return !isSavedDataClass(item.className);
+    }
+
+    function removeAddedDataClass(className) {
+      const handle = formHandle.value;
+      if (!handle || savePolicyUnavailableReason.value) return;
+      const current = formValues.value.dataPermissions ?? {};
+      const next = { ...current };
+      delete next[className];
+      handle.set("/dataPermissions", next);
+      if (selectedDataClass.value === className) {
+        selectedDataClass.value = "";
+        dataDrawerOpen.value = false;
+      }
+    }
+
+    function dataClassHasUnsavedChanges(item) {
+      if (!baselineValues.value) return false;
+      const saved = baselineValues.value.dataPermissions?.[item.className];
+      if (!saved) return true;
+      return JSON.stringify(saved) !== JSON.stringify(classDraftEntry(item.className));
+    }
+
+    function visibleFieldCount(item) {
+      return dataClassSummaryMap.value.get(item.className)?.visibleFieldCount ?? 0;
+    }
+
+    function rowRuleSummary(item) {
+      const row = classDraftEntry(item.className)?.rowPermission?.trim() ?? "";
+      return row || "—";
+    }
+
+    // Keep the read-only primary key row synced with whether any editable field is granted in the drawer.
+    watch(
+      () => {
+        const className = activeClass.value;
+        if (!className) return null;
+        const matrix = formValues.value.dataPermissions?.[className]?.fieldPermissions;
+        return matrix ? { className, matrix } : null;
+      },
+      (current) => {
+        if (!current || !formHandle.value) return;
+        const pkKey = primaryKeyOf(current.className);
+        if (!pkKey || !(pkKey in current.matrix)) return;
+        const hasNonPk = Object.entries(current.matrix).some(([key, value]) => key !== pkKey && value !== 0);
+        const expected = hasNonPk ? 1 : 0;
+        if (current.matrix[pkKey] !== expected) {
+          formHandle.value.set(`/dataPermissions/${escapePointer(current.className)}/fieldPermissions`, {
+            ...current.matrix,
+            [pkKey]: expected,
+          });
+        }
+      },
+      { deep: true },
+    );
+
+    // -------------------------------------------------------------------------
+    // Header metadata, impact diff, navigation
+    // -------------------------------------------------------------------------
+    const inspectAddress = computed(() =>
+      selectedKey.value
+        ? panelAddress(state.values.value.membersPath, { inspectPolicy: selectedKey.value })
+        : state.values.value.membersPath,
+    );
+
+    // Derived user attributes are defined on their own page; only who may define them is sent there.
+    const userAttributeSaveOp = usePanelOperation("userAttributeAccess", "save", { entry: false });
+    const userAttributesAddress = computed(() => {
+      const path = state.values.value.userAttributesPath;
+      const descriptor = userAttributeSaveOp.state.value.status === "ready" ? userAttributeSaveOp.state.value.value?.save : null;
+      return path && descriptor && !descriptor.unavailable ? path : "";
+    });
+
+    function roleDetailAddress(roleId) {
+      return panelAddress(state.values.value.roleDetailPath, { selected: roleId });
+    }
+
+    const basicEditOpen = ref(false);
+    const usageOpen = ref(false);
+    const usageRoles = computed(() => formValues.value.usageRoles ?? []);
+    const usageCounts = computed(() => ({
+      roles: formValues.value.usageRoleCount ?? 0,
+      users: formValues.value.usageUserCount ?? 0,
+    }));
+
+    const baselineValues = ref(null);
+    watch(
+      [detailReady, formValues, () => Boolean(formHandle.value?.dirty.value)],
+      ([ready, values, dirty]) => {
+        if (ready && !dirty && values && Object.keys(values).length > 0) {
+          baselineValues.value = JSON.parse(JSON.stringify(values));
+        }
+      },
+      { immediate: true },
+    );
+    watch(selectedKey, () => {
+      moreActionsOpen.value = false;
+      baselineValues.value = null;
+      expandedOpGroups.value = new Set();
+      collapsedEntryApps.value = new Set();
+      expandedEntries.value = new Set();
+      expandedObjectKinds.value = new Set();
+      lastEntryRevoke.value = null;
+      grantSearchComposing.value = false;
+      grantSearchDraft.value = "";
+      grantSearch.value = "";
+      onlyGranted.value = false;
+    });
+    watch(() => Boolean(formHandle.value?.dirty.value), (dirty) => {
+      if (!dirty) {
+        lastEntryRevoke.value = null;
+      }
+    });
+
+    function diffLeafCounts(base, current) {
+      const counts = { added: 0, modified: 0, removed: 0 };
+      if (JSON.stringify(base) === JSON.stringify(current)) return counts;
+      if (Array.isArray(base) || Array.isArray(current)) {
+        const left = Array.isArray(base) ? base.map((item) => JSON.stringify(item)) : [];
+        const right = Array.isArray(current) ? current.map((item) => JSON.stringify(item)) : [];
+        const remaining = [...right];
+        for (const item of left) {
+          const index = remaining.indexOf(item);
+          if (index >= 0) remaining.splice(index, 1);
+          else counts.removed += 1;
+        }
+        counts.added += remaining.length;
+        return counts;
+      }
+      if (base && current && typeof base === "object" && typeof current === "object") {
+        for (const key of new Set([...Object.keys(base), ...Object.keys(current)])) {
+          if (!(key in current)) counts.removed += 1;
+          else if (!(key in base)) counts.added += 1;
+          else {
+            const nested = diffLeafCounts(base[key], current[key]);
+            counts.added += nested.added;
+            counts.modified += nested.modified;
+            counts.removed += nested.removed;
+          }
+        }
+        return counts;
+      }
+      counts.modified = 1;
+      return counts;
+    }
+
+    const draftDiff = computed(() => {
+      const empty = { added: 0, modified: 0, removed: 0, roles: usageCounts.value.roles, users: usageCounts.value.users };
+      if (!baselineValues.value || !formHandle.value?.dirty.value) return empty;
+      const total = { ...empty };
+      for (const key of Object.keys(formValues.value)) {
+        if (READ_ONLY_VALUE_KEYS.has(key)) continue;
+        const part = diffLeafCounts(baselineValues.value[key], formValues.value[key]);
+        total.added += part.added;
+        total.modified += part.modified;
+        total.removed += part.removed;
+      }
+      return total;
+    });
+
+    const moreActionsOpen = ref(false);
+
+    function openBasicEdit() {
+      if (savePolicyUnavailableReason.value) return;
+      moreActionsOpen.value = false;
+      basicEditOpen.value = true;
+    }
+
+    function closeMoreActions() {
+      moreActionsOpen.value = false;
+    }
+
+    function goBack() {
+      void navigateBack(state.values.value.catalogPath);
+    }
+
+    function retry() {
+      instance.refreshObjects();
+    }
+
+    function onSaved() {
+      lastEntryRevoke.value = null;
+    }
+
+    return {
+      t,
+      selectedKey,
+      recordStatus,
+      detailReady,
+      recordErrorText,
+      formDraft,
+      savePolicyUnavailableReason,
+      formValues,
+      basicEditOpen,
+      moreActionsOpen,
+      openBasicEdit,
+      closeMoreActions,
+      usageOpen,
+      usageRoles,
+      usageCounts,
+      draftDiff,
+      hasManagementOperationsField,
+      managementGroupRows,
+      managementOperationStats,
+      selectedManagementOpSet,
+      expandedOpGroups,
+      toggleOpGroupExpanded,
+      toggleManagementGroup,
+      toggleManagementOperation,
+      applyManagementReadOnly,
+      clearManagementOperations,
+      hasObjectGrants,
+      grantRestrictionNotice,
+      tabOptions,
+      activeTab,
+      setTab,
+      entryApplications,
+      entryStats,
+      selectedEntrySet,
+      isEntryAppExpanded,
+      toggleEntryAppExpanded,
+      expandedEntries,
+      toggleEntryExpanded,
+      isEntryObjectGap,
+      entryGapCount,
+      toggleEntry,
+      toggleEntryAppGroup,
+      selectAllEntries,
+      clearAllEntries,
+      lastEntryRevoke,
+      undoEntryRevoke,
+      effectiveLevels,
+      draftObjectTier,
+      draftActionExecRow,
+      draftActionEdit,
+      canEditField,
+      canActionExecute,
+      canActionEdit,
+      setObjectTier,
+      toggleActionExecute,
+      updateActionScope,
+      toggleActionEdit,
+      fillObjectGap,
+      scopeKindOptions,
+      isRelativeScope,
+      grantSearchDraft,
+      onGrantSearchInput,
+      onGrantSearchCompositionStart,
+      onGrantSearchCompositionEnd,
+      onGrantSearchClear,
+      onlyGranted,
+      objectCatalogStats,
+      objectLayerGroups,
+      isObjectKindExpanded,
+      toggleObjectKindExpanded,
+      inspectAddress,
+      userAttributesAddress,
+      hasDataPermissions,
+      dataClasses,
+      activeClassMeta,
+      activeClassParent,
+      hasColumnConfig,
+      hasRowConfig,
+      classHasError,
+      dataPermissionsError,
+      configuredDataClasses,
+      openDataClassPicker,
+      confirmDataClassPicker,
+      dataDrawerOpen,
+      openDataClassDrawer,
+      isUnconfiguredDataClass,
+      canRemoveDataClass,
+      removeAddedDataClass,
+      dataClassHasUnsavedChanges,
+      visibleFieldCount,
+      rowRuleSummary,
+      goBack,
+      roleDetailAddress,
+      retry,
+      onSaved,
+    };
+  },
+});

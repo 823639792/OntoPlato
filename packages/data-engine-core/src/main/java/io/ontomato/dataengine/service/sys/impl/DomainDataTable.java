@@ -22,7 +22,7 @@ import java.util.Set;
  * {@link #NON_DOMAIN_TABLES}; the architecture guard test enforces zero omissions.</p>
  */
 public enum DomainDataTable {
-    // --- Domain configuration package tables (20 tables; order preserved for package format v3) ---
+    // --- Domain configuration package tables (21 tables; order preserved for package format v4) ---
     JSON_RULE("id content"),
     FUNCTION("id name origin description operation parameters return_def files code_segments business_meaning code_hash "
             + "explanation_error frozen_write_classes logic class_names domain_id created_by", "explanation_version", "create_timestamp modify_timestamp", "published", "source_artifact"),
@@ -44,6 +44,7 @@ public enum DomainDataTable {
     SYS_ORG_ROLE_GRANT(SysOrgRoleGrant.class),
     SYS_ORG_GRANT_SCOPE(SysOrgGrantScope.class),
     SYS_USER_PERMISSION_ATTR(SysUserPermissionAttr.class),
+    SYS_PERMISSION_ATTR_SOURCE(SysPermissionAttrSource.class),
     SYS_DATA_PERMISSION(SysDataPermission.class),
     MANAGEMENT_POLICY_OPERATION("domain_id policy_id operation_id"),
     OBJECT_POLICY_GRANT("domain_id policy_id target_kind target_key verb", "", "", "", "scope"),
@@ -53,7 +54,13 @@ public enum DomainDataTable {
     // --- Additional backend domain-owned tables (deleted with domain; excluded from config package) ---
     PENDING_POLICY_GRANT,
     SYS_DOMAIN_MEMBERSHIP,
+    SYS_API_KEY,
     SYS_APPLICATION,
+    DOMAIN_COMPONENT_PACKAGE_MEMBER,
+    DOMAIN_COMPONENT_PACKAGE_FILE,
+    DOMAIN_COMPONENT_PACKAGE,
+    GOVERNED_PRODUCT_REFERENCE,
+    GOVERNED_PRODUCT_OBJECT,
     BUSINESS_CONFIG,
     VECTOR_REBUILD_STATE,
     AUDIT_LOG,
@@ -64,11 +71,12 @@ public enum DomainDataTable {
     WORKFLOW_VERSION,
     WORKFLOW,
     TRIGGER_RUN,
+    TRIGGER_SOURCE_SECRET,
     TRIGGER_DEF,
+    PRAXIS_CALLER_REGISTRATION,
     PLATFORM_TASK_CREDENTIAL,
     PLATFORM_TASK_RUN,
     PLATFORM_TASK,
-    ACTION_DRAFTS,
     ACTION_TRIALS,
     DATA_SANDBOX_PROBES,
     DATA_SANDBOXES,
@@ -87,7 +95,6 @@ public enum DomainDataTable {
     ONTOLOGY_GENERATION_TESTS,
     ONTOLOGY_GENERATIONS,
     ONTOLOGY_RETRIEVALS,
-    ONTOLOGY_ACTION_CREATION_SESSIONS,
     ONTOLOGY_AGENT_RUNS,
     ONTOLOGY_RETRIEVAL_CALLERS,
     ONTOLOGY_AGENT_SESSIONS;
@@ -96,14 +103,15 @@ public enum DomainDataTable {
     private static final String TARGET_DOMAIN = "(SELECT id FROM target_domain)";
     private static final String PACKAGE_DOMAIN = "(SELECT id FROM package_domain)";
 
-    /** Exact 20 tables included in domain configuration backup/release packages. */
+    /** Exact 21 tables included in domain configuration backup/release packages. */
     public static final List<DomainDataTable> CONFIG_PACKAGE_TABLES = Arrays.stream(values())
             .filter(DomainDataTable::inConfigPackage)
             .toList();
 
     /** Replacement delete order used during domain configuration package import. */
     public static final List<DomainDataTable> CONFIG_PACKAGE_DELETES = List.of(
-            SYS_DATA_PERMISSION, SYS_ROLE_POST_RLT, SYS_ROLE_USER_RLT, SYS_USER_PERMISSION_ATTR, SYS_ORG_GRANT_SCOPE,
+            SYS_DATA_PERMISSION, SYS_ROLE_POST_RLT, SYS_ROLE_USER_RLT, SYS_USER_PERMISSION_ATTR, SYS_PERMISSION_ATTR_SOURCE,
+            SYS_ORG_GRANT_SCOPE,
             SYS_ORG_ROLE_GRANT, SYS_ORG_POSITION_ASSIGNMENT, SYS_ORG_POSITION, SYS_ORG_MEMBERSHIP, SYS_ORG_UNIT,
             KNOWLEDGEINDEX, METRIC_VIEW_BINDING, METRIC_VIEW, ACTION, FUNCTION, JSON_RULE);
 
@@ -117,6 +125,7 @@ public enum DomainDataTable {
             SYS_ROLE_POST_RLT,
             SYS_ROLE_USER_RLT,
             SYS_USER_PERMISSION_ATTR,
+            SYS_PERMISSION_ATTR_SOURCE,
             SYS_ORG_GRANT_SCOPE,
             SYS_ORG_ROLE_GRANT,
             SYS_ORG_POSITION_ASSIGNMENT,
@@ -125,23 +134,31 @@ public enum DomainDataTable {
             SYS_ORG_UNIT,
             SYS_POST,
             SYS_ROLE,
+            SYS_API_KEY,
             SYS_DOMAIN_MEMBERSHIP,
             // Applications and entry dependency publication state
             ENTRY_DEPENDENCY_PUBLICATION_CURSOR,
             SYS_APPLICATION,
+            DOMAIN_COMPONENT_PACKAGE_MEMBER,
+            DOMAIN_COMPONENT_PACKAGE_FILE,
+            DOMAIN_COMPONENT_PACKAGE,
+            GOVERNED_PRODUCT_REFERENCE,
+            GOVERNED_PRODUCT_OBJECT,
             // Schedules and triggers (including optional legacy staging tables)
             TRIGGER_RUN,
+            TRIGGER_SOURCE_SECRET,
             TRIGGER_DEF,
             PLATFORM_TASK_RUN,
             PLATFORM_TASK,
             PLATFORM_TASK_CREDENTIAL,
             // Workflows
+            PRAXIS_CALLER_REGISTRATION,
             WORKFLOW_STEP_GRANT,
             WORKFLOW_LEGACY_ACTION_GATE,
             WORKFLOW_EVENT,
             WORKFLOW_VERSION,
             WORKFLOW,
-            // Ontology agents, retrieval, generation, action creation, and knowledge governance
+            // Ontology agents, retrieval, generation, and knowledge governance
             ONTOLOGY_GOVERNANCE_WORK,
             ONTOLOGY_GOVERNANCE_WINDOWS,
             ONTOLOGY_GOVERNANCE_RECORDS,
@@ -151,18 +168,16 @@ public enum DomainDataTable {
             ONTOLOGY_GENERATION_TESTS,
             ONTOLOGY_GENERATIONS,
             ONTOLOGY_RETRIEVALS,
-            ONTOLOGY_ACTION_CREATION_SESSIONS,
             ONTOLOGY_AGENT_RUNS,
             ONTOLOGY_RETRIEVAL_CALLERS,
             ONTOLOGY_AGENT_SESSIONS,
             ONTOLOGY_KNOWLEDGE_SUBMISSIONS,
             ONTOLOGY_PLATFORM_AUTHORING_RUNS,
             ONTOLOGY_AGENT_SETTINGS,
-            // Execution jobs, grants, drafts, trials, and sandboxes
+            // Execution jobs, grants, trials, and sandboxes
             FUNCTION_REEXPLAIN_JOBS,
             ONTOLOGY_QUERY_JOBS,
             QUERY_RUNTIME_GRANTS,
-            ACTION_DRAFTS,
             ACTION_TRIALS,
             DATA_SANDBOX_PROBES,
             DATA_SANDBOXES,
@@ -188,6 +203,9 @@ public enum DomainDataTable {
             "sys_identity_plugin_sync_run",
             "platform_deployment_identity",
             "data_engine_migration",
+            "builtin_entry_dependency_baseline",
+            "platform_component_package",
+            "platform_component_package_member",
             "session_registry",
             "check_v2",
             "executed_query_lineage",
@@ -275,7 +293,8 @@ public enum DomainDataTable {
     String packageWhere() {
         return switch (this) {
             case JSON_RULE -> "id = " + PACKAGE_DOMAIN;
-            case METRIC_VIEW -> "domain_id = " + PACKAGE_DOMAIN + " AND id NOT IN (SELECT id FROM workflow_metrics)";
+            case METRIC_VIEW -> "domain_id = " + PACKAGE_DOMAIN + " AND id NOT IN (SELECT id FROM excluded_metrics)";
+            case ACTION -> "domain_id = " + PACKAGE_DOMAIN + " AND id NOT IN (SELECT id FROM system_actions)";
             case FUNCTION -> "domain_id = " + PACKAGE_DOMAIN + " AND id NOT IN (SELECT id FROM excluded_functions)";
             case METRIC_VIEW_BINDING -> "metric_view_id IN (SELECT id FROM metric_view WHERE " + METRIC_VIEW.packageWhere() + ")";
             case SYS_DATA_PERMISSION -> "post_id IN (SELECT id FROM sys_post WHERE domain_id = " + PACKAGE_DOMAIN + ")";
@@ -295,7 +314,7 @@ public enum DomainDataTable {
                     "post_id IN (SELECT id FROM sys_post WHERE domain_id = " + TARGET_DOMAIN + ")";
             case SYS_ROLE_POST_RLT, SYS_ROLE_USER_RLT ->
                     "role_id IN (SELECT id FROM sys_role WHERE domain_id = " + TARGET_DOMAIN + ")";
-            case TRIGGER_RUN ->
+            case TRIGGER_RUN, TRIGGER_SOURCE_SECRET ->
                     "task_id IN (SELECT id FROM trigger_def WHERE domain_id = " + TARGET_DOMAIN + ")";
             case PLATFORM_TASK_RUN ->
                     "task_id IN (SELECT id FROM platform_task WHERE domain_id = " + TARGET_DOMAIN + ")";
@@ -318,7 +337,7 @@ public enum DomainDataTable {
                     "run_id IN (SELECT r.id FROM ontology_agent_runs r "
                             + "WHERE r.session_id IN (SELECT id FROM ontology_agent_sessions WHERE domain_id = " + TARGET_DOMAIN + ") "
                             + "OR r.caller_id IN (SELECT id FROM ontology_retrieval_callers WHERE domain_id = " + TARGET_DOMAIN + "))";
-            case ONTOLOGY_RETRIEVALS, ONTOLOGY_ACTION_CREATION_SESSIONS ->
+            case ONTOLOGY_RETRIEVALS ->
                     "id IN (SELECT id FROM ontology_agent_sessions WHERE domain_id = " + TARGET_DOMAIN + ")";
             case ONTOLOGY_AGENT_RUNS ->
                     "session_id IN (SELECT id FROM ontology_agent_sessions WHERE domain_id = " + TARGET_DOMAIN + ") "

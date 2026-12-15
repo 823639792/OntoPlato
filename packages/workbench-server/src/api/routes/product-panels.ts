@@ -1,9 +1,10 @@
+import { workbenchManagement, workbenchRoutePath } from "@ontomato/contracts/workbench-management";
 import { hasActivePresentationForRun, isLivePresentationEligibleRun } from "../../services/agent-host/presentation";
 import { randomUUID } from "node:crypto";
 import {
   cancelPanelOperationIntentRequestSchema, createPanelHumanOperationIntentRequestSchema, dispatchPanelHumanOperationIntentRequestSchema,
   inspectPanelOperationImpactRequestSchema, localPanelConfirmationRequestSchema, panelHumanOperationDispatchResponseSchema, panelHumanOperationIntentParamsSchema,
-  panelOperationDescriptorResponseSchema, panelOperationRefSchema, panelUseRefSchema,
+  panelOperationDescriptorResponseSchema, panelOperationRefSchema, panelQuestionDispatchResponseSchema, panelUseRefSchema,
   panelUploadRequestSchema, readPanelOperationRequestSchema, readPanelOperationResponseSchema, updatePanelOperationSettingsRequestSchema,
 } from "@ontomato/contracts/panel-agent";
 import { PANEL_UPLOAD_MAX_BYTES, PANEL_UPLOADS_PATH, panelUploadReceiptSchema } from "@ontomato/contracts/panel-upload";
@@ -15,7 +16,7 @@ import {
 } from "@ontomato/contracts/panel-host";
 import {
   cancelHumanPanelOperation, cancelPendingAgentPageQuestion, claimPendingLocalConfirmation,
-  dispatchHumanPanelOperation, inspectPanelOperationImpact, ownPanelSettings, prepareHumanPanelOperation,
+  dispatchHumanPanelOperation, dispatchPendingAgentPageQuestion, inspectPanelOperationImpact, ownPanelSettings, prepareHumanPanelOperation,
   projectPanelOperationIntent, readPanelOperation, readPanelOperationDescriptor, registerPendingLocalConfirmation, stagePanelUpload,
 } from "../../services/product-panels/operations";
 import { panelOperationStore } from "../../services/product-panels/operation-store";
@@ -23,8 +24,7 @@ import { Router, type RequestHandler } from "express";
 import multer from "multer";
 import { z } from "zod";
 import {
-  APPLICATION_OPEN_PATH, APPLICATION_REGISTRANT_HEADER, applicationEntryResolutionQuerySchema,
-  applicationIconValidationRequestSchema, applicationPanelReferencesRequestSchema,
+  APPLICATION_OPEN_PATH, applicationEntryResolutionQuerySchema,
   chartProjectionLookupResponseSchema, chartProjectionTemplateSchema, METRIC_CHART_COMPONENT,
   isApplicationPanelUse, isFrameConversationEntry, PLATFORM_CONVERSATION_PANEL_ID,
   PROJECTION_REUSE_PANEL_HEADER,
@@ -42,13 +42,10 @@ import { context, wrap } from "../utils/agent-host";
 import { parseRegistration } from "../utils/registration";
 import { getApiKeyFromRequest, getLocaleFromRequest, getTokenFromRequest } from "../../utils/request";
 import { buildAttachmentContentDisposition } from "../utils/http";
-import { platformService } from "../middleware/platform-service";
-import { authenticate } from "../../identity";
+import { readFirstPublicationOptions } from "../../services/product-governance/authorization";
 import {
   readCurrentPanelRecord, readCurrentProjectionRecord, saveCurrentPanel, saveCurrentProjection,
-  validateApplicationPanelReferences,
 } from "../../services/product-panels/current";
-import { readInitialEntryCandidates } from "../../services/governance/policy-access";
 import { HttpError } from "../../utils/errors";
 import { readBundledPanelProjections } from "../../services/product-panels/bundled-projections";
 import { bundledPanelProjectionIds, renderDefinitionJson } from "../../services/product-panels/render-definitions";
@@ -132,7 +129,7 @@ productPanelOpeningRouter.get(APPLICATION_OPEN_PATH.slice("/product-panels".leng
       const { panel, projectionIds } = root;
       const [bundled, components] = await Promise.all([
         readBundledPanelProjections(owner, credentials, projectionIds, { records: projections, componentUsable }),
-        readPanelDomainComponents({ domainId: panel.domainId, credentials, componentUsable }, panel.manifest.components),
+        readPanelDomainComponents({ domainId: panel.domainId, viewerDomainId: owner.domainId, credentials, componentUsable }, panel.manifest.components),
       ]);
       return renderPanelJson(panel, bundled, components, applicationAssets);
     };
@@ -165,6 +162,10 @@ productPanelsRouter.post("/definition-stream", wrap(async (req, res) => {
   const definitions=await snapshot();
   if(!res.destroyed)send({kind:'snapshot',definitions});
 }));
+productPanelsRouter.get("/first-publication-options", wrap(async (req, res) => {
+  const { credentials } = context(req);
+  res.set("Cache-Control", "no-store").json(await readFirstPublicationOptions(credentials));
+}));
 productPanelsRouter.get("/:id", wrap(async (req, res) => {
   res.set("Cache-Control", "no-store");
   const c = context(req), { id } = productCurrentIdParamsSchema.parse(req.params);
@@ -184,12 +185,12 @@ productPanelsRouter.get("/:id", wrap(async (req, res) => {
   const [projections, domainComponents, applicationAssets] = await Promise.all([
     query.includeProjections === "1"
       ? readBundledPanelProjections(owner, credentials, bundledPanelProjectionIds(panel, use && isApplicationPanelUse(use) ? use.inputs : undefined)) : undefined,
-    panel.manifest?.components ? readPanelDomainComponents({ domainId: panel.domainId, credentials }, panel.manifest.components) : undefined,
+    panel.manifest?.components ? readPanelDomainComponents({ domainId: panel.domainId, viewerDomainId: owner.domainId, credentials }, panel.manifest.components) : undefined,
     needsAssets ? applicationAssetsStore.listManifest(owner.domainId, query.applicationId) : undefined,
   ]);
   res.type("json").send(renderPanelJson(panel, projections, domainComponents, applicationAssets));
 }));
-productPanelsRouter.put("/:id", wrap(async (req, res) => {
+productPanelsRouter.put(workbenchRoutePath(workbenchManagement.panelSave.routes.save, "/api/product-panels"), wrap(async (req, res) => {
   const c = context(req), { id } = domainProductIdParamsSchema.parse(req.params);
   const { revision, publicationAccess, ...input } = parseRegistration(registerProductPanelRequestSchema, req.body, `Panel '${id}'`);
   const panel = await saveCurrentPanel(c.owner, c.credentials, id, input, revision, publicationAccess);
@@ -229,6 +230,10 @@ export function createChartProjectionsRouter(service: ReturnType<typeof createCh
   return router;
 }
 
+productProjectionsRouter.get("/first-publication-options", wrap(async (req, res) => {
+  const { credentials } = context(req);
+  res.set("Cache-Control", "no-store").json(await readFirstPublicationOptions(credentials));
+}));
 productProjectionsRouter.get("/:id", wrap(async (req, res) => {
   res.set("Cache-Control", "no-store");
   const c = context(req), { id } = productCurrentIdParamsSchema.parse(req.params);
@@ -239,7 +244,7 @@ productProjectionsRouter.get("/:id", wrap(async (req, res) => {
     : undefined;
   res.type("json").send(`{${renderProjectionFields(projection, domainComponent)}}`);
 }));
-productProjectionsRouter.put("/:id", wrap(async (req, res) => {
+productProjectionsRouter.put(workbenchRoutePath(workbenchManagement.projectionSave.routes.save, "/api/product-projections"), wrap(async (req, res) => {
   const c = context(req), { id } = domainProductIdParamsSchema.parse(req.params);
   const branch = req.body?.componentId === METRIC_CHART_COMPONENT ? 1 : 0;
   const request = parseRegistration(registerProductProjectionRequestSchema, req.body, `Projection '${id}'`, branch);
@@ -247,28 +252,6 @@ productProjectionsRouter.put("/:id", wrap(async (req, res) => {
   const projection = await saveCurrentProjection(c.owner, c.credentials, id, request, solePanelId);
   res.json({ projection });
 }));
-export const productPanelsInternalRouter = Router();
-productPanelsInternalRouter.use(platformService);
-productPanelsInternalRouter.post("/validate-references",
-  (req, res, next) => req.body?.kind === "icon" ? next() : authenticate(req, res, next),
-  wrap(async (req, res) => {
-    if (req.body?.kind === "icon") {
-      parseRegistration(applicationIconValidationRequestSchema, req.body, "Application icon");
-    } else {
-      const request = parseRegistration(applicationPanelReferencesRequestSchema, req.body, "Application registration");
-      const { owner, credentials } = context(req);
-      if (!owner.userId || owner.userId !== req.header(APPLICATION_REGISTRANT_HEADER) || owner.domainId !== request.domainId)
-        throw new HttpError(403, "Registration credentials must match the authenticated registrant and domain", "APPLICATION_REGISTRANT_MISMATCH");
-      const locale = getLocaleFromRequest(req);
-      await validateApplicationPanelReferences({ ...request, registrant: credentials }, locale);
-      if (request.initialOpenEntries) {
-        res.json(await readInitialEntryCandidates(request.domainId, request.initialOpenEntries, locale));
-        return;
-      }
-    }
-    res.sendStatus(204);
-  }),
-);
 
 export const panelOperationsRouter = Router();
 function parseOperationQueryJson(value: unknown, label: string): unknown {
@@ -359,7 +342,7 @@ panelOperationsRouter.get("/panel-operation-intents/:intentId", wrap(async (req,
   const { owner, credentials } = context(req);
   const { intentId } = panelHumanOperationIntentParamsSchema.parse(req.params);
   const scope = "source" in req.query
-    ? dispatchPanelHumanOperationIntentRequestSchema.required().parse({
+    ? dispatchPanelHumanOperationIntentRequestSchema.pick({ source: true }).required().parse({
       ...req.query, source: parseOperationQueryJson(req.query.source, "candidate source"),
     }).source
     : Object.keys(req.query).length ? panelUseRefSchema.parse(req.query) : undefined;
@@ -368,9 +351,9 @@ panelOperationsRouter.get("/panel-operation-intents/:intentId", wrap(async (req,
 panelOperationsRouter.post("/panel-operations/intents/:intentId/dispatch", wrap(async (req, res) => {
   const { owner, credentials } = context(req);
   const { intentId } = panelHumanOperationIntentParamsSchema.parse(req.params);
-  const { source } = dispatchPanelHumanOperationIntentRequestSchema.parse(req.body);
+  const { source, option } = dispatchPanelHumanOperationIntentRequestSchema.parse(req.body);
   res.set("Cache-Control", "no-store").json(panelHumanOperationDispatchResponseSchema.parse(
-    await dispatchHumanPanelOperation(owner, credentials, intentId, source),
+    await dispatchHumanPanelOperation(owner, credentials, intentId, source, option),
   ));
 }));
 panelOperationsRouter.post("/panel-operations/intents/:intentId/cancel", wrap(async (req, res) => {
@@ -379,11 +362,18 @@ panelOperationsRouter.post("/panel-operations/intents/:intentId/cancel", wrap(as
   const reason = cancelPanelOperationIntentRequestSchema.parse(req.body);
   res.json(await cancelHumanPanelOperation(owner, intentId, reason));
 }));
+panelOperationsRouter.post("/panel-operations/questions/:questionId/dispatch", wrap(async (req, res) => {
+  const { owner, credentials } = context(req);
+  const questionId = z.string().uuid().parse(req.params.questionId);
+  res.set("Cache-Control", "no-store").json(panelQuestionDispatchResponseSchema.parse(
+    await dispatchPendingAgentPageQuestion(owner, credentials, questionId),
+  ));
+}));
 panelOperationsRouter.post("/panel-operations/questions/:questionId/cancel-if-pending", wrap(async (req, res) => {
-  const { owner } = context(req);
+  const { owner, credentials } = context(req);
   const questionId = z.string().uuid().parse(req.params.questionId);
   const reason = cancelPanelOperationIntentRequestSchema.parse(req.body);
-  res.json(await cancelPendingAgentPageQuestion(owner, questionId, reason));
+  res.json(await cancelPendingAgentPageQuestion(owner, credentials, questionId, reason));
 }));
 panelOperationsRouter.post("/panel-operations/local-confirmations", wrap(async (req, res) => {
   const { owner, credentials } = context(req);
@@ -417,7 +407,7 @@ panelOperationsRouter.post("/panel-operations/local-confirmations", wrap(async (
       source: { session: { providerId: run.channel.agent.providerId, sessionId: run.sessionId }, runId: input.agentRun.runId },
       ...questionPrompt,
     }, questionId);
-    registerPendingLocalConfirmation(owner, questionId, intentId);
+    registerPendingLocalConfirmation(owner, questionId, intentId, root.sessionId);
   }
   res.json({ intentId, questionId, autoMode, label: input.operationLabel });
 }));

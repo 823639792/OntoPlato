@@ -7,14 +7,14 @@
 #   scripts/registry.sh license <arch>  verify every image carries LICENSE/NOTICE and OCI labels
 #   scripts/registry.sh smoke <arch>    start the whole stack from those images and probe the entry points
 #   scripts/registry.sh push <arch>     push <build>-<arch> for every image; prints image=build lines
-#   scripts/registry.sh index <file>    combine both architectures into channel/version and <build> tags
+#   scripts/registry.sh index <file>    publish channel/version and <build> tags for the target arches
 #                                       (<file> holds the image=build lines printed by push)
 #
 # Channels:
-#   develop push                   -> dev
-#   v<major>.<minor>.<patch>-rc.<N> on release/* -> <version>, rc
-#   v<major>.<minor>.<patch>        on main      -> <version>, latest
-#   ci/** rehearsal                -> immutable <build> only
+#   develop push / manual run      -> dev (linux/amd64 only)
+#   v<major>.<minor>.<patch>-rc.<N> on release/* -> <version>, rc (amd64 + arm64)
+#   v<major>.<minor>.<patch>        on main      -> <version>, latest (amd64 + arm64)
+#   ci/** rehearsal                -> immutable <build> only (amd64 + arm64)
 # Other v* tag shapes do not publish images.
 # Runs from the repository root: the public quick-start files are in deploy/.
 set -euo pipefail
@@ -137,6 +137,15 @@ publish_tags() {
   fi
 }
 
+publish_arches() {
+  local ref_type=${GITHUB_REF_TYPE:-} ref_name=${GITHUB_REF_NAME:-}
+  if [ "$ref_type" = branch ] && [ "$ref_name" = develop ]; then
+    printf '%s\n' amd64
+  else
+    printf '%s\n' "${ARCHES[@]}"
+  fi
+}
+
 build() {
   local arch=$1 entry target
   for entry in "${IMAGES[@]}"; do
@@ -253,23 +262,30 @@ push() {
 
 index() {
   # Two passes so a partial publish never leaves a mixed set: first every image gets its
-  # immutable <build> multi-arch tag (contains "-ci", so registry mirrors excluding CI
-  # build tags ignore it); only then the moving/version tags (dev for develop, <version>
-  # plus rc for release/* RC tags, or <version> plus latest for main release tags) move
-  # for all five images within seconds.
-  local builds=${1:?needs the image=build lines from push} tag_lines image build arch tag sources moving
+  # immutable <build> tag (contains "-ci", so registry mirrors excluding CI build tags
+  # ignore it); only then the moving/version tags (dev for develop, <version> plus rc for
+  # release/* RC tags, or <version> plus latest for main release tags) move for all five
+  # images within seconds. develop publishes linux/amd64 only; release/RC tags and ci/**
+  # rehearsals combine both amd64 and arm64.
+  local builds=${1:?needs the image=build lines from push} tag_lines arch_lines image build arch tag sources moving arches
   tag_lines=$(publish_tags)
+  arch_lines=$(publish_arches)
   moving=()
   while IFS= read -r tag; do
     [ -n "$tag" ] || continue
     moving+=("$tag")
   done <<< "$tag_lines"
+  arches=()
+  while IFS= read -r arch; do
+    [ -n "$arch" ] || continue
+    arches+=("$arch")
+  done <<< "$arch_lines"
   while IFS='=' read -r image build; do
     [ -n "$image" ] || continue
     sources=()
-    for arch in "${ARCHES[@]}"; do sources+=("$REGISTRY/$image:$build-$arch"); done
-    # The per-architecture images are Docker manifests, so the list cannot carry OCI
-    # annotations; source and licenses come from each image's OCI labels.
+    for arch in "${arches[@]}"; do sources+=("$REGISTRY/$image:$build-$arch"); done
+    # The per-architecture images are Docker manifests, so a multi-arch list cannot carry
+    # OCI annotations; source and licenses come from each image's OCI labels.
     "${RETRY[@]}" docker buildx imagetools create -t "$REGISTRY/$image:$build" "${sources[@]}"
   done < "$builds"
   while IFS='=' read -r image build; do

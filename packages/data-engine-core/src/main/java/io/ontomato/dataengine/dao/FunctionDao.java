@@ -151,7 +151,8 @@ public class FunctionDao {
 				function.getFrozenWriteClasses() == null ? null : JSON.toJSONString(function.getFrozenWriteClasses()),
 				function.getLogic(), classNamesStr,
 				function.getCreateTimestamp(), function.getModifyTimestamp(), function.getDomainId(),
-                JSON.toJSONString(function.getSourceArtifact()), function.getCreatedBy(), function.isPublished());
+                function.getSourceArtifact() == null ? null : JSON.toJSONString(function.getSourceArtifact()),
+                function.getCreatedBy(), function.isPublished());
 		if (updated == 0)
 			throw new IllegalArgumentException("Function ID '" + function.getId() + "' belongs to another domain");
 		return function;
@@ -238,7 +239,7 @@ public class FunctionDao {
 				Function.OPERATION_WRITE);
 	}
 
-	private String buildClassNamesStr(Function function) {
+	public static String buildClassNamesStr(Function function) {
 		return buildClassNamesStr(function.getParameters(), function.getReturnDef(),
 				Function.OPERATION_WRITE.equals(function.getOperation())
 						? io.ontomato.dataengine.service.impl.ABCProgramServiceImpl.writeClassScope(function)

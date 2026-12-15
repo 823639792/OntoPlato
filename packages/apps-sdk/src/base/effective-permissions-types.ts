@@ -28,9 +28,11 @@ export interface EffectivePermissionOrgShareItem {
 
 export interface EffectiveManagementOperationItem {
   key: string;
-  label: string;
-  access?: string;
   operationId?: string;
+  label: string;
+  groupLabel?: string;
+  access?: string;
+  sources: readonly string[];
 }
 
 export interface EffectivePermissionDataRow {

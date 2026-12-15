@@ -24,6 +24,8 @@ When asking questions in **Agent platform** with default presets (such as Assist
 
 Before writing a query, do not guess table or field names: first pull the structure with target-domain credentials as described in [Quickstart](../quickstart.md#discover-a-class-and-read-sample-values), take the exact class names, attribute names, field types, and direct relationships from the response, then assemble the query following the DSL specification in `skills/en/ontoplato-query/SKILL.md`. Any class scope passed by the caller can only narrow access further and can never bypass the current user's data permissions.
 
+The query catalog lists classes visible to the current identity and session. An expense claim class can appear in the management catalog yet be missing from the current query scope. To check whether the class is registered, consult the model definitions you are authorized to read.
+
 Before summarizing results, always check two things:
 
 - **Confirm the query succeeded and was not truncated**: when a result hits a limit, it explicitly carries a truncation flag, the hit limit, and a notice; do not compute full totals from truncated data, and a zero-row partial result does not prove there are no matches in the full dataset—state truncation clearly on delivery.
@@ -40,7 +42,7 @@ Before writing a new metric calculation, check whether one already exists:
 3. **Distinguish draft trial runs from formal execution**: a draft trial run uses the Function's current parameter values and does not issue a formal execution receipt; formal execution requires a **published** metric and the revision number returned by search.
 4. **Watch the blast radius of shared Functions**: multiple MetricViews can share one Function; saving changes to a shared Function through a MetricView affects every metric referencing it, so verify the sharing scope before editing.
 
-When you do need a new metric, start from **Ontology manager → Capabilities → Metric Views**. If an Agent helps generate the query, organize the logic and run business tests per `skills/en/ontoplato-capability-builder/SKILL.md`, and verify the definition and results against known data before publishing.
+When you do need a new metric, organize the query logic and register the MetricView per `skills/en/ontoplato-capability-builder/SKILL.md`; then inspect, refine, and run business tests in **Ontology manager → Capabilities → Metric Views**, verifying the definition and results against known data before publishing.
 
 ## Maintain business knowledge
 

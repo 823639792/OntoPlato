@@ -9,7 +9,6 @@ import io.ontomato.dataengine.service.authorization.AuthorizationService.Subject
 import io.ontomato.dataengine.service.sys.panel.GovernancePanelCopy;
 import io.ontomato.dataengine.service.sys.panel.UserGovernancePanelSvc;
 import io.ontomato.dataengine.service.sys.panel.UserGovernancePanelSvc.MemberOperation;
-import io.ontomato.dataengine.service.sys.panel.UserGovernancePanelSvc.OperationInspection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -22,7 +21,6 @@ import org.springframework.web.server.ResponseStatusException;
 @Configuration(proxyBeanMethods = false)
 class UserPanelReads {
     private static final String TYPE = "platform:User";
-
     private final UserGovernancePanelSvc members;
     private final AuthorizationService authorization;
 
@@ -46,7 +44,7 @@ class UserPanelReads {
             if (inspectKeys) requireManagement(subject, UserController.Operations.API_KEYS_INSPECT);
             var copy = copy();
             if (rowOperations.isEmpty() || result.members().isEmpty()) return members.queryResult(result, copy);
-            var answer = members.queryWithOperationReasons(result, subject.roles().administrator(), rowOperations, copy);
+            var answer = members.queryWithOperationReasons(result, rowOperations, copy);
             return new WorkbenchPanelRead.RowOperationsResult(answer.value(), memberConclusions(answer.operationReasons()));
         });
     }
@@ -67,17 +65,16 @@ class UserPanelReads {
     @Bean
     WorkbenchPanelRead memberOperationRefusals() {
         return new WorkbenchPanelRead(TYPE, "operationRefusals", (subject, parameters) -> {
-            var inspections = ((List<?>) parameters.get("inspections")).stream().map(value -> {
-                var item = (Map<?, ?>) value;
-                return new OperationInspection((String) item.get("name"), (String) item.get("operation"),
-                        item.get("ids") == null ? null : GovernancePanelController.stringList(item.get("ids")));
-            }).toList();
-            if (inspections.stream().anyMatch(UserGovernancePanelSvc::inspectsApiKeys))
+            String operation = (String) parameters.get("operation");
+            if (operation == null || operation.isBlank()) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Expected an operation");
+            }
+            var primaryKeys = WorkbenchPanelRead.availabilityPrimaryKeys(parameters);
+            if (UserGovernancePanelSvc.inspectsApiKeys(operation))
                 requireManagement(subject, UserController.Operations.API_KEYS_INSPECT);
-            if (inspections.stream().anyMatch(item -> MemberOperation.REMOVE.id().equals(item.operation())))
+            if (MemberOperation.REMOVE.id().equals(operation))
                 requireManagement(subject, UserController.Operations.READ);
-            return members.inspectOperations(subject.identity().domainId(), subject.roles().administrator(),
-                    inspections, copy());
+            return members.inspectOperation(subject.identity().domainId(), operation, primaryKeys, copy());
         });
     }
 
@@ -89,14 +86,14 @@ class UserPanelReads {
 
     @Bean
     WorkbenchPanelRead memberForm() {
-        return read("form", UserController.Operations.READ,
-                (domain, copy, p) -> members.form(domain, primaryKey(p), draft(p), copy));
+        return readSubject("form", UserController.Operations.READ, (subject, copy, p) -> members.form(
+                subject.identity().domainId(), primaryKey(p), draft(p), subject.identity().userId(), copy));
     }
 
     @Bean
     WorkbenchPanelRead memberCreateForm() {
-        return read("createForm", UserController.Operations.READ,
-                (domain, copy, p) -> members.form(domain, null, draft(p), copy));
+        return readSubject("createForm", UserController.Operations.READ, (subject, copy, p) -> members.form(
+                subject.identity().domainId(), null, draft(p), subject.identity().userId(), copy));
     }
 
     @Bean
@@ -114,7 +111,8 @@ class UserPanelReads {
 
     @Bean
     WorkbenchPanelRead memberEffectiveAccessCounts() {
-        return effective("effectiveAccessCounts", (domain, copy, p) -> members.effectiveAccessCounts(domain, primaryKey(p), copy));
+        return effective("effectiveAccessCounts", (domain, copy, p) -> members.effectiveAccessCounts(
+                domain, primaryKey(p), GovernancePanelReads.jsonObject(p, "workbenchCatalog"), copy));
     }
 
     @Bean
@@ -123,14 +121,19 @@ class UserPanelReads {
     }
 
     @Bean
+    WorkbenchPanelRead memberEffectiveGrantSources() {
+        return effective("effectiveGrantSources", (domain, copy, p) -> members.effectiveGrantSources(domain, primaryKey(p), copy));
+    }
+
+    @Bean
     WorkbenchPanelRead memberEffectiveOrgShares() {
         return effective("effectiveOrgShares", (domain, copy, p) -> members.effectiveOrgShares(domain, primaryKey(p), copy));
     }
 
     @Bean
-    WorkbenchPanelRead memberEffectiveManagementOperations() {
-        return effective("effectiveManagementOperations",
-                (domain, copy, p) -> members.effectiveManagementOperations(domain, primaryKey(p), copy));
+    WorkbenchPanelRead memberEffectiveManagementGroups() {
+        return effective("effectiveManagementGroups",
+                (domain, copy, p) -> members.effectiveManagementGroups(domain, primaryKey(p), copy));
     }
 
     @Bean

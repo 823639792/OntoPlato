@@ -17,6 +17,7 @@ import io.ontomato.dataengine.service.authorization.AuthorizationTypes.Kind;
 import io.ontomato.dataengine.service.authorization.AuthorizationTypes.PolicyRef;
 import io.ontomato.dataengine.service.authorization.DomainMemberPolicy;
 import io.ontomato.dataengine.service.identity.UserCredentials;
+import io.ontomato.dataengine.util.EmailAddress;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.net.URLDecoder;
@@ -82,7 +83,6 @@ public final class LegacyTriggerStaging {
     private static final Pattern DAILY_WALL = Pattern.compile("^1\\s*[dD]@(\\d{1,2}):(\\d{2})$");
     private static final Pattern WEEKLY_WALL = Pattern.compile("^7\\s*[dD]@(\\d{1,2}):(\\d{2})/(\\d+)$");
     private static final Pattern MONTHLY_WALL = Pattern.compile("^30\\s*[dD]@(\\d{1,2}):(\\d{2})/(\\d+)$");
-    private static final Pattern EMAIL_PATTERN = Pattern.compile("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$");
 
     private final JdbcTemplate engineDb;
     private final TransactionTemplate engineTx;
@@ -199,7 +199,7 @@ public final class LegacyTriggerStaging {
 
         List<String> domains = engineDb.queryForList("SELECT id FROM sys_domain ORDER BY id", String.class);
         Set<String> domainSet = new HashSet<>(domains);
-        List<DomainPolicyCheck> policyChecks = verifyDefaultTriggerCreate(domains, blockers);
+        List<DomainPolicyCheck> policyChecks = verifyDefaultTriggerSave(domains, blockers);
         if (!blockers.isEmpty()) {
             return StageResult.blockedResult(blockers, policyChecks);
         }
@@ -543,28 +543,27 @@ public final class LegacyTriggerStaging {
         }
     }
 
-    private List<DomainPolicyCheck> verifyDefaultTriggerCreate(List<String> domains, List<String> blockers) {
+    private List<DomainPolicyCheck> verifyDefaultTriggerSave(List<String> domains, List<String> blockers) {
         List<DomainPolicyCheck> checks = new ArrayList<>();
-        if (!tableExists(engineDb, "object_policy_grant")) {
-            blockers.add("权限换算阶段（work_item-51829473）尚未运行：缺少 object_policy_grant 表");
+        if (!tableExists(engineDb, "management_policy_operation")) {
+            blockers.add("权限换算阶段（work_item-51829473）尚未运行：缺少 management_policy_operation 表");
             return checks;
         }
         for (String domainId : domains) {
             PolicyRef policy;
             try {
-                policy = memberPolicy.require(domainId);
+                policy = memberPolicy.requireManagement(domainId);
             } catch (RuntimeException missingPolicy) {
                 checks.add(new DomainPolicyCheck(domainId, null, false));
-                blockers.add("权限换算阶段（work_item-51829473）尚未运行或域 " + domainId + " 缺少域成员默认对象策略");
+                blockers.add("权限换算阶段（work_item-51829473）尚未运行或域 " + domainId + " 缺少域成员默认接口策略");
                 continue;
             }
-            var grants = authorizationStore.policyCreateGrants(
-                    domainId, Set.of(policy.policyId()), Set.of(Kind.TRIGGER));
-            boolean present = !grants.isEmpty();
+            boolean present = authorizationStore.managementOperations(domainId, Set.of(policy.policyId()))
+                    .contains(io.ontomato.dataengine.service.authorization.ObjectSave.TRIGGER);
             checks.add(new DomainPolicyCheck(domainId, policy.policyId(), present));
             if (!present) {
                 blockers.add("权限换算阶段（work_item-51829473）尚未运行或未给域 " + domainId
-                        + " 的域成员默认对象策略（" + policy.policyId() + "）补齐「任务触发·新建」（TRIGGER/CREATE）");
+                        + " 的域成员默认接口策略（" + policy.policyId() + "）补齐「任务触发·保存」（trigger.save）");
             }
         }
         return checks;
@@ -673,7 +672,7 @@ public final class LegacyTriggerStaging {
             return;
         }
 
-        // Resolve agent ID via identity-map.jsonl ("agent") and confirm existence in target assistant_agents.
+        // Resolve agent ID via identity-map.jsonl ("agent") and confirm existence in governed_product_object.
         String mappedAgentId = agentMap.getOrDefault(domainId, Map.of()).get(oldAgentId);
         if (isBlank(mappedAgentId) || parseUuidOrNull(mappedAgentId) == null) {
             outcomes.add(RuleOutcome.skipped(domainId, oldId,
@@ -683,7 +682,7 @@ public final class LegacyTriggerStaging {
         AgentRow targetAgent = targetAgents.get(domainId + "\0" + mappedAgentId);
         if (targetAgent == null) {
             outcomes.add(RuleOutcome.skipped(domainId, oldId,
-                    "目标智能体 " + mappedAgentId + " 在同域 assistant_agents 中不存在"));
+                    "目标智能体 " + mappedAgentId + " 在同域统一存储中不存在"));
             return;
         }
 
@@ -716,7 +715,7 @@ public final class LegacyTriggerStaging {
         if (notifyOnComplete) {
             if (!isBlank(rawNotifyEmail)) {
                 String trimmed = rawNotifyEmail.trim();
-                if (trimmed.length() > 320 || !EMAIL_PATTERN.matcher(trimmed).matches()) {
+                if (trimmed.length() > 320 || !EmailAddress.isValid(trimmed)) {
                     outcomes.add(RuleOutcome.skipped(domainId, oldId,
                             "已开启完成通知但邮箱格式不符合 5.0 校验要求：" + trimmed));
                     return;
@@ -741,7 +740,9 @@ public final class LegacyTriggerStaging {
                 "value", truncate(instruction, SUMMARY_TEXT_MAX)));
 
         TaskDefinition definition = new TaskDefinition(
-                title, "agents", content, "agents-v1", frequency, nodeZone, notifyEmail, null, "application", null);
+                title, "agents",
+                TriggerUpgrade.canonicalContent("application", "agents", object("formRevision", "agents-v1", "values", content)),
+                "agents-v1", frequency, nodeZone, notifyEmail, null, "application", null);
         try {
             definition.validate();
         } catch (RuntimeException invalid) {
@@ -975,7 +976,9 @@ public final class LegacyTriggerStaging {
         summary.add(object("key", "execution", "label", "Execute", "value", truncate(functionId, SUMMARY_TEXT_MAX)));
 
         TaskDefinition definition = new TaskDefinition(
-                title, "ontology", content, "ontology-v1", frequency, javaZone, null, null, "application", null);
+                title, "ontology",
+                TriggerUpgrade.canonicalContent("application", "ontology", object("formRevision", "ontology-v1", "values", content)),
+                "ontology-v1", frequency, javaZone, null, null, "application", null);
         try {
             definition.validate();
         } catch (RuntimeException invalid) {
@@ -1225,18 +1228,33 @@ public final class LegacyTriggerStaging {
 
     private Map<String, AgentRow> loadTargetAgents() {
         Map<String, AgentRow> agents = new HashMap<>();
-        if (!tableExists(workbenchDb, "assistant_agents")) {
+        if (!tableExists(engineDb, "governed_product_object")) {
             return agents;
         }
-        for (var row : workbenchDb.queryForList("SELECT id, domain_id, name, enabled FROM assistant_agents")) {
+        for (var row : engineDb.queryForList(
+                "SELECT id, domain_id, name, status, definition FROM governed_product_object WHERE kind = 'AGENT'")) {
             String id = textVal(row, "id");
             String domainId = textVal(row, "domain_id");
             if (!isBlank(id) && !isBlank(domainId)) {
                 agents.put(domainId + "\0" + id, new AgentRow(id, domainId,
-                        blankFallback(textVal(row, "name"), id), boolVal(row.get("enabled"))));
+                        blankFallback(textVal(row, "name"), id),
+                        agentEnabled(row.get("definition"), textVal(row, "status"))));
             }
         }
         return agents;
+    }
+
+    private static boolean agentEnabled(Object rawDefinition, String status) {
+        if (rawDefinition != null) {
+            String raw = rawDefinition instanceof byte[] bytes
+                    ? new String(bytes, StandardCharsets.UTF_8)
+                    : rawDefinition.toString();
+            var parsed = JSON.parseObject(raw);
+            if (parsed != null && parsed.containsKey("enabled")) {
+                return parsed.getBooleanValue("enabled");
+            }
+        }
+        return !"DISABLED".equalsIgnoreCase(status);
     }
 
     private boolean isActiveMember(String domainId, String userId) {

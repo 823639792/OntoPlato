@@ -6,6 +6,13 @@ Read this page to map business objects, connect an ontology to an existing data 
 
 Sign in with a domain account that has permission to manage models and data sources, then open **Ontology manager → Facts → Ontology graph** in the target domain. First inspect which classes, attributes, and relationships already exist so you do not create duplicate classes or break existing mappings.
 
+Ontology graph, Object types, Attributes, Relation types, and Visual modeling support **Model layer**:
+
+- **Business model**: the default view shows business objects such as people, organizations, and equipment, with their relationships.
+- **Knowledge model**: shows Episteme's built-in knowledge types, including documents, versions, passages, mentions, and assertions.
+
+Opening the graph or switching model layers fits and centers every node, including isolated nodes; dragging a node preserves the current view. Graph nodes, relationships, path choices, and header counts change together with the layer; other catalogs filter their rows and choices to the selected layer. Existing object-detail links select the layer published by the target record. Layers organize browsing without moving data or granting additional permissions. New business classes, including business classes created through knowledge processing, remain in the business model even if their storage belongs to the knowledge base. The selected page layer does not restrict Agent retrieval: Agents can still combine business data and knowledge within their existing permissions and knowledge scope.
+
 When modeling and connecting data, align these five things:
 
 | What to confirm or create | Facts to establish |
@@ -20,6 +27,7 @@ Keep the following boundaries in mind when modeling:
 
 - **Primary key constraints**: every object type must have exactly one enabled `varchar` primary key attribute, and its name must match an actual underlying field (M3 single-item modeling and primary key switching additionally require the primary key to be `id`). If any existing object type in the model has an invalid primary key, saving a single model edit is rejected until the non-compliant class is fixed.
 - **Model-only changes**: for all data sources, ontology edits modify only the model definition and never create tables or alter schemas in the underlying data source.
+- **Product references** block deletion of actions, metric views, functions, and object types. They also block taking actions and metric views offline. The delete confirmation lists the affected panels and projections you can view and counts any hidden references. Clear the references in the affected panels or projections, or remove the binding in **Object Detail Configuration**, before retrying.
 - **Cascading delete protection**: deleting an object type also deletes any relationship whose endpoints include that class; attributes currently used as join fields by a relationship cannot be deleted.
 
 <a name="connect-and-verify"></a>
@@ -29,7 +37,7 @@ Keep the following boundaries in mind when modeling:
 1. **Check or configure the data source connection**: open **System settings → Connections → Data adapters** to review existing data sources, configure connection fields, or test connectivity with the current draft (testing neither saves nor switches the active configuration).
    - **Built-in adapters**: PostgreSQL, MySQL, SQL Server, GaussDB, ClickHouse, DuckDB, MongoDB, ArangoDB, Neo4j, Elasticsearch, OpenSearch, and M3.
    - **Multi-data-source mode**: a single domain can configure multiple data sources and route each object type to a specific data source. Note: M3 cannot be one of multiple data sources; a relationship can be read or written only when both endpoint object types route to the same data source; tables with the same name from two data sources cannot both become ontology classes.
-2. **Connect and model**: to create a data source connection, import an ontology, or adjust physical mappings, follow `skills/en/ontoplato-model-builder/SKILL.md` in this repository.
+2. **Connect and model**: to create a data source connection, import an ontology, or adjust physical mappings, follow `skills/en/ontoplato-model-builder/SKILL.md` in this repository. Inside a platform-hosted session, this skill maintains ontology definitions and outputs schema proposals and SQL for operators to run on the database side; it does not connect directly to the business database.
 3. **Verify the model and the data path**: after the import, check class, attribute, and relationship definitions under **Ontology manager → Facts**, then spot-check sample records in **Object browser** (`/browser/data`) using table mode (with pagination, multi-condition filtering, sorting, and current-page CSV export) and instance graph mode (proportional overview sampled by instance count, with search and step-by-step neighborhood expansion). To confirm that an Agent can also read the data, run [Quickstart](../quickstart.md) with the target identity.
 4. **Vector resource attachments**: files or text can be attached to object instances as vector attributes for similarity search, and viewed or downloaded by file entry on the object detail page.
 

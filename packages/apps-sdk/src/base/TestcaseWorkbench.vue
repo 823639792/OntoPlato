@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vu
 import { useI18n } from "vue-i18n";
 import { ElButton } from "element-plus/es/components/button/index";
 import { ElInput } from "element-plus/es/components/input/index";
-import { confirmDanger } from "@ontomato/platform-shell";
+import { confirmDanger } from "@ontomato/foundation-ui/overlay";
 import { DataState, type DataStateResult } from "@ontomato/foundation-ui/data-state";
 import type { FormFieldRejection } from "@ontomato/contracts/agent-presentation";
 import type { RuntimeJsonValue } from "@ontomato/contracts/agent-runtime-values";
@@ -16,23 +16,23 @@ import {
 } from "@ontomato/contracts/panel-projection";
 import { randomId } from "@ontomato/contracts/random-id";
 import { panelSecretValuePresent, splitPanelSecrets } from "@ontomato/contracts/panel-secrets";
-import { slotInputState, usePanelContext, useProjectionForm, useProjectionObjectRefresh, useProjectionSlot } from "../panel/context";
-import type { FormSubmitOverride, InvalidFormText, PanelFormDraft } from "../panel/forms";
-import { jsonValuesEqual, valueAt, withValueAt } from "../panel/form-values";
+import { slotInputState, usePanelContext, useProjectionForm, useProjectionSlot } from "@ontomato/panel-runtime/core/context";
+import type { FormSubmitOverride, InvalidFormText, PanelFormDraft } from "@ontomato/panel-runtime/core/forms";
+import { jsonValuesEqual, valueAt, withValueAt } from "@ontomato/panel-runtime/core/form-values";
 import {
   classifyDispatchResponseForAction,
   PanelConfirmationDeferred,
   PanelOperationDeferred,
   type PanelAgentActionContext,
-} from "../panel/instance";
+} from "@ontomato/panel-runtime/core/instance";
 import {
   computeDraftBaselineHash,
   objectDraftKey,
   stripSecretDraftValues,
   typeDraftKey,
   useLocalDraftStore,
-} from "../panel/local-drafts";
-import { useMember, useMemberOutput } from "../panel/member";
+} from "@ontomato/panel-runtime/core/local-drafts";
+import { useMember, useMemberObjectRefresh, useMemberOutput } from "@ontomato/panel-runtime/core/member";
 import {
   editedInput,
   formSave,
@@ -41,20 +41,21 @@ import {
   MemberDataUnavailable,
   type FormSaveResult,
   type FormSource,
-} from "../panel/member-forms";
-import { missingOperationDescriptorResult } from "../panel/member-operations";
+} from "@ontomato/panel-runtime/core/member-forms";
+import { missingOperationDescriptorResult } from "@ontomato/panel-runtime/core/member-operations";
 import {
   matchesExpectedTarget,
   PanelSubmissionStaleError,
   type SubmissionCheckPhase,
   type SubmissionEvaluator,
-} from "../panel/operation-binding";
-import { PlatformObjectRefusal, selectedKey } from "../panel/platform-objects";
-import { projectionElement } from "../panel/projection-element";
-import type { PanelFieldValue } from "../panel/state";
-import { useDataStateLabels } from "./data-state-labels";
+} from "@ontomato/panel-runtime/core/operation-binding";
+import { PlatformObjectRefusal, selectedKey } from "@ontomato/panel-runtime/core/platform-objects";
+import { projectionElement } from "@ontomato/panel-runtime/core/projection-element";
+import type { PanelFieldValue } from "@ontomato/panel-runtime/core/state";
+import { errorBodyFromCaught } from "@ontomato/panel-runtime/core/member-data-state";
+import { useDataStateLabels } from "@ontomato/panel-runtime/core/data-state-labels";
 import { formSecretPaths } from "./form-secret-fields";
-import type { ObjectFormUnsavedSwitchMode } from "./object-form-types";
+import type { ObjectFormUnsavedSwitchMode } from "@ontomato/panel-runtime/core/object-form-types";
 import {
   clampPaneWidth,
   extractDefaultJudgment,
@@ -637,7 +638,7 @@ function updateSelectedCaseField(fieldKey: TestcaseFieldKey, nextValue: string) 
     i === idx ? { ...item, [fieldKey]: nextValue } : item
   ));
   isEditingJson.value = false;
-  // Clear field error on the edited field once modified.
+  // Clear the edited field's own error once modified; server validation remains the sole authority for uniqueness.
   const errorPath = `/cases/${idx}/${fieldKey}`;
   if (errorPath in errors.value) {
     const nextErrors = { ...errors.value };
@@ -694,8 +695,22 @@ function showRefusal(reason: unknown) {
   refusal.value = error;
   if (reason instanceof PlatformObjectRefusal) {
     errors.value = { ...reason.fields };
+    if (selectedCaseIndex.value < 0 || !caseHasError(selectedCaseIndex.value)) {
+      const firstErrored = Object.keys(reason.fields)
+        .map((path) => /^\/cases\/(\d+)\//.exec(path))
+        .filter((match): match is RegExpExecArray => match !== null)
+        .map((match) => Number(match[1]))
+        .find((idx) => idx >= 0 && idx < cases.value.length);
+      if (firstErrored !== undefined) {
+        selectedCaseIndex.value = firstErrored;
+      }
+    }
   }
 }
+
+const hasInlineCaseErrors = computed(() =>
+  Object.keys(errors.value).some((path) => path.startsWith("/cases/")),
+);
 
 function discard() {
   clearLocalDraft(target.value);
@@ -831,6 +846,9 @@ async function write(
         selectedCaseIndex.value = previousSelected;
       }
     }
+    if (saved.primaryKey) {
+      panel.notify({ kind: saved.tone ?? "success", text: saved.message ?? tr("platform.operationDone", "Done") });
+    }
     emit("saved", { className: objectType, primaryKey: saved.primaryKey });
     return saved;
   } catch (reason) {
@@ -874,7 +892,7 @@ watch(effectivePersistDraft, (enabled) => {
   if (enabled) syncLocalDraft();
 });
 
-useProjectionObjectRefresh((id) => id === key.value, () => {
+useMemberObjectRefresh((id) => id === key.value, () => {
   pendingRefresh = true;
   refreshWhenClean();
 });
@@ -1122,9 +1140,10 @@ const shown = computed<DataStateResult<PanelFormDescription>>(() => {
   }
   if (failure.value) {
     const { reason, retry } = failure.value;
-    return reason instanceof MemberDataUnavailable && reason.state.status !== "error"
-      ? reason.state
-      : { status: "error", message: reason.message, retry };
+    if (reason instanceof MemberDataUnavailable) {
+      return reason.state.status === "error" ? { status: "error", error: reason.state.error, retry } : reason.state;
+    }
+    return { status: "error", error: errorBodyFromCaught(reason, "FORM_READ_FAILED"), retry };
   }
   if (loading.value) return { status: "loading" };
   return description.value ? { status: "ready", value: description.value } : { status: "awaiting" };
@@ -1176,7 +1195,7 @@ const dataStateLabels = computed(() => (
           <!-- Left pane: test case list -->
           <aside class="tc-pane-left" :style="{ width: `${leftPanelWidth}px` }" data-testcase-list-pane>
             <div class="tc-pane-header">
-              <span class="tc-pane-title">{{ formObjectLabel || tr("platform.testcaseBasicInfo", "Cases") }}</span>
+              <span class="tc-pane-title" :title="formObjectLabel || undefined">{{ formObjectLabel || tr("platform.testcaseBasicInfo", "Cases") }}</span>
               <span class="tc-pane-count" data-testcase-count>{{ cases.length }}</span>
             </div>
 
@@ -1196,10 +1215,13 @@ const dataStateLabels = computed(() => (
                 @click="selectCase(index)"
               >
                 <div class="tc-case-item-main">
-                  <span class="tc-case-item-question">
+                  <span
+                    class="tc-case-item-question"
+                    :title="testcaseSummary(item, tr('platform.testcaseEmptySelection', 'Untitled case'))"
+                  >
                     {{ testcaseSummary(item, tr("platform.testcaseEmptySelection", "Untitled case")) }}
                   </span>
-                  <span class="tc-case-item-id">{{ item.caseId || `#${index + 1}` }}</span>
+                  <span class="tc-case-item-id" :title="item.caseId || undefined">{{ item.caseId || `#${index + 1}` }}</span>
                 </div>
                 <el-button
                   class="tc-case-item-delete"
@@ -1437,7 +1459,7 @@ const dataStateLabels = computed(() => (
             <span v-if="!hasValidCases" class="tc-footer-validation" role="status" data-testcase-validation>
               {{ tr("platform.testcaseNeedValidCases", "Keep at least one case with a non-empty question") }}
             </span>
-            <span v-if="refusal" class="tc-footer-refusal" role="alert" data-testcase-refusal>
+            <span v-if="refusal && !hasInlineCaseErrors" class="tc-footer-refusal" role="alert" data-testcase-refusal>
               {{ refusal.message }}
             </span>
           </div>
@@ -1614,6 +1636,9 @@ const dataStateLabels = computed(() => (
   font-size: var(--text-xs);
   font-family: var(--font-mono);
   color: var(--el-text-color-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .tc-case-item-delete {

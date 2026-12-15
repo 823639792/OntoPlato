@@ -5,6 +5,7 @@ import static org.mockito.Mockito.*;
 import static io.ontomato.dataengine.service.authorization.AuthorizationTypes.*;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.ontomato.dataengine.productstorage.GovernedEntryDependencies;
 import io.ontomato.dataengine.service.authorization.AuthorizationService.*;
 import io.ontomato.dataengine.service.sys.bean.permission.UserDataPermission;
 import io.ontomato.dataengine.service.agent.OntologyAgentStore;
@@ -13,8 +14,12 @@ import java.io.StringWriter;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentMatchers;
+import org.springframework.context.annotation.AnnotationConfigApplicationContext;
+import org.springframework.context.annotation.ClassPathBeanDefinitionScanner;
+import org.springframework.core.type.filter.AssignableTypeFilter;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.TransactionStatus;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -33,11 +38,13 @@ class LegacyAuthorizationUpgradeTest {
                 .thenReturn(Decision.denied("MANAGEMENT_FORBIDDEN", "No grant"));
         var presets = mock(PresetAgentPolicies.class);
         var entries = mock(ApplicationEntryPolicies.class);
-        var upgrade = new LegacyAuthorizationUpgrade(null, transactions, null, null, null, store,
-                authority, mock(AuthorizationPolicies.class), presets, null, entries);
+        var reconfiguration = mock(SavePermissionReconfiguration.class);
+        var initializer = mock(io.ontomato.dataengine.productstorage.PresetAgentInitializer.class);
+        var upgrade = new LegacyAuthorizationUpgrade(null, transactions, null, null, null, null, store,
+                authority, mock(AuthorizationPolicies.class), reconfiguration, presets, null, entries, initializer);
         var workbenchPresets = List.of("regular", "analysis", "knowledge", "builder", "diagnosis");
         var target = new LegacyAuthorizationUpgrade.Target("MANAGEMENT", "skills.library.read", null, null, null);
-        var candidate = new LegacyAuthorizationUpgrade.Candidate("skill", target, List.of(), false, false,
+        var candidate = new LegacyAuthorizationUpgrade.Candidate("skill", target, List.of("p"), false, false,
                 Set.of("u"), Set.of("u"), Map.of("u", List.of("p")));
         var person = new LegacyAuthorizationUpgrade.Person("u", true, false, false, List.of("r"), List.of());
         var domain = new LegacyAuthorizationUpgrade.DomainPlan("d", "admin", workbenchPresets, List.of(person), List.of(candidate), List.of());
@@ -50,57 +57,54 @@ class LegacyAuthorizationUpgradeTest {
             throw new AssertionError(error);
         }
         assertTrue(text.toString().contains("candidate-mismatch"));
+        verify(store).grantManagementOperation("d", "p", "skills.library.read");
         verify(authority).decide(subject, new Management("skills.library.read"));
         verify(entries).initializeDomainMemberDefaults("d");
-        verify(presets).initialize("d", List.of(OntologyAgentStore.RETRIEVER), false);
-        verify(presets).initialize("d", workbenchPresets, true);
+        verify(presets).initialize("d", List.of(OntologyAgentStore.RETRIEVER));
+        verify(presets).initialize("d", workbenchPresets);
         verifyNoMoreInteractions(presets);
     }
 
     @Test
-    void memberDefaultInitializationGrantsTheShippedDomainEntriesAndCreates() {
-        var members = mock(DomainMemberPolicy.class);
+    void reportKeepsSaveAndBothMissingEntryTargetsInTheSameSection() {
         var store = mock(JdbcAuthorizationStore.class);
-        when(members.require("d")).thenReturn(new PolicyRef("member", "member-policy", PolicyKind.OBJECT));
-        var entries = new ApplicationEntryPolicies(members, store, null, null);
+        var policies = new ApplicationEntryPolicies(null, store, null, null, null, null);
+        var missing = policies.grantEntryDependencies("d", "p", List.of(
+                new GovernedEntryDependencies.Entry("ops/diagnosis", null, List.of(
+                        new GovernedEntryDependencies.Dependency("AGENT", "preset:diagnosis", "USE", "diagnosis", true),
+                        new GovernedEntryDependencies.Dependency("PROJECTION", "retired-form", "USE", null, true),
+                        new GovernedEntryDependencies.Dependency("PANEL", "current-panel", "USE", null, false)))));
+        verify(store).grantObject(new ObjectGrant("p", new ObjectTarget("d", Kind.PANEL, "current-panel"), Verb.USE, null));
+        verify(store, times(1)).grantObject(any());
 
-        entries.initializeDomainMemberDefaults("d");
-
-        DomainDefaultObjectGrants.memberEntries()
-                .forEach(key -> verify(store).grantObject(new ObjectGrant("member-policy",
-                        new ObjectTarget("d", Kind.ENTRY, key), Verb.ENTER, null)));
-        DomainDefaultObjectGrants.memberCreateKinds()
-                .forEach(kind -> verify(store).grantObject(new ObjectGrant("member-policy",
-                        new ObjectTarget("d", kind, ""), Verb.CREATE, null)));
-        verifyNoMoreInteractions(store);
+        var items = new java.util.ArrayList<SavePermissionReconfiguration.Item>(missing);
+        items.add(new SavePermissionReconfiguration.Impact("d", "r", "Editors", Kind.METRIC, ObjectSave.METRIC));
+        var markdown = new LegacyAuthorizationUpgrade.ManagementGroupReport(items).toMarkdown();
+        assertTrue(markdown.contains("需要重新配置的组"));
+        assertTrue(markdown.contains("| d | r | METRIC | metrics.save |"));
+        assertTrue(markdown.contains("| d | p | ops/diagnosis | diagnosis |"));
+        assertTrue(markdown.contains("| d | p | ops/diagnosis | PROJECTION/retired-form |"));
     }
 
     @Test
-    void preparationGrantsAllMemberCreateKindsInEachExistingDomain() {
-        var jdbc = mock(JdbcTemplate.class);
-        when(jdbc.queryForList("SELECT id FROM sys_domain ORDER BY id", String.class)).thenReturn(List.of("a", "b"));
-        var store = mock(JdbcAuthorizationStore.class);
-        when(store.domainPolicy("a")).thenReturn(new PolicyRef("a-member", "a-policy", PolicyKind.OBJECT));
-        when(store.domainPolicy("b")).thenReturn(new PolicyRef("b-member", "b-policy", PolicyKind.OBJECT));
-
-        LegacyAuthorizationUpgrade.prepareTriggerCreate(jdbc, immediateTransaction(), store);
-
-        verify(store).domainPolicy("a");
-        verify(store).domainPolicy("b");
-        for (Kind kind : DomainDefaultObjectGrants.memberCreateKinds()) {
-            verify(store).grantObject(new ObjectGrant("a-policy", new ObjectTarget("a", kind, ""), Verb.CREATE, null));
-            verify(store).grantObject(new ObjectGrant("b-policy", new ObjectTarget("b", kind, ""), Verb.CREATE, null));
+    void mappingsListReadOperationsDirectlyAndUseSaveTargets() throws Exception {
+        var mapper = new ObjectMapper();
+        try (var input = getClass().getResourceAsStream("/authorization/v419-permission-mappings.json")) {
+            var rules = mapper.readTree(input);
+            var settings = java.util.stream.StreamSupport.stream(rules.spliterator(), false)
+                    .filter(rule -> "operation:settings.models.change".equals(rule.path("id").asText()))
+                    .findFirst().orElseThrow();
+            assertEquals(6, settings.required("targets").size());
+            assertTrue(java.util.stream.StreamSupport.stream(rules.spliterator(), false)
+                    .noneMatch(rule -> rule.path("id").asText().startsWith("create:")));
         }
-        verifyNoMoreInteractions(store);
     }
 
     private static TransactionTemplate immediateTransaction() {
         var transactions = mock(TransactionTemplate.class);
-        doAnswer(call -> {
-            var work = call.<java.util.function.Consumer<TransactionStatus>>getArgument(0);
-            work.accept(mock(TransactionStatus.class));
-            return null;
-        }).when(transactions).executeWithoutResult(ArgumentMatchers.any());
+        when(transactions.execute(any())).thenAnswer(invocation ->
+                invocation.<org.springframework.transaction.support.TransactionCallback<?>>getArgument(0)
+                        .doInTransaction(mock(TransactionStatus.class)));
         return transactions;
     }
 }

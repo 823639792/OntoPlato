@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { effectScope, nextTick, ref } from "vue";
 import { createMemoryHistory, createRouter } from "vue-router";
-import { installWorkbenchI18n } from "@ontomato/workbench-ui/i18n";
-import publicEn from "@ontomato/workbench-ui/locales/en";
+import { installWorkbenchI18n } from "@ontomato/platform-core/i18n";
+import publicEn from "@ontomato/platform-core/locales/en";
 import en from "element-plus/es/locale/lang/en";
 import type { DirectPanelMount } from "@ontomato/apps-sdk/direct";
 import { definePanel, panelObjectRefSchema } from "@ontomato/contracts/panel-manifest";
@@ -10,7 +10,7 @@ import { PANEL_NESTED_READ_PATH, PANEL_PERSONAL_STATE_PATH, PANEL_PERSONAL_STATE
 import { DASHBOARD_CARD, FAVORITE, PRODUCT_PANEL, PRODUCT_PROJECTION } from "@ontomato/contracts/platform-object-types";
 import { TRIGGER } from "@ontomato/contracts/panel-client-requests";
 import type { ApplicationPanelUse, ProductProjection } from "@ontomato/contracts/product-panels";
-import { usePanelInstance, type PanelHostLabels } from "@ontomato/platform-shell";
+import { usePanelInstance, type PanelHostLabels } from "@ontomato/panel-runtime";
 import type { PlatformPreferences } from "@ontomato/platform-admin";
 import { installAppHost } from "../app-host";
 import {
@@ -18,8 +18,8 @@ import {
   getCachedProjection,
   setCachedPanel,
   setCachedProjection,
-} from "../panel-definition-cache";
-import { appCandidatePanelHost, builtinFramePanelHost, cachedApplicationFrameManifest, framePanelHost, panelHostPaths, platformPanelHost, readPanelData, resolveApplicationEntry } from "../panel-host";
+} from "@ontomato/panel-runtime";
+import { appCandidatePanelHost, builtinFramePanelHost, cachedApplicationFrameManifest, framePanelHost, panelHostPaths, platformPanelHost, readPanelData, resolveApplicationEntry } from "@ontomato/panel-runtime";
 
 /*
  * The panel host's addresses (design 10.3): each request goes to the owner it belongs to, and the two owners differ.
@@ -214,7 +214,7 @@ describe("the panel host's addresses", () => {
   });
 
   it("sends each read to the address its owner serves", async () => {
-    const { candidatePanelHost, panelAuthorDefinitions, platformPanelHost, resolveApplicationEntry } = await import("../panel-host");
+    const { candidatePanelHost, panelAuthorDefinitions, platformPanelHost, resolveApplicationEntry } = await import("@ontomato/panel-runtime");
     const use = { id: "use-a", names: { en: "use-a" }, pageKey: "tasks", panelId: "panel-a", path: "/applications/app-a/tasks", };
     const port = platformPanelHost("app-a", use, () => {});
     // Java resolves the entry an address opens; what it answers is the stand-in's business here.
@@ -294,7 +294,7 @@ it.each([403, 404, "bad-frame"] as const)("reports %s and stops instead of reope
     ? new Response("data: {}\n\n", { headers: { "Content-Type": "text/event-stream" } })
     : Response.json({ error: { message: "Panel unavailable" } }, { status: refusal }));
   vi.stubGlobal("fetch", request);
-  const { panelAuthorDefinitions } = await import("../panel-host");
+  const { panelAuthorDefinitions } = await import("@ontomato/panel-runtime");
   const observer = panelAuthorDefinitions().observe([target], () => {}, onError);
   try {
     await vi.waitFor(() => expect(onError).toHaveBeenCalledWith(expect.objectContaining({ message:
@@ -315,7 +315,7 @@ it("backs off consecutive failures, resets on a snapshot, and cancels a pending 
     .mockResolvedValueOnce(new Response(null, { status: 429 }))
     .mockImplementation(async () => new Response(new ReadableStream(), { headers }));
   vi.stubGlobal("fetch", request);
-  const { panelAuthorDefinitions } = await import("../panel-host");
+  const { panelAuthorDefinitions } = await import("@ontomato/panel-runtime");
   const onRevision = vi.fn();
   vi.useFakeTimers();
   const observer = panelAuthorDefinitions().observe([target], onRevision, error => { throw error; });
@@ -1654,8 +1654,8 @@ describe("dynamic and nested member projection access verification", () => {
   });
 
   it("strips @ontomato/sdk: prefix via memberComponentId before preloading bundled projection components", async () => {
-    const appsSdkDirect = await import("@ontomato/apps-sdk/direct");
-    const preloadSpy = vi.spyOn(appsSdkDirect, "preloadCatalogueComponents").mockResolvedValue(undefined);
+    const panelRuntimeDirect = await import("@ontomato/panel-runtime/direct");
+    const preloadSpy = vi.spyOn(panelRuntimeDirect, "preloadCatalogueComponents").mockResolvedValue(undefined);
     clearPanelDefinitionCache();
     const use: ApplicationPanelUse = {
       id: "use-preload",
@@ -2011,6 +2011,163 @@ describe("dynamic and nested member projection access verification", () => {
     } finally {
       scope2.stop();
       clearPanelDefinitionCache();
+    }
+  });
+});
+
+describe("the page placement a mounted panel instance carries", () => {
+  beforeEach(() => {
+    clearPanelDefinitionCache();
+    installAppHost({
+      credential: { type: "anonymous" },
+      preferences: { locale: ref("en"), locales: ["en"], theme: ref("light"), setLocale: () => {}, setTheme: () => {} } as PlatformPreferences,
+      router: createRouter({ history: createMemoryHistory(), routes: [] }),
+      onAuthFailure: vi.fn(),
+    });
+  });
+
+  afterEach(() => {
+    clearPanelDefinitionCache();
+  });
+
+  const labels: PanelHostLabels = {
+    notStarted: "Not started",
+    failures: { fileUnavailable: "Could not load {file}", scriptThrew: "Script failed", scriptRejected: "Script rejected" },
+    content: { styleOutside: "Style outside" },
+    refresh: "Refresh",
+  };
+
+  function placementPanelRecord(id: string, manifestDef: ReturnType<typeof definePanel>, module = "") {
+    return {
+      id,
+      revision: 1,
+      name: id,
+      description: "",
+      visibility: "domain" as const,
+      domainId: "domain-1",
+      ownerId: "owner-1",
+      editable: true,
+      createdAt: "2026-11-24T00:00:00.000Z",
+      updatedAt: "2026-11-24T00:00:00.000Z",
+      content: { html: '<div id="app"><span>panel</span></div>', module },
+      manifest: manifestDef,
+    };
+  }
+
+  function stubPlacementFetch(panels: Record<string, ReturnType<typeof placementPanelRecord>>) {
+    vi.stubGlobal("fetch", async (input: string | URL, init?: { method?: string; body?: string }) => {
+      const url = new URL(String(input), "http://localhost");
+      if (url.pathname.includes("/definition-stream")) {
+        return new Response(new ReadableStream(), { headers: { "content-type": "text/event-stream" } });
+      }
+      if (url.pathname === `/api${PANEL_NESTED_READ_PATH}`) {
+        const body = JSON.parse(init?.body ?? "{}") as { memberPath?: { selection?: { target?: { panelId?: string } } }[] };
+        const targetId = body.memberPath?.at(-1)?.selection?.target?.panelId ?? "panel-nested-child";
+        const { id, revision, content, manifest: panelManifest } = panels[targetId]!;
+        return Response.json({ panel: { id, revision, content, manifest: panelManifest } });
+      }
+      if (url.pathname.endsWith("/snapshot")) {
+        return Response.json({ panel: { id: "panel-root", revision: 1 }, projections: [] });
+      }
+      for (const [id, rec] of Object.entries(panels)) {
+        if (url.pathname === panelHostPaths.panel(id)) {
+          return Response.json({ panel: rec, projections: {} });
+        }
+      }
+      return Response.json({});
+    });
+  }
+
+  it("exposes the registered page's placement derived from the use relation on the mounted instance", async () => {
+    const use = {
+      id: "use-placed",
+      names: { en: "use-placed" },
+      pageKey: "placed",
+      panelId: "panel-placed",
+      path: "/applications/app-a/placed",
+    };
+    stubPlacementFetch({ "panel-placed": placementPanelRecord("panel-placed", definePanel({ state: {}, members: {} })) });
+    const scope = effectScope();
+    try {
+      const view = scope.run(() => usePanelInstance(platformPanelHost("app-a", use, () => {}), {
+        labels,
+        label: () => "Placed",
+        address: () => use.path,
+        initial: () => ({}),
+      }))!;
+      await view.ready;
+      const mount = view.direct.value?.mount as DirectPanelMount | undefined;
+      expect(view.error.value).toBe("");
+      // Every field is the use relation's own: the same placement the entry resolution answers for this page.
+      expect(mount!.instance.pageSkill).toEqual({
+        applicationId: "app-a",
+        entryKey: "use-placed",
+        pageKey: "placed",
+        useId: "use-placed",
+        panelId: "panel-placed",
+        path: "/applications/app-a/placed",
+        memberPath: [],
+      });
+    } finally {
+      scope.stop();
+    }
+  });
+
+  it("hands a panel placed inside it the same page placement, so a nested inline composer answers for the page", async () => {
+    const childModule = `
+      import { mountPanel, usePanelContext } from "@ontomato/sdk/panel";
+      await mountPanel({
+        setup() {
+          globalThis.__placementNested = usePanelContext().instance;
+          return {};
+        },
+      });
+    `;
+    const use = {
+      id: "use-nested-placement",
+      names: { en: "use-nested-placement" },
+      pageKey: "nested-placement",
+      panelId: "panel-placement-outer",
+      path: "/applications/app-a/nested-placement",
+    };
+    stubPlacementFetch({
+      "panel-placement-outer": placementPanelRecord("panel-placement-outer", definePanel({
+        state: {
+          childRef: {
+            type: { kind: "object", objectType: PRODUCT_PANEL },
+            default: { className: PRODUCT_PANEL, primaryKey: "panel-placement-child" },
+          },
+        },
+        members: {
+          child: { target: { fromState: "childRef", candidates: { panelIds: ["panel-placement-child"] } } },
+        },
+      })),
+      "panel-placement-child": placementPanelRecord("panel-placement-child", definePanel({ state: {}, members: {} }), childModule),
+    });
+    const scope = effectScope();
+    try {
+      const view = scope.run(() => usePanelInstance(platformPanelHost("app-a", use, () => {}), {
+        labels,
+        label: () => "Outer",
+        address: () => use.path,
+        initial: () => ({}),
+      }))!;
+      await view.ready;
+      const outerMount = view.direct.value?.mount as { instance: { placing(member: string): Promise<unknown> } } | undefined;
+      await outerMount!.instance.placing("child");
+      const child = (globalThis as Record<string, unknown>).__placementNested as { pageSkill: unknown } | undefined;
+      expect(child?.pageSkill).toEqual({
+        applicationId: "app-a",
+        entryKey: "use-nested-placement",
+        pageKey: "nested-placement",
+        useId: "use-nested-placement",
+        panelId: "panel-placement-outer",
+        path: "/applications/app-a/nested-placement",
+        memberPath: [],
+      });
+    } finally {
+      delete (globalThis as Record<string, unknown>).__placementNested;
+      scope.stop();
     }
   });
 });

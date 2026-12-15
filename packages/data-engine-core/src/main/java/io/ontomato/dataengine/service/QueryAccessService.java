@@ -50,6 +50,8 @@ public class QueryAccessService {
             body.getString("runtimeSessionId"), "executionUserId", access.executionUserId(), "initiatorUserId", access.initiatorUserId()));
   }
 
+  @org.springframework.beans.factory.annotation.Autowired private io.ontomato.dataengine.episteme.EpistemeSpaceAccess knowledgeSpaces;
+
   public Access access(HttpServletRequest request) {
     JSONObject grant = (JSONObject) request.getAttribute(QueryGrantService.ATTRIBUTE);
     if (grant != null) {
@@ -57,9 +59,11 @@ public class QueryAccessService {
       if ("retrieval-exploration".equals(grant.getString("purpose")))
         identity.requireQueryAccess(userId, domain);
       User user = new GrantUser(userId, domain);
+      var permission = permissions.getDataPermission(userId, domain);
+      if (knowledgeSpaces != null) knowledgeSpaces.constrainToScopes(permission, userId, domain, grant.getList("knowledgeSpaceIds", String.class));
       return new Access(
           user,
-          permissions.getDataPermission(userId, domain),
+          permission,
           grant,
           request.getHeader("tk"),
           grant.getLong("expiresAt")).withExecution(grant.getString("executionUserId"), grant.getString("initiatorUserId"));

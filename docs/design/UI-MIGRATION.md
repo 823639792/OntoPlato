@@ -1,5 +1,34 @@
 # UI review ledger
 
+## Episteme P0–P2 verification — 2026-12-09
+
+Status: **In progress**, not full functional or visual acceptance.
+
+Workspace typechecking and lint passed (lint retains existing warnings). The workspace test command
+passed outside the loopback-restricted sandbox, including 181 web test files and 1030 web tests.
+Two additional Evolution component tests verify that connector denial does not hide notifications and
+that leaving a dirty source form requires confirmation. Twenty-eight selected Episteme Java tests
+passed with JVM agent attachment available, including the real Jackson HTTP boundary, source access,
+workflow, history, extraction, and governance checks. Java reactor packaging and production web
+packaging passed. Changed governance components pass targeted lint.
+
+These checks do not establish full P0–P2 acceptance. A follow-up outside the sandbox confirmed that
+Docker is available; the earlier unavailable result was caused by sandbox access, not a stopped
+daemon. Saved credentials for the isolated acceptance domain were located without displaying them.
+The repeatable lifecycle acceptance passed against the isolated workbench on loopback port 18090:
+draft, publish, immutable versions, concurrent and sequential deduplication, paragraph differences,
+keyword/vector/hybrid retrieval, expiry, and offline state. This result covers that deployed runtime;
+it does not verify that the latest uncommitted P2 sources have been deployed there.
+
+The complete current-source database/model/API/MCP matrix, populated visual inspection, both themes,
+narrow views, keyboard focus and 200% browser zoom remain pending. Earlier acceptance records are
+historical evidence, not current-run results.
+
+P2 still lacks creation of actual Definition, Metric View, Workflow and Skill drafts from reviewed
+proposals; scheduled Connector sync and collaborative document adapters are also incomplete.
+The script-check command stops at eight stale generated/mirrored skill files outside Episteme;
+those unrelated files were left unchanged. No full acceptance status is granted by this pass.
+
 This ledger records page-by-page implementation and acceptance against [DESIGN.md](DESIGN.md).
 An implemented change is not full page acceptance. Pages not listed have not been reviewed in this pass.
 
@@ -9,7 +38,7 @@ Status: **In progress**. First control-consistency pass implemented on 2026-12-0
 
 ### Ownership and inspection
 
-- Page composition, preferences, and detail drawer headers: `packages/platform-shell/resources/builtin-panels/personal-workspace/panel.html`.
+- Page composition, preferences, and detail drawer headers: `packages/builtin-panels/workspace/personal-workspace/panel.html`.
 - Layout and opening-mode state: the adjacent `panel.mjs` and `panel.json`; persistence remains unchanged.
 - Conversation entry: `packages/apps-sdk/src/base/ConversationEntry.vue`.
 - Shared control treatment: Element Plus and `packages/design-tokens/src/components.css`; no foundation or palette changes.
@@ -44,8 +73,7 @@ Status: **In progress**. First control-consistency pass implemented on 2026-12-0
 Status: **Implemented** on 2026-12-07; basic live layout checks completed, full page acceptance remains separate.
 
 The shared sizing chain is owned by `packages/apps-sdk/src/panel/panel-member.css`:
-`sdk-table-page` → `sdk-table-page-body` → `sdk-table-page-slot`. Each page retains its content padding and composer
-clearance. ObjectList retains standard row heights, a scrolling table viewport, sticky column headings and the footer.
+`sdk-table-page` → `sdk-table-page-body` → `sdk-table-page-slot`. Each page retains its content padding. ObjectList retains standard row heights, a scrolling table viewport, sticky column headings and the footer.
 No implicit rule is applied to all tables. Existing duplicate page/slot sizing declarations were removed.
 
 | Owner | Updated catalogs |
@@ -79,15 +107,14 @@ paging and data-browser tests passed. Full dark-theme and semantic row-tone acce
 
 ### Object browser high-priority presentation pass
 
-Implemented and incrementally deployed on 2026-12-07. The collapsed composer now reserves its target height through
-its measured foot, keeping pagination above the floating entry; expanded and collapsed states retain the same dock
-contract. The object table limits technical ID and text widths, renders ID links in secondary monospace text, and
+Implemented and incrementally deployed on 2026-12-07. The collapsed composer then reserved its target height through
+its measured foot, keeping pagination above the floating entry; withdrawn on 2026-12-09, when pages stopped keeping any
+room for the floating composer (DESIGN.md "Conversation"). The object table limits technical ID and text widths, renders ID links in secondary monospace text, and
 provides full cell text on hover for dynamic columns. Configuration, filtering, column settings and export share the
 compact toolbar height and neutral outlined treatment. Live checks confirmed 28px toolbar buttons, approximately
 197px ID-column width, full department text in the cell title, and a 60px measured collapsed foot. The frontend and
 SDK builds passed, along with 12 data-browser/dynamic-column tests and four composer-drag tests. Lint reported only
 pre-existing unused symbols in ObjectList. No fields or actions were removed.
-
 
 ## Cross-page high-priority pass — 2026-12-07
 
@@ -104,7 +131,7 @@ This pass checks the available local data and initial/empty states; it does not 
 | Panels and SDK components | Full-height catalogs and internal scrolling verified; component details remain content-sized |
 | Metric views, actions, user feedback | Explicit localized column labels prevent raw schema keys in empty tables |
 | Operations diagnosis, turn evidence, results, test cases | Initial/empty compositions inspected |
-| Operations DSL, live logs, test execution, knowledge | Reserve composer space so the bottom of editors, terminals and content stays reachable |
+| Operations DSL, live logs, test execution, knowledge | Reserved composer space at the bottom of editors, terminals and content (withdrawn on 2026-12-09 with all composer room) |
 
 The final local Docker web/SDK assets and changed panel resources were refreshed for inspection. Live checks covered
 catalog scrolling, settings form endings, translated empty-table headings, and DSL/log panes above the composer.
@@ -120,3 +147,78 @@ composer behavior tests remain in place.
 
 Remaining deeper acceptance: populated dashboard/task/application details, every error/loading/permission combination,
 all dark-theme variants and real 200% browser zoom. These are not claimed as completed by this high-priority pass.
+
+## Episteme application — 2026-12-07
+
+The document library, knowledge search, reader, terms, and object knowledge now share `AppMenu`,
+`PlatformPageHeader`, platform gutters, semantic colors, and Element Plus form controls. Application pages
+use the left navigation; the reader remains a document detail. Upload, metadata, and term editing use
+scrollable dialogs with unsaved-change confirmation. Document filters, localized lifecycle tags, owner
+labels, and internal table scrolling replace the former inline upload form and bilingual tab strip.
+The reader separates source preview from passages, pending review, and version comparison; selecting a
+passage locates its source. Search filters are expandable and scroll independently on short screens.
+
+Acceptance used a local workbench instance (`/#/episteme`): populated document
+list, filtered/empty states, upload and term dialogs, unsaved draft dismissal, Chinese search results,
+scanned-image source highlighting, text reading, empty review and single-version comparison, and object
+selection. Chinese/English switching and light/dark appearance were inspected. At 390px and 640px the
+application navigation collapses into a selector; the upload dialog scrolls to the publication controls.
+Shared UI and workbench typechecks, targeted lint, production web build, and three workflow tests passed.
+The workflow tests cover deep-linked evidence, upload filename metadata, and search-to-source navigation.
+Native browser 200% zoom, populated review/version-diff data, and populated object projections were not
+part of this visual acceptance; their existing application behavior is retained.
+
+### Episteme table perimeter correction — 2026-12-07
+
+The outer frame already owns the 1px perimeter. Disable Element Plus inner-wrapper bottom pseudo-line
+within Episteme tables, matching the existing admin-table convention and preserving cell dividers and
+scrollbars. Verified the populated Documents table and empty Terms table on a local workbench instance:
+inner bottom line is hidden, outer border remains 1px, and rounded corners are continuous. Production web
+build and targeted lint passed; 3 UI workflow, 23 service, and 7 Java governance/boundary tests passed.
+
+### Episteme background tasks and object selection — 2026-12-07
+
+Upload dialogs close after source registration, with a background-task notice instead of waiting for
+parsing and extraction. A collapsible task list shows stages, progress, failures, and document links.
+Shell notifications persist across workbench navigation and pending task identifiers survive tab reloads.
+The Object knowledge form now selects an authorized business class from a dropdown and searches actual
+objects by name, identifier, or account. Chinese ontology labels match the existing business dataset.
+
+Live local verification covered background upload, completion notification while viewing Terms,
+notification-to-document navigation, business class/object selection, populated related knowledge, and its
+source-line link. Four UI regression tests passed, including shell completion notification without
+repetition; existing page, source navigation, and upload-metadata checks remain green.
+
+### Episteme review and complete product-resource refresh — 2026-12-07
+
+The local inspection found 24 stale Ontology Manager release files, including the ontology graph
+inspector and catalog layouts. The local image overlay had copied only the object-detail panel.
+The replacement stages and validates the complete built-in collection and SDK together; all 311
+released built-in files and the SDK version were compared with the running container.
+The restored graph inspector separates identity from actions and wraps long identifiers correctly.
+
+The graph fullscreen action now uses diagonal expand/collapse arrows. Shared toolbar styles reach
+slotted buttons, removing the browser's default border while preserving keyboard focus. When an
+embedded browser refuses the native Fullscreen API, the same canvas expands into a viewport overlay;
+Escape exits without replacing the graph or losing its selection and layout.
+
+Episteme's task history moves into a header-triggered drawer so it cannot displace the reader or
+other page content. The drawer scrolls independently and wraps long filenames. Object, term, and
+mention review forms share authorized class/object selectors, and property terms select an actual
+class property. Dialog content stays scrollable above fixed actions; document links truncate within
+their cells, table frames retain one border, and object controls stack at narrow widths.
+
+Local review covers Documents, Search and filters, Terms and its object/property form, Object
+knowledge, reader/passages, empty review/comparison states, metadata and upload dialogs, task drawer,
+and the graph inspector. Narrow views were checked at 640px and 390px, including the drawer.
+Five focused UI tests passed, including native-fullscreen rejection with canvas identity and Escape
+recovery; web/SDK typechecks, web/SDK builds, lint, and complete panel-release checks passed.
+This is a layout and interaction review, not a rerun of all P0 data-governance acceptance scenarios.
+
+### Knowledge application naming and graph notices — 2026-12-07
+
+The knowledge application is now named 本体增强知识库 / Ontology-enhanced knowledge base, placed
+after Object browser in the business section (sort 45, after Object browser at 40). The application
+ID and `/episteme` route remain stable. The sampled object graph no longer renders the lengthy
+omitted-relationship status banner; available relationships still draw and actual request failures
+retain their error presentation.

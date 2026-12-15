@@ -5,7 +5,7 @@ import { definePanel } from "@ontomato/contracts/panel-manifest";
 import { isApplicationPanelUse } from "@ontomato/contracts/product-panels";
 import { platformHostKey, type PlatformPageHost } from "@ontomato/platform-admin";
 import { platformRoutes } from "@ontomato/platform-shell/routes";
-import publicEn from "@ontomato/workbench-ui/locales/en";
+import publicEn from "@ontomato/platform-core/locales/en";
 import { PlatformShellLayout, platformLayoutRoute, unknownAddressRoute } from "@ontomato/platform-web";
 import { registerPlatformRoutes } from "../../../../../packages/platform-web/src/layout-route";
 import { addressLandingGuard, panelEntryGuard } from "../../../../../packages/platform-web/src/panel-entries";
@@ -46,7 +46,7 @@ function workspaceResponse(request: Sent) {
   }
   if (request.path === "/api/data-query/platform/applications") return Response.json({ success: true, data: catalog });
   if (request.path === "/api/data-query/platform/applications/home") return Response.json({ success: true, data: home });
-  if (request.path === "/api/platform/home") return Response.json({ favorites: [], dashboardIds: [], recentApplications: [], recentConversations: [] });
+  if (request.path === "/api/platform/home") return Response.json({ favorites: [], dashboardIds: [], builtAppOrder: [], recentApplications: [], recentConversations: [] });
   if (request.path === "/api/platform/home/panel") return Response.json({ panel: null });
   if (request.path === `/api/product-panels/${panel.id}`) return panelAnswer(panel, request);
   if (request.path === `/api/product-panels/${panel.id}/snapshot`) return panelSnapshot(panel, {}, request);

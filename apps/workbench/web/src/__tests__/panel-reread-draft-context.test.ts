@@ -4,17 +4,17 @@ import { ElMessageBox } from "element-plus";
 import { definePanel } from "@ontomato/contracts/panel-manifest";
 import type { DirectProjection } from "@ontomato/contracts/product-panels";
 import type { ProductPanelReadResponse } from "@ontomato/contracts/panel-host";
-import { createDirectPanelInstance, directPanelContext, type PanelReadPort } from "../../../../../packages/apps-sdk/src/panel/direct";
-import { createPanelInstance } from "../../../../../packages/apps-sdk/src/panel/instance";
-import { panelContextKey } from "../../../../../packages/apps-sdk/src/panel/context";
+import { createDirectPanelInstance, directPanelContext, type PanelReadPort } from "@ontomato/panel-runtime/core/direct";
+import { createPanelInstance } from "@ontomato/panel-runtime/core/instance";
+import { panelContextKey } from "@ontomato/panel-runtime/core/context";
 import {
   computeDraftBaselineHash,
   createMemoryLocalDraftStore,
   objectDraftKey,
   stripSecretDraftValues,
   typeDraftKey,
-} from "../../../../../packages/apps-sdk/src/panel/local-drafts";
-import { usePanelFormDraft } from "../../../../../packages/apps-sdk/src/panel/form-draft";
+} from "@ontomato/panel-runtime/core/local-drafts";
+import { usePanelFormDraft } from "@ontomato/panel-runtime/core/form-draft";
 
 const RUN_TYPE = "platform:Trigger";
 
@@ -140,7 +140,10 @@ describe("Gap 1: platform auto-reread scheduling (rereadAfterMs)", () => {
       expandPageComposer: () => {},
       navigate: async () => {},
       nested: async () => { throw new Error("unused"); },
-      readComponentPackage: async () => { throw new Error("unused"); },
+      readComponentPackage: {
+        resolve: async () => { throw new Error("unused"); },
+        asset: async () => { throw new Error("unused"); },
+      },
     });
 
     const placing = await instance.placing("runs");
@@ -197,7 +200,7 @@ describe("Gap 1: platform auto-reread scheduling (rereadAfterMs)", () => {
     const read = vi.fn(async (): Promise<ProductPanelReadResponse> => {
       calls += 1;
       if (calls === 1) return { status: "ready", value: listValue(1) as never, rereadAfterMs: 1500 };
-      return { status: "error", message: "Backend unavailable" };
+      return { status: "error", error: { code: "PANEL_READ_FAILED", message: "Backend unavailable" } };
     });
 
     const instance = createDirectPanelInstance(runManifest, {
@@ -213,7 +216,10 @@ describe("Gap 1: platform auto-reread scheduling (rereadAfterMs)", () => {
       expandPageComposer: () => {},
       navigate: async () => {},
       nested: async () => { throw new Error("unused"); },
-      readComponentPackage: async () => { throw new Error("unused"); },
+      readComponentPackage: {
+        resolve: async () => { throw new Error("unused"); },
+        asset: async () => { throw new Error("unused"); },
+      },
     });
 
     const placing = await instance.placing("runs");
@@ -287,7 +293,10 @@ describe("Gap 2 & Gap 4: local drafts helpers, PanelContext.hasLocalDraft, and c
       expandPageComposer: () => {},
       navigate: async () => {},
       nested: async () => { throw new Error("unused"); },
-      readComponentPackage: async () => { throw new Error("unused"); },
+      readComponentPackage: {
+        resolve: async () => { throw new Error("unused"); },
+        asset: async () => { throw new Error("unused"); },
+      },
       localDrafts: store,
       currentUser: () => (userName.value ? { displayName: userName.value } : null),
     });

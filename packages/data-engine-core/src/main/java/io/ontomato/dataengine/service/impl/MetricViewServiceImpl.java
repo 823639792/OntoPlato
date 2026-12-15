@@ -1,13 +1,17 @@
 package io.ontomato.dataengine.service.impl;
 
+import io.ontomato.dataengine.service.authorization.ObjectSave;
+import io.ontomato.dataengine.productstorage.CoreAssetProductReferences;
+import io.ontomato.dataengine.productstorage.CoreAssetProductReferences.Asset;
 import io.ontomato.dataengine.service.authorization.CapabilityDefinitions;
+import io.ontomato.dataengine.service.sys.panel.GovernancePanelCopy;
 import io.ontomato.dataengine.service.authorization.AuthorizationPolicies;
 import io.ontomato.dataengine.service.authorization.AuthorizationPolicies.Selection;
-import io.ontomato.dataengine.service.authorization.AuthorizationService.Create;
 import io.ontomato.dataengine.service.authorization.AuthorizationService.ObjectAccess;
 import io.ontomato.dataengine.service.authorization.AuthorizationService.SubjectContext;
 import io.ontomato.dataengine.service.authorization.AuthorizationTypes.Kind;
 import io.ontomato.dataengine.service.authorization.AuthorizationTypes.DefinitionState;
+import io.ontomato.dataengine.service.authorization.AuthorizationTypes.ObjectTarget;
 import io.ontomato.dataengine.service.authorization.AuthorizationTypes.OwnerFacts;
 import io.ontomato.dataengine.service.authorization.AuthorizationTypes.Verb;
 import static io.ontomato.dataengine.service.authorization.CapabilityDefinitions.access;
@@ -108,7 +112,7 @@ public class MetricViewServiceImpl implements MetricViewService {
 
   @Autowired private AdminService adminService;
   @Autowired(required = false) private FunctionCodeExplanationService explanationService;
-  @Autowired private FunctionDraftExplanation draftExplanations;
+  @Autowired private FunctionExplanations explanations;
 
   @Autowired private ABCProgramService abcProgramService;
   @Autowired @Lazy private OntologyQueryService ontologyQueryService;
@@ -116,6 +120,8 @@ public class MetricViewServiceImpl implements MetricViewService {
   @Autowired(required = false) private ExecutedQueryTracker executedQueryTracker;
 
   @Autowired private LangService langService;
+
+  @Autowired private CoreAssetProductReferences productReferences;
 
   @Autowired private OntologyGenerationService generationService;
 
@@ -156,8 +162,8 @@ public class MetricViewServiceImpl implements MetricViewService {
   public MetricView generateFromNatureLanguage(
       String question, String lang, String domainId, boolean persistence, Selection publication) throws Exception {
     var subject = definitions.current();
-    definitions.require(subject, new Create(Kind.METRIC));
-    if (persistence) firstPublication.requireSelection(publication);
+    definitions.require(subject, ObjectSave.request(Kind.METRIC));
+    if (persistence) firstPublication.validateFirstPublication(subject, publication);
     Map<String, Object> jsonRule = generationService.authorizedRule(adminService.getJSONRule(domainId), domainId);
     List<Map<String, Object>> classDefs = (List<Map<String, Object>>) jsonRule.get("classDef");
     String port =
@@ -269,8 +275,11 @@ public class MetricViewServiceImpl implements MetricViewService {
 
   @Override
   public MetricView save(MetricView metric, String explanationRef, String lang, Selection publication) {
+    MetricViewForm.requireValidLengths(metric, lang, langService);
+    SubjectContext actor = definitions.current();
+    explainBeforePublishing(metric, explanationRef, actor, lang);
     return new TransactionTemplate(transactionManager).execute(status ->
-        persist(metric, WriteKind.SAVE, lang, definitions.current(), publication, null, explanationRef));
+        persist(metric, WriteKind.SAVE, lang, actor, publication, null, explanationRef));
   }
 
   @Override
@@ -280,10 +289,51 @@ public class MetricViewServiceImpl implements MetricViewService {
 
   @Override
   public MetricView saveAdoptedCandidate(MetricView metric, User user, String explanationRef, String lang) {
+    MetricViewForm.requireValidLengths(metric, lang, langService);
     metric.setDomainId(user.getDomainId());
     metric.setCreatedBy(user.getId());
     metric.setStatus(MetricView.STATUS_PENDING_REVIEW);
-    return new TransactionTemplate(transactionManager).execute(status -> persist(metric, WriteKind.ADOPTION, lang, definitions.subject(user), null, null, explanationRef));
+    SubjectContext actor = definitions.subject(user);
+    explainBeforePublishing(metric, explanationRef, actor, lang);
+    return new TransactionTemplate(transactionManager).execute(status -> persist(metric, WriteKind.ADOPTION, lang, actor, null, null, explanationRef));
+  }
+
+  /**
+   * Normal saves never trust explanation fields from the request. A save that publishes the metric's function
+   * explains its files before the save transaction starts, since that can take minutes; the transaction then
+   * only checks that the explanation is ready.
+   */
+  private void explainBeforePublishing(MetricView metric, String explanationRef, SubjectContext actor, String lang) {
+    Function function = Objects.requireNonNull(metric.getFunction(), "Function is required");
+    FunctionDefinitionWriter.clearExplanation(function);
+    if (explanationRef != null && !explanationRef.isBlank()) return;
+    String domain = Objects.requireNonNull(metric.getDomainId(), "Current domain is required");
+    MetricView previous = metric.getId() == null ? null : queryById(metric.getId(), domain);
+    Function stored = function.getId() == null ? null : functionDao.queryById(function.getId());
+    List<MetricView> sharing = function.getId() == null ? List.of() : queryList(null, function.getId(), null, domain);
+    if (!explanationRequiredForPublish(metric, previous, stored, sharing)) return;
+    definitions.requireSave(actor, Kind.METRIC, previous == null ? null : access(previous, Verb.EDIT));
+    function.setDomainId(domain);
+    function.setFiles(acceptFiles(function, lang));
+    if (!FunctionPackage.isPureDsl(function.getFiles(), function.getParameters())) explanations.ensure(function, lang);
+  }
+
+  /** A published metric, or a function a published metric shares, must carry a ready explanation. */
+  private static boolean explanationRequiredForPublish(MetricView metric, MetricView previous, Function storedFunction,
+      List<MetricView> sharing) {
+    return MetricView.STATUS_PUBLISHED.equals(metric.getStatus())
+        || (previous != null && MetricView.STATUS_PUBLISHED.equals(previous.getStatus()))
+        || (storedFunction != null && storedFunction.isPublished())
+        || sharing.stream().anyMatch(other -> !Objects.equals(other.getId(), metric.getId())
+            && MetricView.STATUS_PUBLISHED.equals(other.getStatus()));
+  }
+
+  private static List<FunctionFile> acceptFiles(Function function, String lang) {
+    try {
+      return FunctionPackage.accept(function.getFiles(), function.getParameters(), lang);
+    } catch (IllegalArgumentException error) {
+      throw new OwnerFieldRefusal("METRIC_VIEW_FILES_INVALID", FUNCTION_FILES, "invalid_object", error.getMessage());
+    }
   }
 
   @Override
@@ -313,6 +363,8 @@ public class MetricViewServiceImpl implements MetricViewService {
     String domain = Objects.requireNonNull(metric.getDomainId(), "Current domain is required");
     MetricView previous = null;
     if (kind == WriteKind.DOMAIN_CONFIG) {
+      if (MetricView.ORIGIN_SYSTEM.equals(metric.getOrigin()))
+        throw new OwnerRefusal("METRIC_VIEW_SYSTEM", "Cannot import a system MetricView");
       if (metricViewDao.exists(metric.getId()))
         throw new IllegalArgumentException("MetricView ID is already in use");
     } else if (metric.getId() != null) {
@@ -320,16 +372,23 @@ public class MetricViewServiceImpl implements MetricViewService {
       previous = queryById(metric.getId(), domain);
       if (previous == null && (kind != WriteKind.IMPORT || metricViewDao.exists(metric.getId())))
         throw new OwnerRefusal("METRIC_VIEW_NOT_FOUND", langService.get(lang, "MetricView.notFound"));
-      if (previous != null && actor != null) definitions.require(actor, access(previous, Verb.EDIT));
+      if (previous != null && actor != null) definitions.requireSave(actor, Kind.METRIC, access(previous, Verb.EDIT));
       if (previous != null && MetricView.ORIGIN_SYSTEM.equals(previous.getOrigin()))
         throw new OwnerRefusal("METRIC_VIEW_SYSTEM", "Cannot modify a system MetricView");
     }
-    if (previous == null && actor != null) definitions.require(actor, new Create(Kind.METRIC));
+    if (previous == null && actor != null) definitions.require(actor, ObjectSave.request(Kind.METRIC));
     boolean published = MetricView.STATUS_PUBLISHED.equals(metric.getStatus());
+    if (previous != null && (kind == WriteKind.STATUS || kind == WriteKind.SAVE)
+        && ((MetricView.STATUS_UNUSED.equals(metric.getStatus())
+            && (kind == WriteKind.STATUS || !MetricView.STATUS_UNUSED.equals(previous.getStatus())))
+            || (MetricView.STATUS_PUBLISHED.equals(previous.getStatus()) && !published))) {
+      String productRefusal = productReferences.refusal(actor, Asset.METRIC_VIEW, metric.getId(), lang, true);
+      if (productRefusal != null) throw new OwnerRefusal("METRIC_VIEW_REFERENCED", productRefusal);
+    }
     boolean everPublished = previous != null
         && (previous.isPreviouslyPublished() || MetricView.STATUS_PUBLISHED.equals(previous.getStatus()));
     boolean firstPublish = actor != null && kind != WriteKind.IMPORT && published && !everPublished;
-    if (firstPublish) firstPublication.requireSelection(publication);
+    if (firstPublish) firstPublication.validateFirstPublication(actor, publication);
     if (kind != WriteKind.DOMAIN_CONFIG) metric.setPreviouslyPublished(everPublished || published);
     if (kind != WriteKind.WORKFLOW_PUBLICATION) {
       var source = previous == null ? null : previous.getWorkflowSource();
@@ -353,7 +412,7 @@ public class MetricViewServiceImpl implements MetricViewService {
     Function function = Objects.requireNonNull(metric.getFunction(), "Function is required");
     if (!Function.OPERATION_READ.equals(function.getOperation()))
       throw new OwnerRefusal("METRIC_VIEW_FUNCTION_INVALID", "MetricView requires a read Function");
-    FunctionForm.requireValidParametersForOperation(function, "/function");
+    FunctionForm.requireValidParametersForOperation(function, "/function", lang, langService);
     Function storedFunction = null;
     if (function.getId() != null) {
       if (kind != WriteKind.DOMAIN_CONFIG) functionDao.lock(function.getId());
@@ -378,21 +437,17 @@ public class MetricViewServiceImpl implements MetricViewService {
     }
     function.setDomainId(domain);
     List<MetricView> sharing = function.getId() == null ? List.of() : queryList(null, function.getId(), null, domain);
-    boolean explanationRequiredForPublish = published
-        || (previous != null && MetricView.STATUS_PUBLISHED.equals(previous.getStatus()))
-        || (storedFunction != null && storedFunction.isPublished())
-        || sharing.stream().anyMatch(other -> !Objects.equals(other.getId(), metric.getId())
-            && MetricView.STATUS_PUBLISHED.equals(other.getStatus()));
+    boolean explanationRequiredForPublish = explanationRequiredForPublish(metric, previous, storedFunction, sharing);
     prepareMetricFunctionExplanation(function, storedFunction, kind, explanationRequiredForPublish,
         explanationRef, actor, domain, lang);
     if (function.getOrigin() == null) function.setOrigin(Function.ORIGIN_USER);
     validateBindings(function, metric.getBindings(),
-        kind == WriteKind.DOMAIN_CONFIG ? BindingErrorField.ITEM : BindingErrorField.COLLECTION);
+        kind == WriteKind.DOMAIN_CONFIG ? BindingErrorField.ITEM : BindingErrorField.COLLECTION, lang);
     validateSubjectReferences(function, metric.getBindings(), true);
     for (MetricView other : sharing)
       if (!Objects.equals(other.getId(), metric.getId())) {
         if (actor != null && kind != WriteKind.STATUS) definitions.require(actor, access(other, Verb.EDIT));
-        validateBindings(function, other.getBindings(), BindingErrorField.NONE);
+        validateBindings(function, other.getBindings(), BindingErrorField.NONE, lang);
         validateSubjectReferences(function, other.getBindings(), false);
       }
     if (kind == WriteKind.DOMAIN_CONFIG) {
@@ -420,14 +475,14 @@ public class MetricViewServiceImpl implements MetricViewService {
       metricViewDao.save(other);
     }
     if (kind == WriteKind.SAVE && !explanationRequiredForPublish && actor != null
-        && explanationService != null && draftExplanations != null) {
-      draftExplanations.schedule(function, new Owner(actor.identity().userId(), domain), lang);
+        && explanationService != null && explanations != null) {
+      explanations.schedule(function, lang);
     }
     if (kind == WriteKind.ADOPTION && actor != null
-        && explanationService != null && draftExplanations != null
+        && explanationService != null && explanations != null
         && FunctionCodeExplanationValidator.ready(function)
         && (function.getCodeSegments() == null || function.getCodeSegments().isEmpty())) {
-      draftExplanations.scheduleSegmentsBackfill(function, new Owner(actor.identity().userId(), domain), lang);
+      explanations.scheduleSegmentsBackfill(function, new Owner(actor.identity().userId(), domain), lang);
     }
     return metric;
   }
@@ -461,10 +516,18 @@ public class MetricViewServiceImpl implements MetricViewService {
     }
   }
 
-  private static void validateBindings(Function function, List<MetricViewBinding> bindings, BindingErrorField location) {
+  private void validateBindings(
+      Function function, List<MetricViewBinding> bindings, BindingErrorField location, String lang) {
     try {
       MetricViewBindings.validate(function, bindings);
     } catch (MetricViewBindings.InvalidBinding error) {
+      if (location == BindingErrorField.COLLECTION && error.parameterName() != null) {
+        String code = error.missing() ? "required" : FunctionForm.parameterValueErrorCode(error.parameterType());
+        String message = error.missing()
+            ? FunctionForm.parameterValueRequiredMessage(lang, langService)
+            : FunctionForm.parameterValueErrorMessage(error.parameterType(), lang, langService);
+        throw new OwnerFieldRefusal("METRIC_VIEW_BINDING_INVALID", error.parameterField(), code, message);
+      }
       String field = switch (location) {
         case NONE -> null;
         case COLLECTION -> "/bindings";
@@ -520,15 +583,9 @@ public class MetricViewServiceImpl implements MetricViewService {
       return;
     }
 
-    // Normal SAVE / ADOPTION: ignore any untrusted explanation fields from the save request body.
+    // Normal SAVE / ADOPTION: the entry cleared untrusted request explanation fields (explainBeforePublishing).
     JSONObject requestedLabels = function.getReturnDef() == null ? null : function.getReturnDef().getColumnLabels();
-    FunctionDefinitionWriter.clearExplanation(function);
-    List<FunctionFile> files;
-    try {
-      files = FunctionPackage.accept(function.getFiles(), function.getParameters(), lang);
-    } catch (IllegalArgumentException error) {
-      throw new OwnerFieldRefusal("METRIC_VIEW_FILES_INVALID", FUNCTION_FILES, "invalid_object", error.getMessage());
-    }
+    List<FunctionFile> files = acceptFiles(function, lang);
     function.setFiles(files);
     String newHash = FunctionPackage.hash(files);
 
@@ -562,19 +619,13 @@ public class MetricViewServiceImpl implements MetricViewService {
         throw new IllegalStateException("FunctionCodeExplanationService is not configured");
       }
       Owner owner = new Owner(actor == null ? function.getCreatedBy() : actor.identity().userId(), domain);
-      try {
-        var explained = explanationService.loadVerifiedExplanation(
-            explanationRef, Function.OPERATION_READ, files, requestedLabels, owner);
-        function.setCodeSegments(explained.codeSegments());
-        function.setBusinessMeaning(explained.businessMeaning());
-        function.setCodeHash(explained.codeHash());
-        function.setExplanationVersion(explained.explanationVersion());
-        FunctionDefinitionWriter.applyReadSourceAnalysis(function, explained.sourceAnalysis());
-      } catch (RuntimeException error) {
-        throw error;
-      } catch (Exception error) {
-        throw new IllegalStateException(error.getMessage(), error);
-      }
+      var explained = explanationService.loadVerifiedExplanation(
+          explanationRef, Function.OPERATION_READ, files, requestedLabels, owner);
+      function.setCodeSegments(explained.codeSegments());
+      function.setBusinessMeaning(explained.businessMeaning());
+      function.setCodeHash(explained.codeHash());
+      function.setExplanationVersion(explained.explanationVersion());
+      FunctionDefinitionWriter.applyReadSourceAnalysis(function, explained.sourceAnalysis());
     } else {
       FunctionCodeExplanationService.ExplainedFunction reused = null;
       if (explanationService != null) {
@@ -593,7 +644,8 @@ public class MetricViewServiceImpl implements MetricViewService {
         function.setExplanationVersion(reused.explanationVersion());
         FunctionDefinitionWriter.applyReadSourceAnalysis(function, reused.sourceAnalysis());
       } else if (explanationRequiredForPublish) {
-        throw new OwnerRefusal("FUNCTION_EXPLANATION_REQUIRED", explanationMessage(lang, "Function.publishedNeedsExplanation"));
+        // Explained before the transaction (see explainBeforePublishing); here only readiness is checked.
+        FunctionPackage.requireExplanationReady(function, explanationMessage(lang, "Function.publishedNeedsExplanation"));
       }
     }
   }
@@ -654,9 +706,12 @@ public class MetricViewServiceImpl implements MetricViewService {
       Object[] row = metricViewDao.queryById(id, domainId);
       if (row == null) throw new OwnerRefusal("METRIC_VIEW_NOT_FOUND", langService.get(lang, "MetricView.notFound"));
       MetricView metric = hydrate(row, domainId);
-      definitions.require(definitions.current(), access(metric, Verb.EDIT));
+      var subject = definitions.current();
+      definitions.require(subject, access(metric, Verb.EDIT));
       OwnerRefusal refusal = systemDeletionRefusal(metric, lang);
       if (refusal != null) throw refusal;
+      String productRefusal = productReferences.refusal(subject, Asset.METRIC_VIEW, id, lang, false);
+      if (productRefusal != null) throw new OwnerRefusal("METRIC_VIEW_REFERENCED", productRefusal);
       deleteMetricAndUnreferencedFunction(id, domainId, (String) row[1]);
     });
   }
@@ -674,13 +729,17 @@ public class MetricViewServiceImpl implements MetricViewService {
           || now - metricView.getModifyTimestamp() <= timeoutTimeRange) {
         return;
       }
+      if (productReferences.isReferenced(domainId, Asset.METRIC_VIEW, id)) {
+        log.info("Skipping cleanup of MetricView {} in domain {} because products reference it", id, domainId);
+        return;
+      }
       deleteMetricAndUnreferencedFunction(id, domainId, (String) row[1]);
     });
   }
 
   /**
    * Deletes the MetricView and, within the same transaction, removes its backing read Function
-   * only when no other MetricView, Action, or scheduled trigger references it.
+   * only when no other MetricView, Action, scheduled trigger, or product panel or projection references it.
    * Lock order matches {@link #persist}: metric_view (locked by caller) -> function.
    */
   private void deleteMetricAndUnreferencedFunction(String id, String domainId, String functionId) {
@@ -688,6 +747,7 @@ public class MetricViewServiceImpl implements MetricViewService {
       functionDao.lock(functionId);
     }
     metricViewDao.delete(id, domainId);
+    retireObject(domainId, Kind.METRIC, id);
     if (functionId == null || functionId.isBlank()) return;
     Function storedFunction = functionDao.queryById(functionId);
     if (storedFunction == null
@@ -696,11 +756,22 @@ public class MetricViewServiceImpl implements MetricViewService {
         || !Function.OPERATION_READ.equals(storedFunction.getOperation())) {
       return;
     }
-    if (isFunctionReferenced(functionId)) return;
+    if (isFunctionReferenced(domainId, functionId)) return;
     functionDao.delete(functionId);
+    retireObject(domainId, Kind.READ_FUNCTION, functionId);
   }
 
-  private boolean isFunctionReferenced(String functionId) {
+  private void retireObject(String domainId, Kind kind, String id) {
+    if (firstPublication != null && domainId != null && !domainId.isBlank() && id != null && !id.isBlank()) {
+      firstPublication.retireObject(new ObjectTarget(domainId, kind, id));
+    }
+  }
+
+  private boolean isFunctionReferenced(String domainId, String functionId) {
+    if (productReferences.isReferenced(domainId, Asset.FUNCTION, functionId)) {
+      log.info("Skipping cleanup of Function {} in domain {} because products reference it", functionId, domainId);
+      return true;
+    }
     if (metricViewDao.referencesFunction(functionId)) return true;
     if (actionDao != null && actionDao.referencesFunction(functionId)) return true;
     return scheduledTasks != null && scheduledTasks.references(functionId);
@@ -838,7 +909,7 @@ public class MetricViewServiceImpl implements MetricViewService {
       definitions.requireRead(subject, access(metric, Verb.USE));
       existing = true;
     } else if ("draft".equals(kind)) {
-      definitions.require(subject, new Create(Kind.METRIC));
+      definitions.require(subject, ObjectSave.request(Kind.METRIC));
       metric = MetricViewForm.defaults().to(MetricView.class);
       metric.setDomainId(domainId);
       metric.getFunction().setDomainId(domainId);
@@ -846,23 +917,43 @@ public class MetricViewServiceImpl implements MetricViewService {
     } else {
       throw new IllegalArgumentException("target.kind: expected object or draft");
     }
+    boolean everPublished = existing
+        && (metric.isPreviouslyPublished() || MetricView.STATUS_PUBLISHED.equals(metric.getStatus()));
+    boolean neverPublished = !everPublished;
     JSONObject values = request.getJSONObject("values");
     // A stored metric and a refresh carry no verdict; an incoming draft is checked and its errors returned with it.
     List<ObjectNode> errors = List.of();
     JSONObject current = PanelFormFields.definitionValues(metric, !existing);
     FunctionForm.labelColumnsFromAnalysis(current.getJSONObject("function"));
+    boolean hasIncomingValues = values != null;
     if (values == null) {
       values = current;
     } else {
       // Submitted values are laid over the current definition: a field a draft leaves out keeps its value.
       values = PanelFormFields.withDraft(current, values);
-      if (request.get("changedField") == null) errors = MetricViewForm.fieldErrors(values);
+    }
+    boolean needsPublicationAccess = neverPublished && MetricView.STATUS_PUBLISHED.equals(values.getString("status"));
+    AuthorizationPolicies.FirstPublicationOptions publicationOptions = null;
+    if (needsPublicationAccess) {
+      publicationOptions = firstPublication.firstPublicationOptions(subject, GovernancePanelCopy.of(lang));
+      if (values.get("publicationAccess") == null) {
+        values.put("publicationAccess", JSONObject.of("kind", "self"));
+      } else if (values.get("publicationAccess") instanceof JSONObject access
+          && !"policy".equals(access.getString("kind"))) {
+        access.remove("policyId");
+      }
+    } else {
+      values.remove("publicationAccess");
+    }
+    if (hasIncomingValues && request.get("changedField") == null) {
+      errors = MetricViewForm.fieldErrors(values, needsPublicationAccess, publicationOptions, lang, langService);
     }
     String readOnlyReason = null;
     if (metric.isWorkflowPending()) readOnlyReason = langService.get(lang, "PanelForm.readOnly.workflowPending");
     else if (MetricView.ORIGIN_SYSTEM.equals(metric.getOrigin()))
       readOnlyReason = langService.get(lang, "MetricView.cannotModifySystem");
-    return MetricViewForm.describe(values, errors, readOnlyReason, lang, langService);
+    return MetricViewForm.describe(
+        values, errors, readOnlyReason, neverPublished, needsPublicationAccess, publicationOptions, lang, langService);
   }
 
   @Override
@@ -874,6 +965,7 @@ public class MetricViewServiceImpl implements MetricViewService {
     List<StatusResult> results = new ArrayList<>();
     for (String id : new LinkedHashSet<>(ids)) {
       try {
+        if (MetricView.STATUS_PUBLISHED.equals(status)) explainBeforePublishing(domainId, id, subject, lang);
         MetricView saved = new TransactionTemplate(transactionManager).execute(transaction -> {
           metricViewDao.lock(id, domainId);
           MetricView metric = queryById(id, domainId);
@@ -893,6 +985,14 @@ public class MetricViewServiceImpl implements MetricViewService {
       }
     }
     return results;
+  }
+
+  /** Publishing explains the metric's function before the status transaction, which only checks readiness. */
+  private void explainBeforePublishing(String domainId, String id, SubjectContext subject, String lang) {
+    MetricView current = queryById(id, domainId);
+    if (current == null) return; // The status transaction reports the missing metric.
+    definitions.require(subject, access(current, Verb.EDIT));
+    explanations.ensure(current.getFunction(), lang);
   }
 
   private static String failureMessage(Exception error) {
@@ -1068,7 +1168,7 @@ private MetricViewContent generateContent(JSONArray rows, PythonExecuteResult ex
     String domain = user.getDomainId();
     Function storedFunction = stored != null ? stored.getFunction()
         : function.getId() == null ? null : functionDao.queryById(function.getId());
-    if (resolveBindings) validateBindings(function, metric.getBindings(), BindingErrorField.NONE);
+    if (resolveBindings) validateBindings(function, metric.getBindings(), BindingErrorField.NONE, lang);
     JSONObject values = resolveBindings ? subjectValues.metricParameters(metric, bindingId, param, user)
         : subjectValues.resolveValues(MetricViewBindings.values(function), user);
     MetricViewBindings.validateValues(function, values);
@@ -1096,8 +1196,7 @@ private MetricViewContent generateContent(JSONArray rows, PythonExecuteResult ex
 
   private void requireTrial(User user, MetricView stored) {
     var subject = definitions.subject(user);
-    if (stored == null) definitions.require(subject, new Create(Kind.METRIC));
-    else definitions.require(subject, access(stored, Verb.EDIT));
+    definitions.requireSave(subject, Kind.METRIC, stored == null ? null : access(stored, Verb.EDIT));
   }
 
   private Object[] executeDefinition(MetricView metric, String bindingId, JSONObject param, String lang, User user,
@@ -1106,7 +1205,7 @@ private MetricViewContent generateContent(JSONArray rows, PythonExecuteResult ex
     Function function = metric.getFunction();
     function.setFiles(FunctionPackage.accept(function.getFiles(), function.getParameters(), lang));
     FunctionCodeExplanationValidator.requireReady(function, domainClassDefs(user.getDomainId()));
-    validateBindings(function, metric.getBindings(), BindingErrorField.NONE);
+    validateBindings(function, metric.getBindings(), BindingErrorField.NONE, lang);
     JSONObject values = subjectValues.metricParameters(metric, bindingId, param, user);
     Function execution = MetricViewBindings.executionFunction(function, values);
     return abcProgramService.execute(UUID.randomUUID().toString(), execution, user.getId(), permission, target.sandboxId(), lang, timeoutMinutes, user.getDomainId(), new ABCProgramService.ExecutionContext(null, null, target));
@@ -1135,7 +1234,7 @@ private MetricViewContent generateContent(JSONArray rows, PythonExecuteResult ex
     Function function = Objects.requireNonNull(metric.getFunction(), "Function is required");
     if (!Function.OPERATION_READ.equals(function.getOperation()))
       throw new OwnerRefusal("METRIC_VIEW_FUNCTION_INVALID", "MetricView requires a read Function");
-    FunctionForm.requireValidParametersForOperation(function, "/function");
+    FunctionForm.requireValidParametersForOperation(function, "/function", lang, langService);
     if (function.getId() != null) {
       Function stored = functionDao.queryById(function.getId());
       if (stored == null || !domain.equals(stored.getDomainId()) || !Function.OPERATION_READ.equals(stored.getOperation()))

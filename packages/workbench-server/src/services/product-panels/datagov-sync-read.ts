@@ -1,7 +1,7 @@
 import { APPLICATION } from "@ontomato/contracts/platform-object-types";
 import { runtimeJsonObjectSchema } from "@ontomato/contracts/agent-runtime-values";
 import { AGENT_EXECUTION_HEADER } from "@ontomato/contracts/agent-runtime-business-callbacks";
-import { createDatagovSyncReader } from "../../api/routes/datagov-sync";
+import { createDatagovSyncReader } from "../datagov-sync-reader";
 import { HttpError } from "../../utils/errors";
 import { ownerReadRegistration } from "./registered-data-read";
 

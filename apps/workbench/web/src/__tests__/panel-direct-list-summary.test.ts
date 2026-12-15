@@ -2,16 +2,16 @@ import { afterEach, expect, it, vi } from "vitest";
 import { createApp, h, nextTick, ref } from "vue";
 import { createI18n } from "vue-i18n";
 import ElementPlus from "element-plus";
-import publicEn from "@ontomato/workbench-ui/locales/en";
+import publicEn from "@ontomato/platform-core/locales/en";
 import type { DirectPanelManifest } from "@ontomato/contracts/panel-manifest";
 import type { DirectProjection } from "@ontomato/contracts/product-panels";
 import type { ProductPanelReadResponse } from "@ontomato/contracts/panel-host";
 import { TRIGGER } from "@ontomato/contracts/panel-client-requests";
-import { createDirectPanelInstance } from "../../../../../packages/apps-sdk/src/panel/direct";
-import PanelMember from "../../../../../packages/apps-sdk/src/panel/PanelMember.vue";
-import { createPanelText } from "../../../../../packages/apps-sdk/src/panel/text";
+import { createDirectPanelInstance } from "@ontomato/panel-runtime/core/direct";
+import PanelMember from "@ontomato/panel-runtime/core/PanelMember.vue";
+import { createPanelText } from "@ontomato/panel-runtime/core/text";
 import { noOperations } from "./panel-frame";
-import type { PanelMemberReadRequest } from "../../../../../packages/apps-sdk/src/panel/direct";
+import type { PanelMemberReadRequest } from "@ontomato/panel-runtime/core/direct";
 
 /*
  * Direct-rendered ObjectList and ObjectSummary (design 4.2): the instance reads each member's named datum (`rows`,
@@ -171,7 +171,7 @@ it("draws loading, empty, forbidden and error states through DataState for both 
 
   // Forbidden on list, error on summary
   resolveRows({ status: "forbidden" });
-  resolveRecord({ status: "error", message: "Schedule backend timed out" });
+  resolveRecord({ status: "error", error: { code: "PANEL_READ_FAILED", message: "Schedule backend timed out" } });
   await vi.waitFor(() => {
     expect(element.querySelector(".sdk-object-list [data-state='forbidden']")?.textContent).toContain("You do not have access to this");
     expect(element.querySelector(".sdk-object-summary [role='alert']")?.textContent).toBe("Schedule backend timed out");
@@ -369,7 +369,7 @@ it("renders ObjectList dot status style and ObjectSummary article layout with ce
           tags: { tags: ["Business"] },
         }]);
       }
-      if (missingRecord) return { status: "error", message: "Not found" };
+      if (missingRecord) return { status: "error", error: { code: "PANEL_READ_FAILED", message: "Not found" } };
       if (emptyBody) return ready({
         primaryKey: "t-1",
         label: "Refund policy",

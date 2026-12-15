@@ -44,7 +44,7 @@ class LiveInstanceGraphTest {
         var config = new BusinessConfig(); config.setDataAdapter("postgresql");
         when(configs.get("test")).thenReturn(config);
         when(admin.getJSONRule("test")).thenReturn(JSONObject.parseObject("""
-             {"classDef":[{"className":"/univ_demo/org","inStarChart":false,"attrs":[
+             {"classDef":[{"className":"/univ_demo/org","attrs":[
                {"name":"id","primaryKey":true},{"name":"name","bizzkey":true}]}],
               "relationship_rule":{"parent":{"fromclass":"/univ_demo/org","toclass":"/univ_demo/org","fromField":"parent_id","toField":"id"}}}
             """));
@@ -257,13 +257,13 @@ class LiveInstanceGraphTest {
         when(configs.get("test")).thenReturn(new BusinessConfig());
         when(admin.getJSONRule("test")).thenReturn(JSONObject.parseObject("""
             {"classDef":[
-              {"className":"A","inStarChart":true,"attrs":[{"name":"id","primaryKey":true}]},
-              {"className":"B","inStarChart":false,"attrs":[{"name":"id","primaryKey":true}]},
+              {"className":"A","attrs":[{"name":"id","primaryKey":true}]},
+              {"className":"B","attrs":[{"name":"id","primaryKey":true}]},
               {"className":"Empty","attrs":[{"name":"id","primaryKey":true}]}],
              "relationship_rule":{}}
             """));
         when(adapters.create(any(), any())).thenReturn(adapter);
-        var limits = new java.util.LinkedHashMap<String, Integer>();
+        var limits = new java.util.concurrent.ConcurrentHashMap<String, Integer>();
         when(adapter.executeDsl(anyString(), anyString(), any(), anyList())).thenAnswer(call -> {
             JSONObject step = JSON.parseArray(call.getArgument(0, String.class)).getJSONObject(0)
                     .getJSONObject("answer").getJSONArray("steps").getJSONObject(0);
@@ -493,8 +493,9 @@ class LiveInstanceGraphTest {
 
         // 2. getClassAndCount delegates to the same LiveInstanceGraph.statistics fault-isolation pipeline.
         var langService = mock(LangService.class);
+        String missingTableHint = "The physical table or view for this object type does not exist in the data source yet. Create the physical table in the data source, or bind this object type to an existing table or view.";
         when(langService.get("en", "panels.objectDetail.classTableNotFound"))
-                .thenReturn("The backing table or view for this object type does not exist in the data source.");
+                .thenReturn(missingTableHint);
         var dataService = new DataServiceImpl();
         ReflectionTestUtils.setField(dataService, "liveInstanceGraph", graph);
         ReflectionTestUtils.setField(dataService, "langService", langService);
@@ -518,7 +519,7 @@ class LiveInstanceGraphTest {
         assertNull(countByClass.get("workflow_run").get("count"));
         assertEquals("CLASS_TABLE_NOT_FOUND", countByClass.get("workflow_run").get("reasonCode"));
         assertEquals(
-                "The backing table or view for this object type does not exist in the data source.",
+                missingTableHint,
                 countByClass.get("workflow_run").get("reason"));
 
         // 3. Domain-wide search skips unreadable classes; explicit search on a broken class reports the failure code.

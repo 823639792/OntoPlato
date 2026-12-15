@@ -13,11 +13,14 @@ import io.ontomato.dataengine.core.bean.User;
 import io.ontomato.dataengine.dao.KnowledgeEntity;
 import io.ontomato.dataengine.service.KnowledgeService;
 import io.ontomato.dataengine.service.KnowledgeTagConfig;
+import io.ontomato.dataengine.paneloperations.PanelOperationCatalog.Declaration;
+import io.ontomato.dataengine.paneloperations.PanelOperationCommonCopy;
 import io.ontomato.dataengine.panelreads.WorkbenchPanelRead;
 import io.ontomato.dataengine.service.OwnerRefusal;
 import io.ontomato.dataengine.service.agent.PendingKnowledgeService;
 import io.ontomato.dataengine.service.authorization.ManagementRequestAccess;
 import io.ontomato.dataengine.service.authorization.ManagementOperations;
+import io.ontomato.dataengine.util.DslUtil;
 import io.ontomato.dataengine.util.SystemUtils;
 
 import lombok.extern.slf4j.Slf4j;
@@ -25,14 +28,13 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.i18n.LocaleContextHolder;
-import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Component;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.ResponseBody;
 import org.springframework.web.bind.annotation.RestController;
-import org.springframework.web.server.ResponseStatusException;
 
 import com.alibaba.fastjson2.JSONArray;
 import com.alibaba.fastjson2.JSONObject;
@@ -43,6 +45,8 @@ import io.ontomato.dataengine.service.LangService;
 import io.ontomato.dataengine.service.sys.bean.permission.UserDataPermission;
 import io.ontomato.dataengine.config.ControllerConst;
 import org.springframework.web.bind.annotation.RequestHeader;
+
+import static io.ontomato.dataengine.controller.BusinessKnowledgePanelOperations.*;
 
 @Slf4j
 @RestController
@@ -90,26 +94,6 @@ public class AdminController {
 			if (strDataSetDesc !=null && !"".equals(strDataSetDesc)) {
 				User user = SystemUtils.getCurUser();
 				adminService.setDataSetDesc(strDataSetDesc, user);
-			}
-			ret.put("success", true);
-		} catch (Exception e) {
-			ret.put("success", false);
-			ret.put("message", e.getMessage());
-		}
-		return ret;
-	}
-	
-	@ManagementEndpoint(OntologyModelController.Operations.CHANGE)
-	@PostMapping("/admin/editClassInStarChart")
-    @ResponseBody
-    public JSONObject editClassInStarChart(@RequestBody JSONObject param) {
-		JSONObject ret = new JSONObject();
-		try {
-			String className = param.getString("className").trim();
-			boolean inStarChart = param.getBoolean("inStarChart");
-			if (!"".equals(className)) {
-				User user = SystemUtils.getCurUser();
-				adminService.setClassInStarChart(className, inStarChart, user);
 			}
 			ret.put("success", true);
 		} catch (Exception e) {
@@ -247,6 +231,7 @@ public class AdminController {
 					var definition = new JSONObject(classes.getJSONObject(i));
 					definition.put("displayLabel", OntologyModelService.objectTypeLabel(
 							definition.getString("className"), definition.getString("showName")));
+					definition.put("primaryKeyField", DslUtil.getPrimaryKey(definition));
 					labelledClasses.add(definition);
 				}
 				metadata.put("classDef", labelledClasses);
@@ -399,27 +384,31 @@ public class AdminController {
     public JSONObject addBussinessKnowledge(@RequestHeader(ControllerConst.LANG_HEADER_KEY) String lang, @RequestBody JSONObject param) {
 		JSONObject ret = new JSONObject();
 		try {
-			// Fields the request leaves out take a new entry's defaults.
-			JSONObject values = BussinessKnowledgeForm.values(null, param);
-			String knowledgeID = values.getString("knowledgeID");
-			String knowledgeTitle = values.getString("knowledgeTitle").trim();
-			String bk = values.getString("knowledgeText").trim();
-			int status = values.getInteger("status");
-			List<String> listknowledgeTags = values.getList("knowledgeTags", String.class);
-			// The content is what gets embedded and recalled; an entry without it is refused instead of reported as saved.
-			if ("".equals(bk)) {
-				throw new Exception(langService.get(lang, "Admin.knowledge.textRequired"));
-			}
-			User user = SystemUtils.getCurUser();
-			String storedID = knowledgeService.addBussinessKnowledge(knowledgeID, knowledgeTitle,bk,status,listknowledgeTags, user);
+			String storedID = createKnowledge(lang, param);
 			ret.put("success", true);
 			// A create answers the entry it stored: a page that filled a draft of it records that object for the draft.
 			ret.put("data", new JSONObject().fluentPut("id", storedID));
-		} catch (Exception e) {
-			ret.put("success", false);
-			ret.put("message", e.getMessage());
+		} catch (OwnerRefusal e) {
+			e.writeTo(ret);
 		}
 		return ret;
+	}
+
+	private String createKnowledge(String lang, JSONObject param) {
+		// Fields the request leaves out take a new entry's defaults.
+		JSONObject values = BussinessKnowledgeForm.values(null, param);
+		String knowledgeID = values.getString("knowledgeID");
+		String knowledgeTitle = values.getString("knowledgeTitle") == null ? "" : values.getString("knowledgeTitle").trim();
+		String bk = values.getString("knowledgeText") == null ? "" : values.getString("knowledgeText").trim();
+		int status = values.getInteger("status");
+		List<String> listknowledgeTags = values.getList("knowledgeTags", String.class);
+		BussinessKnowledgeForm.requireValidTitle(knowledgeTitle, lang, langService);
+		// The content is what gets embedded and recalled; an entry without it is refused instead of reported as saved.
+		if ("".equals(bk)) {
+			throw new OwnerRefusal(SAVE_REFUSED, langService.get(lang, "Admin.knowledge.textRequired"));
+		}
+		User user = SystemUtils.getCurUser();
+		return knowledgeService.addBussinessKnowledge(knowledgeID, knowledgeTitle, bk, status, listknowledgeTags, user);
 	}
 	
 	@ManagementEndpoint(Operations.KNOWLEDGE_CHANGE)
@@ -428,53 +417,167 @@ public class AdminController {
     public JSONObject editBussinessKnowledge(@RequestHeader(ControllerConst.LANG_HEADER_KEY) String lang, @RequestBody JSONObject param) {
 		JSONObject ret = new JSONObject();
 		try {
-			String knowledgeID = param.getString("knowledgeID");
-			// Without an ID there is nothing to edit; it is refused instead of reported as saved.
-			if (knowledgeID == null || knowledgeID.isBlank()) {
-				throw new Exception(langService.get(lang, "Admin.knowledge.idRequired"));
-			}
-			User user = SystemUtils.getCurUser();
-			KnowledgeEntity current = knowledgeService.getBussinessKnowledge(user.getDomainId()).get(knowledgeID);
-			if (current == null) {
-				throw new Exception("Business knowledge not found in the current domain");
-			}
-			// Fields the request leaves out keep the entry's current values.
-			JSONObject values = BussinessKnowledgeForm.values(current, param);
-			String knowledgeTitle = values.getString("knowledgeTitle").trim();
-			String bk = values.getString("knowledgeText").trim();
-			int status = values.getInteger("status");
-			List<String> listknowledgeTags = values.getList("knowledgeTags", String.class);
-			if ("".equals(bk)) {
-				throw new Exception(langService.get(lang, "Admin.knowledge.textRequired"));
-			}
-			knowledgeService.editBussinessKnowledge(knowledgeID,knowledgeTitle, bk,status,listknowledgeTags, user);
+			updateKnowledge(lang, param);
 			ret.put("success", true);
-		} catch (Exception e) {
-			ret.put("success", false);
-			ret.put("message", e.getMessage());
+		} catch (OwnerRefusal e) {
+			e.writeTo(ret);
 		}
 		return ret;
 	}
+
+	private void updateKnowledge(String lang, JSONObject param) {
+		String knowledgeID = param.getString("knowledgeID");
+		// Without an ID there is nothing to edit; it is refused instead of reported as saved.
+		if (knowledgeID == null || knowledgeID.isBlank()) {
+			throw new OwnerRefusal(SAVE_REFUSED, langService.get(lang, "Admin.knowledge.idRequired"));
+		}
+		User user = SystemUtils.getCurUser();
+		KnowledgeEntity current = knowledgeService.getBussinessKnowledge(user.getDomainId()).get(knowledgeID);
+		if (current == null) {
+			throw new OwnerRefusal(UNAVAILABLE, "Business knowledge not found in the current domain");
+		}
+		// Fields the request leaves out keep the entry's current values.
+		JSONObject values = BussinessKnowledgeForm.values(current, param);
+		String knowledgeTitle = values.getString("knowledgeTitle") == null ? "" : values.getString("knowledgeTitle").trim();
+		String bk = values.getString("knowledgeText") == null ? "" : values.getString("knowledgeText").trim();
+		int status = values.getInteger("status");
+		List<String> listknowledgeTags = values.getList("knowledgeTags", String.class);
+		BussinessKnowledgeForm.requireValidTitle(knowledgeTitle, lang, langService);
+		if ("".equals(bk)) {
+			throw new OwnerRefusal(SAVE_REFUSED, langService.get(lang, "Admin.knowledge.textRequired"));
+		}
+		knowledgeService.editBussinessKnowledge(knowledgeID, knowledgeTitle, bk, status, listknowledgeTags, user);
+	}
 	
 	@ManagementEndpoint(Operations.KNOWLEDGE_CHANGE)
-	@PostMapping("/admin/delBussinessKnowledge")
+	@PostMapping(DELETE_PATH)
     @ResponseBody
     public JSONObject delBussinessKnowledge(@RequestHeader(ControllerConst.LANG_HEADER_KEY) String lang, @RequestBody JSONObject param) {
 		JSONObject ret = new JSONObject();
 		try {
 			String knowledgeID = param.getString("knowledgeID");
 			if (knowledgeID == null || knowledgeID.isBlank()) {
-				throw new Exception(langService.get(lang, "Admin.knowledge.idRequired"));
+				throw new OwnerRefusal(DELETE_REFUSED, langService.get(lang, "Admin.knowledge.idRequired"));
 			}
 			User user = SystemUtils.getCurUser();
 			knowledgeService.delBussinessKnowledge(knowledgeID, user);
 			ret.put("success", true);
-		} catch (Exception e) {
-			ret.put("success", false);
-			ret.put("message", e.getMessage());
+		} catch (OwnerRefusal e) {
+			e.writeTo(ret);
 		}
 		return ret;
 	}
+
+    public static List<Declaration> businessKnowledgePanelOperations() {
+        return BusinessKnowledgePanelOperations.declarations();
+    }
+
+    @ManagementEndpoint(Operations.KNOWLEDGE_CHANGE)
+    @PostMapping(PATH + "/save")
+    public ResponseEntity<JSONObject> savePanelKnowledge(
+            @RequestHeader(value = ControllerConst.LANG_HEADER_KEY, required = false) String lang,
+            @RequestBody SaveCall call) {
+        if (call == null || call.target() == null)
+            throw invalidInput("target");
+        var values = submittedValues(call.input());
+        var target = call.target();
+        boolean draft = target.draft();
+        String id = draft ? "" : target.selectedId();
+        var locale = LocaleContextHolder.getLocale();
+        String language = lang == null || lang.isBlank() ? locale.toLanguageTag() : lang;
+        if (values.containsKey("knowledgeID") && !id.equals(values.get("knowledgeID"))) {
+            return ResponseEntity.badRequest().body(PanelOperationCommonCopy.idMismatchRefusal(draft, locale));
+        }
+        try {
+            if (draft) {
+                return ResponseEntity.ok(ownerSuccess(JSONObject.of("id", createKnowledge(language, values))));
+            }
+            values.put("knowledgeID", id);
+            updateKnowledge(language, values);
+            return ResponseEntity.ok(ownerSuccess(JSONObject.of()));
+        } catch (OwnerRefusal e) {
+            return ResponseEntity.ok(ownerRefusal(e));
+        }
+    }
+
+    @ManagementEndpoint(Operations.KNOWLEDGE_CHANGE)
+    @PostMapping(PATH + "/approve")
+    public ResponseEntity<JSONObject> approvePanelKnowledge(
+            @RequestHeader(value = ControllerConst.LANG_HEADER_KEY, required = false) String lang,
+            @RequestBody ApproveCall call) {
+        if (call == null || call.target() == null)
+            throw invalidInput("target");
+        String id = call.target().selectedId();
+        var locale = LocaleContextHolder.getLocale();
+        String language = lang == null || lang.isBlank() ? locale.toLanguageTag() : lang;
+        User user = SystemUtils.getCurUser();
+        try {
+            KnowledgeEntity entry = readKnowledgeEntries(user.getDomainId()).get(id);
+            if (entry == null) {
+                return ResponseEntity.ok(ownerRefusal(APPROVE_REFUSED, outsideDomain(locale, id)));
+            }
+            BusinessKnowledgePanelReads.requireCompleteTags(entry.getKnowledgeTags());
+            String reason = approvalRefusal(locale, entry.getStatus());
+            if (reason != null) {
+                return ResponseEntity.ok(ownerRefusal(APPROVE_REFUSED, reason));
+            }
+            String knowledgeTitle = entry.getKnowledgeTitle() == null ? "" : entry.getKnowledgeTitle().trim();
+            String knowledgeText = entry.getKnowledgeText() == null ? "" : entry.getKnowledgeText().trim();
+            BussinessKnowledgeForm.requireValidTitle(knowledgeTitle, language, langService);
+            if (knowledgeText.isEmpty()) {
+                throw new OwnerRefusal(APPROVE_REFUSED, langService.get(language, "Admin.knowledge.textRequired"));
+            }
+            List<String> tags = entry.getKnowledgeTags() == null ? List.of() : entry.getKnowledgeTags();
+            knowledgeService.editBussinessKnowledge(id, knowledgeTitle, knowledgeText, 1, tags, user);
+            return ResponseEntity.ok(ownerSuccess(JSONObject.of()));
+        } catch (OwnerRefusal e) {
+            return ResponseEntity.ok(ownerRefusal(e));
+        }
+    }
+
+    record PanelKnowledgeId(String id) {}
+
+    @ManagementEndpoint(Operations.KNOWLEDGE_READ)
+    @PostMapping(PATH + "/record")
+    public JSONObject panelKnowledgeRecord(@RequestBody PanelKnowledgeId input) {
+        if (input.id() == null || input.id().isEmpty())
+            throw invalidInput("id");
+        var snapshot = panelKnowledgeSnapshot();
+        if (!snapshot.getBooleanValue("success")) return snapshot;
+        var entry = snapshot.getJSONObject("data").getJSONObject(input.id());
+        return entry == null ? refusal(UNAVAILABLE, outsideDomain(LocaleContextHolder.getLocale(), input.id()))
+                : JSONObject.of("success", true, "data", JSONObject.of("label", entry.getString("knowledgeTitle")));
+    }
+
+    @ManagementEndpoint(Operations.KNOWLEDGE_READ)
+    @PostMapping(PATH + "/inspect-delete")
+    public JSONObject inspectPanelKnowledgeDelete(@RequestBody SelectedCalls calls) {
+        var ids = calls.ids();
+        var snapshot = panelKnowledgeSnapshot();
+        if (!snapshot.getBooleanValue("success")) return snapshot;
+        var entries = snapshot.getJSONObject("data");
+        var locale = LocaleContextHolder.getLocale();
+        var objects = new ArrayList<JSONObject>(ids.size());
+        for (String id : ids) {
+            var entry = entries.getJSONObject(id);
+            if (entry == null) return refusal(UNAVAILABLE, outsideDomain(locale, id));
+            objects.add(JSONObject.of("target", JSONObject.of("objectType", BussinessKnowledgeForm.OBJECT_TYPE, "primaryKey", id),
+                    "label", entry.getString("knowledgeTitle")));
+        }
+        return JSONObject.of("success", true, "data", JSONObject.of("objects", objects, "total", ids.size(),
+                "summary", text(locale, DELETE_IMPACT).replace("{count}", Integer.toString(ids.size()))));
+    }
+
+    private JSONObject panelKnowledgeSnapshot() {
+        var snapshot = getBussinessKnowledge(new JSONObject());
+        if (snapshot.getBooleanValue("success")) {
+            for (Object value : snapshot.getJSONObject("data").values()) {
+                var entry = (JSONObject) value;
+                BusinessKnowledgePanelReads.requireCompleteTags(entry.getList("knowledgeTags", String.class));
+            }
+        }
+        return snapshot;
+    }
 	
 	@Bean
 	WorkbenchPanelRead businessKnowledgePanelCount(ManagementRequestAccess management) {
@@ -542,14 +645,25 @@ public class AdminController {
     }
 
     @Bean
-    WorkbenchPanelRead businessKnowledgePanelApprovalStatuses(ManagementRequestAccess management) {
-        return new WorkbenchPanelRead(BussinessKnowledgeForm.OBJECT_TYPE, "approvalStatuses", (subject, parameters) -> {
+    WorkbenchPanelRead businessKnowledgePanelApprovalRefusals(ManagementRequestAccess management) {
+        return new WorkbenchPanelRead(BussinessKnowledgeForm.OBJECT_TYPE, REFUSAL_READ, (subject, parameters) -> {
             management.require(subject, Operations.KNOWLEDGE_READ);
-            if (!(parameters.get("ids") instanceof List<?> ids) || ids.isEmpty()
-                    || ids.stream().anyMatch(id -> !(id instanceof String key) || key.isEmpty()))
-                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Expected nonempty business knowledge ids");
-            return knowledgeService.approvalStatuses(subject.identity().domainId(), ids.stream().map(String.class::cast).toList());
+            if (!APPROVE.equals(parameters.get("operation"))) {
+                throw invalidInput("approvalInspection");
+            }
+            var statuses = knowledgeService.approvalStatuses(
+                    subject.identity().domainId(), approvalIds(parameters.get("primaryKeys")));
+            var locale = LocaleContextHolder.getLocale();
+            return statuses.stream().map(status -> approvalRefusal(locale, status)).toList();
         });
+    }
+
+    private static List<String> approvalIds(Object value) {
+        if (!(value instanceof List<?> ids) || ids.isEmpty()
+                || ids.stream().anyMatch(id -> !(id instanceof String key) || key.isEmpty())) {
+            throw invalidInput("approvalIds");
+        }
+        return ids.stream().map(String.class::cast).toList();
     }
 
     @Bean
@@ -565,7 +679,9 @@ public class AdminController {
     private WorkbenchPanelRead businessKnowledgeFormRead(ManagementRequestAccess management, boolean draft) {
         return WorkbenchPanelRead.form(BussinessKnowledgeForm.OBJECT_TYPE, draft, (request, lang, subject) -> {
             management.require(subject, Operations.KNOWLEDGE_READ);
-            return readKnowledgeForm(lang, subject.identity().domainId(), request).fluentPut("errors", List.of());
+            JSONObject form = readKnowledgeForm(lang, subject.identity().domainId(), request);
+            form.putIfAbsent("errors", List.of());
+            return form;
         });
     }
 

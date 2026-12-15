@@ -36,6 +36,7 @@ import jakarta.servlet.ServletException;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
@@ -43,6 +44,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.context.support.GenericApplicationContext;
+import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.http.MediaType;
 import org.springframework.http.converter.json.MappingJackson2HttpMessageConverter;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -114,6 +116,41 @@ class AdminCountBoundaryTest {
         when(authorization.decide(subject, operation)).thenReturn(new Decision(true, null, null));
         when(knowledge.countBusinessKnowledge("current-domain")).thenReturn(3);
         assertEquals(Map.of("rows", List.of(), "total", 3), read.read(subject, params));
+    }
+
+    @Test
+    void approvalRefusalsReadRequiresKnowledgeAccessAndKeepsStatusOrderForTheSelectedIds() {
+        var authorization = mock(AuthorizationService.class);
+        var subject = new SubjectContext(new VerifiedIdentity("current-domain", "reader", CredentialLimit.UNRESTRICTED),
+                null, Map.of(), Set.of(), Set.of());
+        var management = new ManagementRequestAccess(null, authorization, null);
+        var refusalRead = controller.businessKnowledgePanelApprovalRefusals(management);
+        assertEquals("platform:BusinessKnowledge", refusalRead.type());
+        assertEquals("approvalRefusals", refusalRead.name());
+        var readPermission = new Management("business-knowledge.read");
+        var ids = List.of("approved", "missing", "pending", "approved");
+        var refusalParams = Map.<String, Object>of("domainId", "other-domain", "operation", "knowledge.approve", "primaryKeys", ids);
+        when(authorization.decide(subject, readPermission)).thenReturn(new Decision(false, "MANAGEMENT_FORBIDDEN", "denied"));
+        assertEquals(403, assertThrows(ResponseStatusException.class, () -> refusalRead.handler().read(subject, refusalParams)).getStatusCode().value());
+        verifyNoInteractions(knowledge);
+
+        when(authorization.decide(subject, readPermission)).thenReturn(new Decision(true, null, null));
+        var statuses = Arrays.asList(1, null, 0, 1);
+        when(knowledge.approvalStatuses("current-domain", ids)).thenReturn(statuses);
+        LocaleContextHolder.setLocale(Locale.ENGLISH);
+        try {
+            String approved = "This business knowledge entry is already approved.";
+            assertEquals(Arrays.asList(approved, "Business knowledge does not exist or has been deleted.", null, approved),
+                    refusalRead.handler().read(subject, refusalParams));
+            LocaleContextHolder.setLocale(Locale.SIMPLIFIED_CHINESE);
+            assertEquals("需要提供业务知识审批检查", assertThrows(ResponseStatusException.class,
+                    () -> refusalRead.handler().read(subject, Map.of("operation", "knowledge.delete", "primaryKeys", List.of("a")))).getReason());
+            assertEquals("需要提供非空的业务知识 ID 列表，且每个 ID 都不能为空", assertThrows(ResponseStatusException.class,
+                    () -> refusalRead.handler().read(subject, Map.of("operation", "knowledge.approve", "primaryKeys", List.of()))).getReason());
+        } finally {
+            LocaleContextHolder.resetLocaleContext();
+        }
+        verify(knowledge).approvalStatuses("current-domain", ids);
     }
 
     @Test
@@ -374,6 +411,7 @@ class AdminCountBoundaryTest {
                 .andExpect(jsonPath("$.success").value(true))
                 .andExpect(jsonPath("$.data.classDef[0].showName").value("  Room title  "))
                 .andExpect(jsonPath("$.data.classDef[0].displayLabel").value("Room title"))
+                .andExpect(jsonPath("$.data.classDef[0].primaryKeyField").value("id"))
                 .andExpect(jsonPath("$.data.classDef[1].classDesc").value("Orders"))
                 .andExpect(jsonPath("$.data.classDef[1].displayLabel").value("Order"))
                 .andExpect(jsonPath("$.data.classDef[2].displayLabel").value("Empty"));

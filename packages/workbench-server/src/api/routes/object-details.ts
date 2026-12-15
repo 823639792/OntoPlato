@@ -1,3 +1,4 @@
+import { workbenchManagement, workbenchRoutePath } from "@ontomato/contracts/workbench-management";
 import {
   objectDetailClassParamsSchema, objectDetailPanelParamsSchema,
   saveObjectDetailValuesSchema,
@@ -16,7 +17,7 @@ export const objectDetailsRouter = Router();
 objectDetailsRouter.get("/by-panel/:panelId", wrap(async (req, res) => {
   const { owner, credentials } = context(req);
   const { panelId } = objectDetailPanelParamsSchema.parse(req.params);
-  const panel = await requireDetailPanel(owner.domainId, panelId);
+  const panel = await requireDetailPanel(owner.domainId, panelId, credentials.locale);
   await requireCurrentDefinitionUse("panel", panel, owner.domainId, credentials);
   const classNames = await classesUsingDetailPanel(owner.domainId, panelId);
   res.json({ classNames } satisfies ObjectDetailUsedByResponse);
@@ -29,7 +30,7 @@ objectDetailsRouter.get("/:className", wrap(async (req, res) => {
   res.json({ panelId: resolution.kind === "configured" ? resolution.panelId : null } satisfies ObjectDetailResponse);
 }));
 
-objectDetailsRouter.put("/:className", wrap(async (req, res) => {
+objectDetailsRouter.put(workbenchRoutePath(workbenchManagement.objectDetailsChange.routes.save, "/api/object-details"), wrap(async (req, res) => {
   const { owner, credentials } = context(req);
   const { className } = objectDetailClassParamsSchema.parse(req.params);
   const { panelId } = saveObjectDetailValuesSchema.parse(req.body);
@@ -38,7 +39,7 @@ objectDetailsRouter.put("/:className", wrap(async (req, res) => {
   res.json({ panelId: panelId || null } satisfies ObjectDetailResponse);
 }));
 
-objectDetailsRouter.delete("/:className", wrap(async (req, res) => {
+objectDetailsRouter.delete(workbenchRoutePath(workbenchManagement.objectDetailsChange.routes.delete, "/api/object-details"), wrap(async (req, res) => {
   const { owner, credentials } = context(req);
   const { className } = objectDetailClassParamsSchema.parse(req.params);
   await clearObjectDetail(owner, credentials, className);

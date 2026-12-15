@@ -1,5 +1,6 @@
 // Shared external client source. Edition distributions generate this file without changes.
 import fs from "node:fs";
+import { executeStandaloneAction } from "./action-execution.mjs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 
@@ -166,113 +167,22 @@ export async function analystCommand(cfg, argv, headers = {}) {
   );
   if (command === "agent") return agentChannelCommand(cfg,args,headers);
   if (command === "run") return runAction(ontology, args, headers);
-  if (command === "pending") return pending(ontology, args, headers);
   if (command === "actions") return listActions(ontology, await commandHeaders(headers));
-  throw new Error("Commands: pending, actions, run, agent");
+  throw new Error("Commands: actions, run, agent");
 }
 
-/**
- * Turn a platform refusal into the reason a person can act on.
- *
- * The executor checks three layers in order, and each has its own message. Left untranslated they
- * all read as "failed", which sends the caller to the wrong place: a missing grant is an admin
- * question, "not your turn" is a business-state question, and a data-permission refusal is neither.
- */
-function explainActionError(message) {
-  const text = String(message ?? "");
-  if (/No role grants this action/i.test(text))
-    return "No current role grant allows this action. Check the direct grant or the active workflow revision.";
-  if (/preconditions are not met/i.test(text))
-    return "Business precondition failed: " + text.replace(/^.*?preconditions are not met:\s*/i, "");
-  if (/Action\.targetOutsideScope|not readable or is outside the granted scope/i.test(text))
-    return "You cannot read this target or it is outside the scope granted to your role.";
-  if (/class is outside the authorized scope|field is outside the authorized scope/i.test(text))
-    return "Your role lacks data permission for this object class; the platform refused the read this step needs.";
-  if (/not published|Action\.notPublished/i.test(text)) return "This action is not published.";
-  if (/frozen|publishedIsFrozen/i.test(text))
-    return "A published action is frozen. Create a new action instead of editing this one.";
-  if (/AGENT_UPLOAD_UNSUPPORTED|requires file upload|file upload/i.test(text))
-    return "This action requires a file upload and cannot be invoked directly by an agent; ask the user to run it from an application panel.";
-  return text;
-}
-
-/** Run one action as the authenticated subject; the server decides whether that is allowed. */
 async function runAction(ontology, args, headers) {
   const actionId = args[0];
   if (!actionId) throw new Error("run requires an action id");
   const parameters = args[1] ? readJson(args[1]) : {};
-  headers = await commandHeaders(headers);
-  const response = await fetch(`${ontology}/action/execute`, {
-    method: "POST",
-    headers: {
-      "content-type": "application/x-www-form-urlencoded",
-      "X-Requested-With": "XMLHttpRequest",
-      ...headers,
-    },
-    body: new URLSearchParams({ id: actionId, param: JSON.stringify(parameters) }),
-    redirect: "error",
-  });
-  const text = await response.text();
-  let result;
-  try {
-    result = JSON.parse(text);
-  } catch {
-    throw new Error(`Action execution returned non-JSON (HTTP ${response.status}): ${text.slice(0, 300)}`);
+  const out = await executeStandaloneAction(ontology, await commandHeaders(headers), actionId, parameters);
+  if (!out.ok) {
+    console.log(JSON.stringify({ ok: false, actionId, error: out.message, raw: out.raw }, null, 2));
+    throw new Error(out.message);
   }
-  const error = result?.data?.error || (!response.ok || result.success !== true
-    ? (result.message || result.msg || result.error?.message || `Action request refused (HTTP ${response.status})`) : null);
-  if (error) {
-    const explained = explainActionError(error);
-    console.log(JSON.stringify({ ok: false, actionId, error: explained, raw: String(error) }, null, 2));
-    throw new Error(explained);
-  }
-  const raw = result?.data?.result ?? null;
-  let payload = raw;
-  try {
-    payload = raw === null ? null : JSON.parse(raw);
-  } catch {
-    // A program may print plain text; keep it as written.
-  }
-  console.log(
-    JSON.stringify(
-      { ok: true, actionId, result: payload, spendTimeMs: result?.data?.spendTime ?? null },
-      null,
-      2,
-    ),
-  );
-}
-
-/** Execute published pending metrics; roles, steps and row scope are evaluated by the server. */
-async function pending(ontology, args, headers) {
-  const limit = Number(take(args, "--limit") ?? 20);
-  if (!Number.isInteger(limit) || limit < 1) throw new Error("--limit must be a positive integer");
-  const flow = take(args, "--flow");
-  headers = await commandHeaders(headers);
-  const metrics = [];
-  let cursor;
-  do {
-    const page = await json(`${ontology}/ontology/query/metrics/search`, headers, {
-      workflowPurpose: "pending", limit: 100, cursor,
-    });
-    metrics.push(...page.items.filter(item => item.workflowSource?.purpose === "pending" &&
-      (!flow || item.workflowSource.workflowId === flow || item.name.includes(flow))));
-    cursor = page.nextCursor;
-  } while (cursor);
-  if (!metrics.length) throw new Error("No published pending-items query is available" +
-    (flow ? ` for ${flow}` : "") + ". Check the workflow's active revision and pending query.");
-  let remaining = limit;
-  const items = [];
-  for (const metric of metrics) {
-    const output = await json(`${ontology}/ontology/query/metrics/execute`, headers, {
-      id: metric.id, revision: metric.revision,
-    });
-    const rows = output.rows.slice(0, remaining);
-    items.push({ workflowId: metric.workflowSource.workflowId, metric: metric.name, revision: metric.revision, rows });
-    remaining -= rows.length;
-    if (!remaining) break;
-  }
-  const answer = items.length === 1 ? items[0] : { items };
-  console.log(JSON.stringify({ source: "metric", count: limit - remaining, ...answer }, null, 2));
+  console.log(JSON.stringify({
+    ok: true, actionId, result: out.result ?? null, spendTimeMs: out.data.spendTime ?? null,
+  }, null, 2));
 }
 
 /** List standalone Actions from the owner's current policy decision. */

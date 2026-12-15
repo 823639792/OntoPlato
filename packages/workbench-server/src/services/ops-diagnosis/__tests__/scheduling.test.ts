@@ -79,6 +79,7 @@ it("uses a stable file-backed batch identity and never restarts it while reading
   });
   const result=await application.start(request,context);
   expect(result.handle).toEqual({batchId:`run-${request.runId}`});
+  expect(result.resultLink).toEqual({appId:"operations",path:`/ops/results?selected=run-${request.runId}`});
   expect(mocks.start.mock.calls[0][0]).toMatchObject({apiKey:"internal",rounds:1,domainId:"sales",userId:"alice",schedule:{platformRunId:request.runId,creatorId:"alice"}});
   await application.start(request,context);
   await application.status({taskId:request.taskId,runId:request.runId,owner,handle:result.handle});
@@ -94,7 +95,7 @@ it("starts an inspection in the unified assistant host with the inspection start
   const result=await application.start(request,context);
   expect(result.resultLink).toEqual({
     appId: "operations",
-    path: expect.stringContaining("/ops/diagnosis?frame.sessionId="),
+    path: expect.stringContaining("/ops/diagnosis?sessionId="),
   });
   expect(mocks.create.mock.calls[0]).toEqual([expect.any(String), owner, { agentId: diagnosisId }, context.credentials, "scheduled"]);
   expect(mocks.run.mock.calls[0]).toEqual(expect.arrayContaining([request.runId,{message:"Check failures"},owner,context.credentials,"background"]));
@@ -122,7 +123,7 @@ it("blocks scheduled inspection when diagnosis use grant is missing", async () =
 it("reads scheduled inspection status only from the unified assistant host", async () => {
   const request = inspectionInput();
   const sessionId = randomUUID();
-  mocks.status.mockResolvedValue({ status: "succeeded", summary: "ok", resultLink: { appId: "operations", path: `/ops/diagnosis?frame.sessionId=${sessionId}` } });
+  mocks.status.mockResolvedValue({ status: "succeeded", summary: "ok", resultLink: { appId: "operations", path: `/ops/diagnosis?sessionId=${sessionId}` } });
   const result = await application.status({ taskId: request.taskId, runId: request.runId, owner, handle: { sessionId } });
   expect(result).toMatchObject({ status: "succeeded" });
   expect(mocks.status).toHaveBeenCalledTimes(1);

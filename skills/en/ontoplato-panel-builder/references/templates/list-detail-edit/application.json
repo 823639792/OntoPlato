@@ -1,0 +1,30 @@
+{
+  "entry": {
+    "path": "/applications/app-student-directory/students",
+    "renderer": "panels"
+  },
+  "initialOpenEntryIds": [
+    "app-student-directory-students"
+  ],
+  "declaration": {
+    "descriptions": {},
+    "groups": [],
+    "names": {
+      "en": "Student directory",
+      "zh-CN": "学员名册"
+    },
+    "icon": "graduation-cap"
+  },
+  "panelUses": [
+    {
+      "id": "app-student-directory-students",
+      "pageKey": "app-student-directory-students",
+      "panelId": "template-student-directory",
+      "path": "/applications/app-student-directory/students",
+      "names": {
+        "en": "Students",
+        "zh-CN": "学员"
+      }
+    }
+  ]
+}

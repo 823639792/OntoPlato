@@ -23,6 +23,7 @@ import io.ontomato.dataengine.core.bean.Entity;
 import io.ontomato.dataengine.core.db.jdbc.TableDesc;
 import io.ontomato.dataengine.core.exception.ServiceException;
 import io.ontomato.dataengine.service.OwnerRefusal;
+import io.ontomato.dataengine.service.sys.panel.GovernancePanelCopy;
 import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.LocalDateTime;
@@ -45,7 +46,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 public record DomainConfigPackage(String sourceDomain, boolean backup, List<Member> members, Map<DomainDataTable, List<Row>> tables) {
     static final String FORMAT = "ontomato-domain-config";
-    static final int VERSION = 3;
+    static final int VERSION = 5;
     static final String RETAINED_TARGET = "retained_asset_target";
     private static final Pattern VERSION_419 = Pattern.compile("^[vV]?4\\.1\\.9(?:[-+].*)?$");
 
@@ -82,7 +83,11 @@ public record DomainConfigPackage(String sourceDomain, boolean backup, List<Memb
             throw invalid("en".equals(locale.getLanguage())
                     ? "Version 2 configuration packages must be exported again with the new version."
                     : "不支持导入 v2 配置包，请用新版重新导出。");
-        if (!integerEquals(version, VERSION)) throw invalid("Unsupported configuration package format version");
+        if (integerEquals(version, 3) || integerEquals(version, 4)) {
+            throw invalid(GovernancePanelCopy.of(locale.toLanguageTag()).get("domainConfig.error.legacyManagementPolicyOperation"));
+        }
+        if (!integerEquals(version, VERSION))
+            throw invalid("Unsupported configuration package format version");
         if (!source.isMissingNode() && (!source.isTextual() || source.textValue().isBlank()))
             throw invalid("Invalid sourceProductVersion");
     }
@@ -106,13 +111,15 @@ public record DomainConfigPackage(String sourceDomain, boolean backup, List<Memb
     }
 
     private static void requireTableSet(JsonNode input) {
-        if (input == null || !input.isObject() || input.size() != DomainDataTable.CONFIG_PACKAGE_TABLES.size())
+        if (input == null || !input.isObject()
+                || input.size() != DomainDataTable.CONFIG_PACKAGE_TABLES.size())
             throw invalid("Incomplete or unknown table set");
         for (DomainDataTable table : DomainDataTable.CONFIG_PACKAGE_TABLES)
             if (!input.path(table.key()).isArray()) throw invalid("Missing table " + table.key());
     }
 
-    private static Map<DomainDataTable, List<Row>> parseTables(JsonNode input, String domain, boolean backup) {
+    private static Map<DomainDataTable, List<Row>> parseTables(
+            JsonNode input, String domain, boolean backup) {
         requireTableSet(input);
         Map<DomainDataTable, List<Row>> tables = new EnumMap<>(DomainDataTable.class);
         for (DomainDataTable table : DomainDataTable.CONFIG_PACKAGE_TABLES) {

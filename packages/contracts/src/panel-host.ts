@@ -1,19 +1,25 @@
 import { z } from "zod";
+import { platformErrorBodySchema } from "./error-body";
 import { applicationAssetManifestSchema } from "./application-assets";
 import { runtimeJsonObjectSchema, runtimeJsonValueSchema } from "./agent-runtime-values";
 import {
   normalizePanelDeepLinkState, normalizeExternalPanelStatePatch, panelChildObjectIdentitySchema,
   panelMemberPathSchema, panelMemberPathSegmentSchema,
   panelObjectIdentitySchema, panelObjectRefSchema, panelOpenRequestSchema,
-  panelOperationUnavailableSchema, resolveSiblingParentKey,
+  panelOperationUnavailableSchema, panelThemeOverridesSchema, resolveSiblingParentKey,
   type DirectPanelPortType, type PanelDeepLinkStateValue,
   type PanelManifest, type PanelObjectIdentity, type PanelStateField,
 } from "./panel-manifest";
 import { platformObjectTypes } from "./platform-object-types";
-import { domainComponentIdSchema, domainComponentRuntimeSchema } from "./domain-component-runtime";
+import { domainComponentRuntimeSchema, panelTemplateComponentsSchema } from "./domain-component-runtime";
 import { panelOwnerOperationDescriptorSchema } from "./panel-operations";
 import { panelLocalOperationNameSchema } from "./panel-projection";
-import { applicationFrameSourceSchema, applicationPanelUsePathSchema, domainProductIdSchema, panelApplicationEntryUseSchema, panelDefinitionContentSchema, panelUseRefSchema, productPanelResponseSchema, productPanelSchema, productProjectionInputSchema } from "./product-panels";
+import {
+  applicationEntryMenuSchema, applicationFrameSourceSchema, applicationMenuEntrySchema,
+  applicationPanelUsePathSchema, domainProductIdSchema, panelApplicationEntryUseSchema,
+  panelDefinitionContentSchema, panelUseRefSchema, productPanelResponseSchema, productPanelSchema,
+  productProjectionInputSchema,
+} from "./product-panels";
 import { productCurrentIdParamsSchema } from "./product-record-id";
 import { definitionRevisionSchema, type ProductDefinitionRevision, type ProductDefinitionTarget } from "./product-subscriptions";
 import { workspaceDiffSchema, workspaceIdSchema } from "./workspaces";
@@ -38,7 +44,7 @@ export const candidatePanelSourceSchema = z.object({
   workspace: z.object({ id: workspaceIdSchema, ref: workspaceDiffSchema.shape.to }).strict(),
   panel: panelDefinitionContentSchema,
   /** Author-registered components declared in `panel.manifest.components`, bundled for preview rendering. */
-  domainComponents: z.record(domainComponentIdSchema, domainComponentRuntimeSchema).optional(),
+  domainComponents: panelTemplateComponentsSchema.optional(),
   applicationAssets: applicationAssetManifestSchema.optional(),
   previewContext: z.object({ kind: z.literal("preview") }).strict(),
 }).strict();
@@ -57,14 +63,53 @@ export const appCandidatePanelSourceSchema = z.object({
     id: z.string().min(1).max(128),
     ref: workspaceDiffSchema.shape.to,
     entryId: z.string().min(1).optional(),
+    /** Which application-candidate root this locator addresses; omitted is the entry content panel. */
+    panel: z.enum(["entry", "frame"]).optional(),
   }).strict(),
   panel: panelDefinitionContentSchema,
   /** Application-owned projections supplied by the candidate itself, keyed by projection ID. */
   projections: z.record(domainProductIdSchema, candidateProjectionDefinitionSchema).optional(),
-  domainComponents: z.record(domainComponentIdSchema, domainComponentRuntimeSchema).optional(),
+  domainComponents: panelTemplateComponentsSchema.optional(),
   applicationAssets: applicationAssetManifestSchema.optional(),
   previewContext: z.object({ kind: z.literal("preview") }).strict(),
 }).strict();
+
+export const applicationPreviewEntrySchema = z.object({
+  id: z.string().min(1),
+  panelId: z.string().min(1),
+  label: z.string(),
+  path: z.string().min(1),
+}).strict();
+export type ApplicationPreviewEntry = z.infer<typeof applicationPreviewEntrySchema>;
+
+/** Authoritative application-preview descriptor shared by the Workbench owner and platform preview host. */
+export const applicationPreviewDescriptorSchema = z.discriminatedUnion("kind", [
+  z.object({
+    kind: z.literal("empty"),
+    appId: z.string().min(1),
+    materialized: z.boolean(),
+    workspaceId: z.string().nullable(),
+    entries: z.array(applicationPreviewEntrySchema),
+    activeEntryId: z.null(),
+    previewContext: z.object({ kind: z.literal("preview") }).strict(),
+  }).strict(),
+  z.object({
+    kind: z.literal("panel"),
+    appId: z.string().min(1),
+    materialized: z.boolean(),
+    workspaceId: z.string().nullable(),
+    entries: z.array(applicationPreviewEntrySchema),
+    activeEntryId: z.string().min(1),
+    candidate: appCandidatePanelSourceSchema,
+    use: applicationMenuEntrySchema.optional(),
+    uses: z.array(applicationMenuEntrySchema).optional(),
+    menu: applicationEntryMenuSchema.optional(),
+    framePanelId: z.string().min(1).optional(),
+    theme: panelThemeOverridesSchema.optional(),
+    frameCandidate: appCandidatePanelSourceSchema.optional(),
+  }).strict(),
+]);
+export type ApplicationPreviewDescriptor = z.infer<typeof applicationPreviewDescriptorSchema>;
 
 export const panelHostSourceSchema = z.discriminatedUnion("kind", [
   registeredPanelSourceSchema,
@@ -138,7 +183,7 @@ export const productPanelNestedReadResponseSchema = z.object({
   }),
   projections: productPanelResponseSchema.shape.projections,
   /** Author-registered components declared in the nested panel's `manifest.components`. */
-  domainComponents: z.record(domainComponentIdSchema, domainComponentRuntimeSchema).optional(),
+  domainComponents: panelTemplateComponentsSchema.optional(),
 }).strict();
 export type ProductPanelNestedReadResponse = z.infer<typeof productPanelNestedReadResponseSchema>;
 
@@ -203,7 +248,10 @@ const panelReadResults = [
     rowOperations: panelRowOperationsMapSchema.optional(),
   }).strict(),
   z.object({ status: z.literal("empty") }).strict(),
-  z.object({ status: z.literal("error"), message: z.string().min(1), code: z.string().min(1).optional() }).strict(),
+  z.object({
+    status: z.literal("error"),
+    error: platformErrorBodySchema,
+  }).strict(),
   z.object({ status: z.literal("forbidden"), reason: z.string().min(1).optional() }).strict(),
 ] as const;
 export const productPanelReadResponseSchema = z.discriminatedUnion("status", panelReadResults);

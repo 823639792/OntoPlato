@@ -2,16 +2,16 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createApp, defineComponent, h, ref } from "vue";
 import { createI18n } from "vue-i18n";
 import ElementPlus from "element-plus";
-import publicEn from "@ontomato/workbench-ui/locales/en";
+import publicEn from "@ontomato/platform-core/locales/en";
 import type { DirectPanelManifest } from "@ontomato/contracts/panel-manifest";
 import type { DirectProjection } from "@ontomato/contracts/product-panels";
 import type { ProductPanelReadResponse } from "@ontomato/contracts/panel-host";
 import { APPLICATION, PRODUCT_PANEL, RELATIONSHIP } from "@ontomato/contracts/platform-object-types";
-import { createDirectPanelInstance, type DirectPanelInstance, type PanelMemberReadRequest } from "../../../../../packages/apps-sdk/src/panel/direct";
-import PanelMember from "../../../../../packages/apps-sdk/src/panel/PanelMember.vue";
-import { useListRowSlot } from "../../../../../packages/apps-sdk/src/panel/slot-context";
-import type { PanelFieldValue } from "../../../../../packages/apps-sdk/src/panel/state";
-import { createPanelText } from "../../../../../packages/apps-sdk/src/panel/text";
+import { createDirectPanelInstance, type DirectPanelInstance, type PanelMemberReadRequest } from "@ontomato/panel-runtime/core/direct";
+import PanelMember from "@ontomato/panel-runtime/core/PanelMember.vue";
+import { useListRowSlot } from "@ontomato/panel-runtime/core/slot-context";
+import type { PanelFieldValue } from "@ontomato/panel-runtime/core/state";
+import { createPanelText } from "@ontomato/panel-runtime/core/text";
 import { noOperations } from "./panel-frame";
 
 /*
@@ -565,7 +565,7 @@ describe("official component generality fixes (Items 1-4)", () => {
       initial: { selected: { className: APPLICATION, primaryKey: "app-1" } },
       answer(request) {
         if (request.operations) {
-          return { status: "error", message: "Availability read failed" };
+          return { status: "error", error: { code: "PANEL_READ_FAILED", message: "Availability read failed" } };
         }
         return ready({
           primaryKey: "app-1",

@@ -17,6 +17,7 @@ import { productPanelOperationsReadResponseSchema } from "@ontomato/contracts/pa
 import { panelHumanOperationPreparationSchema } from "@ontomato/contracts/panel-agent";
 import { writeBundledAppSdkFixture } from "../../__tests__/fixtures/bundled-app-sdk";
 import { mountEntryDependencyOwner } from "../../__tests__/fixtures/entry-dependency-owner";
+import { createFakeJavaProductStorage } from "../../__tests__/fixtures/java-product-storage";
 import { overrideContentPaths } from "../../content/layout";
 import { en } from "../../i18n/locales/en";
 import { ensureProductPanelsSchema } from "../../infrastructure/postgres-migrations/20261118-product-panels/schema";
@@ -103,10 +104,18 @@ beforeAll(async () => {
   mountEntryDependencyOwner(app, { token: "fixture-service", entries: domain => domain === "domain"
     ? [{ entryId: `${use.applicationId}/${use.useId}`, roots: { panelIds: ["panel-orders"], agentIds: [] } }] : [] });
   const grants = new Set<string>();
+  const fakeStorage = createFakeJavaProductStorage();
+  fakeStorage.mount(app, {
+    token: "fixture-service",
+    onUpsert: (_req, { record }) => { grants.add(record.id); },
+  });
   mountCurrentProductDecisions(app, {
     token: "fixture-service", domain: "domain",
+    kinds: ["PANEL", "PROJECTION", "COMPONENT"],
     allow: (request, caller) => caller === "alice" &&
-      (request.ownerFacts.ownerId === "alice" || (request.verb === "USE" && request.ownerFacts.ownerId === null)),
+      (request.target.kind === "COMPONENT"
+        ? request.verb === "USE" && [projection.componentId].includes(request.target.id)
+        : request.ownerFacts.ownerId === "alice" || (request.verb === "USE" && request.ownerFacts.ownerId === null)),
   });
   app.post("/product-governance/register", (req, res) => {
     expect(req.header("X-Ontomato-Query-Service-Token")).toBe("fixture-service");

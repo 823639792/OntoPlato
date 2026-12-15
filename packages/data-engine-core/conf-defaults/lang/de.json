@@ -1,5 +1,25 @@
 [
   {
+    "key": "Episteme.errors.EPISTEME_DOCUMENT_DELETED",
+    "value": "The document was deleted. Restore it from the recycle bin first"
+  },
+  {
+    "key": "Episteme.errors.EPISTEME_DOCUMENT_PROCESSING",
+    "value": "Document processing is still running. Wait for completion or cancel the task before retrying"
+  },
+  {
+    "key": "Episteme.errors.EPISTEME_TASK_STATUS_UNAVAILABLE",
+    "value": "Cannot verify document task status. Deletion is blocked; try again later"
+  },
+  {
+    "key": "Episteme.errors.EPISTEME_DEFAULT_SPACE_PROTECTED",
+    "value": "Die persönliche Standard-Wissensdatenbank kann nicht gelöscht werden"
+  },
+  {
+    "key": "Episteme.errors.EPISTEME_SPACE_REVISION_CHANGED",
+    "value": "Dieser Wissensbereich wurde geändert. Aktualisieren Sie die Seite und versuchen Sie es erneut"
+  },
+  {
     "key": "panels.modelSettings.modelCount",
     "value": "{count} Modelle"
   },
@@ -122,10 +142,6 @@
   {
     "key": "panels.modelSettings.fields.defaultRole",
     "value": "Standardrolle"
-  },
-  {
-    "key": "panels.agentDefinition.actionCreationName",
-    "value": "Action-Erstellung im Dialog"
   },
   {
     "key": "panels.agentDefinition.actionName",
@@ -505,7 +521,7 @@
   },
   {
     "key": "panels.objectDetail.classTableNotFound",
-    "value": "Die zugehörige Tabelle oder Sicht für diesen Objekttyp existiert in der Datenquelle nicht."
+    "value": "Die physische Tabelle oder Sicht für diesen Objekttyp existiert in der Datenquelle noch nicht. Erstellen Sie die physische Tabelle in der Datenquelle oder binden Sie diesen Objekttyp an eine vorhandene Tabelle oder Sicht."
   },
   {
     "key": "panels.objectDetail.classColumnNotFound",
@@ -525,7 +541,7 @@
   },
   {
     "key": "panels.objectDetail.classForbidden",
-    "value": "Sie haben keine Berechtigung, diesen Objekttyp zu lesen."
+    "value": "Sie haben keine Geschäftsdatenberechtigung für diesen Objekttyp. Wenden Sie sich an einen Administrator, um den Zugriff in einer Geschäftsdatenrichtlinie zu gewähren."
   },
   {
     "key": "panels.objectDetail.classReadFailed",
@@ -713,7 +729,7 @@
   },
   {
     "key": "Data.dataPermission.noPermission",
-    "value": "Sie haben keine Datenberechtigung"
+    "value": "Sie haben keine Geschäftsdatenberechtigung für diesen Objekttyp. Wenden Sie sich an einen Administrator, um den Zugriff in einer Geschäftsdatenrichtlinie zu gewähren."
   },
   {
     "key": "Data.object.notExist",
@@ -854,6 +870,14 @@
   {
     "key": "Admin.attr.typeError",
     "value": "Ungültiger Attributtyp"
+  },
+  {
+    "key": "Admin.model.duplicateAttribute",
+    "value": "Die Klasse „%s“ (%s) enthält das Attribut „%s“ mehrfach."
+  },
+  {
+    "key": "Admin.model.emptyAttributeName",
+    "value": "Die Klasse „%s“ (%s) enthält ein Attribut ohne Namen."
   },
   {
     "key": "Admin.attr.exist",
@@ -1142,10 +1166,6 @@
   {
     "key": "Action.explanationMissing",
     "value": "Erklärung nicht erstellt"
-  },
-  {
-    "key": "Action.explanationRequired",
-    "value": "Erstellen Sie vor der Veröffentlichung eine Erklärung für den aktuellen Aktionscode."
   },
   {
     "key": "Action.explanationRunning",
@@ -1596,6 +1616,50 @@
     "value": "Ungenutzt"
   },
   {
+    "key": "PanelForm.publicationAccess",
+    "value": "Nutzungsbereich"
+  },
+  {
+    "key": "PanelForm.publicationAccess.help",
+    "value": "Legen Sie fest, wer diese Kennzahl bei der Erstveröffentlichung nutzen darf"
+  },
+  {
+    "key": "PanelForm.publicationAccess.domain",
+    "value": "Alle Domänenmitglieder"
+  },
+  {
+    "key": "PanelForm.publicationAccess.policy",
+    "value": "Bestimmte Objektrichtlinie"
+  },
+  {
+    "key": "PanelForm.publicationAccess.policyId",
+    "value": "Objektrichtlinie"
+  },
+  {
+    "key": "PanelForm.publicationAccess.noPolicies",
+    "value": "Keine Objektrichtlinien in dieser Domäne verfügbar"
+  },
+  {
+    "key": "PanelForm.publicationAccess.required",
+    "value": "Wählen Sie einen Nutzungsbereich für die Erstveröffentlichung"
+  },
+  {
+    "key": "PanelForm.publicationAccess.invalidKind",
+    "value": "Der Zugriffsbereich muss „self“, „domain“ oder „policy“ sein"
+  },
+  {
+    "key": "PanelForm.publicationAccess.policyForbidden",
+    "value": "Nur Mitglieder mit Berechtigung zur Richtlinienverwaltung können eine bestimmte Richtlinie wählen"
+  },
+  {
+    "key": "PanelForm.publicationAccess.policyRequired",
+    "value": "Wählen Sie eine Objektrichtlinie aus"
+  },
+  {
+    "key": "PanelForm.publicationAccess.invalidPolicy",
+    "value": "Die ausgewählte Objektrichtlinie existiert nicht oder ist keine Objektrichtlinie"
+  },
+  {
     "key": "PanelForm.matchQuestions",
     "value": "Übereinstimmungsfragen"
   },
@@ -1670,6 +1734,14 @@
   {
     "key": "PanelForm.parameter.type.timeArray",
     "value": "Zeit-Array"
+  },
+  {
+    "key": "PanelForm.parameter.type.object",
+    "value": "Objekt"
+  },
+  {
+    "key": "PanelForm.parameter.type.objectArray",
+    "value": "Objekt-Array"
   },
   {
     "key": "PanelForm.parameter.type.file",
@@ -1812,14 +1884,6 @@
     "value": "Geschäftswissen prüfen und Empfehlungen speichern"
   },
   {
-    "key": "OntologyAgent.action.name",
-    "value": "Aktion erstellen"
-  },
-  {
-    "key": "OntologyAgent.action.description",
-    "value": "Beschreiben Sie im Gespräch eine schreibende Aktion. Der Agent entwirft und testet sie."
-  },
-  {
     "key": "OntologyAgent.useDenied",
     "value": "Das aktuelle Konto hat keine Berechtigung zur Verwendung von {agent}. Bitte wenden Sie sich an einen Administrator."
   },
@@ -1913,7 +1977,7 @@
   },
   {
     "key": "Admin.form.fromclass",
-    "value": "Quelltyp"
+    "value": "Quellobjekt"
   },
   {
     "key": "Admin.form.fromField",
@@ -1921,7 +1985,7 @@
   },
   {
     "key": "Admin.form.toclass",
-    "value": "Zieltyp"
+    "value": "Zielobjekt"
   },
   {
     "key": "Admin.form.toField",
@@ -2088,6 +2152,14 @@
     "value": "Ein Objektklassenname beginnt mit einem Buchstaben oder Unterstrich und enthält nur Buchstaben, Ziffern und Unterstriche"
   },
   {
+    "key": "Admin.class.m3PathError",
+    "value": "Die Daten dieser Domäne liegen in M3: Schreiben Sie den Objektklassennamen als /Namensraum/Name, zum Beispiel /plant/Pump"
+  },
+  {
+    "key": "Admin.class.m3NamespaceError",
+    "value": "Die Daten dieser Domäne liegen in M3: Schreiben Sie den Objektklassennamen als /Namensraum/Name, im Namensraum der vorhandenen Klassen: %s"
+  },
+  {
     "key": "PanelForm.trigger.namePlaceholder",
     "value": "z. B. Nächtliche Bestandsprüfung"
   },
@@ -2172,6 +2244,10 @@
     "value": "Alle"
   },
   {
+    "key": "platformSchedules.targetKind.agent",
+    "value": "Agent"
+  },
+  {
     "key": "platformSchedules.targetKind.application",
     "value": "Anwendung"
   },
@@ -2198,6 +2274,14 @@
   {
     "key": "platformSchedules.frequency.belowMinimum",
     "value": "Die Zahl muss größer oder gleich {limit} sein"
+  },
+  {
+    "key": "platformSchedules.publicEvent.rateLimited",
+    "value": "Dieser Aufgabenauslöser nimmt höchstens {limit} Ereignisse pro Minute an. Versuchen Sie es später erneut."
+  },
+  {
+    "key": "platformSchedules.publicEvent.tooLarge",
+    "value": "Das Ereignis ist zu groß. Ohne Anmeldung gesendete Ereignisse dürfen höchstens {limit} KB groß sein."
   },
   {
     "key": "Trigger.effect.unsupported",
@@ -2348,42 +2432,6 @@
     "value": "{name} · {endpoint}"
   },
   {
-    "key": "panels.productCatalog.grantView",
-    "value": "Anzeigen"
-  },
-  {
-    "key": "panels.productCatalog.application.grantDomain",
-    "value": "Domänenmitglieder"
-  },
-  {
-    "key": "panels.productCatalog.application.grantVerb",
-    "value": "Berechtigung"
-  },
-  {
-    "key": "panels.productCatalog.application.grantUse",
-    "value": "Verwenden"
-  },
-  {
-    "key": "panels.productCatalog.application.grantEdit",
-    "value": "Verwalten"
-  },
-  {
-    "key": "panels.productCatalog.projection.grantDomain",
-    "value": "Domänenmitglieder"
-  },
-  {
-    "key": "panels.productCatalog.projection.grantVerb",
-    "value": "Berechtigung"
-  },
-  {
-    "key": "panels.productCatalog.projection.grantUse",
-    "value": "Verwenden"
-  },
-  {
-    "key": "panels.productCatalog.projection.grantEdit",
-    "value": "Bearbeiten"
-  },
-  {
     "key": "panels.workflow.fields.name",
     "value": "Workflowname"
   },
@@ -2513,15 +2561,15 @@
   },
   {
     "key": "panels.workflow.scope.self_organization",
-    "value": "Meine Organisation"
+    "value": "Nur eigene Organisation"
   },
   {
     "key": "panels.workflow.scope.self_subtree",
-    "value": "Meine Organisation und ihre Untereinheiten"
+    "value": "Eigene und untergeordnete Organisationen"
   },
   {
     "key": "panels.workflow.scope.self_descendants",
-    "value": "Untereinheiten meiner Organisation"
+    "value": "Nur untergeordnete Organisationen"
   },
   {
     "key": "panels.workflow.scope.initiated_by_self",
@@ -2744,16 +2792,28 @@
     "value": "Geplant"
   },
   {
+    "key": "platformSchedules.trigger.http",
+    "value": "HTTP-Ereignis"
+  },
+  {
+    "key": "platformSchedules.trigger.kafka",
+    "value": "Kafka-Ereignis"
+  },
+  {
+    "key": "platformSchedules.trigger.rabbitmq",
+    "value": "RabbitMQ-Ereignis"
+  },
+  {
+    "key": "platformSchedules.trigger.activemq",
+    "value": "ActiveMQ-Ereignis"
+  },
+  {
+    "key": "platformSchedules.trigger.platform",
+    "value": "Plattformereignis"
+  },
+  {
     "key": "platformSchedules.trigger.unknown",
     "value": "Unbekannter Auslöser"
-  },
-  {
-    "key": "Action.trialWaitExplanation",
-    "value": "Warten Sie, bis die Codeerklärung abgeschlossen ist, bevor Sie einen Sandbox-Test starten."
-  },
-  {
-    "key": "Action.trialExplanationRequired",
-    "value": "Die Codeerklärung für die aktuellen Dateien liegt noch nicht vor. Führen Sie vor dem Test eine erneute Erklärung aus."
   },
   {
     "key": "Action.writeClassNotInExplanation",
@@ -2782,5 +2842,161 @@
   {
     "key": "panels.action.trial.writeScopePending",
     "value": "Wartet auf Codeerklärung"
+  },
+  {
+    "key": "Episteme.errors.EPISTEME_FILE_TOO_LARGE",
+    "value": "Die Datei überschreitet das Limit von 48 MiB"
+  },
+  {
+    "key": "Episteme.errors.EPISTEME_INVALID_DATE_RANGE",
+    "value": "Das Ablaufdatum muss nach dem Gültigkeitsbeginn liegen"
+  },
+  {
+    "key": "Episteme.errors.EPISTEME_VERSION_NOT_READY",
+    "value": "Diese Version wird noch verarbeitet und kann noch nicht veröffentlicht werden"
+  },
+  {
+    "key": "Episteme.errors.EPISTEME_VERSION_FAILED",
+    "value": "Die Verarbeitung dieser Version ist fehlgeschlagen und sie kann nicht veröffentlicht werden"
+  },
+  {
+    "key": "Episteme.errors.EPISTEME_DOCUMENT_REVISION_CHANGED",
+    "value": "Dieses Dokument wurde an anderer Stelle aktualisiert. Bitte aktualisieren und erneut versuchen"
+  },
+  {
+    "key": "Episteme.errors.EPISTEME_PROCESSING_FAILED",
+    "value": "Die Dokumentverarbeitung ist fehlgeschlagen"
+  },
+  {
+    "key": "CoreAssetReferences.actionDelete",
+    "value": "Diese Aktion kann nicht gelöscht werden, solange sie referenziert wird."
+  },
+  {
+    "key": "CoreAssetReferences.actionOffline",
+    "value": "Diese Aktion kann nicht deaktiviert werden, solange sie referenziert wird."
+  },
+  {
+    "key": "CoreAssetReferences.metricViewDelete",
+    "value": "Diese Kennzahlenansicht kann nicht gelöscht werden, solange sie referenziert wird."
+  },
+  {
+    "key": "CoreAssetReferences.metricViewOffline",
+    "value": "Diese Kennzahlenansicht kann nicht deaktiviert werden, solange sie referenziert wird."
+  },
+  {
+    "key": "CoreAssetReferences.functionDelete",
+    "value": "Diese Funktion kann nicht gelöscht werden, solange sie referenziert wird."
+  },
+  {
+    "key": "CoreAssetReferences.objectTypeDelete",
+    "value": "Dieser Objekttyp kann nicht gelöscht werden, solange er referenziert wird."
+  },
+  {
+    "key": "CoreAssetReferences.panels",
+    "value": "Panels: {names}."
+  },
+  {
+    "key": "CoreAssetReferences.projections",
+    "value": "Projektionen: {names}."
+  },
+  {
+    "key": "CoreAssetReferences.objectDetails",
+    "value": "Objektdetail-Konfigurationen: {names}."
+  },
+  {
+    "key": "CoreAssetReferences.hidden",
+    "value": "Für {count} weitere Referenzen fehlt Ihnen die Leseberechtigung."
+  },
+  {
+    "key": "CoreAssetReferences.clearProducts",
+    "value": "Entfernen Sie zuerst die Referenzen in den betroffenen Panels oder Projektionen."
+  },
+  {
+    "key": "CoreAssetReferences.clearObjectDetails",
+    "value": "Entfernen Sie zuerst die Zuordnung in der Objektdetail-Konfiguration."
+  },
+  {
+    "key": "CoreAssetReferences.objectDetailLabel",
+    "value": "Objektdetail-Konfiguration · {panel}"
+  },
+  {
+    "key": "PanelForm.error.valueTooLong",
+    "value": "Darf höchstens {max} Zeichen enthalten."
+  },
+  {
+    "key": "PanelForm.error.parameterType.unsupported",
+    "value": "Nicht unterstützter Parametertyp."
+  },
+  {
+    "key": "PanelForm.error.parameterValue.required",
+    "value": "Ein Parameterwert ist erforderlich."
+  },
+  {
+    "key": "PanelForm.error.parameterValue.string",
+    "value": "Muss eine Zeichenkette sein."
+  },
+  {
+    "key": "PanelForm.error.parameterValue.number",
+    "value": "Muss eine Zahl sein."
+  },
+  {
+    "key": "PanelForm.error.parameterValue.time",
+    "value": "Muss eine Zeitzeichenkette sein."
+  },
+  {
+    "key": "PanelForm.error.parameterValue.stringArray",
+    "value": "Muss ein Zeichenketten-Array sein."
+  },
+  {
+    "key": "PanelForm.error.parameterValue.numberArray",
+    "value": "Muss ein Zahlen-Array sein."
+  },
+  {
+    "key": "PanelForm.error.parameterValue.timeArray",
+    "value": "Muss ein Zeit-Array sein."
+  },
+  {
+    "key": "PanelForm.error.parameterValue.object",
+    "value": "Muss ein JSON-Objekt sein."
+  },
+  {
+    "key": "PanelForm.error.parameterValue.objectArray",
+    "value": "Muss ein JSON-Array aus Objekten sein."
+  },
+  {
+    "key": "PanelForm.error.parameterValue.file",
+    "value": "Muss ein Dateiobjekt sein."
+  },
+  {
+    "key": "Action.trialMissingSampleData",
+    "value": "In der Sandbox fehlen Beispieldaten für den Objekttyp „{0}“. Klappen Sie im Testformular „Benutzerdefinierte Beispieldaten (JSON)“ auf, fügen Sie einige Beispieldatensätze hinzu und versuchen Sie es erneut."
+  },
+  {
+    "key": "Action.trialMissingSampleDataGeneric",
+    "value": "In der Sandbox fehlen Beispieldaten für die von dieser Aktion verwendeten Objekte. Klappen Sie im Testformular „Benutzerdefinierte Beispieldaten (JSON)“ auf, fügen Sie Beispieldatensätze hinzu und versuchen Sie es erneut."
+  },
+  {
+    "key": "panels.action.trial.fields.output",
+    "value": "Rückgabewert"
+  },
+  {
+    "key": "panels.action.trial.fields.technicalDetail",
+    "value": "Technische Details"
+  },
+  {
+    "key": "panels.action.trial.completedNoOutput",
+    "value": "Aktion ohne zusätzlichen Rückgabewert abgeschlossen."
+  },
+  {
+    "key": "panels.action.trial.outputRowCount",
+    "value": "{0} Einträge zurückgegeben (technische Details aufklappen, um sie anzusehen)."
+  },
+  {
+    "key": "panels.action.trial.executionFailed",
+    "value": "Ausführung des Sandbox-Tests fehlgeschlagen (Fehlercode: ACTION_TRIAL_EXECUTION_FAILED). Klappen Sie unten die technischen Details für die ursprüngliche Fehlermeldung auf."
+  },
+  {
+    "key": "panels.action.trial.technicalDetailToggle",
+    "value": "Rohe technische Details anzeigen"
   }
 ]

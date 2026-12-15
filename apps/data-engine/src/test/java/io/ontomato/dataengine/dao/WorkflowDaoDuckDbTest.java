@@ -217,7 +217,9 @@ class WorkflowDaoDuckDbTest {
         Workflow workflow = workflow("w1", step(1, "LEADER", "approve"));
         assertEquals(1, dao.publishVersion(workflow));
 
-        workflow.setSteps(List.of(step(1, "LEADER", "approve"), step(2, "FINANCE", "pay")));
+        List<WorkflowStep> updatedSteps = List.of(step(1, "LEADER", "approve"), step(2, "FINANCE", "pay"));
+        workflow.setSteps(updatedSteps);
+        workflow.setDefinition(definitionOf(updatedSteps));
         assertEquals(2, dao.publishVersion(workflow));
 
         assertEquals(1, storedSteps(1).size());
@@ -305,8 +307,25 @@ class WorkflowDaoDuckDbTest {
         workflow.setId(id);
         workflow.setName("采购审批");
         workflow.setDomainId("d1");
-        workflow.setSteps(List.of(steps));
+        List<WorkflowStep> stepList = List.of(steps);
+        workflow.setSteps(stepList);
+        workflow.setDefinition(definitionOf(stepList));
         return workflow;
+    }
+
+    private JSONObject definitionOf(List<WorkflowStep> steps) {
+        JSONArray nodes = new JSONArray();
+        for (WorkflowStep step : steps) {
+            JSONObject auth = JSONObject.of("roleCode", step.getRoleCode());
+            if (step.getScope() != null) auth.put("scope", step.getScope().name());
+            nodes.add(JSONObject.of(
+                    "id", "step-" + step.getStepNo(),
+                    "name", step.getName(),
+                    "performer", WorkflowStep.ACTION_TYPE_EXECUTE.equals(step.getActionType()) ? "service" : "human",
+                    "capability", "action:" + step.getActionId(),
+                    "authorization", auth));
+        }
+        return JSONObject.of("nodes", nodes);
     }
 
     private WorkflowStep step(int no, String role, String action) {
@@ -400,8 +419,10 @@ class WorkflowDaoDuckDbTest {
         var policies = mock(JdbcAuthorizationStore.class);
         when(policies.policies("domain", Set.of("reader")))
             .thenReturn(List.of(new AuthorizationTypes.PolicyRef("reader", "metric-read", AuthorizationTypes.PolicyKind.OBJECT)));
-        when(policies.objectGrants(any(), any(), eq(Set.of("metric-read"))))
-            .thenAnswer(call -> List.of(new AuthorizationTypes.ObjectGrant("metric-read", call.getArgument(0), call.getArgument(1), null)));
+        var metricTarget = new AuthorizationTypes.ObjectTarget("domain", AuthorizationTypes.Kind.METRIC, "metric");
+        when(policies.objectGrantsForVerbs(metricTarget, Set.of(AuthorizationTypes.Verb.USE, AuthorizationTypes.Verb.EDIT),
+                Set.of("metric-read")))
+            .thenReturn(List.of(new AuthorizationTypes.ObjectGrant("metric-read", metricTarget, AuthorizationTypes.Verb.USE, null)));
         var authorization = new AuthorizationService(authSubjects, policies,
                 new ManagementOperations(List.of()), lookup, mock(UserPermissionSvc.class));
         var identity = mock(SaTokenIdentityService.class);

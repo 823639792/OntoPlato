@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { builtinPanelDir } from "@ontomato/builtin-panels";
 import { randomUUID } from "node:crypto";
 import { componentFor } from "../../../apps-sdk/src/catalogue-components";
 import { flushPromises, mount } from "@vue/test-utils";
@@ -16,19 +17,19 @@ import type { RuntimeJsonValue } from "@ontomato/contracts/agent-runtime-values"
 import type { PanelHumanOperationPreparation } from "@ontomato/contracts/panel-agent";
 import { productPanelLiveReadsRequestSchema, productPanelNestedReadRequestSchema, productPanelReadBatchRequestSchema, productPanelReadRequestSchema } from "@ontomato/contracts/panel-host";
 import { productPanelResponseSchema, type ApplicationOpenResponse, type ApplicationPanelUse } from "@ontomato/contracts/product-panels";
-import { PanelHost, pilotPageKey, platformPageAccessKey } from "@ontomato/platform-shell";
+import { pilotPageKey, platformPageAccessKey } from "@ontomato/platform-shell";
+import { PanelHost } from "@ontomato/panel-runtime";
 import { servePageComposerKey, useConversationDisplay, type DisplayPageController, type PageContext } from "@ontomato/agent-shell-ui";
 import type { PageSkillContext } from "@ontomato/contracts/page-context";
 import { platformRoutes } from "@ontomato/platform-shell/routes";
-import { ontologyServiceAccessKey, openOntologyServiceAccess } from "../../../workbench-ui/src/app/ontology-service";
-import { BusinessWorkbench } from "@ontomato/workbench-ui/features/workbench";
-import { workbenchI18n } from "@ontomato/workbench-ui/i18n";
+import { BusinessWorkbench } from "@ontomato/platform-web/features/workbench";
+import { workbenchI18n } from "@ontomato/platform-core/i18n";
 import { installPlatform, nothingAt } from "./panel-frame";
 import { resetApplicationCatalog } from "../catalog";
 import { workbenchPages } from "../workbench-routes";
 import NativeConversationPanel from "../pages/NativeConversationPanel.vue";
 import { expandDeclaredComposer, servePageComposer } from "../app-host";
-import { panelHostPaths } from "../panel-host";
+import { panelHostPaths } from "@ontomato/panel-runtime";
 
 const disposals = new Set<() => void>();
 const originalVisibility = Object.getOwnPropertyDescriptor(document, "visibilityState");
@@ -66,10 +67,10 @@ const unlisted = row(unseen, "Unlisted home chat", peerAgentId);
 const otherApp = row(foreign, "Private other app", peerAgentId, "other-app");
 const newSession = row(created, "");
 const agents = [
-  { id: agentId, name: "Council adviser", description: "Review council records", icon: JSON.stringify({ key: "Users", color: "#EEF7FF" }), enabled: true, applicationId: "agents", kind: "regular" },
-  { id: peerAgentId, name: "Budget analyst", description: "Review the budget", icon: JSON.stringify({ key: "Wallet", color: "#EFFFF8" }), enabled: true, applicationId: "agents", kind: "budget-analyst" },
+  { id: agentId, name: "Council adviser", description: "Review council records", icon: JSON.stringify({ key: "Users", color: "#EEF7FF" }), enabled: true, applicationId: "agents", kind: "regular", attachments: { files: true, images: true } },
+  { id: peerAgentId, name: "Budget analyst", description: "Review the budget", icon: JSON.stringify({ key: "Wallet", color: "#EFFFF8" }), enabled: true, applicationId: "agents", kind: "budget-analyst", attachments: { files: true, images: true } },
 ];
-const outsidePageAgent = { id: randomUUID(), name: "Other authorized agent", description: "", icon: null, enabled: true, applicationId: "agents" };
+const outsidePageAgent = { id: randomUUID(), name: "Other authorized agent", description: "", icon: null, enabled: true, applicationId: "agents", attachments: { files: true, images: true } };
 const pageSkill = (entryKey: string): PageSkillContext => ({
   applicationId: "dashboards", entryKey, pageKey: entryKey, useId: entryKey, panelId: "panel-dashboards", path: "/dashboards", memberPath: [],
 });
@@ -79,7 +80,7 @@ const use: ApplicationPanelUse = {
 };
 
 function registeredContent(name = "agents-conversation") {
-  const directory = join(__dirname, "../../../workbench-ui/resources/builtin-panels", name);
+  const directory = builtinPanelDir(name);
   const read = (name: string) => readFileSync(join(directory, name), "utf8");
   const metadata = { domainId: null, ownerId: null, editable: false, revision: 1, createdAt: date, updatedAt: date };
   const { id, input } = JSON.parse(read("registration.json")).panels[0];
@@ -144,7 +145,7 @@ async function mountConsumer(query: LocationQueryRaw = {}, layout?: Component, o
   const taskFrames = new Map<string, () => void>();
   const runId = randomUUID();
   const running: AgentSessionHistoryValue["latestRun"] = options.activeRun ? {
-    run: { id: runId, status: "running", stopReason: null, answerMessageId: null, errorMessage: null, workspaceCommit: null, createdAt: date, finishedAt: null, process: [] },
+    run: { id: runId, status: "running", stopReason: null, answerMessageId: null, errorMessage: null, createdAt: date, finishedAt: null, process: [] },
     cursor: { runId, streamId: randomUUID(), seq: 1 }, messages: [], pendingMessages: [], pendingQuestions: [], artifacts: [],
   } : null;
   const directory = options.pageCandidates ? [...agents, outsidePageAgent] : agents;
@@ -205,14 +206,14 @@ async function mountConsumer(query: LocationQueryRaw = {}, layout?: Component, o
         }
         return ready(rows.map(agent => ({
           className: AGENT_DEFINITION, primaryKey: agent.id, label: agent.name, subtitle: agent.description, fields: { icon: agent.icon ?? "" },
-          outputs: { applicationId: agent.applicationId, ...("kind" in agent && { kind: agent.kind }) },
+          outputs: { applicationId: agent.applicationId, attachmentFiles: true, attachmentImages: true, ...("kind" in agent && { kind: agent.kind }) },
         })));
       }
       if (payload.dataName === "taskSnapshot") return ready({ sessionId, tasks: [], queuedRuns: [], preparationFailures: [] });
       if (payload.dataName === "history" && sessionId) {
         await historyRead.get(sessionId);
         if (sessionId === denied) return Response.json({ status: "forbidden", reason: "Reader cannot open this conversation" });
-        if (sessionId === broken) return Response.json({ status: "error", message: "Owner history unavailable" });
+        if (sessionId === broken) return Response.json({ status: "error", error: { code: "OWNER_HISTORY_UNAVAILABLE", message: "Owner history unavailable" } });
         const data = records.get(sessionId);
         if (!data) return nothingAt(request);
         const latestRun = sessionId === known ? running : null;
@@ -225,7 +226,7 @@ async function mountConsumer(query: LocationQueryRaw = {}, layout?: Component, o
         return ready({
           session: { ...data, origin: "user", ...(latestRun && { latestRun: { id: latestRun.run.id, status: latestRun.run.status, stopReason: latestRun.run.stopReason } }) },
           messages, runs: report ? [{ id: reportFile.runId, status: "stopped", stopReason: "stop",
-            answerMessageId: reportMessageId, errorMessage: null, workspaceCommit: null, createdAt: date, finishedAt: date, process: [] }] : [],
+            answerMessageId: reportMessageId, errorMessage: null, createdAt: date, finishedAt: date, process: [] }] : [],
           pendingQuestions: questions.get(sessionId) ?? [], latestRun,
           replyPosition: latestRun ? encodeAgentSessionRunPosition(latestRun.cursor) : null,
           page: { olderCursor: null, nextCursor: null, throughCursor: sessionId + ":" + messages.length, messageSeq: messages.length },
@@ -306,8 +307,7 @@ async function mountConsumer(query: LocationQueryRaw = {}, layout?: Component, o
   const app = mount(layout ?? defineComponent({ setup: () => () => h(RouterView, {}, {
     default: ({ Component: view }: { Component: Component }) => view && h(view, { defaultLogo: "", defaultBrandName: "Agents" }),
   }) }), { attachTo: document.body, global: { plugins: [router, workbenchI18n(), ElementPlus],
-    provide: { [platformPageAccessKey as symbol]: () => true, [ontologyServiceAccessKey as symbol]: openOntologyServiceAccess,
-      [servePageComposerKey as symbol]: servePageComposer,
+    provide: { [platformPageAccessKey as symbol]: () => true, [servePageComposerKey as symbol]: servePageComposer,
       [pilotPageKey as symbol]: () => (address: string) => address.split("?")[0] === "/dashboards"
         ? { id: "panel-application", instance: address, component: paired, props: {} } : null,
     } } });

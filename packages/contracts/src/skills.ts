@@ -1,6 +1,54 @@
 import { z } from "zod";
-import { runtimeSkillRefSchema, type RuntimeSkillRef } from "./agent-runtime-skills";
+import {
+  SKILL_PACKAGE_MAX_BYTES,
+  runtimeSkillFileSchema,
+  runtimeSkillRefSchema,
+  skillFileBase64ByteLength,
+  type RuntimeSkillRef,
+} from "./agent-runtime-skills";
 import { runtimeKeySchema } from "./agent-runtime-values";
+
+/** Maximum total decoded raw byte size for a stored domain skill package (20 MiB). */
+export const DOMAIN_SKILL_MAX_PACKAGE_BYTES = SKILL_PACKAGE_MAX_BYTES;
+
+/** One file in a domain skill package; `content` is always canonical Base64 of the raw bytes. */
+export const domainSkillFileSchema = runtimeSkillFileSchema;
+
+export type DomainSkillFile = z.infer<typeof domainSkillFileSchema>;
+
+export const domainSkillDefinitionSchema = z.object({
+  files: z.array(domainSkillFileSchema).min(1),
+}).strict().superRefine(({ files }, ctx) => {
+  const paths = new Set<string>();
+  let totalBytes = 0;
+  for (const file of files) {
+    if (paths.has(file.path)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: `Duplicate skill file path: ${file.path}`,
+      });
+      return;
+    }
+    paths.add(file.path);
+    const byteLength = skillFileBase64ByteLength(file.content);
+    if (byteLength === null) return;
+    totalBytes += byteLength;
+  }
+  if (!paths.has("SKILL.md")) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: "Domain skill package must include SKILL.md",
+    });
+  }
+  if (totalBytes > DOMAIN_SKILL_MAX_PACKAGE_BYTES) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: `Domain skill package exceeds maximum size of ${DOMAIN_SKILL_MAX_PACKAGE_BYTES} bytes`,
+    });
+  }
+});
+
+export type DomainSkillDefinition = z.infer<typeof domainSkillDefinitionSchema>;
 
 export const agentSkillTargetSchema = z.union([z.string().uuid(), z.literal("draft")]);
 export type AgentSkillTarget = z.infer<typeof agentSkillTargetSchema>;

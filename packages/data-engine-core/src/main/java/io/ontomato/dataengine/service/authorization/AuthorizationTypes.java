@@ -9,7 +9,7 @@ public final class AuthorizationTypes {
     private AuthorizationTypes() {}
 
     public enum Kind { ENTRY, PANEL, PROJECTION, COMPONENT, AGENT, ACTION, METRIC, READ_FUNCTION, APPLICATION, WORKFLOW, WRITE_FUNCTION, TRIGGER, SKILL }
-    public enum Verb { ENTER, USE, VIEW, EDIT, CREATE, EXECUTE }
+    public enum Verb { ENTER, USE, VIEW, EDIT, EXECUTE }
     public enum PolicyKind { OBJECT, MANAGEMENT }
     public enum DefinitionState { DRAFT, PUBLISHED }
 
@@ -30,7 +30,8 @@ public final class AuthorizationTypes {
     public record ObjectGrant(String policyId, ObjectTarget target, Verb verb, GrantScope scope) {}
 
     /** What one policy brings to a subject, with the roles that carry the policy. */
-    public record PolicyAttribution(String policyId, List<String> roleIds, Set<String> managementOperations,
+    public record PolicyAttribution(String policyId, List<String> roleIds,
+                                    Set<String> managementOperations,
                                     List<ObjectGrant> objectGrants) {}
 
     /**
@@ -38,12 +39,8 @@ public final class AuthorizationTypes {
      * holds every management operation through the role rather than through a policy, which {@code administrator} reports.
      */
     public record SubjectAttribution(boolean administrator, List<PolicyAttribution> policies) {}
-    public record AgentPolicyGrant(String policyId, String name, Verb level) {}
 
-    public record ObjectGrantView(String policyId, String name, Verb verb) {}
-
-    public record PendingGrant(long id, String source, String changeKey, String actorId,
-                               ObjectTarget entry, ObjectGrant grant) {}
+    public record NamedObjectGrant(String policyId, String policyName, ObjectTarget target, Verb verb, GrantScope scope) {}
 
     public record RoleSource(String grantId, String grantType, String sourceId, String orgId, String roleId) {}
 

@@ -37,6 +37,7 @@ it('keeps the initiator identity for caller ownership and native skills in self 
  expect(mocks.open).toHaveBeenCalledWith(expect.objectContaining({executionUserId:null,classNames:['Person']}),input.credentials);
  expect(run).not.toHaveProperty("environment");
  expect(run.businessCallbacks).toEqual({
+   knowledge:{owner: "workbench", credentialHeader: "X-Ontomato-Callback-Credential", pathPrefix: new URL('http://workbench.test/api/assistant/executions/run/knowledge').pathname, baseUrl:'http://workbench.test/api/assistant/executions/run/knowledge',credential:'wbc2.sealed-callback'},
    workbench:{owner: "workbench", credentialHeader: "X-Ontomato-Callback-Credential", pathPrefix: new URL('http://workbench.test/api/assistant/executions/run/workbench').pathname, baseUrl:'http://workbench.test/api/assistant/executions/run/workbench',credential:'wbc2.sealed-callback'},
    ontology:{owner: "workbench", credentialHeader: "X-Ontomato-Callback-Credential", pathPrefix: new URL('http://workbench.test/api/assistant/executions/run/ontology').pathname, baseUrl:'http://workbench.test/api/assistant/executions/run/ontology',credential:'wbc2.sealed-callback'},
    panelOperations:{owner: "workbench", credentialHeader: "X-Ontomato-Callback-Credential", pathPrefix: new URL('http://workbench.test/api/assistant/executions/run/panels').pathname, baseUrl:'http://workbench.test/api/assistant/executions/run/panels',credential:'wbc2.sealed-callback'},
@@ -52,6 +53,7 @@ it('uses executor business credentials while page control and caller ownership s
  expect(mocks.open).toHaveBeenCalledWith(expect.objectContaining({executionUserId:'executor'}),input.credentials);
  expect(run).not.toHaveProperty("environment");
  expect(run.businessCallbacks).toEqual({
+   knowledge:{owner: "workbench", credentialHeader: "X-Ontomato-Callback-Credential", pathPrefix: new URL('http://workbench.test/api/assistant/executions/run/knowledge').pathname, baseUrl:'http://workbench.test/api/assistant/executions/run/knowledge',credential:'wbc2.sealed-callback'},
    workbench:{owner: "workbench", credentialHeader: "X-Ontomato-Callback-Credential", pathPrefix: new URL('http://workbench.test/api/assistant/executions/run/workbench').pathname, baseUrl:'http://workbench.test/api/assistant/executions/run/workbench',credential:'wbc2.sealed-callback'},
    ontology:{owner: "workbench", credentialHeader: "X-Ontomato-Callback-Credential", pathPrefix: new URL('http://workbench.test/api/assistant/executions/run/ontology').pathname, baseUrl:'http://workbench.test/api/assistant/executions/run/ontology',credential:'wbc2.sealed-callback'},
    panelOperations:{owner: "workbench", credentialHeader: "X-Ontomato-Callback-Credential", pathPrefix: new URL('http://workbench.test/api/assistant/executions/run/panels').pathname, baseUrl:'http://workbench.test/api/assistant/executions/run/panels',credential:'wbc2.sealed-callback'},
@@ -84,6 +86,11 @@ it('opens a retrieval caller even when the run carries only the page operator',a
  await prepareAnalystRun(input);
  expect(mocks.open).toHaveBeenCalledWith(expect.objectContaining({classNames:['Person'],executionUserId:null}),input.credentials);
  expect(mocks.record).toHaveBeenCalledWith('run',input.owner,'run');
+});
+it('freezes selected knowledge scopes on the trusted retrieval caller',async()=>{
+ const input=request(); input.a.knowledge_space_ids=['scenario-1'];
+ await prepareAnalystRun(input);
+ expect(mocks.open).toHaveBeenCalledWith(expect.objectContaining({knowledgeSpaceIds:['scenario-1']}),input.credentials);
 });
 
 it('states the configured class scope only when the agent has one',async()=>{

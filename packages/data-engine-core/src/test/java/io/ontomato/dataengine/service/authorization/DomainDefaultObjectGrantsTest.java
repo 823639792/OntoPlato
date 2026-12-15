@@ -6,13 +6,22 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.ontomato.dataengine.dao.sys.CSysPost;
 import io.ontomato.dataengine.dao.sys.SysPost;
 import io.ontomato.dataengine.dao.sys.SysPostDao;
+import io.ontomato.dataengine.dao.sys.SysRolePostRlt;
 import io.ontomato.dataengine.dao.sys.SysRolePostRltDao;
+import io.ontomato.dataengine.productstorage.BuiltinProductCatalog;
+import io.ontomato.dataengine.productstorage.PlatformComponentPackageStore;
+import io.ontomato.dataengine.productstorage.ProductStorageTypes;
+import io.ontomato.dataengine.service.sys.PostSvc;
+import io.ontomato.dataengine.service.sys.impl.PostSvcImpl;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.stream.Collectors;
@@ -25,26 +34,16 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 class DomainDefaultObjectGrantsTest {
     @Test
-    void administratorCreateKindsCoverEveryCreatableKindExactly() {
-        var expected = EnumSet.noneOf(Kind.class);
-        for (Kind kind : Kind.values()) {
-            try {
-                AuthorizationPolicies.requireCreateDecision(kind);
-                expected.add(kind);
-            } catch (RuntimeException ignored) {
-                // Non-creatable kinds such as ENTRY and SKILL are excluded.
-            }
-        }
-        assertEquals(expected, DomainDefaultObjectGrants.administratorCreateKinds());
-        assertEquals(Set.of(Kind.AGENT, Kind.METRIC, Kind.TRIGGER), DomainDefaultObjectGrants.memberCreateKinds());
-        assertTrue(DomainDefaultObjectGrants.administratorCreateKinds()
-                .containsAll(DomainDefaultObjectGrants.memberCreateKinds()));
+    void theMemberSaveDefaultsNameThreeIndividualOperations() {
+        assertEquals(Set.of(ObjectSave.AGENT, ObjectSave.METRIC, ObjectSave.TRIGGER),
+                DomainMemberPolicy.DEFAULT_MANAGEMENT_OPERATIONS);
     }
 
     @Test
     void memberEntriesIncludeAgentCreationSettingsAndAreDisjointFromRoleEntries() {
         assertTrue(DomainDefaultObjectGrants.memberEntries().containsAll(Set.of(
                 "home/home",
+                "home/home-object-detail-body",
                 "agents/agents",
                 "agents/agents-agent-settings",
                 "agents/agents-agent-detail",
@@ -68,72 +67,141 @@ class DomainDefaultObjectGrantsTest {
         var tree = mapper.readTree(contractFile.toFile());
         assertEquals(new TreeSet<>(DomainDefaultObjectGrants.allBuiltinEntries()), readStrings(tree.get("administratorEntries")));
         assertEquals(new TreeSet<>(DomainDefaultObjectGrants.memberEntries()), readStrings(tree.get("memberEntries")));
-        assertEquals(
-                DomainDefaultObjectGrants.administratorCreateKinds().stream().map(Enum::name).collect(Collectors.toCollection(TreeSet::new)),
-                readStrings(tree.get("administratorCreateKinds")));
-        assertEquals(
-                DomainDefaultObjectGrants.memberCreateKinds().stream().map(Enum::name).collect(Collectors.toCollection(TreeSet::new)),
-                readStrings(tree.get("memberCreateKinds")));
+        assertNull(tree.get("detailEntries"));
+        assertEquals(new TreeSet<>(DomainMemberPolicy.DEFAULT_MANAGEMENT_OPERATIONS),
+                readStrings(tree.get("memberManagementOperations")));
     }
 
     @Test
-    void newDomainAndLegacyUpgradeEmitIdenticalDomainMemberDefaultsAndCompleteAdminCreates() {
+    void userManagementOperationsAlignWithUserEntryGroups() {
+        assertEquals(Set.of(
+                "ontology-model.read",
+                "business-knowledge.read",
+                "workflow.grants.read",
+                "skills.library.read",
+                "mcp.services.read",
+                "mcp.published.read"), DomainDefaultObjectGrants.userManagementOperations());
+        assertEquals(Set.of("ontology-model.read"),
+                DomainDefaultObjectGrants.userManagementOperationsForEntries(Set.of("ontology/ontology-playground")));
+        assertEquals(Set.of("business-knowledge.read", "skills.library.read"),
+                DomainDefaultObjectGrants.userManagementOperationsForEntries(Set.of(
+                        "ontology/business-knowledge", "ontology/ontology-skills")));
+        assertEquals(Set.of(),
+                DomainDefaultObjectGrants.userManagementOperationsForEntries(Set.of("browser/browser-data", "home/home")));
+    }
+
+    @Test
+    void newDomainInitializesPresetAgentsBeforeGrantingEntryDependencies() {
         var members = mock(DomainMemberPolicy.class);
         when(members.require("d")).thenReturn(new PolicyRef("member-role", "member-policy", PolicyKind.OBJECT));
-        var newDomainStore = mock(JdbcAuthorizationStore.class);
-        var posts = mock(SysPostDao.class);
-        when(posts.insert(any(SysPost.class))).thenReturn("user-policy", "admin-policy");
-        var links = mock(SysRolePostRltDao.class);
-        var policies = new ApplicationEntryPolicies(members, newDomainStore, posts, links);
+        when(members.requireManagement("d")).thenReturn(new PolicyRef("member-role", "management-policy", PolicyKind.MANAGEMENT));
+        var store = mock(JdbcAuthorizationStore.class);
+        var posts = mock(PostSvc.class);
+        when(posts.createPresetPolicy(any(SysPost.class))).thenReturn("user-policy", "admin-policy", "user-read-mgmt-policy");
+        var deps = mock(io.ontomato.dataengine.productstorage.GovernedEntryDependencies.class);
+        var presets = mock(io.ontomato.dataengine.productstorage.PresetAgentInitializer.class);
+        var policies = new ApplicationEntryPolicies(members, store, posts, mock(SysRolePostRltDao.class), deps, presets);
 
         policies.initializeDomain("d", "user-role", "admin-role");
 
-        var newDomainCaptor = ArgumentCaptor.forClass(ObjectGrant.class);
-        verify(newDomainStore, atLeastOnce()).grantObject(newDomainCaptor.capture());
-        var allNewDomainGrants = Set.copyOf(newDomainCaptor.getAllValues());
+        var order = inOrder(presets, deps);
+        order.verify(presets).initializeDomain("d");
+        order.verify(deps).readRegistered("d", DomainDefaultObjectGrants.memberEntries());
+        for (String operation : DomainMemberPolicy.DEFAULT_MANAGEMENT_OPERATIONS) {
+            verify(store).grantManagementOperation("d", "management-policy", operation);
+        }
+        for (String operation : DomainDefaultObjectGrants.userManagementOperations()) {
+            verify(store).grantManagementOperation("d", "user-read-mgmt-policy", operation);
+        }
+        verify(store, never()).grantManagementOperation(eq("d"), eq("admin-policy"), anyString());
+    }
 
-        var newDomainMemberGrants = allNewDomainGrants.stream()
-                .filter(g -> "member-policy".equals(g.policyId()))
-                .collect(Collectors.toSet());
-        var newDomainUserCreateGrants = allNewDomainGrants.stream()
-                .filter(g -> "user-policy".equals(g.policyId()) && g.verb() == Verb.CREATE)
-                .collect(Collectors.toSet());
-        var newDomainAdminCreateKinds = allNewDomainGrants.stream()
-                .filter(g -> "admin-policy".equals(g.policyId()) && g.verb() == Verb.CREATE)
-                .map(g -> g.target().kind())
-                .collect(Collectors.toSet());
+    @Test
+    void grantRoleDefaultsSucceedsWithSuffixedPresetPolicyWhenSameNameObjectPolicyExists() {
+        var stored = new ArrayList<SysPost>();
+        var existing = new SysPost();
+        existing.setId("manual-obj-policy");
+        existing.setDomainId("d");
+        existing.setPostName("Application entries (User)");
+        existing.setPostType(PolicyTypes.OBJECT);
+        existing.setParentId("0");
+        existing.setFullData(0);
+        stored.add(existing);
 
-        assertTrue(newDomainUserCreateGrants.isEmpty(), "Default user role template must not duplicate CREATE grants");
-        assertEquals(DomainDefaultObjectGrants.administratorCreateKinds(), newDomainAdminCreateKinds);
+        var postDao = mock(SysPostDao.class);
+        when(postDao.queryList(any(CSysPost.class))).thenAnswer(call -> {
+            CSysPost query = call.getArgument(0);
+            return stored.stream()
+                    .filter(row -> query.getDomainIdEqual() == null || query.getDomainIdEqual().equals(row.getDomainId()))
+                    .filter(row -> query.getPostType() == null || Objects.equals(query.getPostType(), row.getPostType()))
+                    .filter(row -> query.getPostNameEqual() == null || query.getPostNameEqual().equals(row.getPostName()))
+                    .toList();
+        });
+        when(postDao.insert(any(SysPost.class))).thenAnswer(call -> {
+            SysPost inserted = call.getArgument(0);
+            inserted.setId("preset-policy-" + (stored.size() + 1));
+            stored.add(inserted);
+            return inserted.getId();
+        });
 
-        // Compare against upgrade member default initialization path.
-        var upgradeStore = mock(JdbcAuthorizationStore.class);
-        var upgradePolicies = new ApplicationEntryPolicies(members, upgradeStore, null, null);
-        upgradePolicies.initializeDomainMemberDefaults("d");
+        var members = mock(DomainMemberPolicy.class);
+        when(members.require("d")).thenReturn(new PolicyRef("member", "member-policy", PolicyKind.OBJECT));
+        when(members.requireManagement("d")).thenReturn(new PolicyRef("member", "management-policy", PolicyKind.MANAGEMENT));
+        var store = mock(JdbcAuthorizationStore.class);
+        var links = mock(SysRolePostRltDao.class);
+        var postSvc = new PostSvcImpl(postDao, null, links, members);
+        var entries = new ApplicationEntryPolicies(members, store, postSvc, links,
+                mock(io.ontomato.dataengine.productstorage.GovernedEntryDependencies.class),
+                mock(io.ontomato.dataengine.productstorage.PresetAgentInitializer.class));
 
-        var upgradeCaptor = ArgumentCaptor.forClass(ObjectGrant.class);
-        verify(upgradeStore, atLeastOnce()).grantObject(upgradeCaptor.capture());
-        assertEquals(newDomainMemberGrants, Set.copyOf(upgradeCaptor.getAllValues()));
+        entries.initializeDomain("d", "role-analyst", "role-admin");
 
-        // Compare against upgrade prepare-trigger-create path.
-        var jdbc = mock(JdbcTemplate.class);
-        when(jdbc.queryForList("SELECT id FROM sys_domain ORDER BY id", String.class)).thenReturn(List.of("d"));
-        var prepareStore = mock(JdbcAuthorizationStore.class);
-        when(prepareStore.domainPolicy("d")).thenReturn(new PolicyRef("member-role", "member-policy", PolicyKind.OBJECT));
-        var transactions = mock(TransactionTemplate.class);
-        doAnswer(call -> {
-            call.<java.util.function.Consumer<TransactionStatus>>getArgument(0).accept(mock(TransactionStatus.class));
-            return null;
-        }).when(transactions).executeWithoutResult(any());
+        assertEquals(4, stored.size());
+        assertEquals("Application entries (User) 2", stored.get(1).getPostName());
+        assertEquals(PolicyTypes.OBJECT, stored.get(1).getPostType());
+        assertEquals("Application read operations (User)", stored.get(3).getPostName());
+        assertEquals(PolicyTypes.MANAGEMENT, stored.get(3).getPostType());
+        var linkCaptor = ArgumentCaptor.forClass(SysRolePostRlt.class);
+        verify(links, times(3)).insert(linkCaptor.capture());
+        assertEquals("role-analyst", linkCaptor.getAllValues().getFirst().getRoleId());
+        assertEquals("preset-policy-2", linkCaptor.getAllValues().getFirst().getPostId());
+        assertEquals("role-analyst", linkCaptor.getAllValues().get(2).getRoleId());
+        assertEquals("preset-policy-4", linkCaptor.getAllValues().get(2).getPostId());
+        assertEquals(PolicyTypes.MANAGEMENT, linkCaptor.getAllValues().get(2).getPostType());
+        verify(store).grantObject(new ObjectGrant("preset-policy-2",
+                new ObjectTarget("d", Kind.ENTRY, "browser/browser-data"), Verb.ENTER, null));
+        for (String operation : DomainDefaultObjectGrants.userManagementOperations()) {
+            verify(store).grantManagementOperation("d", "preset-policy-4", operation);
+        }
+    }
 
-        LegacyAuthorizationUpgrade.prepareTriggerCreate(jdbc, transactions, prepareStore);
+    @Test
+    void newDomainGrantsAllSdkAndRegisteredPlatformPackageComponentsToDomainMemberDefault() {
+        var members = mock(DomainMemberPolicy.class);
+        when(members.require("d")).thenReturn(new PolicyRef("member-role", "member-policy", PolicyKind.OBJECT));
+        when(members.requireManagement("d")).thenReturn(new PolicyRef("member-role", "management-policy", PolicyKind.MANAGEMENT));
+        var store = mock(JdbcAuthorizationStore.class);
+        when(store.objectGrantsForVerbs(any(), any(), any())).thenReturn(List.of());
+        var posts = mock(PostSvc.class);
+        when(posts.createPresetPolicy(any(SysPost.class))).thenReturn("user-policy", "admin-policy", "user-read-mgmt-policy");
+        var deps = mock(io.ontomato.dataengine.productstorage.GovernedEntryDependencies.class);
+        when(deps.readRegistered(anyString(), any())).thenReturn(List.of());
+        var presets = mock(io.ontomato.dataengine.productstorage.PresetAgentInitializer.class);
+        var builtins = new BuiltinProductCatalog(new BuiltinProductCatalog.Catalog(2, List.of(
+                new BuiltinProductCatalog.Item(ProductStorageTypes.Kind.COMPONENT, "@ontomato/sdk:EChart", "EChart", null, List.of(), null),
+                new BuiltinProductCatalog.Item(ProductStorageTypes.Kind.COMPONENT, "@ontomato/sdk:TwoPaneLayout", "TwoPaneLayout", null, List.of(), null),
+                new BuiltinProductCatalog.Item(ProductStorageTypes.Kind.PANEL, "builtin-product-home", "Home", true, List.of(), null))));
+        var platformPackages = mock(PlatformComponentPackageStore.class);
+        when(platformPackages.listComponentIds()).thenReturn(List.of("chora:Card", "chora:Editor"));
 
-        var prepareCaptor = ArgumentCaptor.forClass(ObjectGrant.class);
-        verify(prepareStore, atLeastOnce()).grantObject(prepareCaptor.capture());
-        var newDomainMemberCreateGrants = newDomainMemberGrants.stream()
-                .filter(g -> g.verb() == Verb.CREATE)
-                .collect(Collectors.toSet());
-        assertEquals(newDomainMemberCreateGrants, Set.copyOf(prepareCaptor.getAllValues()));
+        var policies = new ApplicationEntryPolicies(members, store, posts, mock(SysRolePostRltDao.class),
+                deps, presets, null, null, builtins, platformPackages);
+        policies.initializeDomain("d", "user-role", "admin-role");
+
+        for (String componentId : List.of("@ontomato/sdk:EChart", "@ontomato/sdk:TwoPaneLayout", "chora:Card", "chora:Editor")) {
+            verify(store).grantObject(new ObjectGrant("member-policy",
+                    new ObjectTarget("d", Kind.COMPONENT, componentId), Verb.USE, null));
+        }
     }
 
     private static Set<String> readStrings(com.fasterxml.jackson.databind.JsonNode array) {

@@ -1,24 +1,23 @@
+import { workbenchManagement, workbenchRoutePath } from "@ontomato/contracts/workbench-management";
 import { Router } from "express";
 import {
-  domainComponentListResponseSchema, domainComponentParamsSchema, domainComponentResponseSchema,
+  domainComponentParamsSchema, domainComponentResponseSchema,
   domainComponentRevisionQuerySchema, domainComponentUsedBySchema, registerDomainComponentRequestSchema, updateDomainComponentRequestSchema,
 } from "@ontomato/contracts/domain-components";
-import {
-  deleteDomainComponent, domainComponentUsedBy, listDomainComponents, readDomainComponent, registerDomainComponent, updateDomainComponent,
-} from "../../services/domain-components/catalog";
+import { readFirstPublicationOptions } from "../../services/product-governance/authorization";
+import { deleteDomainComponent, domainComponentUsedBy, readDomainComponent, registerDomainComponent, updateDomainComponent } from "../../services/domain-components/catalog";
 import { context, wrap } from "../utils/agent-host";
 import { parseRegistration } from "../utils/registration";
 
 export const domainComponentsRouter = Router();
-domainComponentsRouter.get("/", wrap(async (req, res) => {
-  const { owner, credentials } = context(req);
-  const components = await listDomainComponents(owner, credentials);
-  res.set("Cache-Control", "no-store").json(domainComponentListResponseSchema.parse({ components }));
-}));
-domainComponentsRouter.post("/", wrap(async (req, res) => {
+domainComponentsRouter.post(workbenchRoutePath(workbenchManagement.componentSave.routes.create, "/api/domain-components"), wrap(async (req, res) => {
   const { owner, credentials } = context(req);
   const component = await registerDomainComponent(owner, credentials, parseRegistration(registerDomainComponentRequestSchema, req.body, "Component"));
   res.status(201).json(domainComponentResponseSchema.parse({ component }));
+}));
+domainComponentsRouter.get("/first-publication-options", wrap(async (req, res) => {
+  const { credentials } = context(req);
+  res.set("Cache-Control", "no-store").json(await readFirstPublicationOptions(credentials));
 }));
 domainComponentsRouter.get("/:id", wrap(async (req, res) => {
   const { owner, credentials } = context(req);
@@ -31,7 +30,7 @@ domainComponentsRouter.get("/:id/used-by", wrap(async (req, res) => {
   const { id } = domainComponentParamsSchema.parse(req.params);
   res.set("Cache-Control", "no-store").json(domainComponentUsedBySchema.parse(await domainComponentUsedBy(owner, credentials, id)));
 }));
-domainComponentsRouter.put("/:id", wrap(async (req, res) => {
+domainComponentsRouter.put(workbenchRoutePath(workbenchManagement.componentSave.routes.save, "/api/domain-components"), wrap(async (req, res) => {
   const { owner, credentials } = context(req);
   const { id } = domainComponentParamsSchema.parse(req.params);
   const component = await updateDomainComponent(owner, credentials, id, parseRegistration(updateDomainComponentRequestSchema, req.body, `Component '${id}'`));

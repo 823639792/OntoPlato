@@ -1,12 +1,8 @@
-import { rm } from "node:fs/promises";
-import path from "node:path";
-import { domainSkillsRoot } from "../../content/layout";
 import { RuntimeClient } from "../../infrastructure/agent-runtime/client";
 import { qualifiedTable } from "../../infrastructure/postgres";
 import { transaction } from "../../infrastructure/postgres-transaction";
 import { createLogger } from "../../logging/logger";
 import { toErrorMessage } from "../../utils/errors";
-import { withDomainSkills } from "../skills/operations";
 
 const logger = createLogger("workbench-domain-cleanup");
 
@@ -18,9 +14,6 @@ export interface WorkbenchDomainTableSpec {
 /**
  * Single source of truth for every workbench-server table's domain ownership.
  * Ordered child-before-parent for foreign-key-safe deletion in one transaction.
- * Note: product_panel_entry_dependencies and product_bound_entry_panel_dependencies store
- * global built-in rows under domain_id = ''; deleting WHERE domain_id = $1 with a validated
- * non-empty domainId preserves those built-in rows.
  */
 export const WORKBENCH_DOMAIN_TABLES: readonly WorkbenchDomainTableSpec[] = [
   {
@@ -42,7 +35,6 @@ export const WORKBENCH_DOMAIN_TABLES: readonly WorkbenchDomainTableSpec[] = [
     table: "assistant_external_threads",
     deleteSql: (t) => `DELETE FROM ${t("assistant_external_threads")} WHERE domain_id=$1`,
   },
-  { table: "assistant_agents", deleteSql: (t) => `DELETE FROM ${t("assistant_agents")} WHERE domain_id=$1` },
   { table: "user_memories", deleteSql: (t) => `DELETE FROM ${t("user_memories")} WHERE domain_id=$1` },
   { table: "dashboards", deleteSql: (t) => `DELETE FROM ${t("dashboards")} WHERE domain_id=$1` },
   {
@@ -55,22 +47,6 @@ export const WORKBENCH_DOMAIN_TABLES: readonly WorkbenchDomainTableSpec[] = [
   },
   { table: "product_home", deleteSql: (t) => `DELETE FROM ${t("product_home")} WHERE domain_id=$1` },
   { table: "product_user_overlays", deleteSql: (t) => `DELETE FROM ${t("product_user_overlays")} WHERE domain_id=$1` },
-  { table: "product_panels", deleteSql: (t) => `DELETE FROM ${t("product_panels")} WHERE domain_id=$1` },
-  { table: "product_projections", deleteSql: (t) => `DELETE FROM ${t("product_projections")} WHERE domain_id=$1` },
-  { table: "product_object_details", deleteSql: (t) => `DELETE FROM ${t("product_object_details")} WHERE domain_id=$1` },
-  {
-    table: "product_panel_entry_dependencies",
-    deleteSql: (t) => `DELETE FROM ${t("product_panel_entry_dependencies")} WHERE domain_id=$1`,
-  },
-  {
-    table: "product_bound_entry_panel_dependencies",
-    deleteSql: (t) => `DELETE FROM ${t("product_bound_entry_panel_dependencies")} WHERE domain_id=$1`,
-  },
-  {
-    table: "product_publication_outbox",
-    deleteSql: (t) => `DELETE FROM ${t("product_publication_outbox")} WHERE domain_id=$1`,
-  },
-  { table: "domain_components", deleteSql: (t) => `DELETE FROM ${t("domain_components")} WHERE domain_id=$1` },
   { table: "panel_operation_intents", deleteSql: (t) => `DELETE FROM ${t("panel_operation_intents")} WHERE domain_id=$1` },
   {
     table: "panel_operation_settings",
@@ -128,8 +104,6 @@ export const WORKBENCH_DOMAIN_TABLES: readonly WorkbenchDomainTableSpec[] = [
 export const WORKBENCH_NON_DOMAIN_TABLES: ReadonlySet<string> = new Set([
   "schema_migrations",
   "platform_event_cursor",
-  "builtin_product_panels",
-  "builtin_product_projections",
   "user_preferences",
   "kv_store",
   "workbench_service_log",
@@ -154,16 +128,9 @@ export async function deleteWorkbenchDomainDatabase(domainId: string): Promise<v
   });
 }
 
+/** Domain skills are stored in Java `governed_product_object` and cascade-deleted with `sys_domain`. */
 export async function deleteWorkbenchDomainFiles(domainId: string): Promise<void> {
-  const id = assertValidDomainId(domainId);
-  const root = path.resolve(domainSkillsRoot());
-  const target = path.resolve(root, id);
-  if (path.dirname(target) !== root) {
-    throw new Error(`Resolved domain skills path escapes root for domainId: ${JSON.stringify(domainId)}`);
-  }
-  await withDomainSkills(id, async () => {
-    await rm(target, { recursive: true, force: true });
-  });
+  assertValidDomainId(domainId);
 }
 
 export interface DomainCleanupDependencies {
@@ -201,11 +168,10 @@ export async function cleanupDeletedDomain(
     try {
       await run();
     } catch (error) {
-      logger.error("Failed to clean up deleted domain resources", {
-        domainId: id,
-        stage,
-        error: toErrorMessage(error),
-      });
+      logger.error(
+        `Failed to clean up deleted domain resources domainId=${id} stage=${stage}`,
+        error instanceof Error ? error : new Error(String(error)),
+      );
       throw error;
     }
   }

@@ -1,5 +1,25 @@
 [
   {
+    "key": "Episteme.errors.EPISTEME_DOCUMENT_DELETED",
+    "value": "文档已删除，请先从回收站恢复"
+  },
+  {
+    "key": "Episteme.errors.EPISTEME_DOCUMENT_PROCESSING",
+    "value": "文档仍有处理任务，请等待结束或取消任务后重试"
+  },
+  {
+    "key": "Episteme.errors.EPISTEME_TASK_STATUS_UNAVAILABLE",
+    "value": "无法确认文档处理任务状态，暂不能删除，请稍后重试"
+  },
+  {
+    "key": "Episteme.errors.EPISTEME_DEFAULT_SPACE_PROTECTED",
+    "value": "預設「我的知識空間」無法刪除"
+  },
+  {
+    "key": "Episteme.errors.EPISTEME_SPACE_REVISION_CHANGED",
+    "value": "知識空間已被其他操作更新，請重新整理後再試"
+  },
+  {
     "key": "panels.modelSettings.modelCount",
     "value": "{count} 個模型"
   },
@@ -122,10 +142,6 @@
   {
     "key": "panels.modelSettings.fields.defaultRole",
     "value": "預設角色"
-  },
-  {
-    "key": "panels.agentDefinition.actionCreationName",
-    "value": "Action 對話建立"
   },
   {
     "key": "panels.agentDefinition.actionName",
@@ -289,7 +305,7 @@
   },
   {
     "key": "panels.modelSettings.usage.tasks.explain.help",
-    "value": "解釋函數與 Action 的程式邏輯。未設定時，問數中的解釋採用最低思考檔以確保速度，儲存函數時的解釋採用模型預設檔；更換模型後若發現彙總欄被誤遮蔽，可在此調高檔位。"
+    "value": "解釋函式與 Action 的程式邏輯。未設定時，問數中的解釋採用最低思考檔以確保速度，儲存函式時的解釋採用模型預設檔；更換模型後若發現彙總欄被誤遮蔽，可在此調高檔位。"
   },
   {
     "key": "panels.modelSettings.usage.tasks.metric.label",
@@ -505,7 +521,7 @@
   },
   {
     "key": "panels.objectDetail.classTableNotFound",
-    "value": "資料來源中不存在該物件類型對應的表或檢視表。"
+    "value": "資料來源中尚不存在該物件類型對應的實體表或檢視表。請在資料來源中建立實體表，或將該物件類型繫結至已有的表或檢視表。"
   },
   {
     "key": "panels.objectDetail.classColumnNotFound",
@@ -525,7 +541,7 @@
   },
   {
     "key": "panels.objectDetail.classForbidden",
-    "value": "目前帳號沒有檢視該物件類型的權限。"
+    "value": "你還沒有這個物件類型的業務資料權限，請聯絡管理員在業務資料策略中授權。"
   },
   {
     "key": "panels.objectDetail.classReadFailed",
@@ -713,7 +729,7 @@
   },
   {
     "key": "Data.dataPermission.noPermission",
-    "value": "您沒有資料權限"
+    "value": "你還沒有這個物件類型的業務資料權限，請聯絡管理員在業務資料策略中授權。"
   },
   {
     "key": "Data.object.notExist",
@@ -854,6 +870,14 @@
   {
     "key": "Admin.attr.typeError",
     "value": "屬性型別錯誤"
+  },
+  {
+    "key": "Admin.model.duplicateAttribute",
+    "value": "類別「%s」（%s）的屬性「%s」名稱重複。"
+  },
+  {
+    "key": "Admin.model.emptyAttributeName",
+    "value": "類別「%s」（%s）有一個屬性名稱為空。"
   },
   {
     "key": "Admin.attr.exist",
@@ -1142,10 +1166,6 @@
   {
     "key": "Action.explanationMissing",
     "value": "解讀未產生"
-  },
-  {
-    "key": "Action.explanationRequired",
-    "value": "請先為目前的動作程式碼產生解讀，再發佈。"
   },
   {
     "key": "Action.explanationRunning",
@@ -1473,11 +1493,11 @@
   },
   {
     "key": "Function.notWrite",
-    "value": "function不是寫函數"
+    "value": "function不是寫函式"
   },
   {
     "key": "Function.notRead",
-    "value": "function不是讀函數"
+    "value": "function不是讀函式"
   },
   {
     "key": "Function.cannotModifySystem",
@@ -1489,7 +1509,7 @@
   },
   {
     "key": "Function.cannotDeleteProduct",
-    "value": "已發布的產品函數由發布紀錄保留，不能刪除"
+    "value": "已發布的產品函式由發布紀錄保留，不能刪除"
   },
   {
     "key": "Function.domainMismatch",
@@ -1596,12 +1616,56 @@
     "value": "未使用"
   },
   {
+    "key": "PanelForm.publicationAccess",
+    "value": "使用範圍"
+  },
+  {
+    "key": "PanelForm.publicationAccess.help",
+    "value": "首次發布時決定誰可以使用此指標"
+  },
+  {
+    "key": "PanelForm.publicationAccess.domain",
+    "value": "本網域全員"
+  },
+  {
+    "key": "PanelForm.publicationAccess.policy",
+    "value": "指定物件策略"
+  },
+  {
+    "key": "PanelForm.publicationAccess.policyId",
+    "value": "物件策略"
+  },
+  {
+    "key": "PanelForm.publicationAccess.noPolicies",
+    "value": "目前網域尚無可選的物件策略"
+  },
+  {
+    "key": "PanelForm.publicationAccess.required",
+    "value": "首次發布請選擇使用範圍"
+  },
+  {
+    "key": "PanelForm.publicationAccess.invalidKind",
+    "value": "使用範圍僅支援僅自己、本域全員或指定物件策略"
+  },
+  {
+    "key": "PanelForm.publicationAccess.policyForbidden",
+    "value": "需要權限與策略管理權限才能指定物件策略"
+  },
+  {
+    "key": "PanelForm.publicationAccess.policyRequired",
+    "value": "請選擇一個物件策略"
+  },
+  {
+    "key": "PanelForm.publicationAccess.invalidPolicy",
+    "value": "所選物件策略不存在或不是入口與物件權限策略"
+  },
+  {
     "key": "PanelForm.matchQuestions",
     "value": "匹配問題"
   },
   {
     "key": "PanelForm.functionName",
-    "value": "函數名稱"
+    "value": "函式名稱"
   },
   {
     "key": "PanelForm.files",
@@ -1672,6 +1736,14 @@
     "value": "時間陣列"
   },
   {
+    "key": "PanelForm.parameter.type.object",
+    "value": "物件"
+  },
+  {
+    "key": "PanelForm.parameter.type.objectArray",
+    "value": "物件陣列"
+  },
+  {
     "key": "PanelForm.parameter.type.file",
     "value": "檔案"
   },
@@ -1717,11 +1789,11 @@
   },
   {
     "key": "PanelForm.readOnly.operation",
-    "value": "已儲存函數的操作類型不能修改"
+    "value": "已儲存函式的操作類型不能修改"
   },
   {
     "key": "PanelForm.readOnly.product",
-    "value": "已發佈的產品函數不能修改"
+    "value": "已發佈的產品函式不能修改"
   },
   {
     "key": "PanelForm.origin.system",
@@ -1810,14 +1882,6 @@
   {
     "key": "OntologyAgent.governance.description",
     "value": "檢查業務知識並儲存治理建議"
-  },
-  {
-    "key": "OntologyAgent.action.name",
-    "value": "建立 Action"
-  },
-  {
-    "key": "OntologyAgent.action.description",
-    "value": "根據對話描述編寫並測試業務操作"
   },
   {
     "key": "OntologyAgent.useDenied",
@@ -2088,6 +2152,14 @@
     "value": "物件類名以字母或底線開頭，只能包含字母、數字和底線"
   },
   {
+    "key": "Admin.class.m3PathError",
+    "value": "這個域的資料在 M3，物件類名要寫成 /命名空間/類名，例如 /plant/Pump"
+  },
+  {
+    "key": "Admin.class.m3NamespaceError",
+    "value": "這個域的資料在 M3，物件類名要寫成 /命名空間/類名，命名空間要用既有類別的：%s"
+  },
+  {
     "key": "PanelForm.trigger.namePlaceholder",
     "value": "例如：夜間庫存巡檢"
   },
@@ -2172,6 +2244,10 @@
     "value": "全部"
   },
   {
+    "key": "platformSchedules.targetKind.agent",
+    "value": "智慧體"
+  },
+  {
     "key": "platformSchedules.targetKind.application",
     "value": "應用"
   },
@@ -2198,6 +2274,14 @@
   {
     "key": "platformSchedules.frequency.belowMinimum",
     "value": "數字必須大於或等於 {limit}"
+  },
+  {
+    "key": "platformSchedules.publicEvent.rateLimited",
+    "value": "此任務觸發每分鐘最多接收 {limit} 個事件，請稍後再試。"
+  },
+  {
+    "key": "platformSchedules.publicEvent.tooLarge",
+    "value": "事件過大：免登入傳送的事件不能超過 {limit} KB。"
   },
   {
     "key": "Trigger.effect.unsupported",
@@ -2348,42 +2432,6 @@
     "value": "{name} · {endpoint}"
   },
   {
-    "key": "panels.productCatalog.grantView",
-    "value": "檢視"
-  },
-  {
-    "key": "panels.productCatalog.application.grantDomain",
-    "value": "本域成員"
-  },
-  {
-    "key": "panels.productCatalog.application.grantVerb",
-    "value": "權限"
-  },
-  {
-    "key": "panels.productCatalog.application.grantUse",
-    "value": "使用"
-  },
-  {
-    "key": "panels.productCatalog.application.grantEdit",
-    "value": "維護"
-  },
-  {
-    "key": "panels.productCatalog.projection.grantDomain",
-    "value": "域內成員"
-  },
-  {
-    "key": "panels.productCatalog.projection.grantVerb",
-    "value": "權限"
-  },
-  {
-    "key": "panels.productCatalog.projection.grantUse",
-    "value": "使用"
-  },
-  {
-    "key": "panels.productCatalog.projection.grantEdit",
-    "value": "編輯"
-  },
-  {
     "key": "panels.workflow.fields.name",
     "value": "流程名稱"
   },
@@ -2513,15 +2561,15 @@
   },
   {
     "key": "panels.workflow.scope.self_organization",
-    "value": "本人所屬組織"
+    "value": "僅所在組織"
   },
   {
     "key": "panels.workflow.scope.self_subtree",
-    "value": "本人所屬組織及下級"
+    "value": "所在組織及下級"
   },
   {
     "key": "panels.workflow.scope.self_descendants",
-    "value": "本人下級組織"
+    "value": "僅下級組織"
   },
   {
     "key": "panels.workflow.scope.initiated_by_self",
@@ -2744,16 +2792,28 @@
     "value": "排程"
   },
   {
+    "key": "platformSchedules.trigger.http",
+    "value": "HTTP 事件"
+  },
+  {
+    "key": "platformSchedules.trigger.kafka",
+    "value": "Kafka 事件"
+  },
+  {
+    "key": "platformSchedules.trigger.rabbitmq",
+    "value": "RabbitMQ 事件"
+  },
+  {
+    "key": "platformSchedules.trigger.activemq",
+    "value": "ActiveMQ 事件"
+  },
+  {
+    "key": "platformSchedules.trigger.platform",
+    "value": "平台事件"
+  },
+  {
     "key": "platformSchedules.trigger.unknown",
     "value": "未知觸發"
-  },
-  {
-    "key": "Action.trialWaitExplanation",
-    "value": "正在等待程式碼解讀完成，解讀就緒後再執行沙箱試跑。"
-  },
-  {
-    "key": "Action.trialExplanationRequired",
-    "value": "目前程式碼的解讀尚未就緒，請先點擊「重新解讀」後再試跑。"
   },
   {
     "key": "Action.writeClassNotInExplanation",
@@ -2782,5 +2842,161 @@
   {
     "key": "panels.action.trial.writeScopePending",
     "value": "待程式碼解讀產生"
+  },
+  {
+    "key": "Episteme.errors.EPISTEME_FILE_TOO_LARGE",
+    "value": "檔案大小超過 48 MB 限制"
+  },
+  {
+    "key": "Episteme.errors.EPISTEME_INVALID_DATE_RANGE",
+    "value": "失效時間必須晚於生效時間"
+  },
+  {
+    "key": "Episteme.errors.EPISTEME_VERSION_NOT_READY",
+    "value": "該版本尚未處理完成，暫不能發布"
+  },
+  {
+    "key": "Episteme.errors.EPISTEME_VERSION_FAILED",
+    "value": "該版本處理失敗，無法發布"
+  },
+  {
+    "key": "Episteme.errors.EPISTEME_DOCUMENT_REVISION_CHANGED",
+    "value": "文件已被更新，請重新整理後重試"
+  },
+  {
+    "key": "Episteme.errors.EPISTEME_PROCESSING_FAILED",
+    "value": "文件處理失敗，請檢查文件後重試"
+  },
+  {
+    "key": "CoreAssetReferences.actionDelete",
+    "value": "此動作仍被引用，無法刪除。"
+  },
+  {
+    "key": "CoreAssetReferences.actionOffline",
+    "value": "此動作仍被引用，無法下線。"
+  },
+  {
+    "key": "CoreAssetReferences.metricViewDelete",
+    "value": "此指標檢視仍被引用，無法刪除。"
+  },
+  {
+    "key": "CoreAssetReferences.metricViewOffline",
+    "value": "此指標檢視仍被引用，無法下線。"
+  },
+  {
+    "key": "CoreAssetReferences.functionDelete",
+    "value": "此函式仍被引用，無法刪除。"
+  },
+  {
+    "key": "CoreAssetReferences.objectTypeDelete",
+    "value": "此物件類型仍被引用，無法刪除。"
+  },
+  {
+    "key": "CoreAssetReferences.panels",
+    "value": "面板：{names}。"
+  },
+  {
+    "key": "CoreAssetReferences.projections",
+    "value": "投影：{names}。"
+  },
+  {
+    "key": "CoreAssetReferences.objectDetails",
+    "value": "物件詳情設定：{names}。"
+  },
+  {
+    "key": "CoreAssetReferences.hidden",
+    "value": "另有 {count} 處你無權檢視的引用。"
+  },
+  {
+    "key": "CoreAssetReferences.clearProducts",
+    "value": "請先到對應的面板或投影中解除引用。"
+  },
+  {
+    "key": "CoreAssetReferences.clearObjectDetails",
+    "value": "請先到「物件詳情設定」中解除繫結。"
+  },
+  {
+    "key": "CoreAssetReferences.objectDetailLabel",
+    "value": "物件詳情設定 · {panel}"
+  },
+  {
+    "key": "PanelForm.error.valueTooLong",
+    "value": "最多 {max} 個字元。"
+  },
+  {
+    "key": "PanelForm.error.parameterType.unsupported",
+    "value": "不支援此參數類型。"
+  },
+  {
+    "key": "PanelForm.error.parameterValue.required",
+    "value": "請填寫參數值。"
+  },
+  {
+    "key": "PanelForm.error.parameterValue.string",
+    "value": "必須為字串。"
+  },
+  {
+    "key": "PanelForm.error.parameterValue.number",
+    "value": "必須為數字。"
+  },
+  {
+    "key": "PanelForm.error.parameterValue.time",
+    "value": "必須為時間字串。"
+  },
+  {
+    "key": "PanelForm.error.parameterValue.stringArray",
+    "value": "必須為字串陣列。"
+  },
+  {
+    "key": "PanelForm.error.parameterValue.numberArray",
+    "value": "必須為數字陣列。"
+  },
+  {
+    "key": "PanelForm.error.parameterValue.timeArray",
+    "value": "必須為時間字串陣列。"
+  },
+  {
+    "key": "PanelForm.error.parameterValue.object",
+    "value": "必須為 JSON 物件。"
+  },
+  {
+    "key": "PanelForm.error.parameterValue.objectArray",
+    "value": "必須為物件 JSON 陣列。"
+  },
+  {
+    "key": "PanelForm.error.parameterValue.file",
+    "value": "必須為檔案物件。"
+  },
+  {
+    "key": "Action.trialMissingSampleData",
+    "value": "沙箱裡缺少物件類型「{0}」的資料，無法完成試跑。請展開試跑表單底部的「自訂範例資料（JSON）」補充幾筆範例記錄後再試。"
+  },
+  {
+    "key": "Action.trialMissingSampleDataGeneric",
+    "value": "沙箱裡缺少動作所需的物件資料，無法完成試跑。請展開試跑表單底部的「自訂範例資料（JSON）」補充範例記錄後再試。"
+  },
+  {
+    "key": "panels.action.trial.fields.output",
+    "value": "回傳結果"
+  },
+  {
+    "key": "panels.action.trial.fields.technicalDetail",
+    "value": "技術細節"
+  },
+  {
+    "key": "panels.action.trial.completedNoOutput",
+    "value": "動作執行完成，無額外回傳值。"
+  },
+  {
+    "key": "panels.action.trial.outputRowCount",
+    "value": "共回傳 {0} 筆結果（可展開技術細節查看完整內容）。"
+  },
+  {
+    "key": "panels.action.trial.executionFailed",
+    "value": "動作試跑執行失敗（錯誤碼：ACTION_TRIAL_EXECUTION_FAILED）。請展開下方技術細節查看原始錯誤。"
+  },
+  {
+    "key": "panels.action.trial.technicalDetailToggle",
+    "value": "查看原始技術細節"
   }
 ]

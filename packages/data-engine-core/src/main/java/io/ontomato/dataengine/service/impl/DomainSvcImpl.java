@@ -21,7 +21,6 @@ import io.ontomato.dataengine.dao.sys.CSysUser;
 import io.ontomato.dataengine.dao.sys.SysDomain;
 import io.ontomato.dataengine.dao.sys.SysDomainDao;
 import io.ontomato.dataengine.dao.sys.SysPost;
-import io.ontomato.dataengine.dao.sys.SysPostDao;
 import io.ontomato.dataengine.dao.sys.SysRole;
 import io.ontomato.dataengine.dao.sys.SysRoleDao;
 import io.ontomato.dataengine.dao.sys.SysRolePostRlt;
@@ -34,12 +33,12 @@ import io.ontomato.dataengine.service.AdminService;
 import io.ontomato.dataengine.service.BusinessConfigService;
 import io.ontomato.dataengine.service.FunctionReExplainJobService;
 import io.ontomato.dataengine.service.QueryJobService;
-import io.ontomato.dataengine.service.agent.AgentPresetsClient;
 import io.ontomato.dataengine.service.agent.OntologyAgentStore;
 import io.ontomato.dataengine.service.authorization.ApplicationEntryPolicies;
 import io.ontomato.dataengine.service.authorization.DomainMemberPolicy;
 import io.ontomato.dataengine.service.authorization.PresetAgentPolicies;
 import io.ontomato.dataengine.service.PraxisDomainProvisioner;
+import io.ontomato.dataengine.service.sys.PostSvc;
 import io.ontomato.dataengine.service.vector.VectorRebuildTracker;
 import io.ontomato.dataengine.util.SystemUtils;
 
@@ -55,14 +54,13 @@ public class DomainSvcImpl {
     private final SysDomainDao domainDao;
     private final SysUserDao userDao;
     private final SysRoleDao roleDao;
-    private final SysPostDao postDao;
+    private final PostSvc postSvc;
     private final SysRolePostRltDao rolePostRltDao;
     private final SysRoleUserRltDao roleUserRltDao;
     private final DomainDataCleaner domainDataCleaner;
     private final io.ontomato.dataengine.service.sys.impl.DomainMembershipSvc memberships;
     private final io.ontomato.dataengine.dao.sys.SysDomainMembershipDao membershipDao;
     
-    private final AgentPresetsClient agentPresets;
     private final PresetAgentPolicies presetPolicies;
     private final ApplicationEntryPolicies entryPolicies;
 
@@ -74,6 +72,10 @@ public class DomainSvcImpl {
     
     @Autowired
     private AdminService adminService;
+
+    @Autowired
+    @org.springframework.context.annotation.Lazy
+    private io.ontomato.dataengine.episteme.EpistemeStartupReconciler episteme;
 
     @Autowired
     private PraxisDomainProvisioner praxisDomainProvisioner;
@@ -122,7 +124,7 @@ public class DomainSvcImpl {
                     .loginCodeEqual(adminLoginCode).active(1).build()), "Admin account already exists!");
             domainId = transactions.execute(status -> {
                 String id = domainDao.insert(domain);
-                DomainMemberPolicy.create(id, roleDao, postDao, rolePostRltDao);
+                DomainMemberPolicy.create(id, roleDao, postSvc, rolePostRltDao);
                 String adminId = userDao.insert(adminUser);
                 memberships.add(adminId, id, true);
 
@@ -139,7 +141,7 @@ public class DomainSvcImpl {
                 dataPost.setFullData(1);
                 dataPost.setParentId(SystemUtils.ROOT_PARENT_ID);
                 dataPost.setDomainId(id);
-                String dataPostId = postDao.insert(dataPost);
+                String dataPostId = postSvc.createPresetPolicy(dataPost);
 
                 rolePostRltDao.insert(SysRolePostRlt.builder()
                         .roleId(adminRoleId).postId(dataPostId).postType(PolicyTypes.BUSINESS_DATA).build());
@@ -159,9 +161,8 @@ public class DomainSvcImpl {
                 rolePostRltDao.insert(SysRolePostRlt.builder()
                         .roleId(userRoleId).postId(dataPostId).postType(PolicyTypes.BUSINESS_DATA).build());
 
-                // Initialize default object grants before preset agents so administrator preset grants reuse the admin object policy.
                 entryPolicies.initializeDomain(id, userRoleId, adminRoleId);
-                presetPolicies.initialize(id, List.of(OntologyAgentStore.RETRIEVER), false);
+                presetPolicies.initialize(id, List.of(OntologyAgentStore.RETRIEVER));
                 return id;
             });
         }
@@ -172,12 +173,8 @@ public class DomainSvcImpl {
         // 10. Create jsonRule
         adminService.initializeOntologyRule(domainId);
 
-        try {
-            agentPresets.initialize(domainId);
-        } catch (Exception e) {
-            // 工作台不可达时由工作台启动阶段的全域补齐（initializeExistingDomainPresetAgents）兜底
-            log.warn("failed to initialize preset agents for domain[{}]: {}", domainId, e.getMessage());
-        }
+        episteme.initializeDomain(domainId);
+
         if (praxisDomainProvisioner != null) {
             praxisDomainProvisioner.provisionAsync(domainId);
         }

@@ -64,6 +64,7 @@ describe("ontoplato.json parsing", () => {
     expect(() => parseOntoplatoConfig("{not-json")).toThrow(InvalidSkillPackageError);
     expect(() => parseOntoplatoConfig(JSON.stringify({ callbacks: ["invalid"] }))).toThrow(InvalidSkillPackageError);
     expect(() => parseOntoplatoConfig(JSON.stringify({ selectionScope: "custom" }))).toThrow(InvalidSkillPackageError);
+    expect(() => parseOntoplatoConfig(JSON.stringify({ shortcuts: [] }))).toThrow(InvalidSkillPackageError);
     expect(() => parseOntoplatoConfig(JSON.stringify({ extra: true }))).toThrow(InvalidSkillPackageError);
   });
 });

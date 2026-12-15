@@ -7,6 +7,7 @@ import {
   type ApplicationAssetManifest,
 } from "@ontomato/contracts/application-assets";
 import type { WorkspaceFile } from "@ontomato/contracts/workspaces";
+import { tForLocale } from "../../i18n";
 import { HttpError } from "../../utils/errors";
 import type { ApplicationAssetRecord } from "./store";
 
@@ -83,6 +84,7 @@ export interface PanelAssetCheckTarget {
 export function assertPanelAssetReferencesExist(
   panels: readonly PanelAssetCheckTarget[],
   availableAssetPaths: ReadonlySet<string>,
+  locale?: string,
 ): void {
   for (const panel of panels) {
     const { all } = scanPanelContentAssetReferences(
@@ -91,19 +93,25 @@ export function assertPanelAssetReferencesExist(
     );
     for (const ref of all) {
       if (!ref.valid) {
+        const detail = `${ref.file}:${ref.line}:${ref.column}: invalid asset reference '${ref.raw}': ${ref.reason}`;
+        const params = { file: ref.file, reference: ref.raw };
         throw new HttpError(
           400,
-          `${ref.file}:${ref.line}:${ref.column}: invalid asset reference '${ref.raw}': ${ref.reason}`,
+          locale ? tForLocale(locale, "panels.appBuilder.assetReferenceInvalid", params) : detail,
           ref.code,
           { file: ref.file, line: ref.line, column: ref.column, reference: ref.raw },
+          locale ? { localized: true, params, technicalDetail: detail } : { technicalDetail: detail },
         );
       }
       if (!availableAssetPaths.has(ref.assetPath)) {
+        const detail = `${ref.file}:${ref.line}:${ref.column}: referenced asset '${ref.assetPath}' was not found in this application's assets/`;
+        const params = { file: ref.file, assetPath: ref.assetPath };
         throw new HttpError(
           400,
-          `${ref.file}:${ref.line}:${ref.column}: referenced asset '${ref.assetPath}' was not found in this application's assets/`,
+          locale ? tForLocale(locale, "panels.appBuilder.assetMissing", params) : detail,
           "APPLICATION_ASSET_MISSING",
           { file: ref.file, line: ref.line, column: ref.column, assetPath: ref.assetPath },
+          locale ? { localized: true, params, technicalDetail: detail } : { technicalDetail: detail },
         );
       }
     }

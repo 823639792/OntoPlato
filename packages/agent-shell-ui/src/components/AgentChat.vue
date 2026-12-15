@@ -34,6 +34,7 @@ const props = withDefaults(
     display?: () => ConversationDisplay | null;
     pageLinks?: ShellContext["pageLink"];
     collapsed?: boolean;
+    showStarterPrompts?: boolean;
     greeting?: string;
     description?: string;
     entry?: ComposerEntry | null;
@@ -101,6 +102,16 @@ const questions = shellQuestions(
   computed(() => props.conversation.sending),
   (requestId, text, selectedOption) => props.actions.answerQuestion(requestId, text, selectedOption),
 );
+watch(
+  [() => props.conversation.sessionId, () => props.conversation.pendingQuestions],
+  ([sessionId, pending]) => {
+    display()?.syncPendingQuestions?.(
+      sessionId,
+      new Set(pending.map((item) => item.requestId)),
+    );
+  },
+  { immediate: true },
+);
 provide(shellContextKey, {
   labels: toRef(props, "labels"),
   get workspaceId() { return props.conversation.session?.workspaceId ?? null; },
@@ -129,12 +140,19 @@ provide(shellContextKey, {
     const current = display();
     return current ? displayLink(current, props.pageLinks)(href) : props.pageLinks?.(href) ?? null;
   },
-  questions: displayQuestions(questions, display, () => props.conversation.sessionId, props.panelOperations),
+  questions: displayQuestions(
+    questions,
+    display,
+    () => props.conversation.sessionId,
+    props.panelOperations,
+    { onSettled: () => props.actions.retry() },
+  ),
 });
 </script>
 
 <template>
   <div class="agent-chat" :class="{ collapsed }">
+    <div v-if="!collapsed" data-application-identity-host="conversation" />
     <div v-if="slots['conversation-empty'] && unstarted && !collapsed" class="conversation-empty">
       <slot name="conversation-empty" />
     </div>
@@ -156,6 +174,7 @@ provide(shellContextKey, {
       :sending="conversation.sending"
       :feedback="feedback"
       :collapsed="collapsed"
+      :show-starter-prompts="showStarterPrompts"
       :greeting="greeting"
       :description="description"
       :entry="entry"

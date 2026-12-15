@@ -1,6 +1,7 @@
 package io.ontomato.dataengine.service.sys.impl;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -18,6 +19,7 @@ import java.util.Objects;
 import org.junit.jupiter.api.Test;
 
 import io.ontomato.dataengine.core.exception.ServiceException;
+import io.ontomato.dataengine.dao.sys.CSysPost;
 import io.ontomato.dataengine.dao.sys.CSysRole;
 import io.ontomato.dataengine.dao.sys.SysPost;
 import io.ontomato.dataengine.dao.sys.SysPostDao;
@@ -26,8 +28,10 @@ import io.ontomato.dataengine.dao.sys.SysRoleDao;
 import io.ontomato.dataengine.dao.sys.SysRolePostRlt;
 import io.ontomato.dataengine.dao.sys.SysRoleUserRlt;
 import io.ontomato.dataengine.service.OwnerFieldRefusal;
+import io.ontomato.dataengine.service.OwnerRefusal;
 import io.ontomato.dataengine.service.authorization.DomainMemberPolicy;
 import io.ontomato.dataengine.service.authorization.PolicyTypes;
+import io.ontomato.dataengine.service.sys.PostSvc;
 
 class RoleAndPolicyStoredValidationTest {
     private static final String DOMAIN = "d1";
@@ -54,11 +58,23 @@ class RoleAndPolicyStoredValidationTest {
     }
 
     @Test
+    void ordinaryRoleSaveTreatsAnOmittedDescriptionAsEmpty() {
+        existingRoles(role("admin", "Administrator", 1));
+        var created = role(null, "Reader", 0);
+        created.setRoleDesc(null);
+        when(roleDao.insert(created)).thenReturn("reader");
+
+        assertEquals("reader", roles.saveOrUpdate(created));
+
+        verify(roleDao).insert(created);
+    }
+
+    @Test
     void ordinaryRoleSaveRejectsDuplicateNamePromotionAndLastAdminDemotion() {
         existingRoles(role("admin", "Administrator", 1), role("reader", "Reader", 0));
-        var duplicate = assertThrows(ServiceException.class,
+        var duplicate = assertThrows(OwnerRefusal.class,
                 () -> roles.saveOrUpdate(role("reader", "Administrator", 0)));
-        assertEquals("Role [Administrator] already exists!", duplicate.getMessage());
+        assertEquals("ROLE_NAME_EXISTS", duplicate.code());
         assertTrue(assertThrows(ServiceException.class, () -> roles.saveOrUpdate(role("reader", "Reader", 1)))
                 .getMessage().contains("Cannot change role reader to administrator"));
         assertTrue(assertThrows(ServiceException.class, () -> roles.saveOrUpdate(role("admin", "Administrator", 0)))
@@ -123,10 +139,93 @@ class RoleAndPolicyStoredValidationTest {
                 .getMessage().contains("Change post_type"));
         for (String parent : List.of("parent", "grandchild")) {
             var request = policy("parent", parent, PolicyTypes.MANAGEMENT);
-            String reason = assertThrows(ServiceException.class, () -> policies.saveOrUpdate(request)).getMessage();
-            assertTrue(reason.contains("Policy parent") && reason.contains("Change parent_id"));
+            var refusal = assertThrows(OwnerRefusal.class, () -> policies.saveOrUpdate(request));
+            assertEquals("POLICY_PARENT_CYCLE", refusal.code());
         }
         verify(postDao, never()).saveOrUpdate(any());
+    }
+
+    @Test
+    void ordinaryPolicySaveRejectsDuplicateNameWithinSameTypeAndAllowsSameNameAcrossTypes() {
+        var existingObj = namedPolicy("p-obj", ROOT, PolicyTypes.OBJECT, "对象权限");
+        var parentMgmt = namedPolicy("p-parent", ROOT, PolicyTypes.MANAGEMENT, "父策略");
+        var existingMgmt = namedPolicy("p-mgmt", "p-parent", PolicyTypes.MANAGEMENT, "架构数据");
+        existingPolicies(Map.of(
+                "p-obj", existingObj,
+                "p-parent", parentMgmt,
+                "p-mgmt", existingMgmt));
+
+        // Same name + same type (even under a different parent) is refused on /postName.
+        var dupMgmt = namedPolicy(null, ROOT, PolicyTypes.MANAGEMENT, " 架构数据 ");
+        var zhRefusal = assertThrows(OwnerFieldRefusal.class, () -> policies.saveOrUpdate(dupMgmt, "zh-CN"));
+        assertEquals(PostSvc.POLICY_NAME_EXISTS, zhRefusal.code());
+        assertEquals("该类型下已有同名策略", zhRefusal.getMessage());
+        assertEquals("/postName", zhRefusal.errors().getFirst().get("field").asText());
+        assertEquals("already_exists", zhRefusal.errors().getFirst().get("code").asText());
+        assertEquals("该类型下已有同名策略", zhRefusal.errors().getFirst().get("message").asText());
+
+        // Same name + different type is allowed.
+        var crossType = namedPolicy(null, ROOT, PolicyTypes.MANAGEMENT, "对象权限");
+        when(postDao.saveOrUpdate(crossType)).thenReturn("p-new");
+        assertEquals("p-new", policies.saveOrUpdate(crossType, "zh-CN"));
+
+        // Updating the same policy without colliding is allowed.
+        var selfUpdate = namedPolicy("p-obj", ROOT, PolicyTypes.OBJECT, "对象权限");
+        when(postDao.saveOrUpdate(selfUpdate)).thenReturn("p-obj");
+        assertEquals("p-obj", policies.saveOrUpdate(selfUpdate, "zh-CN"));
+
+        // Renaming a policy to another policy's name of the same type is refused.
+        var renameConflict = namedPolicy("p-parent", ROOT, PolicyTypes.MANAGEMENT, "架构数据");
+        var enRefusal = assertThrows(OwnerFieldRefusal.class, () -> policies.saveOrUpdate(renameConflict, "en"));
+        assertEquals(PostSvc.POLICY_NAME_EXISTS, enRefusal.code());
+        assertEquals("/postName", enRefusal.errors().getFirst().get("field").asText());
+        assertEquals("A policy with this name already exists for this policy type.", enRefusal.getMessage());
+    }
+
+    @Test
+    void createPresetPolicySuffixesDuplicateNamesWithinSameTypeAndPreservesFullData() {
+        var existingData = namedPolicy("p-data", ROOT, PolicyTypes.BUSINESS_DATA, "All Data Permissions");
+        var existingData2 = namedPolicy("p-data-2", ROOT, PolicyTypes.BUSINESS_DATA, "All Data Permissions 2");
+        existingPolicies(Map.of("p-data", existingData, "p-data-2", existingData2));
+
+        var duplicate = namedPolicy(null, ROOT, PolicyTypes.BUSINESS_DATA, "All Data Permissions");
+        duplicate.setFullData(1);
+        when(postDao.insert(duplicate)).thenReturn("p-preset-3");
+        assertEquals("p-preset-3", policies.createPresetPolicy(duplicate));
+        assertEquals("All Data Permissions 3", duplicate.getPostName());
+        assertEquals(1, duplicate.getFullData());
+        verify(postDao).insert(duplicate);
+
+        var otherType = namedPolicy(null, ROOT, PolicyTypes.OBJECT, "All Data Permissions");
+        otherType.setFullData(1);
+        when(postDao.insert(otherType)).thenReturn("p-preset-obj");
+        assertEquals("p-preset-obj", policies.createPresetPolicy(otherType));
+        assertEquals("All Data Permissions", otherType.getPostName());
+        assertEquals(1, otherType.getFullData());
+        verify(postDao).insert(otherType);
+    }
+
+    @Test
+    void restorePoliciesEnforcesUniquenessPerTypeNotPerParent() {
+        var obj = namedPolicy("p-obj", ROOT, PolicyTypes.OBJECT, "Shared Name");
+        var mgmt = namedPolicy("p-mgmt", ROOT, PolicyTypes.MANAGEMENT, "Shared Name");
+        existingPolicies(Map.of());
+
+        policies.restorePolicies(DOMAIN, List.of(obj, mgmt), Map.of());
+        verify(postDao).insertStoredRow(obj);
+        verify(postDao).insertStoredRow(mgmt);
+
+        var parent = namedPolicy("p-parent", ROOT, PolicyTypes.OBJECT, "Parent");
+        var dupUnderOtherParent = namedPolicy("p-dup-1", "p-parent", PolicyTypes.OBJECT, "Shared Name");
+        var dupWithSpaces = namedPolicy("p-dup-2", ROOT, PolicyTypes.OBJECT, " Shared Name ");
+        var packageIds = Map.of("p-obj", "src-obj", "p-parent", "src-parent", "p-dup-1", "src-dup-1", "p-dup-2", "src-dup-2");
+        var refusal = assertThrows(OwnerFieldRefusal.class,
+                () -> policies.restorePolicies(DOMAIN, List.of(obj, parent, dupUnderOtherParent, dupWithSpaces), packageIds));
+        assertEquals("/rows/2", rowField(refusal));
+        assertTrue(refusal.getMessage().contains("Duplicate policy name 'Shared Name' for policy type 3 (entry-and-object)"),
+                refusal::getMessage);
+        assertTrue(refusal.getMessage().contains("[src-obj, src-dup-1, src-dup-2]"), refusal::getMessage);
+        assertFalse(refusal.getMessage().contains("p-obj") || refusal.getMessage().contains("p-dup-"), refusal::getMessage);
     }
 
     @Test
@@ -135,7 +234,7 @@ class RoleAndPolicyStoredValidationTest {
         var child = policy("child", "parent", PolicyTypes.OBJECT);
         existingPolicies(Map.of("parent", policy("parent", "child", PolicyTypes.MANAGEMENT)));
 
-        policies.restorePolicies(DOMAIN, List.of(parent, child));
+        policies.restorePolicies(DOMAIN, List.of(parent, child), Map.of());
 
         verify(postDao).updateStoredRow(parent);
         verify(postDao).insertStoredRow(child);
@@ -144,14 +243,14 @@ class RoleAndPolicyStoredValidationTest {
     @Test
     void restorePoliciesRejectsUnknownTypeAndMultiNodeCycleBeforeWriting() {
         var badType = assertThrows(OwnerFieldRefusal.class, () -> policies.restorePolicies(DOMAIN, List.of(
-                policy("first", ROOT, PolicyTypes.MANAGEMENT), policy("bad-type", ROOT, 99))));
+                policy("first", ROOT, PolicyTypes.MANAGEMENT), policy("bad-type", ROOT, 99)), Map.of()));
         assertEquals("/rows/1", rowField(badType));
         assertTrue(badType.getMessage().contains("bad-type") && badType.getMessage().contains("Change post_type"));
 
         var cycle = assertThrows(OwnerFieldRefusal.class, () -> policies.restorePolicies(DOMAIN, List.of(
                 policy("a", "b", PolicyTypes.MANAGEMENT),
                 policy("b", "c", PolicyTypes.MANAGEMENT),
-                policy("c", "a", PolicyTypes.MANAGEMENT))));
+                policy("c", "a", PolicyTypes.MANAGEMENT)), Map.of()));
         assertEquals("/rows/0", rowField(cycle));
         assertTrue(cycle.getMessage().contains("Policy a") && cycle.getMessage().contains("Change parent_id"));
         verifyNoInteractions(postDao);
@@ -165,7 +264,7 @@ class RoleAndPolicyStoredValidationTest {
         var refusal = assertThrows(OwnerFieldRefusal.class, () -> roles.restoreRoles(DOMAIN, List.of(admin, invalid)));
 
         assertEquals("/rows/1", rowField(refusal));
-        assertEquals("Role name cannot exceed 50 characters", refusal.getMessage());
+        assertEquals("Role name cannot exceed 50 characters.", refusal.getMessage());
         verifyNoInteractions(roleDao);
     }
 
@@ -200,6 +299,21 @@ class RoleAndPolicyStoredValidationTest {
 
     private void existingPolicies(Map<String, SysPost> rows) {
         when(postDao.getById(anyString())).thenAnswer(invocation -> rows.get(invocation.getArgument(0)));
+        when(postDao.queryList(any(CSysPost.class))).thenAnswer(invocation -> {
+            CSysPost query = invocation.getArgument(0);
+            return rows.values().stream()
+                    .filter(row -> query.getDomainIdEqual() == null || query.getDomainIdEqual().equals(row.getDomainId()))
+                    .filter(row -> query.getPostType() == null || Objects.equals(query.getPostType(), row.getPostType()))
+                    .filter(row -> query.getPostNameEqual() == null || query.getPostNameEqual().equals(row.getPostName()))
+                    .filter(row -> query.getParentIdEqual() == null || query.getParentIdEqual().equals(row.getParentId()))
+                    .toList();
+        });
+    }
+
+    private static SysPost namedPolicy(String id, String parent, int type, String name) {
+        var policy = policy(id, parent, type);
+        policy.setPostName(name);
+        return policy;
     }
 
     private static SysRole role(String id, String name, Integer type) {

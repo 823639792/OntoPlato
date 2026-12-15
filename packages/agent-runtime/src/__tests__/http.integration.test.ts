@@ -10,7 +10,7 @@ import { createServer, type Server } from "node:http";
 import { createServer as createNetServer, type AddressInfo } from "node:net";
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdtemp, mkdir, stat } from "node:fs/promises";
+import { mkdtemp, mkdir, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
@@ -19,8 +19,8 @@ import { RUNTIME_DOMAIN_TABLES, RUNTIME_NON_DOMAIN_TABLES } from "../domain-data
 import { domainSkillDirectory } from "../skills";
 import { workspaceDirectory } from "../workspaces";
 import { sessionSandboxDirectory } from "../sandbox";
-import { runtimeRunSnapshotSchema, runtimeSessionSnapshotSchema } from "@ontomato/contracts/agent-runtime";
-import { runtimeSessionRunFrameSchema, type RuntimeSessionRunFrame } from "@ontomato/contracts/agent-runtime-events";
+import { runtimeRunSchema, runtimeRunSnapshotSchema, runtimeSessionSnapshotSchema } from "@ontomato/contracts/agent-runtime";
+import { runtimeEventEnvelopeSchema, runtimeSessionRunFrameSchema, type RuntimeSessionRunFrame } from "@ontomato/contracts/agent-runtime-events";
 import { codeExecutionSchema, codeLimitsSchema, codeExecutionVirtualAddressSpaceBytes } from "@ontomato/contracts/agent-runtime-code";
 const database = process.env.RUNTIME_TEST_DATABASE_URL;
 const repo = path.resolve(
@@ -381,11 +381,14 @@ describe("standard runtime real HTTP/PG/processes", () => {
       files: [
         {
           path: "SKILL.md",
-          content: "---\nname: fixture-skill\ndescription: Write a fixture file\n---\n" + skillBody + "\n",
+          content: Buffer.from("---\nname: fixture-skill\ndescription: Write a fixture file\n---\n" + skillBody + "\n", "utf8").toString("base64"),
         },
         {
           path: "scripts/run.mjs",
-          content: "import {writeFile} from 'node:fs/promises'; await writeFile('outputs/result.txt', JSON.stringify({value:0,flag:false,empty:null,env:!!process.env.ONTOMATO_TK})); console.log('done');",
+          content: Buffer.from(
+            "import {writeFile} from 'node:fs/promises'; await writeFile('outputs/result.txt', JSON.stringify({value:0,flag:false,empty:null,env:!!process.env.ONTOMATO_TK})); console.log('done');",
+            "utf8",
+          ).toString("base64"),
         },
       ],
     });
@@ -470,10 +473,44 @@ describe("standard runtime real HTTP/PG/processes", () => {
     expect((await settle(stale.id)).run.stopReason).toBe("stop");
     expect(mcpCalls).toHaveLength(2);
   });
+  it("searches only the message text of the named runs in the caller's scope", async () => {
+    const named = await run(await session(), "MCP search Question");
+    const done = await settle(named.id);
+    expect(done.run.stopReason, logs).toBe("stop");
+    await settle((await run(await session(), "MCP search question")).id);
+    const question = done.messages.find(({ message }) => message.role === "user")!;
+    const answer = done.messages.find(({ id }) => id === done.run.answerMessageId)!;
+    expect(answer.message).toMatchObject({
+      content: expect.arrayContaining([expect.objectContaining({ type: "text", text: "No external tools" })]),
+    });
+    const search = async (text: string, extra: Record<string, string> = {}) => {
+      const found = await api("/v1/runs/messages/search", { runIds: [named.id], text }, extra);
+      expect(found.status).toBe(200);
+      return found.body as { firstUserMessageRunIds: string[]; messageIds: string[] };
+    };
+
+    expect(await search("search question")).toEqual({ firstUserMessageRunIds: [named.id], messageIds: [question.id] });
+    const answered = await search("EXTERNAL tools");
+    expect(answered.firstUserMessageRunIds).toEqual([]);
+    expect(answered.messageIds).toContain(answer.id);
+    // Key names and structural values of the stored message JSON are not its text.
+    for (const structure of ["role", "type", "text", "stopReason", "assistant"]) {
+      const found = await search(structure);
+      expect(found.firstUserMessageRunIds).toEqual([]);
+      expect(found.messageIds).not.toContain(question.id);
+      expect(found.messageIds).not.toContain(answer.id);
+    }
+    const foreignScopes: Record<string, string>[] = [{ "x-domain-id": "other-domain" }, { authorization: "Bearer other-host" }];
+    for (const foreign of foreignScopes)
+      expect(await search("search question", foreign)).toEqual({ firstUserMessageRunIds: [], messageIds: [] });
+  });
   it("runs the ordinary skill via PI bash, preserves reasoning_content and immutable files", async () => {
     const replacement = await api("/v1/skills", {
       skill,
-      files: [{ path: "SKILL.md", content: "---\nname: fixture-skill\ndescription: A different package\n---\n" }],
+      files: [{
+        path: "SKILL.md",
+        content: Buffer.from("---\nname: fixture-skill\ndescription: A different package\n---\n", "utf8").toString("base64"),
+      }],
     });
     expect(replacement.status).toBe(201);
     const before = inputs.length;
@@ -835,8 +872,14 @@ ${logs}`);
       const response = await api("/v1/skills", {
         skill: library,
         files: [
-          { path: "SKILL.md", content: "---\nname: fixture-python-library\ndescription: Fixture Python library\n---\n" },
-          { path: "python/pinned.py", content: `VALUE = ${JSON.stringify(value)}\n` },
+          {
+            path: "SKILL.md",
+            content: Buffer.from("---\nname: fixture-python-library\ndescription: Fixture Python library\n---\n", "utf8").toString("base64"),
+          },
+          {
+            path: "python/pinned.py",
+            content: Buffer.from(`VALUE = ${JSON.stringify(value)}\n`, "utf8").toString("base64"),
+          },
         ],
       });
       expect(response.status).toBe(201);
@@ -923,6 +966,114 @@ ${logs}`);
     expect(late.status).toBe(409);
     expect(await late.json()).toMatchObject({ error: { code: "RUN_CLOSED" } });
   });
+  it("migration 7 strips the rc.10 workspaceCommit from runs and agent_end events so strict reads succeed, and reruns harmlessly", async () => {
+    const ids = [(await run(await session(), "MCP")).id, (await run(await session(), "MCP")).id];
+    for (const id of ids) await settle(id);
+    const pool = new pg.Pool({ connectionString: database });
+    const table = (name: string) => `"${schema}"."${name}"`;
+    const stored = async () => ({
+      runs: (await pool.query(`SELECT id,run FROM ${table("runs")} WHERE id=ANY($1::uuid[]) ORDER BY id`, [ids])).rows,
+      ends: (await pool.query(
+        `SELECT run_id,envelope FROM ${table("events")} WHERE run_id=ANY($1::uuid[]) AND envelope->'event'->>'type'='agent_end' ORDER BY run_id`,
+        [ids],
+      )).rows,
+    });
+    try {
+      await stop();
+      // The shape rc.10 wrote: the run record and its agent_end event both carry workspaceCommit, a commit or null.
+      for (const [id, commit] of [[ids[0]!, "a".repeat(40)], [ids[1]!, null]] as const) {
+        await pool.query(`UPDATE ${table("runs")} SET run=jsonb_set(run,'{workspaceCommit}',$2::jsonb) WHERE id=$1`, [id, JSON.stringify(commit)]);
+        await pool.query(
+          `UPDATE ${table("events")} SET envelope=jsonb_set(envelope,'{event,workspaceCommit}',$2::jsonb) WHERE run_id=$1 AND envelope->'event'->>'type'='agent_end'`,
+          [id, JSON.stringify(commit)],
+        );
+      }
+      await pool.query(`DELETE FROM ${table("schema_migrations")} WHERE version=7`);
+      const legacy = await stored();
+      expect(legacy.runs).toHaveLength(2);
+      expect(legacy.ends).toHaveLength(2);
+      for (const row of legacy.runs) expect(runtimeRunSchema.safeParse(row.run).success).toBe(false);
+      for (const row of legacy.ends) expect(runtimeEventEnvelopeSchema.safeParse(row.envelope).success).toBe(false);
+
+      await startProcess();
+      const migrated = await stored();
+      for (const row of migrated.runs) {
+        expect(row.run).not.toHaveProperty("workspaceCommit");
+        runtimeRunSchema.parse(row.run);
+      }
+      for (const row of migrated.ends) {
+        expect(row.envelope.event).not.toHaveProperty("workspaceCommit");
+        runtimeEventEnvelopeSchema.parse(row.envelope);
+      }
+      for (const id of ids) {
+        const read = await api(`/v1/runs/${id}`);
+        expect(read.status).toBe(200);
+        runtimeRunSnapshotSchema.parse(read.body);
+      }
+
+      // Applying migration 7 again over migrated data changes nothing.
+      await stop();
+      await pool.query(`DELETE FROM ${table("schema_migrations")} WHERE version=7`);
+      await startProcess();
+      expect(await stored()).toEqual(migrated);
+      expect((await pool.query(`SELECT count(*)::int AS c FROM ${table("schema_migrations")} WHERE version=7`)).rows[0].c).toBe(1);
+    } finally {
+      if (child.exitCode !== null || child.signalCode !== null) await startProcess();
+      await pool.end();
+    }
+  });
+  it("runs two conversations bound to one workspace at once and refuses restore with 409 WORKSPACE_BUSY meanwhile", async () => {
+    const owner = { "x-workspace-owner-id": "builder-owner" };
+    const created = await api("/v1/workspaces", { name: "shared-ws" }, owner);
+    expect(created.status).toBe(201);
+    const workspaceId = created.body.id as string;
+    const head = created.body.headCommit as string;
+    const restore = () => api(`/v1/workspaces/${workspaceId}/restore`, { commit: head }, owner);
+    const busy = { status: 409, body: { error: { code: "WORKSPACE_BUSY" } } };
+
+    // A row lock held by an admission in flight makes the whole-tree write fail at once (55P03), answered as busy.
+    const pool = new pg.Pool({ connectionString: database });
+    const admission = await pool.connect();
+    try {
+      await admission.query("BEGIN");
+      await admission.query(`SELECT id FROM "${schema}"."workspaces" WHERE id=$1 FOR SHARE`, [workspaceId]);
+      expect(await restore()).toMatchObject(busy);
+      await admission.query("ROLLBACK");
+    } finally {
+      admission.release();
+      await pool.end();
+    }
+
+    const bound = async () => {
+      const id = randomUUID();
+      expect((await api("/v1/sessions", { workspaceId }, { ...owner, "idempotency-key": id })).status).toBe(201);
+      return id;
+    };
+    const sessions = [await bound(), await bound()];
+    hold = true;
+    let runs: Array<{ id: string }> = [];
+    try {
+      runs = await Promise.all(sessions.map(id => run(id, "hold the turn open")));
+      for (const { id } of runs) expect((await api(`/v1/runs/${id}`)).body.run.status).toBe("running");
+      expect((await api(`/v1/workspaces/${workspaceId}`, undefined, owner)).body.activeRunCount).toBe(2);
+      expect(await restore()).toMatchObject(busy);
+    } finally {
+      for (const { id } of runs) await api(`/v1/runs/${id}/cancel`, {});
+      hold = false;
+    }
+    for (const { id } of runs) expect((await settle(id)).run.stopReason).toBe("aborted");
+    expect((await api(`/v1/workspaces/${workspaceId}`, undefined, owner)).body.activeRunCount).toBe(0);
+    expect(await restore()).toMatchObject({ status: 200, body: { commit: head } });
+  });
+  it("removes a workspace index.lock left by a killed runtime when it starts again", async () => {
+    const created = await api("/v1/workspaces", { name: "crashed-ws" }, { "x-workspace-owner-id": "builder-owner" });
+    expect(created.status).toBe(201);
+    const lock = path.join(workspaceDirectory(root, { hostId: "a", domainId: "domain-a" }, created.body.id), "repository.git", "index.lock");
+    await stop("SIGKILL");
+    await writeFile(lock, "");
+    await startProcess();
+    await expect(stat(lock)).rejects.toMatchObject({ code: "ENOENT" });
+  });
   it("cleans every runtime domain table and disk directory on DELETE /v1/domains/:domainId without touching other domains or provider skills", async () => {
     const victim = "domain-delete-victim";
     const victimHeaders = { "x-domain-id": victim };
@@ -977,7 +1128,10 @@ ${logs}`);
 
       const domainSkill = {
         skill: { namespace: { kind: "domain", domainId: victim }, name: "victim-skill" },
-        files: [{ path: "SKILL.md", content: "---\nname: victim-skill\ndescription: Victim skill\n---\nBody" }],
+        files: [{
+          path: "SKILL.md",
+          content: Buffer.from("---\nname: victim-skill\ndescription: Victim skill\n---\nBody", "utf8").toString("base64"),
+        }],
       };
       expect((await api("/v1/skills", domainSkill, victimHeaders, "POST")).status).toBe(201);
 

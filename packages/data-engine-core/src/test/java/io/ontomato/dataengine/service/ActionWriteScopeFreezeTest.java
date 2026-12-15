@@ -21,9 +21,11 @@ import io.ontomato.dataengine.controller.WriteFunctionOperationController;
 import io.ontomato.dataengine.dao.ActionDao;
 import io.ontomato.dataengine.dao.FunctionDao;
 import io.ontomato.dataengine.dao.JSONRuleDao;
+import io.ontomato.dataengine.productstorage.CoreAssetProductReferences;
 import io.ontomato.dataengine.service.agent.OntologyAgentStore;
 import io.ontomato.dataengine.service.authorization.ActionAuthorization;
 import io.ontomato.dataengine.service.impl.ABCProgramServiceImpl;
+import io.ontomato.dataengine.service.impl.FunctionExplanations;
 import io.ontomato.dataengine.service.impl.ActionServiceImpl;
 import io.ontomato.dataengine.service.impl.FunctionCodeExplanationValidator;
 import io.ontomato.dataengine.service.scheduling.OntologyScheduleReferences;
@@ -183,11 +185,13 @@ class ActionWriteScopeFreezeTest {
     ReflectionTestUtils.setField(service, "actionDao", actionDao);
     ReflectionTestUtils.setField(service, "functionDao", functionDao);
     ReflectionTestUtils.setField(service, "adminService", adminService);
+    ReflectionTestUtils.setField(service, "productReferences", mock(CoreAssetProductReferences.class));
     ReflectionTestUtils.setField(service, "langService", langService);
     ReflectionTestUtils.setField(service, "store", store);
     ReflectionTestUtils.setField(service, "actionTrials", trials);
     ReflectionTestUtils.setField(service, "authorization", mock(ActionAuthorization.class));
     ReflectionTestUtils.setField(service, "scheduledReferences", mock(OntologyScheduleReferences.class));
+    ReflectionTestUtils.setField(service, "explanations", mock(FunctionExplanations.class));
 
     Action stored = new Action();
     stored.setId("act-1");

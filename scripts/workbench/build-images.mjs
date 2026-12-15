@@ -15,7 +15,7 @@ import {
   stagingDirectory,
 } from "../build-support.mjs";
 import { collectMetadataContext, copyWorkspaceWithInstallMetadata } from "../pnpm-workspace-context.mjs";
-import { javaBuiltinApplications } from "./builtin-panels.mjs";
+import { copyOwnerOperationCatalogs } from "./stage-app.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SCRIPTS = dirname(HERE);
@@ -54,6 +54,7 @@ async function copyTools(repoRoot, context) {
   // Module guards verify staged tools load without running main.
   await import(pathToFileURL(join(context, "tools/workbench/install-runtime.mjs")).href);
   await import(pathToFileURL(join(context, "tools/workbench/stage-app.mjs")).href);
+  await import(pathToFileURL(join(context, "tools/workbench/builtin-panels.mjs")).href);
 }
 
 function assertWorkbenchImage(tag, arch, component, version) {
@@ -100,13 +101,15 @@ export async function buildWorkbenchImage(app, args) {
     sources: [{ id: "ontoplato", revision: source.revision }],
   })}\n`);
   copyWorkspaceWithInstallMetadata(app.repoRoot, context, record);
+  copyOwnerOperationCatalogs(app.repoRoot, join(context, "workspace"));
   cpSync(
     resolveSkillsRoot(app.repoRoot),
     join(context, "workspace", "skills"),
     { recursive: true },
   );
   await copyTools(app.repoRoot, context);
-  writeFileSync(join(context, "tools/workbench/java-applications.json"), JSON.stringify(javaBuiltinApplications(app.repoRoot)));
+  const applicationResources = "packages/data-engine-core/src/main/resources/applications";
+  cpSync(join(app.repoRoot, applicationResources), join(context, "workspace", applicationResources), { recursive: true });
   copyLicenses(app.repoRoot, context);
   writeFileSync(
     join(context, "runtime-requirements.txt"),

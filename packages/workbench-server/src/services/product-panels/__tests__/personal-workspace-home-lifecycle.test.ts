@@ -3,13 +3,14 @@ import type { ObjectDecisionRequest } from "../../product-governance/authorizati
 import { mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { builtinPanelDir } from "@ontomato/builtin-panels";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { matchesDirectPanelValue } from "@ontomato/contracts/panel-manifest";
 import { RESET_HOME_PANEL, SET_HOME_PANEL } from "@ontomato/contracts/platform-object-types";
 import type { ProductPanel } from "@ontomato/contracts/product-panels";
 import { components } from "../../../../../apps-sdk/src/catalogue";
 import { en } from "../../../i18n/locales/en";
-import { workbenchApplications } from "../../applications/builtins";
+import { readBuiltinApplication } from "../../applications/__tests__/fixtures";
 
 /*
  * End-to-end backend lifecycle verification for the personal workspace product panel without requiring Docker/Postgres:
@@ -30,6 +31,12 @@ const state = vi.hoisted(() => ({
 }));
 
 vi.mock("../../../config/application", () => ({ config: { dataQuery: { baseUrl: "http://java.test" } } }));
+vi.mock("../../product-governance/service-authentication", () => ({
+  productGovernanceServiceHeaders: () => ({
+    "Content-Type": "application/json",
+    "X-Ontomato-Query-Service-Token": "test-service-token",
+  }),
+}));
 
 vi.mock("../../product-governance/authorization", async original => ({
   ...await original<typeof import("../../product-governance/authorization")>(),
@@ -91,7 +98,7 @@ const { readBuiltinProducts } = await import("../builtin-products");
 const { requirePanelEntry, requirePanelUseEntry } = await import("../application-use");
 const { requireRegisteredPanelRoot } = await import("../member-path");
 const { readHomePanelRecord } = await import("../../platform-home/panel-reads");
-const { productCatalogServerOperations } = await import("../catalog-operations");
+const { panelServerOperation } = await import("../server-operations");
 
 const owner = { domainId: "dom-1", userId: "user-1" };
 const credentials = { token: "test-token", locale: "en" };
@@ -99,21 +106,34 @@ const credentials = { token: "test-token", locale: "en" };
 beforeEach(() => {
   state.homePanelId = null;
   state.panels.clear();
-  const homeApp = workbenchApplications.find((app) => app.id === "home")!;
+  const homeApp = readBuiltinApplication("home");
   const homeUse = homeApp.declaration.panelUses!.find((u) => u.id === "home")!;
-  vi.stubGlobal("fetch", vi.fn(async (url: string | URL) =>
-    Response.json({
+  vi.stubGlobal("fetch", vi.fn(async (url: string | URL, init?: RequestInit) => {
+    const rawUrl = String(url);
+    if (rawUrl.includes("/internal/workbench-panel-reads")) {
+      const body = JSON.parse(String(init?.body ?? "{}")) as { kind?: string; panelId?: string };
+      if (body.kind === "admit-entry") {
+        const panelId = body.panelId ?? ("panelId" in homeUse ? homeUse.panelId : "");
+        const allowed = state.grantedPanelIds.has(panelId);
+        return Response.json({
+          viewer: { userId: owner.userId, domainId: owner.domainId },
+          status: allowed ? "ready" : "forbidden",
+          ...(!allowed && { code: "OBJECT_FORBIDDEN", reason: "Product access denied" }),
+        });
+      }
+    }
+    return Response.json({
       success: true,
       data: {
         applicationId: "home",
         use: homeUse,
         framePanelId: homeApp.framePanelId,
-        ...(!String(url).includes("/registered-entry") && {
+        ...(!rawUrl.includes("/registered-entry") && {
           menu: { singleEntry: true, groups: [], panelUses: homeApp.declaration.panelUses },
         }),
       },
-    }),
-  ));
+    });
+  }));
 });
 
 afterEach(() => {
@@ -123,13 +143,12 @@ afterEach(() => {
 describe("personal workspace home panel lifecycle", () => {
   it("completes Fetch -> Save As -> Set as Home -> Restore Default cleanly", async () => {
     // 1. Fetch built-in personal workspace panel from shipped resources.
-    const packagesRoot = path.resolve(__dirname, "../../../../..");
     const bundle = await mkdtemp(path.join(tmpdir(), "pw-lifecycle-"));
     let builtinPanel: ProductPanel;
     try {
-      const pwDir = path.join(packagesRoot, "platform-shell/resources/builtin-panels/personal-workspace");
-      const odbDir = path.join(packagesRoot, "ontology-manager/resources/builtin-panels/object-detail-body");
-      const runDetailDir = path.join(packagesRoot, "platform-schedules/resources/builtin-panels/scheduled-task-run-detail");
+      const pwDir = builtinPanelDir("personal-workspace");
+      const odbDir = builtinPanelDir("object-detail-body");
+      const runDetailDir = builtinPanelDir("scheduled-task-run-detail");
       await symlink(pwDir, path.join(bundle, "personal-workspace"));
       await symlink(odbDir, path.join(bundle, "object-detail-body"));
       await symlink(runDetailDir, path.join(bundle, "scheduled-task-run-detail"));
@@ -200,10 +219,9 @@ describe("personal workspace home panel lifecycle", () => {
     expect(matchesDirectPanelValue(customPanel.manifest.state.layout!.type, customLayoutState)).toBe(true);
 
     // 3. Set as Home via the registered `productPanels.setAsHome` server operation.
-    const setAsHomeOp = productCatalogServerOperations.find((op) => op.handlerRef === SET_HOME_PANEL)!;
-    const resetHomeOp = productCatalogServerOperations.find((op) => op.handlerRef === RESET_HOME_PANEL)!;
-    expect(setAsHomeOp).toBeDefined();
-    expect(resetHomeOp).toBeDefined();
+    const setAsHomeOp = panelServerOperation(SET_HOME_PANEL);
+    const resetHomeOp = panelServerOperation(RESET_HOME_PANEL);
+    if (setAsHomeOp.effect !== "write" || resetHomeOp.effect !== "write") throw new Error("Expected home panel writes");
 
     const opHost = {
       locale: "en",

@@ -5,10 +5,16 @@ import com.fasterxml.jackson.core.StreamReadFeature;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectReader;
 import com.fasterxml.jackson.databind.json.JsonMapper;
+import io.ontomato.dataengine.service.authorization.ApplicationEntryPolicies;
 import java.io.IOException;
 import java.util.ArrayList;
 import org.springframework.beans.factory.InitializingBean;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.ApplicationArguments;
+import org.springframework.boot.ApplicationRunner;
 import org.springframework.context.annotation.DependsOn;
+import org.springframework.core.Ordered;
+import org.springframework.core.annotation.Order;
 import org.springframework.core.io.Resource;
 import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -64,7 +70,8 @@ public class ApplicationCatalogUpgrade implements InitializingBean {
     }
     @Component("applicationBuiltins")
     @DependsOn("applicationCatalogUpgrade")
-    public static class Builtins implements InitializingBean {
+    @Order(Ordered.HIGHEST_PRECEDENCE + 1)
+    public static class Builtins implements ApplicationRunner {
         private static final ObjectReader DECLARATIONS = JsonMapper.builder()
             .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
             .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
@@ -72,12 +79,31 @@ public class ApplicationCatalogUpgrade implements InitializingBean {
             .build().readerFor(ApplicationCatalog.Builtin.class);
 
         private final ApplicationCatalog catalog;
-        public Builtins(ApplicationCatalog catalog) { this.catalog = catalog; }
-        public void afterPropertiesSet() throws Exception {
+        private final ApplicationEntryPolicies entryPolicies;
+
+        @Autowired
+        public Builtins(ApplicationCatalog catalog, ApplicationEntryPolicies entryPolicies) {
+            this.catalog = catalog;
+            this.entryPolicies = entryPolicies;
+        }
+
+        public Builtins(ApplicationCatalog catalog) {
+            this(catalog, null);
+        }
+
+        @Override
+        public void run(ApplicationArguments args) throws IOException {
+            reconcile();
+        }
+
+        public void reconcile() throws IOException {
             var declarations = new ArrayList<ApplicationCatalog.Builtin>();
             for (var resource : new PathMatchingResourcePatternResolver().getResources("classpath*:applications/*.json"))
                 declarations.add(readDeclaration(resource));
             catalog.reconcileBuiltins("data-engine", declarations);
+            if (entryPolicies != null) {
+                entryPolicies.reconcileBuiltinEntryDependencies();
+            }
         }
 
         static ApplicationCatalog.Builtin readDeclaration(Resource resource) throws IOException {

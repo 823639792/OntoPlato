@@ -5,8 +5,10 @@ import type { PageSkillContext } from "@ontomato/contracts/page-context";
 import type { ShellLabels } from "../types";
 import { usePageCounter } from "../page-counter";
 import { entryAgent, servePageComposerKey, type ComposerEntry, type PageComposerExpand, type PageComposerRequest } from "../page-composer-entry";
+import { composerCandidatesForbidden, composerInitialAgent, readPageComposerCandidates } from "../page-composer-candidates";
 import AgentPicker from "./AgentPicker.vue";
 import ShellComposer from "./ShellComposer.vue";
+import { createAttachmentTray } from "../composer-attachments";
 
 /**
  * The composer at the foot of a page at its own address: the conversation's own composer, with the agent the counter
@@ -20,7 +22,7 @@ import ShellComposer from "./ShellComposer.vue";
 const props = defineProps<{
   /** The page's address, as the counter opens it beside the message. */
   page: string;
-  labels: Pick<ShellLabels, "placeholder" | "send" | "stop" | "agent" | "pageAgentUnavailable" | "collapseComposer" | "expandComposer">;
+  labels: Pick<ShellLabels, "placeholder" | "send" | "stop" | "agent" | "pageAgentUnavailable" | "collapseComposer" | "expandComposer" | "attachments">;
   /** The page's own skill declaration, when it has one; it is the one the page hands its conversation too. */
   pageSkill?: PageSkillContext;
 }>();
@@ -63,20 +65,14 @@ watch(
     preview = false;
     candidatesError.value = null;
     candidatesState.value = "loading";
-    const candidates = skill
-      ? counter.pageAgents(skill)
-      : counter.agents().then((list) => ({ agents: list, defaultAgentId: undefined as string | undefined, presetAgentIds: undefined }));
-    void candidates
-      .then(({ agents: list, defaultAgentId, presetAgentIds }) => {
+    void readPageComposerCandidates(counter, skill)
+      .then((candidates) => {
         if (seq !== load) return;
-        agents.value = list.filter((agent) => agent.enabled);
-        const offered = (id: string | null | undefined) => agents.value.some((agent) => agent.id === id);
-        const remembered = skill ? null : counter.preferredAgentId.value;
+        agents.value = candidates.agents;
         // The page's registered default (the platform's own agent when it registered none), else the remembered one, else the first.
-        const initial = offered(defaultAgentId) ? defaultAgentId : offered(remembered) ? remembered : agents.value[0]?.id;
-        chosen.value = initial ?? null;
-        pageDefault.value = defaultAgentId ?? null;
-        presets.value = presetAgentIds;
+        chosen.value = composerInitialAgent(candidates, counter.preferredAgentId.value);
+        pageDefault.value = candidates.defaultAgentId;
+        presets.value = candidates.presetAgentIds;
         candidatesState.value = "ready";
         const asked = waiting;
         waiting = null;
@@ -87,7 +83,7 @@ watch(
       .catch((reason: unknown) => {
         if (seq !== load) return;
         waiting = null;
-        if (isForbiddenError(reason)) {
+        if (composerCandidatesForbidden(reason)) {
           candidatesState.value = "ready";
           return;
         }
@@ -100,12 +96,12 @@ watch(
 );
 /** The agent the message goes to: the one chosen here, else the one selected when the page opened. */
 const agentId = computed(() => chosen.value ?? agents.value[0]?.id ?? null);
-
-/** Whether a candidate read refusal is a permission denial (403 / FORBIDDEN) rather than a load or config failure. */
-function isForbiddenError(reason: unknown): boolean {
-  const error = reason as { code?: unknown; status?: unknown } | null;
-  return error?.status === 403 || error?.code === "FORBIDDEN";
-}
+const selectedAgent = computed(() => agents.value.find((agent) => agent.id === agentId.value) ?? null);
+/** The files the message carries, as that agent can use them; another agent starts without them. */
+const tray = createAttachmentTray(() => selectedAgent.value?.attachments ?? null);
+watch(agentId, () => tray.clear());
+/** A message carrying files is on its way while they upload; the box holds the next one back. */
+const asking = ref(false);
 
 /**
  * Why the page offered no agent. A page whose mapping or registered default is gone is the page's configuration — the
@@ -120,14 +116,18 @@ function candidatesFailureReason(reason: unknown, own: string): string {
 
 async function ask(text: string) {
   if (!agentId.value) return;
+  const attachments = tray.items.length ? tray : undefined;
+  asking.value = true;
   try {
-    if (preview) await counter.ask(agentId.value, text, props.page, { submit: true, newSession: true, pageSkill: props.pageSkill, preview: true });
-    else if (newSession) await counter.ask(agentId.value, text, props.page, { submit: true, newSession: true, pageSkill: props.pageSkill });
-    else await counter.ask(agentId.value, text, props.page);
+    if (preview) await counter.ask(agentId.value, text, props.page, { submit: true, newSession: true, pageSkill: props.pageSkill, preview: true }, attachments);
+    else if (newSession) await counter.ask(agentId.value, text, props.page, { submit: true, newSession: true, pageSkill: props.pageSkill }, attachments);
+    else await counter.ask(agentId.value, text, props.page, undefined, attachments);
     newSession = false;
     preview = false;
   } catch (reason) {
     emit("error", reason instanceof Error ? reason.message : String(reason));
+  } finally {
+    asking.value = false;
   }
 }
 
@@ -180,9 +180,9 @@ onBeforeUnmount(() => withdraw?.());
 </script>
 
 <template>
-  <div v-if="agents.length || candidatesError !== null" class="page-ask" :class="{ 'page-ask-failed': candidatesError !== null }">
+  <div v-if="agents.length || candidatesError !== null" class="page-ask">
     <p v-if="candidatesError" class="page-ask-error" role="alert">{{ candidatesError }}</p>
-    <ShellComposer floating :busy="false" :disabled="!agentId" :labels="labels" :entry="entry" @send="ask">
+    <ShellComposer floating :busy="false" :sending="asking" :disabled="!agentId" :labels="labels" :tray="tray" :entry="entry" @send="ask">
       <template v-if="agents.length" #agent>
         <AgentPicker variant="pill" :agents="agents" :agent-id="agentId" :label="labels.agent" @select="chosen = $event" />
       </template>
@@ -194,8 +194,8 @@ onBeforeUnmount(() => withdraw?.());
 /*
  * Floating at the foot of the page, the platform's one composer: what a message asks about is the page behind it. It
  * stays one row high until the message needs more, and stands as far above the page's bottom edge as the conversation's
- * composer does above its own — one value for both. Its visible height is measured for the page only while it is on the
- * bottom line; folded entries reserve their target height, while upward-dragged entries float over the page.
+ * composer does above its own — one value for both. It floats over the page, folded or not, and the page keeps no room
+ * for it.
  */
 .page-ask {
   display: flex;
@@ -205,21 +205,6 @@ onBeforeUnmount(() => withdraw?.());
   background: none;
   box-sizing: border-box;
   pointer-events: none;
-}
-/* Dragged away from the bottom, the composer's placement is zero high and the foot no longer leaves even its bottom room. */
-.page-ask:has(.composer-placement.off-bottom) {
-  padding-bottom: 0;
-}
-/* The folded entry keeps its target above pagination through the same measured dock contract. */
-.page-ask:has(.composer-unfold) {
-  height: auto;
-  padding: 0 0 var(--shell-composer-foot);
-  background: none;
-}
-/* Keep the failure message visible in place even when the floating composer was previously folded. */
-.page-ask.page-ask-failed {
-  height: auto;
-  padding: 0 0 var(--shell-composer-foot);
 }
 .page-ask-error {
   pointer-events: auto;

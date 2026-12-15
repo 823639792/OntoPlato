@@ -56,7 +56,7 @@ export function describe() {
       "packages/contracts/src/authoring.java.schema.json",
       "packages/contracts/src/model-reasoning-levels.json",
       "packages/contracts/src/workbench-management-operations.json",
-      "packages/contracts/src/fixed-product-access.json",
+      "packages/contracts/src/application-icons.json",
       "packages/contracts/query-subgraph.md",
       "packages/contracts/function-package.md",
       "packages/contracts/examples/query-subgraphs.json",
@@ -79,7 +79,7 @@ export function describe() {
     ],
     resources: [
       ["packages/data-engine-core/conf-defaults", "payload/conf-defaults"],
-      ["packages/platform-schedules/resources/schedule-run-lang", "payload/conf-defaults/schedule-run-lang"],
+      ["packages/contracts/resources/schedule-run-lang", "payload/conf-defaults/schedule-run-lang"],
       ["skills", "payload/skills"],
     ],
     labels: {},

@@ -48,7 +48,7 @@ export function redactSensitiveText(value: string): string {
     (match, g1, g2, g3) => (isSensitiveLogKey(g2) ? `${g1}${g2}${g3}'${REDACTION_REPLACEMENT}'` : match));
   text = text.replace(/(^|[\s,{[(\r\n])(["']?)([A-Za-z0-9_.-]+)\2([ \t]*[:=][ \t]*)\[([^\]\r\n]*)\]/g,
     (match, g1, g2, g3, g4, g5) => {
-      if (!isSensitiveLogKey(g3)) return match;
+      if (!isSensitiveLogKey(g3) || `[${g5}]` === REDACTION_REPLACEMENT) return match;
       const inner = String(g5).trim();
       const wrapped = inner.startsWith('"') ? `"${REDACTION_REPLACEMENT}"`
         : inner.startsWith("'") ? `'${REDACTION_REPLACEMENT}'` : REDACTION_REPLACEMENT;

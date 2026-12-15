@@ -17,6 +17,7 @@ import io.ontomato.dataengine.service.sys.bean.permission.UserDataPermission;
 import io.ontomato.dataengine.util.DBSchemaUtil;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.stereotype.Service;
 
@@ -38,6 +39,7 @@ import io.ontomato.dataengine.service.OntologyModelService;
 import io.ontomato.dataengine.service.BusinessConfigService;
 import io.ontomato.dataengine.dataAdapter.DslExecutionMode;
 import io.ontomato.dataengine.util.HttpRequestUtil;
+import io.ontomato.dataengine.util.DslUtil;
 
 import cn.hutool.core.lang.UUID;
 
@@ -91,33 +93,6 @@ public class AdminServiceImpl implements AdminService {
 	        auditLog.setParamter(dataSetDesc);
 	        auditLog.setOperateTime(System.currentTimeMillis());
 	        auditLogDao.save(auditLog, user.getDomainId());
-		}
-	}
-	
-	@Override
-	public void setClassInStarChart(String className, boolean inStarChart, User user) {
-		Map<String, Object> jsonRule = getJSONRule(user.getDomainId());
-		List<Map<String, Object>> classDefs = (List<Map<String, Object>>)jsonRule.get("classDef");
-		for (Map<String, Object> classDef : classDefs) {
-			if (classDef.get("className").equals(className)) {
-				classDef.put("inStarChart", inStarChart);
-				writeJSONRule(jsonRule, user.getDomainId());
-				
-				AuditLog auditLog = new AuditLog();
-				auditLog.setId(UUID.randomUUID().toString());
-		        auditLog.setBussiness(AuditLog.BUSSINESS_SCHEMA);
-		        auditLog.setByAi(false);
-		        auditLog.setUserId(user.getId());
-		        auditLog.setUserName(user.getUserName());
-		        auditLog.setOperation(AuditLog.OPERATION_UPD);
-		        BusinessConfig businessConfig = businessConfigService.get(user.getDomainId());
-		        String sysLang = businessConfig.getLang();
-		        auditLog.setDescription(langService.get(sysLang, "AuditLog.class.upd") + ": " + className);
-		        auditLog.setParamter(JSONObject.toJSONString(classDef));
-		        auditLog.setOperateTime(System.currentTimeMillis());
-		        auditLogDao.save(auditLog, user.getDomainId());
-				break;
-			}
 		}
 	}
 	
@@ -360,6 +335,7 @@ public class AdminServiceImpl implements AdminService {
 		}
 		if (rule == null) throw new IllegalStateException("The initial ontology rule is empty");
 		OntologyModelService.normalizeRuleAttributeTypes(rule, true);
+		OntologyModelService.validateUniqueAttributeNames(rule, langService, LocaleContextHolder.getLocale().toLanguageTag());
 		validatePrimaryKey(rule);
 		jsonRuleDao.initialize(rule, domainId);
 	}
@@ -580,44 +556,35 @@ public class AdminServiceImpl implements AdminService {
 	@Override
 	public void writeJSONRule(Map<String, Object> jsonRule, String domainId) {
 		OntologyModelService.normalizeRuleAttributeTypes(jsonRule, true);
+		OntologyModelService.validateUniqueAttributeNames(jsonRule, langService, LocaleContextHolder.getLocale().toLanguageTag());
 		validatePrimaryKey(jsonRule);
 		jsonRuleDao.save(jsonRule, domainId);
 	}
 
-	/**
-	 * Enforce the primary-key invariant that lets vector/row-permission DSL rewriting use a single
-	 * primary-key field name across adapters:
-	 * every class has exactly one {@code primaryKey=true} attribute, which must be enabled and of type {@code varchar}.
-	 */
+	/** Classes may use the implicit key. A declared key must be unique, enabled and varchar. */
 	private void validatePrimaryKey(Map<String, Object> jsonRule) {
-		List<Map<String, Object>> classDefs = (List<Map<String, Object>>)jsonRule.get("classDef");
+		List<Map<String, Object>> classDefs = (List<Map<String, Object>>) jsonRule.get("classDef");
 		for (Map<String, Object> classDef : classDefs) {
-			String className = (String)classDef.get("className");
-			List<Map<String, Object>> attrs = (List<Map<String, Object>>)classDef.get("attrs");
-			int pkCount = 0;
-			String pkName = null;
-			String pkType = null;
-			boolean pkEnabled = true;
-			for (Map<String, Object> attr : attrs) {
-				if (attr.get("primaryKey") != null && (Boolean)attr.get("primaryKey")) {
-					pkCount++;
-					pkName = (String)attr.get("name");
-					pkType = (String)attr.get("type");
-					pkEnabled = attr.get("enable") == null || (Boolean)attr.get("enable");
+			String className = (String) classDef.get("className");
+			List<Map<String, Object>> attrs = (List<Map<String, Object>>) classDef.get("attrs");
+			var declaredKeys = attrs.stream().filter(DslUtil::isDeclaredPrimaryKey).toList();
+			if (declaredKeys.size() > 1) {
+				throw new IllegalArgumentException("Class [" + className
+						+ "] may have at most one attribute marked primaryKey=true, but found " + declaredKeys.size());
+			}
+			for (var key : declaredKeys) {
+				String name = (String) key.get("name");
+				if (Boolean.FALSE.equals(key.get("enable"))) {
+					throw new IllegalArgumentException("Primary key [" + name + "] of class [" + className + "] must be enabled (enable=false)");
 				}
-			}
-			if (pkCount != 1) {
-				throw new IllegalArgumentException("Class [" + className + "] must have exactly one attribute marked primaryKey=true, but found " + pkCount);
-			}
-			if (!pkEnabled) {
-				throw new IllegalArgumentException("Primary key [" + pkName + "] of class [" + className + "] must be enabled (enable=false)");
-			}
-			if (!"varchar".equals(pkType)) {
-				throw new IllegalArgumentException("Primary key [" + pkName + "] of class [" + className + "] must be of type varchar, but was " + pkType);
+				if (!"varchar".equals(key.get("type"))) {
+					throw new IllegalArgumentException("Primary key [" + name + "] of class [" + className
+							+ "] must be of type varchar, but was " + key.get("type"));
+				}
 			}
 		}
 	}
-	
+
 	@Override
 	public JSONObject getPrettyJSONRule(String domainId) {
 		Map<String, Object> jsonRule = getJSONRule(domainId);
@@ -633,7 +600,6 @@ public class AdminServiceImpl implements AdminService {
 				classDefJson.put("desc", classDef.get("classDesc"));
 				classDefJson.put("classToCard", classDef.get("classToCard"));
 				classDefJson.put("instanceToCard", classDef.get("instanceToCard"));
-				classDefJson.put("inStarChart", classDef.get("inStarChart"));
 				JSONArray attrDefs = new JSONArray();
 				if (classDef.get("attrs") != null) {
 					for (Map<String, Object> attrDef : (List<Map<String, Object>>)classDef.get("attrs")) {
@@ -677,6 +643,11 @@ public class AdminServiceImpl implements AdminService {
 				relationshipDefJson.put("desc", relationshipDef.get("desc"));
 				relationshipDefJson.put("fromField", relationshipDef.get("fromField"));
 				relationshipDefJson.put("toField", relationshipDef.get("toField"));
+				for (String field : List.of("type", "linkTable", "linkTableFromField", "linkTableToField")) {
+					if (relationshipDef.get(field) != null) {
+						relationshipDefJson.put(field, relationshipDef.get(field));
+					}
+				}
 				relationshipDefs.put(key, relationshipDefJson);
 			}
 		}
@@ -699,7 +670,6 @@ public class AdminServiceImpl implements AdminService {
 				classDef.put("classDesc", cd.get("desc"));
 				classDef.put("classToCard", cd.get("classToCard"));
 				classDef.put("instanceToCard", cd.get("instanceToCard"));
-				classDef.put("inStarChart", cd.get("inStarChart"));
 				List<Map<String, Object>> attrDefs = new ArrayList<Map<String, Object>>();
 				if (cd.get("attrs") != null) {
 					for (Map<String, Object> ad : (List<Map<String, Object>>)cd.get("attrs")) {
@@ -743,6 +713,11 @@ public class AdminServiceImpl implements AdminService {
 				relationshipDef.put("desc", rd.get("desc"));
 				relationshipDef.put("fromField", rd.get("fromField"));
 				relationshipDef.put("toField", rd.get("toField"));
+				for (String field : List.of("type", "linkTable", "linkTableFromField", "linkTableToField")) {
+					if (rd.get(field) != null) {
+						relationshipDef.put(field, rd.get(field));
+					}
+				}
 				relationshipDef.put("fromdesc", "");
 				relationshipDef.put("todesc", "");
 				relationshipDefs.put(key, relationshipDef);
