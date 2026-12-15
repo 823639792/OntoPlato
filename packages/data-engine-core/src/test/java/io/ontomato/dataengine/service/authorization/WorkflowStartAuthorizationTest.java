@@ -12,6 +12,7 @@ import io.ontomato.dataengine.dao.WorkflowDao;
 import io.ontomato.dataengine.service.sys.UserPermissionSvc;
 import io.ontomato.dataengine.service.sys.impl.MemberCapabilityGrantLookup;
 import io.ontomato.dataengine.service.sys.impl.MemberCapabilityGrantLookup.Admission;
+import io.ontomato.dataengine.service.sys.panel.GovernanceRefusals;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 
@@ -122,5 +123,73 @@ class WorkflowStartAuthorizationTest {
     var refused = auth.decide("u-denied", wf, "zh-CN");
     assertFalse(refused.allowed());
     assertTrue(refused.reason().contains("本域全员"));
+  }
+
+  @Test
+  void ignoresRejectedWaitBranchChecksAllParallelEntriesRejectsInvalidStartAndCatchesMemberRefusal() {
+    var grants = mock(MemberCapabilityGrantLookup.class);
+    var permissions = mock(UserPermissionSvc.class);
+    var auth = new WorkflowStartAuthorization(grants, permissions);
+
+    var definition = JSON.parseObject("""
+        {
+          "schema": "ontomato.workflow.v2",
+          "startNode": "delay",
+          "nodes": [
+            { "id": "delay", "name": "Wait", "performer": "service", "capability": "wait:timer", "wait": { "durationSeconds": 10 } },
+            { "id": "dead", "name": "Dead", "performer": "service", "capability": "action:dead", "authorization": { "roleCode": "dead_role", "scope": "all" } },
+            { "id": "branchA", "name": "Branch A", "performer": "service", "capability": "action:a", "authorization": { "roleCode": "role_a", "scope": "all" } },
+            { "id": "branchB", "name": "Branch B", "performer": "service", "capability": "action:b", "authorization": { "roleCode": "role_b", "scope": "all" } }
+          ],
+          "transitions": [
+            { "from": "delay", "to": "dead", "outcome": "rejected", "priority": 0, "isDefault": false },
+            { "from": "delay", "to": "branchA", "outcome": "approved", "priority": 0, "isDefault": false },
+            { "from": "delay", "to": "branchB", "outcome": "completed", "priority": 0, "isDefault": false }
+          ]
+        }
+        """);
+    var wf = new Workflow();
+    wf.setId("wf-parallel");
+    wf.setName("Parallel Wait");
+    wf.setDomainId("d1");
+    wf.setStatus(Workflow.STATUS_ACTIVE);
+    wf.setVersion(1);
+    wf.setDefinition(definition);
+    wf.setSteps(WorkflowDao.parseDefinitionSteps(definition));
+
+    when(grants.stepAdmissions("u-both", "d1", "wf-parallel", 1)).thenReturn(Map.of(3, Admission.ALL, 4, Admission.ALL));
+    when(grants.stepAdmissions("u-only-a", "d1", "wf-parallel", 1)).thenReturn(Map.of(3, Admission.ALL));
+    when(grants.stepAdmissions("u-disabled", "d1", "wf-parallel", 1)).thenThrow(GovernanceRefusals.memberNotInDomain());
+
+    assertTrue(auth.allows("u-both", wf));
+    var partialRefused = auth.decide("u-only-a", wf, "en");
+    assertFalse(partialRefused.allowed());
+    assertTrue(partialRefused.reason().contains("role_b"));
+
+    var disabledRefused = auth.decide("u-disabled", wf, "en");
+    assertFalse(disabledRefused.allowed());
+    assertEquals(WorkflowStartAuthorization.FORBIDDEN_CODE, disabledRefused.code());
+
+    // Invalid explicit startNode must deny instead of falling back to min stepNo.
+    var brokenDef = JSON.parseObject("""
+        {
+          "schema": "ontomato.workflow.v2",
+          "startNode": "nonexistent",
+          "nodes": [
+            { "id": "step1", "name": "S1", "performer": "service", "capability": "action:a", "authorization": { "roleCode": "role_a", "scope": "all" } }
+          ],
+          "transitions": []
+        }
+        """);
+    var broken = new Workflow();
+    broken.setId("wf-broken");
+    broken.setName("Broken");
+    broken.setDomainId("d1");
+    broken.setStatus(Workflow.STATUS_ACTIVE);
+    broken.setVersion(1);
+    broken.setDefinition(brokenDef);
+    broken.setSteps(WorkflowDao.parseDefinitionSteps(brokenDef));
+    when(grants.stepAdmissions("u-both", "d1", "wf-broken", 1)).thenReturn(Map.of(1, Admission.ALL));
+    assertFalse(auth.allows("u-both", broken));
   }
 }

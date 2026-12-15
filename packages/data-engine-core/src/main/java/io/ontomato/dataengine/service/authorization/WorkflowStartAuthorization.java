@@ -5,14 +5,17 @@ import com.alibaba.fastjson2.JSONObject;
 import io.ontomato.dataengine.bean.workflow.Workflow;
 import io.ontomato.dataengine.bean.workflow.WorkflowStep;
 import io.ontomato.dataengine.dao.WorkflowDao;
+import io.ontomato.dataengine.service.OwnerRefusal;
 import io.ontomato.dataengine.service.sys.UserPermissionSvc;
 import io.ontomato.dataengine.service.sys.impl.MemberCapabilityGrantLookup;
 import io.ontomato.dataengine.service.sys.impl.MemberCapabilityGrantLookup.Admission;
 import io.ontomato.dataengine.service.sys.panel.GovernancePanelCopy;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -38,6 +41,10 @@ public class WorkflowStartAuthorization {
         }
     }
 
+    private record EntrySteps(boolean valid, List<WorkflowStep> steps) {
+        static final EntrySteps INVALID = new EntrySteps(false, List.of());
+    }
+
     private final MemberCapabilityGrantLookup stepGrants;
     private final UserPermissionSvc permissions;
 
@@ -57,75 +64,143 @@ public class WorkflowStartAuthorization {
                 || workflow.getVersion() == null || workflow.getVersion() < 1) {
             return Decision.denied(FORBIDDEN_CODE, formatRefusal(workflow, null, locale));
         }
-        WorkflowStep entryStep = startingStep(workflow);
-        if (entryStep == null) {
-            permissions.getEffectiveRoleIds(userId, workflow.getDomainId());
-            return Decision.ALLOWED;
+        EntrySteps entry = startingSteps(workflow);
+        if (!entry.valid()) {
+            return Decision.denied(FORBIDDEN_CODE, formatRefusal(workflow, null, locale));
         }
-        Admission admission = stepGrants
-                .stepAdmissions(userId, workflow.getDomainId(), workflow.getId(), workflow.getVersion())
-                .getOrDefault(entryStep.getStepNo(), Admission.DENIED);
-        if (admission.admitted()) {
+        try {
+            if (entry.steps().isEmpty()) {
+                permissions.getEffectiveRoleIds(userId, workflow.getDomainId());
+                return Decision.ALLOWED;
+            }
+            Map<Integer, Admission> admissions = stepGrants
+                    .stepAdmissions(userId, workflow.getDomainId(), workflow.getId(), workflow.getVersion());
+            for (WorkflowStep entryStep : entry.steps()) {
+                Admission admission = admissions.getOrDefault(entryStep.getStepNo(), Admission.DENIED);
+                if (!admission.admitted()) {
+                    return Decision.denied(FORBIDDEN_CODE, formatRefusal(workflow, entryStep, locale));
+                }
+            }
             return Decision.ALLOWED;
+        } catch (OwnerRefusal refused) {
+            WorkflowStep first = entry.steps().isEmpty() ? null : entry.steps().getFirst();
+            return Decision.denied(FORBIDDEN_CODE, formatRefusal(workflow, first, locale));
         }
-        return Decision.denied(FORBIDDEN_CODE, formatRefusal(workflow, entryStep, locale));
     }
 
     static WorkflowStep startingStep(Workflow workflow) {
+        EntrySteps entry = startingSteps(workflow);
+        return entry.valid() && !entry.steps().isEmpty() ? entry.steps().getFirst() : null;
+    }
+
+    private static EntrySteps startingSteps(Workflow workflow) {
         List<WorkflowStep> steps = workflow.getSteps();
         if ((steps == null || steps.isEmpty()) && workflow.getDefinition() != null) {
             steps = WorkflowDao.parseDefinitionSteps(workflow.getDefinition());
         }
-        if (steps == null || steps.isEmpty()) {
-            return null;
-        }
         JSONObject definition = workflow.getDefinition();
-        String startNode = definition == null ? null : definition.getString("startNode");
-        if (startNode != null && !startNode.isBlank()) {
-            Map<String, WorkflowStep> byNodeId = new HashMap<>();
-            for (WorkflowStep step : steps) {
-                if (step.getNodeId() != null && !step.getNodeId().isBlank()) {
-                    byNodeId.put(step.getNodeId(), step);
+        JSONArray nodes = definition == null ? null : definition.getJSONArray("nodes");
+        if (nodes != null && !nodes.isEmpty()) {
+            String startNode = definition.getString("startNode");
+            if (startNode == null || startNode.isBlank()) {
+                return EntrySteps.INVALID;
+            }
+            Map<String, JSONObject> nodesById = new LinkedHashMap<>();
+            for (int i = 0; i < nodes.size(); i++) {
+                JSONObject node = nodes.getJSONObject(i);
+                String id = node == null ? null : node.getString("id");
+                if (id != null && !id.isBlank()) {
+                    nodesById.put(id, node);
                 }
             }
-            WorkflowStep start = byNodeId.get(startNode.trim());
-            if (start != null && !isControlStep(start)) {
-                return start;
+            String trimmedStart = startNode.trim();
+            if (!nodesById.containsKey(trimmedStart)) {
+                return EntrySteps.INVALID;
             }
-            WorkflowStep reachable = firstNonControlReachable(startNode.trim(), definition, byNodeId);
-            if (reachable != null) {
-                return reachable;
+            Map<String, WorkflowStep> byNodeId = new HashMap<>();
+            if (steps != null) {
+                for (WorkflowStep step : steps) {
+                    if (step.getNodeId() != null && !step.getNodeId().isBlank()) {
+                        byNodeId.put(step.getNodeId(), step);
+                    }
+                }
             }
+            return new EntrySteps(true, reachableEntrySteps(trimmedStart, definition, nodesById, byNodeId));
         }
-        return steps.stream()
+        if (steps == null || steps.isEmpty()) {
+            return new EntrySteps(true, List.of());
+        }
+        WorkflowStep first = steps.stream()
                 .filter(step -> step.getStepNo() != null && !isControlStep(step))
                 .min(Comparator.comparingInt(WorkflowStep::getStepNo))
                 .orElse(null);
+        return new EntrySteps(true, first == null ? List.of() : List.of(first));
     }
 
-    private static WorkflowStep firstNonControlReachable(
-            String startNode, JSONObject definition, Map<String, WorkflowStep> byNodeId) {
+    private static List<WorkflowStep> reachableEntrySteps(
+            String startNode,
+            JSONObject definition,
+            Map<String, JSONObject> nodesById,
+            Map<String, WorkflowStep> byNodeId) {
+        JSONObject startDef = nodesById.get(startNode);
+        WorkflowStep startStep = byNodeId.get(startNode);
+        if (!isWaitNode(startDef, startStep)) {
+            return startStep == null ? List.of() : List.of(startStep);
+        }
         JSONArray transitions = definition.getJSONArray("transitions");
-        if (transitions == null || transitions.isEmpty()) return null;
+        if (transitions == null || transitions.isEmpty()) {
+            return List.of();
+        }
         var queue = new ArrayDeque<String>();
         Set<String> visited = new HashSet<>();
+        List<WorkflowStep> entrySteps = new ArrayList<>();
         queue.add(startNode);
         visited.add(startNode);
         while (!queue.isEmpty()) {
             String current = queue.poll();
-            for (int i = 0; i < transitions.size(); i++) {
-                JSONObject edge = transitions.getJSONObject(i);
-                if (edge == null || !current.equals(edge.getString("from"))) continue;
-                String next = edge.getString("to");
-                if (next == null || next.isBlank() || !visited.add(next)) continue;
+            for (String next : nextAfterWait(current, transitions)) {
+                if (!visited.add(next)) continue;
+                JSONObject nextDef = nodesById.get(next);
+                if (nextDef == null) continue;
                 WorkflowStep candidate = byNodeId.get(next);
-                if (candidate != null && !isControlStep(candidate)) {
-                    return candidate;
+                if (isWaitNode(nextDef, candidate)) {
+                    queue.add(next);
+                } else if (candidate != null) {
+                    entrySteps.add(candidate);
                 }
-                queue.add(next);
             }
         }
-        return null;
+        return List.copyOf(entrySteps);
+    }
+
+    /**
+     * Mirrors Praxis wait-node routing: wait nodes always finish with outcome {@code approved}
+     * and output {@code []}, taking unconditional compatible transitions or else default ones.
+     */
+    private static List<String> nextAfterWait(String fromNode, JSONArray transitions) {
+        List<String> unconditional = new ArrayList<>();
+        List<String> defaults = new ArrayList<>();
+        for (int i = 0; i < transitions.size(); i++) {
+            JSONObject edge = transitions.getJSONObject(i);
+            if (edge == null || !fromNode.equals(edge.getString("from"))) continue;
+            String outcome = edge.getString("outcome");
+            if (!"completed".equals(outcome) && !"approved".equals(outcome)) continue;
+            String to = edge.getString("to");
+            if (to == null || to.isBlank()) continue;
+            boolean isDefault = Boolean.TRUE.equals(edge.getBoolean("isDefault"));
+            boolean hasGuard = edge.get("guard") != null;
+            if (!isDefault && !hasGuard) {
+                unconditional.add(to);
+            } else if (isDefault) {
+                defaults.add(to);
+            }
+        }
+        return !unconditional.isEmpty() ? unconditional : defaults;
+    }
+
+    private static boolean isWaitNode(JSONObject node, WorkflowStep step) {
+        if (node != null && node.getJSONObject("wait") != null) return true;
+        return step != null && isControlStep(step);
     }
 
     private static boolean isControlStep(WorkflowStep step) {

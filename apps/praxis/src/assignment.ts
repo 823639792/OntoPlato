@@ -88,6 +88,24 @@ function principalsOf(subject: DomainSubject): string[] {
   return [subject.loginCode, subject.id].filter((value): value is string => Boolean(value));
 }
 
+function resolvePrincipalSubject(
+  principal: string,
+  directory: RoleDirectory,
+): DomainSubject | null {
+  const trimmed = principal.trim();
+  if (!trimmed) return null;
+  const byId = directory.subjects.find((subject) => subject.id === trimmed);
+  if (byId) return byId;
+  const byLogin = directory.subjects.filter((subject) => samePrincipal(subject.loginCode, trimmed));
+  return byLogin.length === 1 ? byLogin[0]! : null;
+}
+
+/** Normalize an explicit principal reference (user ID or loginCode) to the candidate's loginCode. */
+export function canonicalizePrincipal(principal: string, directory: RoleDirectory): string {
+  const matched = resolvePrincipalSubject(principal, directory);
+  return matched ? matched.loginCode || matched.id : principal;
+}
+
 function isDegraded(directory: RoleDirectory): boolean {
   return directory.degraded !== undefined ? directory.degraded : directory.subjects.length === 0;
 }
@@ -203,10 +221,22 @@ export function resolveAssignment(
         `Principal ${target} is not eligible for step ${step.id} (belongs to requester ${context.requester})`,
       );
     }
-    if (expression.kind === "principal" && !samePrincipal(target, expression.value)) {
-      throw new AssignmentError(
-        `Principal ${target} is not eligible for step ${step.id} (belongs to ${expression.value})`,
-      );
+    if (expression.kind === "principal") {
+      const resolved = resolvePrincipalSubject(expression.value, directory);
+      const matchesDeclared = resolved
+        ? principalsOf(resolved).some((name) => samePrincipal(name, target))
+        : samePrincipal(target, expression.value);
+      if (!matchesDeclared) {
+        throw new AssignmentError(
+          `Principal ${target} is not eligible for step ${step.id} (belongs to ${expression.value})`,
+        );
+      }
+      return {
+        declared,
+        assignedTo: resolved ? resolved.loginCode || resolved.id : target,
+        source: "explicit",
+        candidates,
+      };
     }
     if ((expression.kind === "role" || expression.kind === "any") && !degraded) {
       const eligible = directory.subjects.some(
@@ -301,13 +331,10 @@ export function assertEligible(
 
   const expression = parseAssignee(step.assignee);
   if (expression.kind === "principal") {
-    const matchesDeclared =
-      samePrincipal(expression.value, decider) ||
-      context.directory.subjects.some(
-        (subject) =>
-          principalsOf(subject).some((name) => samePrincipal(name, expression.value)) &&
-          principalsOf(subject).some((name) => samePrincipal(name, decider)),
-      );
+    const resolved = resolvePrincipalSubject(expression.value, context.directory);
+    const matchesDeclared = resolved
+      ? principalsOf(resolved).some((name) => samePrincipal(name, decider))
+      : samePrincipal(expression.value, decider);
     if (!matchesDeclared) {
       return {
         ok: false,

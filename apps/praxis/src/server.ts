@@ -12,6 +12,7 @@ import {
   AssignmentError,
   assertEligible,
   buildRoleDirectory,
+  canonicalizePrincipal,
   directoryFromStepCandidates,
   parseAssignee,
   reportCandidates,
@@ -389,8 +390,9 @@ export function createApp(
     for (const step of humanSteps) {
       const expression = parseAssignee(step.assignee);
       const needsLookup =
-        (expression.kind === "role" || expression.kind === "any") &&
-        (Boolean(input.assignments?.[step.id]) || Boolean(runtime.singleSubject));
+        ((expression.kind === "role" || expression.kind === "any") &&
+          (Boolean(input.assignments?.[step.id]) || Boolean(runtime.singleSubject))) ||
+        (expression.kind === "principal" && Boolean(input.assignments?.[step.id]));
       const coords = template.model && template.version
         ? { workflowId: template.ref.slice("workflow:".length), version: template.version, step: step.id }
         : stepCoordsOf(template.ref, template.version, step.id);
@@ -403,23 +405,27 @@ export function createApp(
         directory,
       });
       if (resolved.assignedTo) {
+        const canonical = canonicalizePrincipal(resolved.assignedTo, directory);
         if (resolved.source === "explicit") {
           if (!caller && requireCredential) {
             throw new CredentialRequired("A platform credential is required to assign a step");
           }
           if (caller) {
             const authority = await runtime.provider.canAssign(
-              resolved.assignedTo,
+              canonical,
               caller.credential,
             );
             if (!authority.allowed) {
               throw new AssignmentError(
-                `Cannot assign step ${step.id} to ${resolved.assignedTo}: ${authority.reason ?? "outside your organization scope"}`,
+                `Cannot assign step ${step.id} to ${canonical}: ${authority.reason ?? "outside your organization scope"}`,
               );
             }
           }
+          if (input.assignments && Object.hasOwn(input.assignments, step.id)) {
+            input.assignments[step.id] = canonical;
+          }
         }
-        step.assignedTo = resolved.assignedTo;
+        step.assignedTo = canonical;
       }
     }
   }
@@ -780,7 +786,8 @@ export function createApp(
       if (!eligibility.ok) {
         return response.status(403).json({ error: eligibility.reason ?? "Not eligible" });
       }
-      await ledger.assignWorkItem(run.id, item.id, input.principal, assigner);
+      const canonical = canonicalizePrincipal(input.principal, loaded);
+      await ledger.assignWorkItem(run.id, item.id, canonical, assigner);
       response.json(await runtime.engine.tick(run.id, actorCredentialOf(caller)));
     } catch (error) {
       sendError(response, error);
@@ -850,6 +857,7 @@ export function createApp(
         }
         reassignmentAdmin = true;
       }
+      let targetPrincipal = input.principal ?? null;
       if (input.principal) {
         if (caller) {
           const authority = await runtime.provider.canAssign(input.principal, caller.credential);
@@ -864,7 +872,8 @@ export function createApp(
           }
         }
         const expression = parseAssignee(step.assignee);
-        const needsDirectory = expression.kind === "role" || expression.kind === "any";
+        const needsDirectory =
+          expression.kind === "role" || expression.kind === "any" || expression.kind === "principal";
         const loaded = needsDirectory
           ? await stepDirectory(
               runtime,
@@ -879,8 +888,9 @@ export function createApp(
         if (!check.ok) {
           return response.status(400).json({ error: check.reason ?? "Not eligible" });
         }
+        targetPrincipal = canonicalizePrincipal(input.principal, loaded);
       }
-      await ledger.assignStep(request.params.id, input.principal ?? null, assigner);
+      await ledger.assignStep(request.params.id, targetPrincipal, assigner);
       const run = await ledger.getRun(step.runId);
       response.json(run);
     } catch (error) {

@@ -876,6 +876,28 @@ describe("v2 workflow API end-to-end combinations", () => {
     expect(run.status).toBe("failed");
     expect(run.nodes[0]?.error).toMatch(/missing-user.*not an active member/i);
   });
+
+  it("canonicalizes UUID work-item assignment to loginCode so the assignee can decide", async () => {
+    const harness = await runtimeHarness({
+      "wf-assign-uuid": workflow([
+        task("legal-review", "human", "action:legal", actor({
+          expansion: { kind: "none" },
+          multiplicity: "single",
+          eligible: { kind: "role", roleCode: "LEGAL" },
+          dispatch: "claim",
+          timing: "onClaim",
+        })),
+      ]),
+    });
+
+    let run = await harness.start("wf-assign-uuid", { requester: "staff01", credential: "staff01" });
+    const itemId = run.workItems[0]!.id;
+    run = await harness.assign(run.id, itemId, "user-id-legal01", "staff01");
+    expect(run.workItems[0]?.actor).toBe("legal01");
+
+    run = await harness.decide(run.id, itemId, "legal01", "approve");
+    expect(run.status).toBe("completed");
+  });
 });
 
 type StartInput = {

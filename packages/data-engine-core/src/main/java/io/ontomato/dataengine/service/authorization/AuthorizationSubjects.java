@@ -6,8 +6,6 @@ import io.ontomato.dataengine.bean.workflow.GrantScope;
 import io.ontomato.dataengine.service.sys.OrganizationSvc;
 import io.ontomato.dataengine.service.sys.UserPermissionSvc;
 import io.ontomato.dataengine.service.OrganizationScope;
-import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.List;
 import java.util.Locale;
@@ -28,16 +26,10 @@ public final class AuthorizationSubjects {
         return permissions.withReadAuthorization(userId, domainId, () -> {
             var roles = permissions.resolveRoles(userId, domainId);
             var organization = roles.organizationAuthorization();
-            var rootsByRole = new LinkedHashMap<>(organization.grantRootsByRole());
-            for (var implicit : roles.implicitRoleIds()) {
-                var merged = new LinkedHashSet<>(rootsByRole.getOrDefault(implicit, Set.of()));
-                merged.addAll(organization.membershipRoots());
-                rootsByRole.put(implicit, Set.copyOf(merged));
-            }
             return new RoleResolution(roles.effectiveRoleIds(), roles.directRoleIds(),
                     organization.grants().stream().map(grant -> new RoleSource(grant.grantId(), grant.grantType(),
                             grant.sourceId(), grant.orgId(), grant.roleId())).toList(),
-                    organization.membershipRoots(), Map.copyOf(rootsByRole),
+                    organization.membershipRoots(), roles.rootsByRole(),
                     roles.administrator());
         });
     }

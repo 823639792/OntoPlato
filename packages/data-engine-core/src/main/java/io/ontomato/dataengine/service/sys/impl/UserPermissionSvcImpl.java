@@ -206,7 +206,10 @@ public class UserPermissionSvcImpl implements UserPermissionSvc {
         RequestAttributes request = RequestContextHolder.getRequestAttributes();
         if (request != null) request.removeAttribute(REQUEST_AUTHORIZATION, RequestAttributes.SCOPE_REQUEST);
         AuthorizationScope background = backgroundAuthorization.get();
-        if (background != null) background.subjects.clear();
+        if (background != null) {
+            background.subjects.clear();
+            background.domainMemberRoles.clear();
+        }
     }
 
     private AuthorizationContext authorizationContext(String userId, String domainId) {

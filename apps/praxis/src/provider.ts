@@ -348,7 +348,17 @@ export class OntomatoProvider {
       "POST",
       language,
     );
-    await this.jsonResponse<{ allowed?: boolean }>(response, "can-start");
+    const body = await this.jsonResponse<{
+      allowed?: boolean;
+      message?: string;
+      error?: { message?: string };
+    }>(response, "can-start");
+    if (body.allowed !== true) {
+      throw new PlatformHttpError(
+        403,
+        body.error?.message ?? body.message ?? "Workflow start authorization refused",
+      );
+    }
   }
 
   /**
@@ -509,6 +519,17 @@ export class OntomatoProvider {
       context.version,
       context.nodeId ?? context.stepNo,
     );
+    if (candidateResult.eligibleKind === "requester") {
+      if (proposed.trim().toLowerCase() !== context.requester.trim().toLowerCase()) {
+        throw new Error(
+          `Rule selected ${proposed}, which is outside the step candidate set`,
+        );
+      }
+      return {
+        principal: context.requester,
+        reason: `MetricView ${policy.metricViewId} selected ${context.requester}`,
+      };
+    }
     if (candidateResult.degraded) {
       return {
         principal: proposed,

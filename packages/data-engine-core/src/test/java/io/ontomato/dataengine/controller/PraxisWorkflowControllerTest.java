@@ -19,6 +19,7 @@ import io.ontomato.dataengine.service.WorkflowService;
 import io.ontomato.dataengine.service.authorization.DomainMemberPolicy;
 import io.ontomato.dataengine.service.authorization.WorkflowStartAuthorization;
 import io.ontomato.dataengine.service.sys.impl.MemberSubjectDirectory;
+import io.ontomato.dataengine.service.sys.panel.GovernanceRefusals;
 import java.util.List;
 import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
@@ -163,6 +164,99 @@ class PraxisWorkflowControllerTest {
         .andExpect(jsonPath("$.allowed").value(false))
         .andExpect(jsonPath("$.error.code").value("WORKFLOW_START_FORBIDDEN"))
         .andExpect(jsonPath("$.error.message").value("你没有发起流程「Feedback」的权限，需要起始步骤角色「dept_leader」。"));
+
+    // OwnerRefusal (e.g. disabled/non-member) maps to HTTP 403 rather than HTTP 200.
+    when(workflowStart.decide("u-disabled", active, "zh-CN")).thenThrow(GovernanceRefusals.memberNotInDomain());
+    mvc.perform(post(PraxisWorkflowController.CAN_START_PATH)
+            .header(PraxisServiceAuthentication.HEADER, "praxis-secret")
+            .header("Accept-Language", "zh-CN")
+            .contentType(MediaType.APPLICATION_JSON)
+            .content("""
+                {"domainId":"d1","workflowId":"wf-1","version":2,"userId":"u-disabled"}"""))
+        .andExpect(status().isForbidden())
+        .andExpect(jsonPath("$.allowed").value(false));
+  }
+
+  @Test
+  void principalPrefersExactIdAndRoleDoesNotMergeCaseDistinctRoles() throws Exception {
+    var def = JSON.parseObject("""
+        {
+          "schema": "ontomato.workflow.v2",
+          "startNode": "pick",
+          "nodes": [
+            {
+              "id": "pick",
+              "name": "Pick",
+              "performer": "human",
+              "capability": "action:a1",
+              "actor": { "eligible": { "kind": "principal", "id": "owner1" } },
+              "authorization": { "roleCode": "domain_member", "scope": "all" }
+            },
+            {
+              "id": "exact-role",
+              "name": "Exact Role",
+              "performer": "human",
+              "capability": "action:a2",
+              "actor": { "eligible": { "kind": "role", "roleCode": "Finance" } },
+              "authorization": { "roleCode": "Finance", "scope": "all" }
+            },
+            {
+              "id": "ambiguous-role",
+              "name": "Ambiguous Role",
+              "performer": "human",
+              "capability": "action:a3",
+              "actor": { "eligible": { "kind": "role", "roleCode": "finance" } },
+              "authorization": { "roleCode": "finance", "scope": "all" }
+            }
+          ],
+          "transitions": []
+        }
+        """);
+    var wf = new Workflow();
+    wf.setId("wf-disambig");
+    wf.setName("Disambiguate");
+    wf.setDomainId("d1");
+    wf.setStatus(Workflow.STATUS_ACTIVE);
+    wf.setVersion(1);
+    wf.setDefinition(def);
+    wf.setSteps(WorkflowDao.parseDefinitionSteps(def));
+    when(workflowService.queryActiveById("wf-disambig", "d1")).thenReturn(wf);
+    when(subjects.subjectsInDomain("d1")).thenReturn(List.of(
+        new MemberSubjectDirectory.Subject("u-other", "owner1", "Login Collision", Set.of("r-fin-upper")),
+        new MemberSubjectDirectory.Subject("owner1", "real_owner", "Exact Id User", Set.of("r-fin-title"))));
+    when(roleDao.queryList(any())).thenReturn(List.of(
+        role("r-fin-title", "d1", "Finance", 0),
+        role("r-fin-upper", "d1", "FINANCE", 0)));
+
+    // Exact id "owner1" wins over another member whose loginCode happens to be "owner1".
+    mvc.perform(post(PraxisWorkflowController.STEP_CANDIDATES_PATH)
+            .header(PraxisServiceAuthentication.HEADER, "praxis-secret")
+            .contentType(MediaType.APPLICATION_JSON)
+            .content("""
+                {"domainId":"d1","workflowId":"wf-disambig","version":1,"nodeId":"pick"}"""))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.candidates.length()").value(1))
+        .andExpect(jsonPath("$.candidates[0].id").value("owner1"))
+        .andExpect(jsonPath("$.candidates[0].loginCode").value("real_owner"));
+
+    // Exact role "Finance" matches only r-fin-title, never merging FINANCE.
+    mvc.perform(post(PraxisWorkflowController.STEP_CANDIDATES_PATH)
+            .header(PraxisServiceAuthentication.HEADER, "praxis-secret")
+            .contentType(MediaType.APPLICATION_JSON)
+            .content("""
+                {"domainId":"d1","workflowId":"wf-disambig","version":1,"nodeId":"exact-role"}"""))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.candidates.length()").value(1))
+        .andExpect(jsonPath("$.candidates[0].id").value("owner1"));
+
+    // Lowercase "finance" is ambiguous across distinct Finance and FINANCE roles -> returns none.
+    mvc.perform(post(PraxisWorkflowController.STEP_CANDIDATES_PATH)
+            .header(PraxisServiceAuthentication.HEADER, "praxis-secret")
+            .contentType(MediaType.APPLICATION_JSON)
+            .content("""
+                {"domainId":"d1","workflowId":"wf-disambig","version":1,"nodeId":"ambiguous-role"}"""))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.candidates.length()").value(0));
   }
 
   private static Workflow activeV2Workflow() {

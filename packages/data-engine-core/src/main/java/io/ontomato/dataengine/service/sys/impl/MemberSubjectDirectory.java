@@ -86,7 +86,7 @@ public class MemberSubjectDirectory {
             SysUser user = usersById.get(userId);
             // A membership row naming an account that no longer exists conveys nothing to display.
             if (user == null) continue;
-            if (activeOnly && (Integer.valueOf(0).equals(user.getActive()) || Integer.valueOf(0).equals(user.getEnable()))) {
+            if (activeOnly && !DomainMembershipSvc.active(user)) {
                 continue;
             }
             members.add(new MemberIdentity(

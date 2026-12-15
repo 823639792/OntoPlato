@@ -245,12 +245,9 @@ Praxis 使用共享的 `ONTOPRAXIS_ADMIN_TOKEN` 调用 data-engine 的私有接�
 
 ```json
 {
-  "success": true,
-  "data": {
-    "members": [
-      { "id": "u1", "loginCode": "rnd1", "displayName": "研发一号", "roleIds": ["r-1", "r-2"] }
-    ]
-  }
+  "members": [
+    { "id": "u1", "loginCode": "rnd1", "displayName": "研发一号", "roleIds": ["r-1", "r-2"] }
+  ]
 }
 ```
 

@@ -235,14 +235,62 @@ describe("actor policy execution credential", () => {
     });
   });
 
+  it("refuses authorizeStart when platform returns HTTP 200 without allowed=true", async () => {
+    const ontology = provider();
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      Response.json({ success: false, message: "Member is not active in domain" }, { status: 200 }),
+    );
+
+    await expect(
+      ontology.authorizeStart("wf-1", 2, "u-disabled", "en"),
+    ).rejects.toMatchObject({
+      name: "PlatformHttpError",
+      status: 403,
+      message: "Member is not active in domain",
+    });
+  });
+
+  it("validates rule selector against context.requester when step-candidates reports eligibleKind=requester", async () => {
+    const ontology = provider();
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith("/ontology/query/metrics/execute")) {
+        return Response.json({ success: true, data: { rows: [{ actor: "dean01" }] } });
+      }
+      if (url === "http://data-engine:18087/internal/praxis/step-candidates") {
+        return Response.json({
+          workflowId: "wf-1",
+          version: 2,
+          stepNo: 2,
+          eligibleKind: "requester",
+          roleCode: null,
+          principal: null,
+          degraded: false,
+          candidates: [],
+        });
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    });
+
+    await expect(
+      ontology.resolveRuleActor(
+        {
+          mode: "rule",
+          metricViewId: "metric-1",
+          metricRevision: "rev-1",
+          principalField: "actor",
+        },
+        context,
+        { kind: "token", value: "caller-tk" },
+      ),
+    ).resolves.toMatchObject({ principal: "dean01" });
+  });
+
   it("reads member directory from /platform/governance/members under caller credentials", async () => {
     const ontology = provider();
     const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(
       Response.json({
-        success: true,
-        data: {
-          members: [{ id: "u1", loginCode: "alice", displayName: "Alice", roleIds: ["r-member"] }],
-        },
+        members: [{ id: "u1", loginCode: "alice", displayName: "Alice", roleIds: ["r-member"] }],
       }),
     );
 

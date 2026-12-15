@@ -345,8 +345,6 @@ export class Engine {
       } else if (actor.eligible.kind === "principal") {
         if (candidates.length > 0) {
           selected.push(candidates[0]!.loginCode);
-        } else if (resolvedCandidates.degraded) {
-          selected.push(actor.eligible.id);
         } else {
           throw new Error(`Principal ${actor.eligible.id} is not an active member of this domain`);
         }

@@ -1,6 +1,8 @@
 package io.ontomato.dataengine.service.sys;
 
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
+import java.util.Map;
 import java.util.Set;
 
 import io.ontomato.dataengine.service.sys.OrganizationSvc.UserOrganizationAuthorization;
@@ -25,5 +27,17 @@ public record RoleResolution(
             roots.addAll(organizationAuthorization.membershipRoots());
         }
         return roots;
+    }
+
+    /** Effective organization roots keyed by role ID, derived from {@link #rootsForRole(String)}. */
+    public Map<String, Set<String>> rootsByRole() {
+        var rootsByRole = new LinkedHashMap<String, Set<String>>();
+        for (String roleId : effectiveRoleIds) {
+            Set<String> roots = rootsForRole(roleId);
+            if (!roots.isEmpty()) {
+                rootsByRole.put(roleId, Set.copyOf(roots));
+            }
+        }
+        return Map.copyOf(rootsByRole);
     }
 }

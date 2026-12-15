@@ -8,6 +8,7 @@ import io.ontomato.dataengine.bean.workflow.WorkflowStep;
 import io.ontomato.dataengine.dao.sys.CSysRole;
 import io.ontomato.dataengine.dao.sys.SysRole;
 import io.ontomato.dataengine.dao.sys.SysRoleDao;
+import io.ontomato.dataengine.service.OwnerRefusal;
 import io.ontomato.dataengine.service.PraxisServiceAuthentication;
 import io.ontomato.dataengine.service.WorkflowService;
 import io.ontomato.dataengine.service.authorization.ManagementRequestAccess.Owned;
@@ -227,28 +228,42 @@ public class PraxisWorkflowController {
       case "principal" -> {
         String expected = target.principal();
         if (expected == null) yield List.of();
-        List<Candidate> matched = new ArrayList<>();
         for (var subject : domainSubjects) {
-          if (expected.equals(subject.id())
-              || (subject.loginCode() != null && expected.equalsIgnoreCase(subject.loginCode()))) {
-            matched.add(toCandidate(subject));
+          if (expected.equals(subject.id())) {
+            yield List.of(toCandidate(subject));
           }
         }
-        yield matched;
+        List<Candidate> byLogin = domainSubjects.stream()
+            .filter(subject -> subject.loginCode() != null && expected.equalsIgnoreCase(subject.loginCode()))
+            .map(PraxisWorkflowController::toCandidate)
+            .toList();
+        yield byLogin.size() == 1 ? byLogin : List.of();
       }
       case "role" -> {
         String roleCode = target.roleCode();
         if (roleCode == null) yield List.of();
-        Set<String> matchingRoleIds = roleDao.queryList(CSysRole.builder().domainIdEqual(domainId).build()).stream()
+        List<SysRole> domainRoles = roleDao.queryList(CSysRole.builder().domainIdEqual(domainId).build()).stream()
             .filter(role -> Objects.equals(domainId, role.getDomainId()))
-            .filter(role -> role.getRoleName() != null && role.getRoleName().trim().equalsIgnoreCase(roleCode))
+            .filter(role -> role.getRoleName() != null && role.getId() != null)
+            .toList();
+        Set<String> matchingRoleIds = domainRoles.stream()
+            .filter(role -> role.getRoleName().trim().equals(roleCode))
             .map(SysRole::getId)
-            .filter(Objects::nonNull)
             .collect(Collectors.toSet());
+        if (matchingRoleIds.isEmpty()) {
+          List<SysRole> folded = domainRoles.stream()
+              .filter(role -> role.getRoleName().trim().equalsIgnoreCase(roleCode))
+              .toList();
+          long distinctNames = folded.stream().map(role -> role.getRoleName().trim()).distinct().count();
+          if (distinctNames == 1) {
+            matchingRoleIds = folded.stream().map(SysRole::getId).collect(Collectors.toSet());
+          }
+        }
         if (matchingRoleIds.isEmpty()) yield List.of();
+        Set<String> finalRoleIds = matchingRoleIds;
         List<Candidate> matched = new ArrayList<>();
         for (var subject : domainSubjects) {
-          if (subject.roleIds().stream().anyMatch(matchingRoleIds::contains)) {
+          if (subject.roleIds().stream().anyMatch(finalRoleIds::contains)) {
             matched.add(toCandidate(subject));
           }
         }
@@ -261,6 +276,15 @@ public class PraxisWorkflowController {
 
   private static Candidate toCandidate(MemberSubjectDirectory.Subject subject) {
     return new Candidate(subject.id(), subject.loginCode(), subject.displayName());
+  }
+
+  @ExceptionHandler(OwnerRefusal.class)
+  public ResponseEntity<Map<String, Object>> ownerRefusal(OwnerRefusal refusal) {
+    return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of(
+        "allowed", false,
+        "error", Map.of(
+            "code", refusal.code() == null ? WorkflowStartAuthorization.FORBIDDEN_CODE : refusal.code(),
+            "message", refusal.getMessage() == null ? "Forbidden" : refusal.getMessage())));
   }
 
   @ExceptionHandler(HttpMessageNotReadableException.class)
