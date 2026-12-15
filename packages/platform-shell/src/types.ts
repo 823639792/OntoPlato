@@ -35,10 +35,10 @@ export interface PlatformApp {
 }
 
 /**
- * The rail's sections, top to bottom: the platform's navigation, the applications and the agents (named when the rail
- * is expanded), the builders, ontology and operations, and settings at the foot. A divider separates them.
+ * The rail's sections, top to bottom: the platform's navigation, the applications, the agents, the tools (builders,
+ * ontology and operations), and settings at the foot. Only a divider separates them; none carries a name.
  */
-export type PlatformRailSection = "top" | "applications" | "agents" | "builders" | "apps" | "bottom";
+export type PlatformRailSection = "top" | "applications" | "agents" | "apps" | "bottom";
 
 export interface PlatformShortcutReadFailure {
   reason: string;
@@ -96,8 +96,6 @@ export interface PlatformShellLabels {
   collapseRail: string;
   /** Accessible name of the rail's navigation landmark. */
   applications: string;
-  /** The names of the rail's applications and agents sections, shown when the rail is expanded. */
-  railSections?: { applications: string; agents: string };
   home?: string;
   builtApplication?: string;
   /**

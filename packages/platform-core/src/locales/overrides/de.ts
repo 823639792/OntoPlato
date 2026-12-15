@@ -54,7 +54,6 @@ export default {
     "formMatrixChoiceHeader": "Stufe",
     "formVariablesToggle": "Verfügbare Parameter ({count})",
     "apps": "Anwendungen",
-    "railAgents": "Agenten",
     "expandRail": "Seitenleiste anheften",
     "agentBuilder": "Agenten erstellen",
     "builtApplication": "App-Builder",
