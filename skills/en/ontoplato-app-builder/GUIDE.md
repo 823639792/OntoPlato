@@ -73,7 +73,7 @@ Place images or videos owned by this application directly under `assets/` in the
 
 Before publishing, run `panel check <app-root>` via `ontoplato-panel-builder` until there are zero errors.
 
-Preview the candidate in Application Builder and, with user consent, publish through the page's registered **Publish** operation (confirmed in chat by default, or without confirmation in autonomous sessions). If the platform reports drift, run **Sync** and resolve conflicts in source before publishing. After publishing, open the declared entries to verify the live pages.
+For a requested in-platform publication, use Application Builder's registered Publish operation. The platform handles confirmation in default mode and execution in full-auto mode. Do not ask again. If the platform reports drift, sync and resolve source conflicts first. Check the deployed entry after publication.
 
 - **Inside the platform**: publishing includes only committed content—uncommitted edits are not published; leaving commit blank publishes the latest commit.
 - **Outside the platform**: once `panel check` passes with zero errors, run `panel register <app-dir>` to submit the directory as a new commit on the application's Application Builder project and publish it under the same rules; see [Check, preview, and publish](references/register-and-open.md).
