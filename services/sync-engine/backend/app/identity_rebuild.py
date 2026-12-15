@@ -533,7 +533,13 @@ async def assess_destination(connection, project_id, plan, target, sync_scope, *
                     (publication_target_run_id(reserve_batch, target), key, sorted(required))).fetchone()
             if stale_run:
                 raise FullScopeRequired("目标已丢失本批次确认写入时的结构。请新建同范围全量同步，重新写入受影响数据。")
-    needs_full = (not initial and not evidence) if generation else (incremental and (missing or prior_loss) and not evidence)
+    if not generation and not evidence and not missing and incremental:
+        # 首次同步还没有任何回执：直接按全量建立基线。回执是内部实现，
+        # 不该让用户先理解“完整回执”再手动改全量。
+        incremental = False
+        needs_full = False
+    else:
+        needs_full = (not initial and not evidence) if generation else (incremental and (missing or prior_loss) and not evidence)
     if needs_full and sync_scope.get("write_data") is not False:
         if any((skips or {}).values()) and _full_input(plan, sync_scope, {}):
             affected = [*(skips.get("classes") or []), *(skips.get("relationships") or []),

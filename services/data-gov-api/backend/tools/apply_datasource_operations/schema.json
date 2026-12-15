@@ -592,7 +592,7 @@
   "properties": {
     "op": {
       "type": "string",
-      "description": "test_connection=只测试连接或文件可读性；analyze_structure=**仅用于结构化数据源（数据库/API）**保存结构识别结果（文件型 Excel/CSV/JSON/Parquet 已收敛到「导入归一化工作簿」：先把文件整理成模板格式再导入，对本操作提交文件结构方案会被拒绝）；update_semantics=定点修正表中文释义与字段中文名/业务说明（只改语义，不动物理结构与业务行，见 updates）；materialize_file_rows=提交文件全量行物化；数据源登记/改名/删除用 manage_datasource；表操作用 manage_source_table；字段操作用 manage_source_field；源关系用 manage_source_relationship；读取用 fetch_datasources/fetch_schemas/preview_data；文件型结构接入用 检查工作簿结构 → 导入归一化工作簿；create_sql_dataset=把一条受控只读 SELECT 物化成项目内的可建模来源（用于源库不给建视图权限、跨表/跨库 join、按时间或地域分片的同构表 union all、需要先 distinct 再建对象等形态）：执行后该来源与表/视图完全一样——可建模、可写身份规则、可映射、可发布同步；同一 name 再调即整表刷新；materialize_merge_dataset=把 multi_table_merge（跨表身份）一键物化成可建模数据集（同源在源库 join、跨源由平台读多源按本地键匹配）。；materialize_object_composition=把手动画布或 AI 结构化合并计划保存为逻辑血缘；不创建持久化中间表数据源，数据同步时按来源分支直接生成对象。",
+      "description": "test_connection=只测试连接或文件可读性；analyze_structure=**仅用于结构化数据源（数据库/API）**保存结构识别结果（文件型 Excel/CSV/JSON/Parquet 不走本操作：按实际工作表直接接入为数据源（`import_prepared_tables` 或文件接入），不存在「归一化工作簿」模板）；update_semantics=定点修正表中文释义与字段中文名/业务说明（只改语义，不动物理结构与业务行，见 updates）；materialize_file_rows=提交文件全量行物化；数据源登记/改名/删除用 manage_datasource；表操作用 manage_source_table；字段操作用 manage_source_field；源关系用 manage_source_relationship；读取用 fetch_datasources/fetch_schemas/preview_data；文件型结构接入用 文件接入 / `import_prepared_tables`；create_sql_dataset=把一条受控只读 SELECT 物化成项目内的可建模来源（用于源库不给建视图权限、跨表/跨库 join、按时间或地域分片的同构表 union all、需要先 distinct 再建对象等形态）：执行后该来源与表/视图完全一样——可建模、可写身份规则、可映射、可发布同步；同一 name 再调即整表刷新；materialize_merge_dataset=把 multi_table_merge（跨表身份）一键物化成可建模数据集（同源在源库 join、跨源由平台读多源按本地键匹配）。；materialize_object_composition=把手动画布或 AI 结构化合并计划保存为逻辑血缘；不创建持久化中间表数据源，数据同步时按来源分支直接生成对象。",
       "enum": [
         "test_connection",
         "analyze_structure",
@@ -930,7 +930,7 @@
     },
     "layout_plan": {
       "type": "array",
-      "description": "**仅结构化数据源（数据库/API）**；文件型请改用「检查工作簿结构」+「导入归一化工作簿」（结构归一化）。analyze_structure 的物理布局决策。只描述业务 Sheet、表头行、数据起始行和物理列，不承载中文释义或其他语义值。",
+      "description": "**仅结构化数据源（数据库/API）**；文件型请直接用 `import_prepared_tables` 按实际工作表接入。analyze_structure 的物理布局决策。只描述业务 Sheet、表头行、数据起始行和物理列，不承载中文释义或其他语义值。",
       "items": {
         "type": "object",
         "properties": {
@@ -994,14 +994,14 @@
     "semantic_evidence_plan": {
       "type": "array",
       "minItems": 1,
-      "description": "**仅结构化数据源（数据库/API）**；文件型请改用「检查工作簿结构」+「导入归一化工作簿」（结构归一化）。analyze_structure 的来源语义区域计划。独立于物理布局，Tool 会回读声明区域并确定性绑定；常规双层表头使用 aligned_columns，无需逐字段绑定。",
+      "description": "**仅结构化数据源（数据库/API）**；文件型请直接用 `import_prepared_tables` 按实际工作表接入。analyze_structure 的来源语义区域计划。独立于物理布局，Tool 会回读声明区域并确定性绑定；常规双层表头使用 aligned_columns，无需逐字段绑定。",
       "items": {
         "$ref": "#/$defs/semanticEvidencePlanItem"
       }
     },
     "structure_plan": {
       "type": "array",
-      "description": "**仅结构化数据源（数据库/API）**；文件型请改用「检查工作簿结构」+「导入归一化工作簿」（结构归一化）。analyze_structure 的结构决策数组。多 Sheet 紧凑写法中每个业务 Sheet 各一项，提供精确 sheet_name、该 Sheet 依据中的 header_row、data_start_row 和 columns='from_source'。table_name、display_name 和字段英文名可省略，平台批量翻译技术名；来源已提供的字段、表和关系语义通过 evidence_bindings 绑定并由 Tool 回读原文件校验，只有缺失语义才由轻量模型补全。source_ref 保持稳定物理身份和原始名称；column_name_mappings 仅用于显式覆盖翻译结果。column_type_semantics 只补充会影响后续映射判断的字段，不要求覆盖全部来源字段。Excel 完整字段数组中，唯一且非空的原始表头只需提供 source_ref.original_name；空白或重复表头才提供从文件依据确认的 1-based source_ref.column_index 并保留真实 original_name。不得猜测 physical_key，只有确定性工具已返回 canonical physical_key 时才原样回传。",
+      "description": "**仅结构化数据源（数据库/API）**；文件型请直接用 `import_prepared_tables` 按实际工作表接入。analyze_structure 的结构决策数组。多 Sheet 紧凑写法中每个业务 Sheet 各一项，提供精确 sheet_name、该 Sheet 依据中的 header_row、data_start_row 和 columns='from_source'。table_name、display_name 和字段英文名可省略，平台批量翻译技术名；来源已提供的字段、表和关系语义通过 evidence_bindings 绑定并由 Tool 回读原文件校验，只有缺失语义才由轻量模型补全。source_ref 保持稳定物理身份和原始名称；column_name_mappings 仅用于显式覆盖翻译结果。column_type_semantics 只补充会影响后续映射判断的字段，不要求覆盖全部来源字段。Excel 完整字段数组中，唯一且非空的原始表头只需提供 source_ref.original_name；空白或重复表头才提供从文件依据确认的 1-based source_ref.column_index 并保留真实 original_name。不得猜测 physical_key，只有确定性工具已返回 canonical physical_key 时才原样回传。",
       "items": {
         "type": "object",
         "properties": {
@@ -1058,7 +1058,7 @@
     },
     "structure_plan_file": {
       "type": "string",
-      "description": "**仅结构化数据源（数据库/API）**；文件型请改用「检查工作簿结构」+「导入归一化工作簿」（结构归一化）。完整结构识别方案 JSON 文件的当前项目工作区路径。优先使用会话唯一的 /work/schema-recognition/structure-plan-<conversation_id>.json；仅用于 analyze_structure。"
+      "description": "**仅结构化数据源（数据库/API）**；文件型请直接用 `import_prepared_tables` 按实际工作表接入。完整结构识别方案 JSON 文件的当前项目工作区路径。优先使用会话唯一的 /work/schema-recognition/structure-plan-<conversation_id>.json；仅用于 analyze_structure。"
     },
     "records": {
       "type": "object"

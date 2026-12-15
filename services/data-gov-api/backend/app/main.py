@@ -159,6 +159,26 @@ async def lifespan(app: FastAPI):
     await asyncio.to_thread(prepare_database_schema)
     logger.info("Database schema contract verified")
 
+    # Oracle 驱动模式是进程级开关：Thin 只支持 12.1+，连接 11.2 需在任何 Oracle
+    # 连接建立之前切到 Thick；未配置客户端目录时保持 Thin。
+    try:
+        import os as _os
+
+        from services.connectors.oracle import ensure_oracle_client_initialized, oracle_client_lib_dir
+
+        lib_dir = oracle_client_lib_dir()
+        if lib_dir:
+            mode = "Thick" if ensure_oracle_client_initialized() else "Thin"
+            logger.info("Oracle connector driver mode: %s (%s)", mode, lib_dir)
+        else:
+            configured = str(_os.environ.get("ORACLE_CLIENT_LIB_DIR") or "").strip()
+            logger.info(
+                "Oracle connector driver mode: Thin (supports Oracle 12.1+; client dir=%s)",
+                configured or "not configured",
+            )
+    except Exception as e:
+        logger.error("Oracle client initialization failed: %s", e)
+
     # 用户 2026-09-30：**RBAC 内置角色/权限每次启动按"期望状态"对账**。
     # 原来 `initialize_seed_data()` 只在一次性部署脚本（scripts/bootstrap_deployment.py）里跑，
     # 于是新增的内置角色（三员：安全管理员/审计管理员）在既有库上**永远不会出现** —— 本次实测踩到：

@@ -13,7 +13,7 @@
         "properties": {
           "file_id": { "type": "string" },
           "file_name": { "type": "string" },
-          "file_type": { "type": ["string", "null"], "description": "归一化文件类别，如 document/spreadsheet" },
+          "file_type": { "type": ["string", "null"], "description": "文件类别，如 document/spreadsheet" },
           "size_bytes": { "type": ["integer", "null"] },
           "module": { "type": ["string", "null"] },
           "entity_type": { "type": ["string", "null"] },

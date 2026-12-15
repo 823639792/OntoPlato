@@ -407,5 +407,15 @@ function contextItemTitle(item: any) {
 }
 .msg-text { font-size: 13px; line-height: 22px; }
 .msg-role-label { display: none !important; }
+
+/* 气泡内边距与段落外边距（2026-12-14）：`p` 的下边距会穿过 v-html 容器塌陷到气泡底部，
+   看起来像文字下面多了一整行。气泡内只保留段间距，末段不留边距。 */
+.msg-bubble .msg-text :deep(p) { margin: 0; }
+.msg-bubble .msg-text :deep(p + p) { margin-top: 6px; }
+.msg-bubble .msg-text :deep(ul),
+.msg-bubble .msg-text :deep(ol) { margin: 4px 0; }
+.bubble-user { padding: 8px 12px; }
+.msg-time { margin-top: 2px; }
+
 </style>
 

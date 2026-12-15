@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.log_config import get_logger
 from app.models import DataSource, OntologyAttribute, OntologyEntity, TableSchema
+from services.datasource_types import LOCAL_STRUCTURED_SOURCE_TYPES
 from services.synthetic_row_identity import is_synthetic_source_field
 
 logger = get_logger(__name__)
@@ -29,9 +30,8 @@ EXPECTED_MATCH_SAMPLE_SIZE = 200
 EXPECTED_MATCH_MAX_CANDIDATES = 80
 
 # 关系型/文件型结构化数据源类型（有持久化 TableSchema）
-STRUCTURED_DATASOURCE_TYPES = {
+STRUCTURED_DATASOURCE_TYPES = LOCAL_STRUCTURED_SOURCE_TYPES | {
     "mysql", "polardb", "postgresql", "oracle", "sqlserver", "dm",
-    "excel", "csv", "json", "parquet", "tsv",
 }
 
 # 常见 SQL 类型 → 本体治理类型（1:1 直映只做同类型直连，不做转换）

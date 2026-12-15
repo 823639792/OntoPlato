@@ -18,7 +18,8 @@ from sqlalchemy import func, insert as sa_insert, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.log_config import get_logger
-from app.models import DataSource, DatasourceRow
+from app.models import DataSource, DatasourceRow, TableSchema
+from services.source_type_profile_refresh import invalidate_local_source_type_profiles
 from services.connectors.base import TableSchema as ConnectorTableSchema
 from services.data_access_schema_cache import (
     mark_datasource_schema_recognized,
@@ -299,6 +300,7 @@ async def import_sql_dump(
         "error": None,
     })
     datasource.config = {**dict(datasource.config or {}), "excel_processing": processing}
+    await invalidate_local_source_type_profiles(db, datasource_id=datasource_id, table_names=[schema.table_name for schema in schemas])
     await db.flush()
 
     logger.info(
@@ -347,4 +349,8 @@ async def clear_sql_dump_rows(
     result = await db.execute(
         sa_delete(DatasourceRow).where(DatasourceRow.datasource_id == int(datasource_id))
     )
-    return int(result.rowcount or 0)
+    removed = int(result.rowcount or 0)
+    if removed:
+        table_names = (await db.scalars(select(TableSchema.table_name).where(TableSchema.data_source_id == int(datasource_id)))).all()
+        await invalidate_local_source_type_profiles(db, datasource_id=datasource_id, table_names=table_names)
+    return removed

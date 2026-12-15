@@ -1,5 +1,6 @@
 """项目成员与项目级角色绑定路由"""
 from .common import *
+from fastapi import Query
 
 router = APIRouter()
 
@@ -144,6 +145,28 @@ async def remove_project_member(
     )
     await db.delete(member)
     await db.commit()
+
+
+@router.get("/{project_id}/member-candidates")
+async def list_project_member_candidates(
+    project_id: int,
+    keyword: str | None = Query(None, max_length=100),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(50, ge=1, le=100),
+    current_user: User = Depends(get_current_identity),
+    db: AsyncSession = Depends(get_db),
+):
+    """项目范围内的可邀请用户；使用项目成员管理权限，不返回全局角色目录。"""
+    await _ensure_project_member(db, project_id, current_user)
+    await _ensure_project_permission(db, current_user, project_id, "project.member.manage")
+    existing = select(ProjectMember.user_id).where(ProjectMember.project_id == project_id)
+    query = select(User.id, User.username, User.full_name).where(
+        User.is_active.is_(True), User.status == "active", User.id.not_in(existing),
+    )
+    if keyword and (term := keyword.strip()):
+        query = query.where(User.username.icontains(term, autoescape=True) | User.full_name.icontains(term, autoescape=True))
+    rows = (await db.execute(query.order_by(User.username, User.id).offset((page - 1) * page_size).limit(page_size))).all()
+    return BaseResponse.ok(data=[dict(row._mapping) for row in rows])
 
 
 @router.get("/{project_id}/role-bindings", response_model=List[ProjectRoleBindingResponse])

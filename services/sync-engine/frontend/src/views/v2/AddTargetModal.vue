@@ -81,6 +81,10 @@
               </template>
 
               <template v-else-if="form.type === 'smart_qa'">
+                <div class="add-target-platform-hint" style="grid-column: 1 / -1; display:flex; align-items:center; gap:8px; margin-bottom:2px;">
+                  <a-button size="small" @click="useCurrentPlatform">使用当前平台</a-button>
+                  <span style="color:#8c8c8c; font-size:12px;">自动填入本平台地址与当前登录账号，密码仍需填写一次</span>
+                </div>
                 <a-form-item class="field-span-8" label="问数系统地址" required>
                   <a-input v-model:value="form.endpoint" placeholder="https://..." />
                 </a-form-item>
@@ -531,6 +535,20 @@ const pluginFields = computed(() => {
 const typeCards = computed(() => TYPE_DEFINITIONS)
 const currentType = computed(() => TYPE_DEFINITIONS.find(item => item.key === form.type) || TYPE_DEFINITIONS[0])
 const isDatabase = computed(() => ['postgresql', 'mysql', 'dm'].includes(form.type))
+
+function useCurrentPlatform() {
+  const origin = String(window?.location?.origin || '').trim()
+  if (!origin) return
+  form.endpoint = origin
+  try {
+    const raw = window.localStorage.getItem('data_agent_user')
+    const user = raw ? JSON.parse(raw) : null
+    const login = user?.username || user?.loginCode || user?.login || ''
+    if (login) form.username = login
+  } catch {
+    // 读不到平台用户时只填地址，账号仍由用户补
+  }
+}
 
 const domainOptions = ref([])
 const domainLoading = ref(false)

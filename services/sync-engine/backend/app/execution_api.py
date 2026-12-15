@@ -32,11 +32,6 @@ async def require_control_token(x_data_sync_token: str = Header(default=""),
     token = settings.DATA_SYNC_INTERNAL_TOKEN
     if token and x_data_sync_token and hmac.compare_digest(x_data_sync_token, token):
         return
-    if settings.DATA_SYNC_CONTEXT_MODE == 'offline' and authorization.lower().startswith('bearer '):
-        standalone=settings.DATA_SYNC_STANDALONE_ACCESS_TOKEN
-        if standalone and hmac.compare_digest(authorization[7:],standalone): return
-    if settings.DATA_SYNC_CONTEXT_MODE == 'offline':
-        raise HTTPException(403,'独立同步需要有效管理员访问密钥')
     # 浏览器不能获得内部令牌；通过主服务验证真实管理员身份，不能信任传入的角色头。
     if authorization.lower().startswith("bearer "):
         try:

@@ -13,9 +13,9 @@
     --platform-pg ontoplato-fusion-test-postgres-1 \
     --agent-runtime ontoplato-fusion-test-agent-runtime-1 \
     --governance-api http://127.0.0.1:18080 \
-    --admin-user admin --admin-password admin123 \
-    --env-file /data/ontoplato-fusion-test/.env \
-    --domain-id 641489841650000
+    --admin-user admin --admin-password "$GOVERNANCE_ADMIN_PASSWORD" \
+    --env-file /path/to/fusion.env \
+    --domain-id <平台域ID>
 
 安全：密钥只在进程内存里使用，不打印、不落盘、不写日志。
 """
@@ -59,6 +59,31 @@ def read_env_token(path: str) -> str:
     except OSError:
         pass
     raise SystemExit(f"未能从 {path} 读到 ONTOMATO_MODEL_RUNTIME_TOKEN")
+
+
+def discover_domains(args) -> list[str]:
+    out = run([
+        args.docker, "exec", args.platform_pg, "psql", "-w", "-U", args.pg_user, "-d", args.pg_db,
+        "-At", "-c",
+        "select domain_id from agent_runtime.model_settings "
+        "where coalesce(settings->>'defaultModel', '') <> '' order by domain_id",
+    ])
+    return [line.strip() for line in out.splitlines() if line.strip()]
+
+
+def discover_context_window_tokens(args) -> int:
+    """平台上所有域声明的最大上下文窗口；平台目录是全局配置，取最大值避免低估。"""
+    out = run([
+        args.docker, "exec", args.platform_pg, "psql", "-w", "-U", args.pg_user, "-d", args.pg_db,
+        "-At", "-c",
+        "select coalesce(max((m.value->>'contextWindow')::bigint), 0) "
+        "from agent_runtime.model_settings s, jsonb_each(coalesce(s.settings->'models','{}'::jsonb)) m "
+        "where (m.value->>'contextWindow') ~ '^[0-9]+$'",
+    ])
+    try:
+        return int(out.strip() or 0)
+    except ValueError:
+        return 0
 
 
 def read_platform_settings(args) -> dict:
@@ -140,7 +165,16 @@ def upsert(args, token: str, scene: str, name: str, base_url: str, model_name: s
     existing = api(args, "GET", "/api/v1/llm-configs", None, token)
     rows = existing if isinstance(existing, list) else (existing.get("data") or [])
     target = next((row for row in rows if row.get("name") == name), None)
-    config = {"context_window_tokens": 128000, "max_input_tokens": 120000, "timeout_seconds": 120}
+    # context_window_k 是运行时判断“上下文超限”的权威字段，必须与 tokens 一致；
+    # 之前固定写 32，导致 128k 的模型在 32k 就被判定超限。
+    context_window_tokens = getattr(args, "context_window_tokens", 0) or int(
+        os.environ.get("PLATFORM_MODEL_CONTEXT_TOKENS", "128000"))
+    config = {
+        "context_window_tokens": context_window_tokens,
+        "context_window_k": max(8, context_window_tokens // 1000),
+        "max_input_tokens": int(context_window_tokens * 0.9375),
+        "timeout_seconds": 120,
+    }
     body = {"name": name, "scene": scene, "base_url": base_url, "model_name": model_name,
             "api_key": api_key, "is_active": True, "make_default": make_default, "config": config}
     if target:
@@ -156,58 +190,73 @@ def main() -> int:
     parser.add_argument("--agent-runtime", help="保留参数，当前未使用")
     parser.add_argument("--governance-api", default="http://127.0.0.1:18080")
     parser.add_argument("--admin-user", default="admin")
-    parser.add_argument("--admin-password", default="admin123")
+    parser.add_argument("--admin-password", default=os.environ.get("GOVERNANCE_ADMIN_PASSWORD", ""))
     parser.add_argument("--env-file", required=True)
-    parser.add_argument("--domain-id", required=True)
+    parser.add_argument("--domain-id", help="留空则自动选择平台里已配置默认模型的首个域")
+    parser.add_argument("--all-domains", action="store_true", help="投影所有已配置默认模型的域（全局配置，后者覆盖前者）")
     parser.add_argument("--pg-user", default="ontoplato")
     parser.add_argument("--pg-db", default="ontoplato")
     parser.add_argument("--docker", default=os.environ.get("DOCKER_BIN", "docker"))
     args = parser.parse_args()
 
+    domains = discover_domains(args)
+    if args.domain_id:
+        domains = [args.domain_id]
+    elif not args.all_domains:
+        domains = domains[:1]
+    if not domains:
+        raise SystemExit("平台里没有已配置默认模型的域")
+    if not args.admin_password:
+        raise SystemExit("缺少治理管理员密码：传 --admin-password 或设置 GOVERNANCE_ADMIN_PASSWORD")
     token = read_env_token(args.env_file)
-    settings = read_platform_settings(args)
     access = login(args)
+    args.context_window_tokens = discover_context_window_tokens(args) or int(
+        os.environ.get("PLATFORM_MODEL_CONTEXT_TOKENS", "128000"))
+    if len(domains) > 1:
+        print(f"注意：治理侧模型配置是全局的，将按顺序投影 {len(domains)} 个域，最后一个生效")
 
-    key_cache: dict[str, str] = {}
-    default_model = None
-    lightweight_model = None
-    projected: list[str] = []
-    for entry in settings["models"]:
-        connection = entry["connection"]
-        connection_id = str(entry.get("connection_id") or "")
-        if connection_id not in key_cache:
-            key_cache[connection_id] = decrypt_key(args, connection.get("apiKey") or "", token)
-        api_key = key_cache[connection_id]
-        base_url = str(connection.get("apiBase") or "").rstrip("/")
-        model_name = entry["model"].get("model") or entry["model"].get("name")
-        if not model_name:
-            continue
-        is_default = entry["id"] == settings["default_id"]
-        is_lightweight = settings["lightweight_id"] == entry["id"]
-        if is_default:
-            name, scene, make_default = DEFAULT_NAME, "default", True
-            default_model = (model_name, base_url)
-            result = upsert(args, access, scene, name, base_url, model_name, api_key, make_default=make_default)
-        elif is_lightweight:
-            name, scene, make_default = LIGHT_NAME, "lightweight", True
-            lightweight_model = (model_name, base_url)
-            result = upsert(args, access, scene, name, base_url, model_name, api_key, make_default=make_default)
-        else:
-            name, scene, make_default = f"平台模型：{model_name}", "default", False
-            result = upsert(args, access, scene, name, base_url, model_name, api_key, make_default=make_default)
-        projected.append(f"{name} ({model_name}) -> {result}")
+    for domain in domains:
+        args.domain_id = domain
+        settings = read_platform_settings(args)
+        default_model = None
+        lightweight_model = None
+        projected: list[str] = []
+        key_cache: dict[str, str] = {}
+        for entry in settings["models"]:
+            connection = entry["connection"]
+            connection_id = str(entry.get("connection_id") or "")
+            if connection_id not in key_cache:
+                key_cache[connection_id] = decrypt_key(args, connection.get("apiKey") or "", token)
+            api_key = key_cache[connection_id]
+            base_url = str(connection.get("apiBase") or "").rstrip("/")
+            model_name = entry["model"].get("model") or entry["model"].get("name")
+            if not model_name:
+                continue
+            is_default = entry["id"] == settings["default_id"]
+            is_lightweight = settings["lightweight_id"] == entry["id"]
+            if is_default:
+                name, scene, make_default = DEFAULT_NAME, "default", True
+                default_model = (model_name, base_url)
+                result = upsert(args, access, scene, name, base_url, model_name, api_key, make_default=make_default)
+            elif is_lightweight:
+                name, scene, make_default = LIGHT_NAME, "lightweight", True
+                lightweight_model = (model_name, base_url)
+                result = upsert(args, access, scene, name, base_url, model_name, api_key, make_default=make_default)
+            else:
+                name, scene, make_default = f"平台模型：{model_name}", "default", False
+                result = upsert(args, access, scene, name, base_url, model_name, api_key, make_default=make_default)
+            projected.append(f"{name} ({model_name}) -> {result}")
 
-    if default_model is None:
-        raise SystemExit("平台默认模型没有可投影的连接")
-    if lightweight_model is None:
-        # 轻量模型未单独配置时，沿用默认模型，保持既有行为。
-        lightweight_model = default_model
+        if default_model is None:
+            raise SystemExit("平台默认模型没有可投影的连接")
+        if lightweight_model is None:
+            # 轻量模型未单独配置时，沿用默认模型，保持既有行为。
+            lightweight_model = default_model
 
-    print(f"平台默认模型：{default_model[0]} @ {default_model[1]}")
-    for line in projected:
-        print(line)
-    return 0
-
+        print(f"平台默认模型：{default_model[0]} @ {default_model[1]}")
+        for line in projected:
+            print(line)
+        return 0
 
 if __name__ == "__main__":
     sys.exit(main())

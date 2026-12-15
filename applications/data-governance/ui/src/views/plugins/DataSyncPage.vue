@@ -114,11 +114,11 @@ const iframeUrl = computed(() => {
   try {
     if (fusionSync && isDataSyncPluginRoute()) {
       // 直接落在「同步任务」：根路径重定向依赖构建开关，旧构建会落成空白。
-      const syncUrl = new URL(syncAppPath + 'runs', window.location.origin)
+      const syncUrl = new URL(syncAppPath + 'start', window.location.origin)
       syncUrl.searchParams.set('projectId', projectId.value || '')
-      syncUrl.searchParams.set('fusionSyncRead', '1')
-      // 同步子应用与宿主同源；把宿主令牌带过去，代理层用它校验身份后代持内部令牌。
-      if (token) syncUrl.searchParams.set('token', token)
+      // 不再启用只读桥接模式：子应用用平台 token 换治理会话后，读写都走治理 API。
+      // 同源，tk 仅供 /api/datagov-session 换票使用。
+      if (token) syncUrl.searchParams.set('tk', token)
       Object.entries(route.query || {}).forEach(([key, value]) => {
         if (['token', 'access_token', 'hostOrigin', 'projectId', 'project_id'].includes(key)) return
         if (syncUrl.searchParams.has(key) || value === undefined || value === null) return

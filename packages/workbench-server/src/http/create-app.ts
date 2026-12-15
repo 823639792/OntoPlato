@@ -20,8 +20,7 @@ import { workspaceRouter } from "../api/routes/workspaces";
 import { mountAppsSdkStatic } from "../api/routes/apps-sdk";
 import { browserEventsPath } from "@ontomato/contracts/browser-events";
 import { browserEventsRouter } from "../api/routes/browser-events";
-import assistantRouter, { assistantQualityRouter } from "../api/routes/assistant";
-import { createDatagovSyncRouter } from "../api/routes/datagov-sync";
+import assistantRouter, { assistantInternalRouter, assistantQualityRouter } from "../api/routes/assistant";
 import { createDatagovSourcesRouter } from "../api/routes/datagov-sources";
 import { createDatagovSessionRouter } from "../api/routes/datagov-session";
 import { createDomainMembersRouter } from "../api/routes/domain-members";
@@ -202,6 +201,7 @@ export function createWorkbenchApp(): Express {
   app.use("/api/health", createHealthRouter());
   // Machine-to-machine: the governance backend signs the domain, the platform never sees a browser session here.
   app.use("/api/domain-members", createDomainMembersRouter());
+
   app.get("/config.js", (_req: Request, res: Response) => {
     res.type("application/javascript");
     res.set("Cache-Control", "no-store");
@@ -249,7 +249,6 @@ export function createWorkbenchApp(): Express {
   app.use("/api/workspaces", workspaceRouter);
   app.use("/api/analysis-tasks", analysisTasksRouter);
   app.use(assistantExecutionMountPath, assistantExecutionRouter);
-  app.use("/api/datagov-sync", createDatagovSyncRouter());
   app.use("/api/datagov-sources", createDatagovSourcesRouter());
   app.use("/api/datagov-session", createDatagovSessionRouter());
   app.use("/api/assistant", assistantRouter);

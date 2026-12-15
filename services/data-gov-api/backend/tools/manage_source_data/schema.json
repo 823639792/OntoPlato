@@ -7,7 +7,7 @@
     "op": {
       "type": "string",
       "enum": ["insert_rows", "delete_rows", "update_rows", "clear_rows"],
-      "description": "insert_rows=追加行（≤500 行，内联传参）；delete_rows=删除脏数据行（软删除，可追溯）；update_rows=修正指定行的字段值；clear_rows=清空该表已落库的行、保留表结构。本工具只做行级维护：数据集级落地与整表替换请走「导入归一化工作簿」（先把文件做成三行表头模板，再指定已有数据源导入）。"
+      "description": "insert_rows=追加行（≤500 行，内联传参）；delete_rows=删除脏数据行（软删除，可追溯）；update_rows=修正指定行的字段值；clear_rows=清空该表已落库的行、保留表结构。本工具只做行级维护：数据集级落地与整表替换请走「导入整理后的表」（先把文件做成表格文件，再指定已有数据源导入）。"
     },
     "datasource_id": {
       "type": "integer",

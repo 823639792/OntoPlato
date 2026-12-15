@@ -18,13 +18,7 @@
 
         <SyncErrorDetail :text="batch.error_message || ''" :default-open="true" />
 
-        <section v-if="fusionReadOnly" class="batch-detail-section">
-          <h4>任务与回执</h4>
-          <p v-if="!tasks.length && !batch.results?.length">尚未产生任务或回执</p>
-          <p v-for="task in tasks" :key="task.id">任务 #{{ task.id }} · {{ runStatusMeta(task.status, task).label }}</p>
-          <p v-for="receipt in batch.results" :key="receipt.id">回执 #{{ receipt.id }} · {{ receipt.success === true ? '成功' : receipt.success === false ? '失败' : '结果未知' }}</p>
-        </section>
-        <section v-else class="batch-detail-grid">
+        <section class="batch-detail-grid">
           <div><span>目标</span><strong>{{ targetText }}</strong></div>
           <div><span>对象</span><strong>{{ Number(batch.object_write_total || 0) }}</strong></div>
           <div><span>关系</span><strong>{{ Number(batch.relation_write_total || 0) }}</strong></div>
@@ -50,7 +44,7 @@
           </article>
         </section>
 
-        <SyncProgressDetail v-if="!fusionReadOnly" :project-id="projectId" :run="batch" />
+        <SyncProgressDetail :project-id="projectId" :run="batch" />
 
 
       </template>
@@ -58,7 +52,7 @@
     </a-spin>
     <template #footer>
         <div class="batch-detail-actions">
-          <SyncBatchAction v-if="!fusionReadOnly" :project-id="projectId" :batch="batch" @changed="onChanged" />
+          <SyncBatchAction :project-id="projectId" :batch="batch" @changed="onChanged" />
           <a-button :loading="loading" @click="load()">刷新</a-button>
           <a-button @click="close">关闭</a-button>
         </div>
@@ -70,7 +64,6 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import api from '@/api'
 import SyncBatchAction from './SyncBatchAction.vue'
-import { readFusionSync } from '@/utils/fusionSyncRead.js'
 import SyncOverallProgress from './SyncOverallProgress.vue'
 import { isSyncActive } from '@/utils/syncProgress.js'
 import SyncProgressDetail from './SyncProgressDetail.vue'
@@ -80,7 +73,6 @@ import { runCounts, runSchemaOperationErrors } from '../../utils/syncRunAccounti
 
 const props = defineProps({
   open: { type: Boolean, default: false },
-  fusionReadOnly: Boolean,
   projectId: { type: [Number, String], default: null },
   batchId: { type: [Number, String], default: null },
   typeLabel: { type: String, default: '' },
@@ -162,11 +154,6 @@ async function load(silent = false) {
   const version = ++requestVersion
   if (!silent) loading.value = true
   try {
-    if (props.fusionReadOnly) {
-      const payload = await readFusionSync('detail', String(props.batchId))
-      if (version === requestVersion) batch.value = payload
-      return
-    }
     const args = [props.projectId, props.batchId]
     const update = silent && batch.value ? unwrap(await api.application.getReleaseBatchProgress(...args)) : null
     if (version !== requestVersion) return

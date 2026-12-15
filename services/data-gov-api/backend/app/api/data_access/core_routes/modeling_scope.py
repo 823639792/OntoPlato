@@ -24,23 +24,6 @@ from ..support.permissions import verify_project_access
 router = APIRouter()
 
 
-async def _can_edit_scope(
-    db: AsyncSession,
-    user: User,
-    project_id: int,
-) -> bool:
-    from services.ontology_modeling_scope import can_edit_modeling_scope
-    return await can_edit_modeling_scope(db, user, project_id)
-
-
-async def _require_scope_edit(db: AsyncSession, user: User, project_id: int) -> None:
-    if not await _can_edit_scope(db, user, project_id):
-        raise HTTPException(
-            status_code=403,
-            detail={"code": "modeling_scope_forbidden", "message": "缺少项目权限: datasource.manage"},
-        )
-
-
 def _raise_scope_error(error: ModelingScopeError) -> None:
     status_code = 409 if error.code in {
         "scope_revision_conflict",
@@ -81,7 +64,7 @@ async def get_modeling_scope(
     payload = {
         **scope.to_record(),
         "inline_preview": (getattr(project, "config", None) or {}).get("modeling_inline_preview", True) is not False,
-        "can_edit": await _can_edit_scope(db, current_user, project_id),
+        "can_edit": True,
         "conflicts": conflicts,
         "conflict_summary": {
             "total": len(conflicts),
@@ -101,7 +84,6 @@ async def preview_modeling_scope_impact(
     db: AsyncSession = Depends(get_db),
 ):
     await verify_project_access(project_id, current_user, db)
-    await _require_scope_edit(db, current_user, project_id)
     try:
         impact = await OntologyModelingScopeService(db).preview_changes(
             project_id=project_id,
@@ -127,7 +109,6 @@ async def update_modeling_scope(
     db: AsyncSession = Depends(get_db),
 ):
     await verify_project_access(project_id, current_user, db)
-    await _require_scope_edit(db, current_user, project_id)
     try:
         result = await OntologyModelingScopeService(db).apply_changes(
             project_id=project_id,
@@ -152,7 +133,6 @@ async def resolve_modeling_scope_conflicts(
     db: AsyncSession = Depends(get_db),
 ):
     await verify_project_access(project_id, current_user, db)
-    await _require_scope_edit(db, current_user, project_id)
     try:
         result = await OntologyModelingScopeService(db).resolve_mapping_conflicts(
             project_id=project_id,
@@ -177,7 +157,6 @@ async def resolve_modeling_scope_stale_rule(
     db: AsyncSession = Depends(get_db),
 ):
     await verify_project_access(project_id, current_user, db)
-    await _require_scope_edit(db, current_user, project_id)
     try:
         result = await OntologyModelingScopeService(db).resolve_stale_rule(
             project_id=project_id,

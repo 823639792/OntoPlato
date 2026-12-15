@@ -3408,5 +3408,11 @@ onMounted(() => {
    仍然**不写**"正在处理/已完成"，也**不用**绿点黄点（用户明确说那些没有意义）。 */
 .assistant-process-meta { flex: 0 0 auto; color: #94a3b8; margin-left: 6px; }
 .assistant-process-chevron { margin-left: auto; }
+/* 对话流密度（2026-12-14）：标记、步骤卡、Markdown 段落各自带外边距，叠加后每两块之间
+   会空出一整行。这里只收紧对话流内部，不改文档/帮助页的阅读间距。 */
+.assistant-turn { padding: 6px 0 4px; }
+.assistant-flow { gap: 4px; }
+.assistant-flow .markdown-body :deep(p) { margin-bottom: 2px; }
+.assistant-flow .assistant-output + .assistant-output { margin-top: 2px; }
+.assistant-flow .assistant-inline-step-card { margin: 0; }
 </style>
-

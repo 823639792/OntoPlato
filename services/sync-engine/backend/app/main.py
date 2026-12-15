@@ -52,7 +52,12 @@ from .lifecycle import build_lifespan
 from .snapshot_contract import current_context, freeze_context
 from .onn_jobs import enqueue as enqueue_onn_job, worker as onn_execution_worker, assert_lease as assert_onn_lease
 from .execution_api import build_router as build_execution_router
-from .fact_snapshots import save_snapshot, refresh_worker as lineage_refresh_worker, build_router as build_lineage_router
+from .fact_snapshots import (
+    build_router as build_lineage_router,
+    normalize_snapshot_context,
+    refresh_worker as lineage_refresh_worker,
+    save_snapshot,
+)
 from .manual_exports.router import build_manual_export_router
 from .manual_exports.service import manual_export_worker, recover_interrupted_manual_exports
 from .mql_import.service import mql_import_worker, recover_interrupted_mql_imports
@@ -2668,16 +2673,7 @@ app.add_middleware(
 
 @app.middleware('http')
 async def protect_standalone_requests(request: Request, call_next):
-    # 主平台形态仍由既有权限代理负责；独立入口不能裸露目标凭据和任务接口。
-    public_ui = request.method in {'GET','HEAD'} and request.url.path.startswith('/api/v1/plugins/remote-ui/remote.data_sync_service/ui/')
-    if settings.DATA_SYNC_CONTEXT_MODE == 'offline' and request.url.path.startswith('/api/') and request.method != 'OPTIONS' and not public_ui:
-        if request.url.path != '/api/v1/application/script-source/rows':
-            from .execution_api import require_control_token
-            try:
-                await require_control_token(request.headers.get('x-data-sync-token',''),request.headers.get('authorization',''))
-            except HTTPException as exc:
-                from fastapi.responses import JSONResponse
-                return JSONResponse({'detail':exc.detail},status_code=exc.status_code)
+    # 融合部署只经工作台代理访问，鉴权由平台负责；不再保留独立入口的令牌校验。
     return await call_next(request)
 
 
@@ -2702,13 +2698,12 @@ async def bind_diagnostic_request_id(request: Request, call_next):
 
 @app.get('/runtime-mode')
 async def runtime_mode_info():
-    return {'context_mode':settings.DATA_SYNC_CONTEXT_MODE}
+    return {'context_mode':'host'}
 
 
 @app.get('/api/v1/auth/permission-snapshot')
 async def standalone_permission_snapshot():
-    if settings.DATA_SYNC_CONTEXT_MODE != 'offline':
-        raise HTTPException(404,'权限由主服务提供')
+    raise HTTPException(404,'权限由主服务提供')
     return BaseResponse(data={'current_user':{'is_superuser':True},'system_permissions':['system.setting.manage']})
 app.include_router(build_execution_router(db_conn, lambda p, t: get_target_detail(p, t), lambda: target_plugin_registry))
 from .reference_rechecks import build_router as build_reference_router, worker as reference_recheck_worker
@@ -2953,7 +2948,8 @@ def save_plugin_context_payload(project_id: int, payload: Dict[str, Any], source
         "received_at": ts,
     }
     with db_conn() as conn:
-        save_snapshot(conn, project_id, context_payload)
+        # 快照只用于血缘比对：写入前剔除易变时间戳，否则每次轮询都生成新 checksum。
+        save_snapshot(conn, project_id, normalize_snapshot_context(context_payload))
         conn.execute(
             """
             insert into plugin_contexts (project_id,source,context_payload,created_at,updated_at)
@@ -3207,9 +3203,7 @@ async def hydrate_runtime_context(
     strict: bool = False,
 ) -> Dict[str, Any] | None:
     context_url = request.headers.get("x-plugin-runtime-context-url")
-    if settings.DATA_SYNC_CONTEXT_MODE == "offline":
-        context_url = None
-    if not context_url and runtime_mode in {"execution", "semantic_plan"} and settings.DATA_SYNC_CONTEXT_MODE != "offline":
+    if not context_url and runtime_mode in {"execution", "semantic_plan"}:
         main_backend_api_base = infer_main_backend_api_base()
         if main_backend_api_base:
             context_url = (
@@ -3218,8 +3212,6 @@ async def hydrate_runtime_context(
             )
     if not context_url:
         cached = get_plugin_context_payload(project_id)
-        if settings.DATA_SYNC_CONTEXT_MODE == 'offline' and (not cached or cached.get('source') != 'offline-import'):
-            raise HTTPException(409, '独立同步请先导入本项目的血缘及语义快照')
         cache_validation_error = cached_runtime_context_validation_detail(cached)
         if cache_validation_error:
             if strict:
@@ -3293,11 +3285,8 @@ async def hydrate_runtime_context_url(
     frozen = current_context(project_id)
     if frozen is not None:
         return frozen
-    if settings.DATA_SYNC_CONTEXT_MODE == "offline":
-        cached = get_plugin_context_payload(project_id)
-        if not cached or cached.get('source') != 'offline-import':
-            raise HTTPException(409, '独立同步请先导入本项目的血缘及语义快照')
-        error = cached_runtime_context_validation_detail(cached)
+    if False:
+        pass
         namespace = runtime_context_requested_namespace(scope_config)
         if error or (namespace and runtime_context_publish_namespace(cached) != namespace):
             raise HTTPException(409, error or '导入快照与所选命名空间不一致')
@@ -5826,8 +5815,6 @@ async def sync_schedule_preview(project_id: int, request: Request):
     （trigger=scheduled 时按 interval 推算）汇总为统一清单；这里做转发，
     供数据同步首页与同步记录列表展示「大概什么时候会定时执行」。
     """
-    if settings.DATA_SYNC_CONTEXT_MODE == 'offline':
-        return BaseResponse(message='独立模式不读取主服务排期',data={'items':[],'source':'offline'})
     main_api_base = infer_main_backend_api_base(
         request.headers.get("x-plugin-runtime-context-url")
     )
@@ -13512,9 +13499,6 @@ async def resolve_onn_sync_release_scope(
     }
     if payload and set(normalize_onn_sync_steps(payload.steps)) <= {"jsonrule", "term", "knowledge"}:
         return {**fallback, "reason": "本次仅发布问数语义。", "reason_code": "semantic_publication"}
-    if settings.DATA_SYNC_CONTEXT_MODE == 'offline':
-        return {**fallback, 'reason': '使用离线冻结快照；未导入连续变更凭据时按全量执行。',
-                'reason_code': 'offline_snapshot'}
     main_api_base = infer_main_backend_api_base(request.headers.get("x-plugin-runtime-context-url"))
     token = str(settings.DATA_SYNC_INTERNAL_TOKEN or "").strip()
     if payload and settings.DATA_SYNC_LINEAGE_EXECUTION:

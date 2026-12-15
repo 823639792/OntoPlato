@@ -45,6 +45,7 @@
 
 ## 使用边界
 
+- 若按需发现或调用返回 `tool_not_available_in_current_run`，表示本轮没有这项工具；没有读取行，也未判定目标资源的访问权限。只在 `next_actions` 明示 `fetch_schemas` 可用时用同项目、同范围的结构和约束辅助分析，不能据此声称行数据、真实值、唯一性或匹配率已核验。资源读取被明确拒绝时不要换接口、命令或文件路径绕过。
 - 用于少量行核验；分布、覆盖率和建模结论由 Agent 结合 Schema、样本及校验结果判断。
 - 本工具用于查看样本，不提供跨页精确聚合。不得让模型把多页原始行手工复制到脚本中计算唯一性、主键或冲突数量；身份规则用 `validate_ontology_modeling_completion(validation_scope="identity")`，六维质量统计用质量评估入口（`start_quality_run`）。
 - 采样口径默认来自项目策略 `dataAccessDefaults`（`previewRows` / `samplingStrategy`）；显式入参优先于策略默认值。关系型源不套用项目策略里的代表性策略。

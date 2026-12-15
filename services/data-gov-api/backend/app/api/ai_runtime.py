@@ -17,7 +17,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any, AsyncIterator, Dict, List, Optional
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, File, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Header, Query, UploadFile
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import and_, delete, exists, func, or_, select, text, update
@@ -155,6 +155,7 @@ from services.ai_runtime.conversation_titles import (
 from services.ai_runtime.runtime_display_projector import RuntimeDisplayProjector
 from services.object_storage import object_storage_service
 from services.ooxml_preview_compat import normalize_ooxml_for_preview
+from services.platform_ontology.token_cache import platform_token_cache
 from services.ai_runtime.deepagents_kernel import DeepAgentsKernel
 from services.ai_runtime.deepagents_event_adapter import DeepAgentsEventAdapter
 from services.ai_runtime.db_tool_capacity import effective_db_tool_capacity
@@ -4328,6 +4329,7 @@ async def branch_conversation(
 async def stream_chat(
     conversation_id: str,
     request: StreamChatRequest,
+    x_platform_token: str = Header(default=""),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -4337,6 +4339,8 @@ async def stream_chat(
     DeepAgentsKernel 和 ToolGateway，并以 RuntimeEvent/SSE 形式输出。
     """
     conversation = await _get_conversation_or_404(db, conversation_id, current_user)
+    # 平台令牌只为本轮工具读取平台本体而保存，内存存储、随令牌过期失效。
+    await platform_token_cache.put(conversation.conversation_id, x_platform_token)
     try:
         EntryEventBuilder.assert_project_scope(
             conversation=conversation,

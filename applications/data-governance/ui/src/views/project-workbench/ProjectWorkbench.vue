@@ -1,4 +1,5 @@
 <script setup>
+import { canOpenSourceTableEditor } from './sourceTableCapabilities.js'
 import { createUuid } from '@/utils/uuid.js'
 import { browserStorage as localStorage } from '@/utils/browserStorage.js'
 import { computed, h, inject, nextTick, onMounted, onUnmounted, reactive, ref, shallowReactive, watch } from 'vue'
@@ -198,7 +199,7 @@ const isModelingCanvasPage = computed(() => route.name === 'project-modeling-can
 const datasourceActionContext = computed(() => ({
   canManage: Boolean(
     authzStore.currentUser?.is_superuser
-    || authzStore.hasProjectPermission(projectId.value, 'datasource.manage')
+    || authzStore.isProjectMember(projectId.value)
   ),
   sourceChangePolicy: dataAccessStore.sourceChangePolicy || {},
 }))
@@ -3550,7 +3551,7 @@ function collectFileTableEditTargets() {
   for (const node of datasourceNodes) {
     const type = String(node.datasourceType || node.rawSource?.type || '').toLowerCase()
     // 文件源 + API 接口源：API 也需要编辑字段级取值契约（嵌套关联记录）。
-    if (!['excel', 'csv', 'json', 'parquet', 'tsv', 'http_api'].includes(type)) continue
+    if (!canOpenSourceTableEditor(type)) continue
     for (const table of node.children || []) {
       if (table?.nodeType !== 'table') continue
       const target = buildTableEditTargetFromNode(table)
@@ -3808,7 +3809,7 @@ function openQuickTableMapping(nodes = []) {
     message.warning(t('缺少项目上下文，无法映射为本体对象'))
     return
   }
-  // 与既有「手动建模」同一门禁（datasource.manage）：右键菜单已置灰，这里再兜一道
+  // 与既有「手动建模」同一项目成员边界：右键菜单已置灰，这里再兜一道
   if (!datasourceActionContext.value.canManage) {
     message.warning(t('当前账号没有管理数据源的权限，无法映射为本体对象'))
     return

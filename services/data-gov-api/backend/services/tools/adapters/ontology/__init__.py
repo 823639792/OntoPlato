@@ -23442,6 +23442,8 @@ async def adapter_write_ontology(db, *, payload, conversation=None, session_id: 
 # 逐批建模 walkthrough（批次状态/逐项裁决/确认后落草稿或关系事实）
 from services.tools.adapters.ontology.walkthrough import adapter_manage_modeling_walkthrough
 
+async def adapter_pull_platform_ontology(db, *, payload, conversation=None, session_id: str = ""):
+    """Delegates to the platform ontology service; kept here so the modelling agent sees it."""
+    from services.tools.adapters.platform_ontology import adapter_pull_platform_ontology as _pull
 
-
-
+    return await _pull(db, payload=payload, conversation=conversation, session_id=session_id)

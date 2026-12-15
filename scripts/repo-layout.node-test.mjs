@@ -12,7 +12,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 // Adding a top-level directory requires updating AGENTS.md and the layout doc first.
 const allowedRoots = new Set([
   ".build", ".github", ".mvn", "applications", "apps", "deploy", "dev", "docker",
-  "docs", "examples", "packages", "scripts", "services", "skills",
+  "docs", "examples", "packages", "scripts", "services", "skills", "artifacts",
 ]);
 const forbiddenDirNames = new Set(["node_modules", "dist", ".vite", "__pycache__", ".pytest_cache", "test-results", "playwright-report"]);
 const privateAddress = /(?<![\w.])(?:10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})(?![\w.])/g;

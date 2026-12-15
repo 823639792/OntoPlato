@@ -41,6 +41,8 @@ _ACCUMULATOR_STATE_FIELDS = (
     "wire_boolean_text_count",
     "wire_date_text_count",
     "wire_timestamp_text_count",
+    "_raw_text_max_length",
+    "_raw_text_length_complete",
 )
 
 
@@ -106,6 +108,9 @@ def accumulator_from_state(state: Any, *, max_samples: int = 8) -> FieldTypeAccu
     if not isinstance(state, Mapping):
         return None
     accumulator = FieldTypeAccumulator(max_samples=max_samples)
+    # 旧断点没有原始文本宽度，不能拿后半段的最大值证明整列可无损透传。
+    if "_raw_text_max_length" not in state or "_raw_text_length_complete" not in state:
+        accumulator._raw_text_length_complete = False
     for field in _ACCUMULATOR_STATE_FIELDS:
         if field not in state:
             continue

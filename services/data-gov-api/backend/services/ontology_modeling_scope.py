@@ -47,24 +47,25 @@ class ModelingScopeError(ValueError):
 
 
 async def can_edit_modeling_scope(db, user, project_id):
-    from app.services.authz.authorization_service import AuthorizationService
-    if not user or not user.is_active or user.status != "active":
+    from app.exceptions import NotFoundException
+    from app.services.authz.constants import ACTIVE_USER_STATUSES
+    from app.services.authz.project_access import verify_project_access
+
+    # AI 调用没有 HTTP 登录依赖，复用登录状态口径，不再另查数据源写权限。
+    if not user or user.status not in ACTIVE_USER_STATUSES:
         return False
-    return user.is_superuser or await AuthorizationService(db).has_permission(
-        user=user, permission_code='datasource.manage', scope_type='project', scope_id=project_id)
+    try:
+        await verify_project_access(project_id, user, db)
+    except NotFoundException:
+        return False
+    return True
 
 
 async def require_scope_tool_actor(db, user_id, project_id):
     from app.models import User
-    from app.exceptions import NotFoundException
-    from app.services.authz.project_access import verify_project_access
     user = await db.get(User, user_id, populate_existing=True) if user_id else None
     if not await can_edit_modeling_scope(db, user, project_id):
-        raise ModelingScopeError('modeling_scope_forbidden', '需要当前用户拥有本项目的建模范围编辑权限。')
-    try:
-        await verify_project_access(project_id, user, db)
-    except NotFoundException as exc:
-        raise ModelingScopeError('modeling_scope_forbidden', '项目不可访问。') from exc
+        raise ModelingScopeError('modeling_scope_forbidden', '当前账号不能访问该项目。')
 
 
 @dataclass(frozen=True)

@@ -5,7 +5,7 @@ import csv
 import math
 from contextlib import ExitStack, closing, contextmanager
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, time
 from itertools import chain
 from pathlib import Path
 from typing import Any, Iterator
@@ -63,8 +63,6 @@ def _excel_column_type(kinds):
 
 
 def _text_table(lines, *, sheet_name=None):
-    from services.managed_workbook_import import _json_safe_cell
-
     header = next(lines, None)
     if header is None:
         raise ValueError("空文件或空工作表，缺少表头")
@@ -82,7 +80,9 @@ def _text_table(lines, *, sheet_name=None):
                 for observed, value in zip(kinds, values, strict=True):
                     if value is not None:
                         observed.add(_excel_scalar_type(value))
-                values = map(_json_safe_cell, values)
+                # 日期、时间等保留原生值；只有不支持的 Excel 时长对象沿用文本表示。
+                values = (value if value is None or isinstance(value, (str, int, float, date, time))
+                          else str(value) for value in values)
             yield dict(zip(names, values, strict=True))
         # Finalize once at EOF, including evidence from the last row. CSV/TSV
         # have no native cell types and retain their original text contract.

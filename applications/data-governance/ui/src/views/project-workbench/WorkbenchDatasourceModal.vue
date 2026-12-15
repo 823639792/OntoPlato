@@ -382,17 +382,17 @@
           >
             <a-input
               v-model:value="form.database"
-              :placeholder="$t('数据库名 / 服务名')"
+              :placeholder="normalizedType === 'oracle' ? $t('服务名或 SID，例如 orcl') : $t('数据库名 / 服务名')"
             />
           </a-form-item>
           <a-form-item
-            v-if="!isDmDatasource"
+            v-if="!isDmDatasource && showCharsetField"
             :class="showSchemaField ? 'field-span-6' : 'field-span-4'"
             :label="labelText($t('字符集'))"
           >
             <a-input
               v-model:value="form.charset"
-              placeholder="utf8mb4"
+              :placeholder="charsetPlaceholder"
             />
           </a-form-item>
           <a-form-item
@@ -491,6 +491,7 @@
             :type="dbStatusType"
             show-icon
             :message="dbStatusMessage"
+            :description="dbStatusDetail || undefined"
           />
         </section>
       </template>
@@ -818,6 +819,7 @@ const apiStatusType = ref('info')
 const apiProviderModalOpen = ref(false)
 const apiProviderEditing = ref(null)
 const dbTesting = ref(false)
+const dbStatusDetail = ref('')
 const dbStatusMessage = ref('')
 const dbStatusType = ref('info')
 const apiResourceOptions = computed(() => apiResources.value.map(item => ({
@@ -1001,6 +1003,11 @@ const requiresDatabaseField = computed(() => fieldDefinition('database')?.requir
 const requiresPasswordField = computed(() => Boolean(fieldDefinition('password')?.required && !isEditMode.value))
 const schemaDatasourceTypes = ['postgresql', 'sqlserver', 'oracle', 'dm']
 const showSchemaField = computed(() => schemaDatasourceTypes.includes(normalizedType.value) || Boolean(fieldDefinition('schema')))
+// 只有真正读取 charset 的连接器才展示该字段（MySQL 系）。Oracle / PostgreSQL /
+// SQL Server 不使用它，原来的 utf8mb4 占位符会让用户误以为要按 MySQL 填。
+const charsetDatasourceTypes = ['mysql', 'polardb']
+const showCharsetField = computed(() => charsetDatasourceTypes.includes(normalizedType.value))
+const charsetPlaceholder = computed(() => (showCharsetField.value ? 'utf8mb4' : ''))
 const defaultPortPlaceholder = computed(() => String(defaultPortForType(form.type) || ''))
 const standardDatabaseFieldKeys = new Set([
   'host', 'port', 'database', 'schema', 'username', 'user', 'password',
@@ -1579,6 +1586,7 @@ async function testDatabaseConnection() {
   if (!validateRelationalConnectionFields()) return
   dbTesting.value = true
   dbStatusMessage.value = ''
+  dbStatusDetail.value = ''
   try {
     const tested = await api.dataAccess.testDatabaseConnection(relationalTestPayload())
     const data = tested?.data || tested || {}
@@ -1588,6 +1596,7 @@ async function testDatabaseConnection() {
     } else {
       dbStatusType.value = 'error'
       dbStatusMessage.value = data.message || t('连接失败，请检查连接参数')
+      dbStatusDetail.value = data.detail || ''
     }
   } catch (error) {
     dbStatusType.value = 'error'

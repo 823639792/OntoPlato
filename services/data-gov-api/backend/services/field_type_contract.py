@@ -710,6 +710,8 @@ class FieldTypeAccumulator:
         self.wire_timestamp_text_count = 0
         # 普通字符串的长度画像，用于 varchar/text 判定与内容感知抽样。
         self.max_length = 0
+        self._raw_text_max_length = 0
+        self._raw_text_length_complete = True
         self._string_length_sum = 0
         self._string_count = 0
         self.over_255_count = 0
@@ -743,6 +745,8 @@ class FieldTypeAccumulator:
         return self
 
     def add(self, value: Any) -> None:
+        if isinstance(value, str):
+            self._raw_text_max_length = max(self._raw_text_max_length, len(value))
         if _is_null(value):
             if isinstance(value, str):
                 if value.strip():
@@ -1225,6 +1229,15 @@ class FieldTypeAccumulator:
         return {
             "contract": TYPE_EVIDENCE_CONTRACT,
             "status": status,
+            # 原有 max_length 不含被解析为数值的字符串；仅在本冲突下补充原始宽度，供直连判断。
+            **(
+                {"raw_text_max_length": self._raw_text_max_length}
+                if status == "conflict"
+                and self._raw_text_length_complete
+                and self._integer_out_of_range()
+                and self.raw_value_types["text"] == self.non_null_count
+                else {}
+            ),
             "confidence": confidence,
             "declared_type": declared or None,
             "physical_type": physical or None,
@@ -1707,6 +1720,52 @@ def _deterministic_direct_mapping_safe(
     return False
 
 
+def _is_raw_text_integer_overflow(evidence: Mapping[str, Any]) -> bool:
+    if evidence.get("contract") != TYPE_EVIDENCE_CONTRACT or evidence.get("status") != "conflict":
+        return False
+    issues = evidence.get("issues")
+    if (
+        not isinstance(issues, list)
+        or len(issues) != 1
+        or not isinstance(issues[0], Mapping)
+        or issues[0].get("code") != "integer_out_of_range"
+    ):
+        return False
+    raw_types = evidence.get("raw_value_types")
+    count = evidence.get("non_null_count")
+    return (
+        type(count) is int
+        and count > 0
+        and isinstance(raw_types, Mapping)
+        and raw_types.get("text") == count
+        and all(type(value) is int and (key == "text" or value == 0) for key, value in raw_types.items())
+    )
+
+
+def _raw_text_fits_varchar(evidence: Mapping[str, Any], target_type: Any) -> bool:
+    width = _TEXT_LENGTH_THRESHOLD
+    target_declaration = str(target_type)
+    if "(" in target_declaration:
+        declared_width = re.search(r"\(\s*([0-9]{1,9})\s*\)\s*$", target_declaration)
+        if not declared_width:
+            return False
+        width = min(width, int(declared_width.group(1)))
+    raw_max_length = evidence.get("raw_text_max_length")
+    if raw_max_length is not None:
+        return type(raw_max_length) is int and 0 < raw_max_length <= width
+
+    # 旧证据仅在样本覆盖了每个非空值、且没有未纳入样本的空文本时才能证明宽度。
+    nulls = evidence.get("null_representation")
+    samples = evidence.get("sample_values")
+    return (
+        isinstance(nulls, Mapping)
+        and nulls.get("blank_text_count") == nulls.get("null_sentinel_count") == 0
+        and isinstance(samples, list)
+        and all(isinstance(value, str) and len(value) <= width for value in samples)
+        and len(set(samples)) == evidence.get("non_null_count")
+    )
+
+
 def validate_mapping_type_contract(
     *,
     source_evidence: Mapping[str, Any] | None,
@@ -1734,6 +1793,26 @@ def validate_mapping_type_contract(
     }
     is_direct_mapping = normalized_mapping_type in {"direct", "identity"}
     can_resolve_type = normalized_mapping_type in _TYPE_RESOLVING_MAPPING_TYPES
+
+    if (
+        source_type in {"varchar", "text"}
+        and target in {"varchar", "text"}
+        and _is_raw_text_integer_overflow(evidence)
+    ):
+        # 只对原样消费文本的操作放行：画像仍保留整数溢出冲突，不授权任何数值转换。
+        if (
+            normalized_mapping_type == "direct"
+            and not normalized_transform_types
+            and (target == "text" or _raw_text_fits_varchar(evidence, target_type))
+        ):
+            return None
+        if (
+            normalized_mapping_type == "identity"
+            and allow_generated_identity_component
+            and normalized_transform_types <= {"identity"}
+        ):
+            # 系统步骤消费的是身份分量，不把分量按目标字段宽度直接写出。
+            return None
 
     identity_cast_allowed = (
         normalized_mapping_type == "identity"
@@ -1993,11 +2072,11 @@ def recommended_simple_mapping_type(
     target_type: Any,
     requested_mapping_type: Any = "direct",
 ) -> str | None:
-    """Choose a deterministic simple rule from confirmed physical evidence.
+    """Choose a deterministic simple rule from physical evidence.
 
     This only replaces an initially requested direct mapping. Explicit complex
-    rules remain the Agent's decision, while conflicts, empty value domains and
-    incomplete type evidence remain rejected by the normal contract.
+    rules remain the Agent's decision. A conflict can only keep an existing
+    direct mapping when the operation-specific contract accepts it.
     """
 
     requested = str(requested_mapping_type or "direct").strip().lower()
@@ -2005,10 +2084,10 @@ def recommended_simple_mapping_type(
         return requested
 
     evidence = dict(source_evidence or {})
-    if (
-        evidence.get("contract") != TYPE_EVIDENCE_CONTRACT
-        or str(evidence.get("status") or "").strip().lower() != "confirmed"
-    ):
+    if evidence.get("contract") != TYPE_EVIDENCE_CONTRACT:
+        return None
+    confirmed = str(evidence.get("status") or "").strip().lower() == "confirmed"
+    if not confirmed and evidence.get("status") != "conflict":
         return None
 
     direct_issue = validate_mapping_type_contract(
@@ -2019,7 +2098,7 @@ def recommended_simple_mapping_type(
     )
     if direct_issue is None:
         return "direct"
-    if str(direct_issue.get("code") or "") not in {
+    if not confirmed or str(direct_issue.get("code") or "") not in {
         "source_representation_requires_transform",
         "direct_mapping_type_mismatch",
     }:

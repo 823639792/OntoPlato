@@ -209,6 +209,7 @@ async def apply_remote_snapshot(
     remote_snapshot: dict[str, Any],
     selected_identities: list[str] | None = None,
     user_id: int | None = None,
+    validate_predicates: bool = True,
 ) -> dict[str, Any]:
     repo = OntologyRepository(db)
     current_local = await OntologySnapshotService(repo).export_snapshot(project_id=state.project_id, ontology_id=state.ontology_id)
@@ -338,7 +339,7 @@ async def apply_remote_snapshot(
                 target["relationship_key"] = local_key
             relationships.append(target)
         if relationships:
-            await repo.upsert_relationships(project_id=state.project_id, ontology_id=state.ontology_id, relationships=relationships)
+            await repo.upsert_relationships(project_id=state.project_id, ontology_id=state.ontology_id, relationships=relationships, validate_predicates=validate_predicates)
 
     updated_snapshot = await OntologySnapshotService(repo).export_snapshot(project_id=state.project_id, ontology_id=state.ontology_id)
     change = OntologyChangeSet(

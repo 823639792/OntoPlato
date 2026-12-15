@@ -535,8 +535,7 @@ async def update_file_table_column_type(
 ):
     """修正文件型数据源字段的语义类型（解析完成后的类型纠错入口）。
 
-    用已持久化的行按新语义重算值域依据；与真实值域一致才落库，
-    否则 400 并返回值域画像推荐类型与样例，供用户按值域修正。
+    默认用持久化的行验证；显式请求 declare_if_empty 可在空值域保存未验证的用户声明。
     """
     await verify_project_access(project_id, current_user, db)
     from services.file_table_curation import (
@@ -566,11 +565,13 @@ async def update_file_table_column_type(
             family=payload.get("family"),
             reason=payload.get("reason"),
             evidence=payload.get("evidence"),
+            mode=payload.get("mode", "strict"),
         )
     except ValueError as exc:
         raise BadRequestException(str(exc)) from exc
     await db.commit()
-    return BaseResponse.ok(message="字段类型已修正", data=result)
+    message = "已保存字段类型声明（未验证）" if result["status"] == "declared_unverified" else "字段类型已修正"
+    return BaseResponse.ok(message=message, data=result)
 
 
 @router.put("/sources/{datasource_id}/columns/types")
@@ -588,8 +589,8 @@ async def update_file_table_column_types_batch_route(
     `update_file_table_column_types_batch`（每表单次扫描、常量内存、**任一列不合格整批不写**），
     并在服务内级联 `OntologyAttribute.data_type` / `source_field_refs[].field_type`。
 
-    `repairs[]` 每项：`table_name`、`field_name` 必填；`family` 可缺省 ——
-    缺省表示"按该列值域画像的推荐类型修正"，调用方不必自己猜推荐类型。
+    `repairs[]` 每项需给出 `table_name`、`field_name`；`family` 缺省表示按画像推荐类型。
+    默认 strict；表级操作可显式传 `mode=confirm_available` 跳过空值域，真实冲突仍整批拒绝。
     """
     await verify_project_access(project_id, current_user, db)
     from services.file_table_curation import (
@@ -598,8 +599,8 @@ async def update_file_table_column_types_batch_route(
     )
 
     repairs = payload.get("repairs")
-    if not isinstance(repairs, list) or not repairs:
-        raise BadRequestException("repairs 不能为空")
+    if not isinstance(repairs, list) or not repairs or not all(isinstance(item, dict) for item in repairs):
+        raise BadRequestException("repairs 必须为非空对象数组")
     try:
         datasource = await load_curatable_datasource(
             db,
@@ -611,16 +612,18 @@ async def update_file_table_column_types_batch_route(
             db,
             datasource=datasource,
             repairs=repairs,
+            mode=payload.get("mode", "strict"),
         )
     except ValueError as exc:
         raise BadRequestException(str(exc)) from exc
     await db.commit()
-    rejected = result.get("rejected_repairs") or []
+    rejected = result["rejected_repairs"]
     applied = not rejected
+    skipped = len(result["skipped_repairs"])
     message = (
-        f"已按值域画像修正 {len(result.get('updated_fields') or [])} 个字段并级联本体属性类型"
+        f"已按实际数据确认 {len(result['updated_fields'])} 个字段，跳过 {skipped} 个无非空值的字段"
         if applied
-        else f"{len(rejected)} 个字段与值域画像不一致，本次未修改任何字段"
+        else f"{len(rejected)} 个字段未能通过类型确认，本次未修改任何字段"
     )
     return BaseResponse.ok(message=message, data={**result, "applied": applied})
 
@@ -630,6 +633,7 @@ async def update_file_table_column_types_batch_route(
 async def get_source_type_readiness(
     datasource_id: int,
     project_id: int = Query(..., gt=0),
+    refresh_table: str | None = None,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -643,6 +647,14 @@ async def get_source_type_readiness(
     if datasource is None or datasource.project_id != project_id:
         raise NotFoundException("DataSource", datasource_id)
     from services.source_type_adjudication import build_type_readiness
+
+    # 树徽标读取不扫描。打开表详情时，只刷新显式指定且已失效的表。
+    if refresh_table and refresh_table.strip():
+        from services.source_type_profile_refresh import ensure_local_source_type_profiles
+
+        refreshed = await ensure_local_source_type_profiles(db, datasource_id=datasource_id, table_names=[refresh_table.strip()])
+        if refreshed['table_count']:
+            await db.commit()
 
     return BaseResponse.ok(data=await build_type_readiness(
         db,

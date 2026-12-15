@@ -4,10 +4,6 @@
   "visibility": "domain",
   "manifest": {
     "state": {},
-    "members": {
-      "syncRecords": {
-        "target": { "projectionId": "78bed5a0-e5bb-40bf-b492-7160512135d0" }
-      }
-    }
+    "members": {}
   }
 }

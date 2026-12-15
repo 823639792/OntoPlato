@@ -674,8 +674,11 @@ class ConnectorManager:
         return connector_types
 
     def get_connector_capabilities(self, connector_type: str) -> set[str]:
-        """Return the declared capabilities for one connector type."""
+        """Return the declared capabilities for one source type."""
         normalized = str(connector_type or "").strip().lower()
+        if normalized == "staging":
+            # 托管表通过本地持久化结构和行提供读取，不是可创建的连接器类型。
+            return {"schema", "preview"}
         if normalized in LEGACY_API_SOURCE_TYPES:
             normalized = API_SOURCE_TYPE
         if not normalized:

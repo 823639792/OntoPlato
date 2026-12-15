@@ -4,6 +4,13 @@ from typing import Any
 
 from .config import settings
 
+try:
+    import psycopg
+    from psycopg.rows import dict_row
+except Exception:  # pragma: no cover - psycopg 是运行时依赖
+    psycopg = None
+    dict_row = None
+
 
 def release_source_tables(scope: dict[str, Any] | None, plan: dict[str, Any] | None = None) -> list[dict[str, Any]]:
     scope = scope if isinstance(scope, dict) else {}
@@ -36,16 +43,25 @@ def release_source_tables(scope: dict[str, Any] | None, plan: dict[str, Any] | N
 
 
 def enrich_historical_source_labels(connection, batches, project_id):
-    """旧计划缺名称时只补同ID目录标签，并明确标签来源；读取范围始终是冻结ID。"""
-    # 独立部署没有 DataGov 主库；批次冻结名称与表标识已经是权威来源。
-    if settings.DATA_SYNC_CONTEXT_MODE == 'offline':
-        return
+    """旧计划缺名称时只补同ID目录标签，并明确标签来源；读取范围始终是冻结ID。
+
+    ``connection`` 是同步元数据库连接，不能用来查治理库的 ``data_sources``；
+    名称目录必须走 ``DATA_SYNC_SOURCE_DATABASE_URL``（融合环境下即治理库）。
+    """
     ids = sorted({int(row['datasource_id']) for batch in batches for row in batch.get('source_tables') or [] if row.get('datasource_id')})
-    if not ids:
+    if not ids or psycopg is None:
         return
-    records = connection.execute('''select d.id,d.name as datasource_name,t.table_name,t.table_ref,t.table_comment
-        from public.data_sources d left join public.table_schemas t on t.data_source_id=d.id
-        where d.project_id=? and d.id=any(?::int[])''', (int(project_id), ids)).fetchall()
+    source_url = str(settings.DATA_SYNC_SOURCE_DATABASE_URL or '').strip()
+    if not source_url:
+        return
+    try:
+        with psycopg.connect(source_url, row_factory=dict_row) as source:
+            records = source.execute('''select d.id,d.name as datasource_name,t.table_name,t.table_ref,t.table_comment
+                from public.data_sources d left join public.table_schemas t on t.data_source_id=d.id
+                where d.project_id=%s and d.id=any(%s::int[])''', (int(project_id), ids)).fetchall()
+    except Exception:
+        # 目录不可达只影响显示名称，不能阻断同步详情读取。
+        return
     labels = {}
     for record in records:
         for table in (record['table_name'], record['table_ref']):

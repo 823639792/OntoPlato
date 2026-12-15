@@ -276,7 +276,12 @@ def _source_type_contract_issues(
             True,
         ),
     }
+    from services.source_type_profile_refresh import TYPE_PROFILE_STALE_KEY
+
     for table in table_schemas:
+        # 质量汇总是只读轻路径，不用过期画像生成当前阻断项。
+        if (getattr(table, 'semantic_metadata', None) or {}).get(TYPE_PROFILE_STALE_KEY) is True:
+            continue
         table_name = _text(table.table_name or table.table_ref)
         for column in _as_list(table.columns):
             if not isinstance(column, Mapping):

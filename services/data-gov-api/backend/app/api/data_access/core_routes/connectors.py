@@ -14,6 +14,31 @@ from services.datasource_secret_service import hydrate_datasource_config
 router = APIRouter()
 
 
+# 驱动原始报错对用户没有指导意义，按已知错误码翻译成可执行的下一步。
+# 原始信息仍放在 detail 字段，便于排障。
+_ORACLE_ERROR_HINTS = (
+    ("DPY-3010", "该 Oracle 版本低于直连（Thin）驱动支持范围，需要启用 Oracle 客户端兼容模式后重试。"),
+    ("DPY-3015", "该 Oracle 版本需要启用 Oracle 客户端兼容模式后重试。"),
+    ("ORA-12505", "监听器不认识该服务名：请确认「数据库」填的是服务名，或改用 SID 连接方式。"),
+    ("ORA-12541", "目标主机没有可用的监听器，请检查端口和数据库服务状态。"),
+    ("ORA-01017", "用户名或密码错误。"),
+    ("ORA-28000", "数据库账号已被锁定，请联系数据库管理员。"),
+    ("ORA-00942", "当前账号没有读取数据字典的权限，请授予相应的只读权限。"),
+    ("DPY-6005", "无法连接数据库，请检查主机、端口和网络连通性。"),
+)
+
+
+def _connection_failure_message(connector_type: str, exc: Exception) -> str:
+    """把连接异常整理成用户能照着处理的提示。"""
+    raw = str(exc or "").strip()
+    if str(connector_type or "").strip().lower() == "oracle":
+        for code, hint in _ORACLE_ERROR_HINTS:
+            if code in raw:
+                return hint
+    return raw or "连接失败，请检查连接参数"
+
+
+
 class TestDatabaseConnectionRequest(BaseModel):
     """关系型/在线数据库连接测试请求（不落库，仅用临时配置探测连通性）。"""
     project_id: int
@@ -89,7 +114,8 @@ async def test_database_connection(
         return BaseResponse.ok(data={
             "connected": False,
             "status": "failed",
-            "message": str(exc),
+            "message": _connection_failure_message(connector_type, exc),
+            "detail": str(exc),
             "elapsed_ms": elapsed_ms,
         })
     finally:
@@ -155,7 +181,8 @@ async def test_existing_datasource_connection(
         return BaseResponse.ok(data={
             "connected": False,
             "status": "failed",
-            "message": str(exc),
+            "message": _connection_failure_message(connector_type, exc),
+            "detail": str(exc),
             "elapsed_ms": elapsed_ms,
         })
     finally:

@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
-from app.deps import get_current_user, require_permission
+from app.deps import get_current_user
 from app.models import User
 from app.schemas.source_row_scope import RowScopePreviewRequest, RowScopeSaveRequest
 from app.schemas_base import BaseResponse
@@ -26,7 +26,7 @@ router = APIRouter(prefix="/sources/{datasource_id}/row-scope", tags=["数据源
 async def get_row_scope(
     datasource_id: int,
     project_id: int = Query(..., gt=0),
-    current_user: User = Depends(require_permission("datasource.manage")),
+    current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
     """读取行范围配置 + 每张表列清单与「排除软删除」预设建议。"""
@@ -42,7 +42,7 @@ async def save_row_scope(
     datasource_id: int,
     body: RowScopeSaveRequest,
     project_id: int = Query(..., gt=0),
-    current_user: User = Depends(require_permission("datasource.manage")),
+    current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
     """保存行范围配置（列名必须真实存在；空条件自动置为未启用）。"""
@@ -61,7 +61,7 @@ async def preview_row_scope(
     datasource_id: int,
     body: RowScopePreviewRequest,
     project_id: int = Query(..., gt=0),
-    current_user: User = Depends(require_permission("datasource.manage")),
+    current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
     """影响预览：该表排除前/后各多少行（文件源精确，在线源不执行全表 COUNT）。"""

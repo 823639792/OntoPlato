@@ -1,3 +1,4 @@
+import { apiUrl } from '@/utils/request'
 import { browserStorage as localStorage } from '@/utils/browserStorage.js'
 import { computed, nextTick, ref, watch } from 'vue'
 import { defineStore } from 'pinia'
@@ -1664,7 +1665,7 @@ export const useAiRuntimeStore = defineStore('aiRuntime', () => {
     streamStore.set(conversationId, { conversationId, sourceMessageId, controller, status: 'running', mode: 'turn' })
     updateConversationRuntime(conversationId, 'running')
     try {
-      const response = await fetch(`/api/v1/ai/conversations/${conversationId}/stream`, {
+      const response = await fetch(apiUrl(`/v1/ai/conversations/${conversationId}/stream`), {
         method: 'POST',
         headers: streamHeaders(projectIdForConversation(conversationId)),
         body: JSON.stringify({ message_id: sourceMessageId, content, execution_context: executionContext || {} }),
@@ -1789,7 +1790,7 @@ export const useAiRuntimeStore = defineStore('aiRuntime', () => {
     updateConversationRuntime(conversationId, 'waiting_user_input')
     streamStore.set(conversationId, { conversationId, sourceMessageId, controller, status: 'running', mode: 'resume' })
     try {
-      const response = await fetch(`/api/v1/ai/conversations/${conversationId}/resume`, {
+      const response = await fetch(apiUrl(`/v1/ai/conversations/${conversationId}/resume`), {
         method: 'POST',
         headers: streamHeaders(projectIdForConversation(conversationId)),
         body: JSON.stringify(resumePayload),
@@ -1905,7 +1906,7 @@ export const useAiRuntimeStore = defineStore('aiRuntime', () => {
             limit: '100',
           })
           if (sourceMessageId) params.set('message_id', sourceMessageId)
-          const response = await fetch(`/api/v1/ai/conversations/${conversationId}/events/stream?${params.toString()}`, {
+          const response = await fetch(apiUrl(`/v1/ai/conversations/${conversationId}/events/stream?${params.toString()}`), {
             method: 'GET',
             headers: streamHeaders(projectIdForConversation(conversationId)),
             signal: controller.signal,
@@ -2628,10 +2629,13 @@ function isTerminalRuntimeStreamEvent(event: any) {
 
 function streamHeaders(projectId: unknown = null) {
   const normalizedProjectId = normalizeProjectId(projectId)
+  // 平台令牌只用于本轮工具读取平台本体；治理后端内存保存，不落库。
+  const platformToken = localStorage.getItem('data_agent_token')
   return {
     'Content-Type': 'application/json',
     ...(localStorage.getItem('accessToken') ? { Authorization: `Bearer ${localStorage.getItem('accessToken')}` } : {}),
     ...(normalizedProjectId ? { 'X-Project-Id': normalizedProjectId } : {}),
+    ...(platformToken ? { 'X-Platform-Token': platformToken } : {}),
   }
 }
 

@@ -45,6 +45,19 @@ def _jsonrule_type(data_type: Any) -> str:
     return "varchar"
 
 
+def _relation_is_materialized(relationship: dict[str, Any]) -> bool:
+    """关系是否会产生实例数据（外键值）；语义/延迟关系只有结构声明。"""
+    mode = str(relationship.get("materialization_mode") or "").strip().lower()
+    if mode in {"semantic_only", "deferred"}:
+        return False
+    definition = relationship.get("relationship_definition")
+    if isinstance(definition, dict):
+        realization = str(definition.get("realization") or "").strip().lower()
+        if realization in {"deferred", "semantic_only"}:
+            return False
+    return True
+
+
 def _relation_desc(comment: str) -> str:
     """从关系注释中取关系中文名称，而不是完整语义描述。
 
@@ -131,11 +144,23 @@ def build_relational_jsonrule(ontology_dict: dict[str, Any]) -> tuple[dict[str, 
     # 仅编译物理形状：语义预览无源时也可展示查询契约，不伪造实例就绪证明。
     shape = deepcopy(ontology_dict)
     shape["sql_relation_projection_contract"] = SQL_RELATION_PROJECTION_CONTRACT
-    shape["relationships"] = [
-        {**rel, "relationship_key": str(rel.get("relationship_key") or rel.get("edge_name") or f"relation_{index + 1}").strip(),
-         "relationship_definition": {"version": "object-relationship/v1", "realization": "deferred"}}
-        for index, rel in enumerate(relationships)
-    ]
+    shape_relationships: list[dict[str, Any]] = []
+    for index, rel in enumerate(relationships):
+        key = str(rel.get("relationship_key") or rel.get("edge_name") or f"relation_{index + 1}").strip()
+        if _relation_is_materialized(rel):
+            shape_relationships.append({
+                **rel,
+                "relationship_key": key,
+                "relationship_definition": {"version": "object-relationship/v1", "realization": "deferred"},
+            })
+        else:
+            shape_relationships.append({
+                **rel,
+                "relationship_key": key,
+                "relationship_definition": {},
+                "materialization_mode": "semantic_only",
+            })
+    shape["relationships"] = shape_relationships
     model = compile_sql_target_model({"ontology": shape})
     business_class_count = len(class_list)
     business_attribute_count = sum(len(item.get("attrs") or []) for item in class_defs)
@@ -187,8 +212,16 @@ def build_relational_jsonrule(ontology_dict: dict[str, Any]) -> tuple[dict[str, 
             }
             owner = from_class if forward else to_class
             owner_def = next(item for item in class_defs if item["name"] == owner)
-            owner_def["attrs"].append({"name": projection.column, "showName": desc + "对象ID", "desc": desc + "对象ID",
-                "type": "varchar", "bizzKey": False, "enable": True, "primaryKey": False})
+            owner_def["attrs"].append({
+                "name": projection.column,
+                "showName": f"{desc}关联",
+                "desc": f"{desc}关系外键列（技术列，非业务属性）",
+                "type": "varchar",
+                "bizzKey": False,
+                "enable": True,
+                "primaryKey": False,
+                "technical": True,
+            })
 
     summary = {
         "class_count": business_class_count,

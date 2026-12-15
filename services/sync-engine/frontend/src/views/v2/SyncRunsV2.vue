@@ -6,19 +6,11 @@
         <p>标准同步、API 派发与流程执行统一汇总。</p>
       </div>
       <div class="v2-page-actions">
-        <a-tag v-if="fusionReadOnly">平台只读</a-tag>
-        <template v-else>
-          <a-button type="primary" size="small" @click="goStart">发起同步</a-button>
-          <a-button size="small" @click="goFlows">自定义流程</a-button>
-        </template>
+        <a-button type="primary" size="small" @click="goStart">发起同步</a-button>
+        <a-button size="small" @click="goFlows">自定义流程</a-button>
         <a-button size="small" :loading="refreshing" @click="refreshActive">刷新</a-button>
       </div>
     </header>
-
-    <!-- 融合只读：数据来自同步引擎的真实批次接口，页面不提供写入。 -->
-    <p v-if="fusionReadOnly" class="v2-fusion-notice" data-fusion-notice>
-      只读：本页展示同步引擎的批次记录（目标库由同步目标自行配置），不提供发起或重试操作。
-    </p>
 
     <div class="v2-filter-bar">
       <a-select
@@ -61,7 +53,7 @@
 
     <a-alert v-if="error" type="error" show-icon :message="error" class="v2-alert">
       <template #action>
-        <a-button type="link" size="small" @click="fusionReadOnly ? loadBatches() : loadTargets()">重试</a-button>
+        <a-button type="link" size="small" @click="loadTargets()">重试</a-button>
       </template>
     </a-alert>
 
@@ -84,7 +76,7 @@
             </a-button>
           </a-tooltip>
           <a-button v-if="card.action === 'detail'" type="link" size="small" @click="openDetail(card.rawId)">详情</a-button>
-          <SyncBatchAction v-if="!fusionReadOnly && card.action === 'batch-detail'" :project-id="projectId" :batch="card.batch" @changed="loadBatches()" />
+          <SyncBatchAction v-if="card.action === 'batch-detail'" :project-id="projectId" :batch="card.batch" @changed="loadBatches()" />
           <a-button v-if="card.action === 'batch-detail'" type="link" size="small" @click="openBatchDetail(card)">详情</a-button>
           <a-button v-if="card.action === 'flow'" type="link" size="small" @click="openFlowRun(card.rawId)">查看执行</a-button>
           <a-button
@@ -99,7 +91,7 @@
       <div v-if="!activeRunCards.length" class="sync-empty-panel">
         <a-empty :description="emptyDescription">
           <a-button v-if="hasActiveFilters" size="small" @click="clearFilters">清除筛选</a-button>
-          <a-button v-else-if="!fusionReadOnly && activeSource === 'batches'" type="primary" size="small" @click="goStart">去数据发布</a-button>
+          <a-button v-else-if="activeSource === 'batches'" type="primary" size="small" @click="goStart">去数据发布</a-button>
           <a-button v-else-if="activeSource === 'flow'" type="primary" size="small" @click="goFlows">去自定义流程</a-button>
         </a-empty>
       </div>
@@ -179,7 +171,7 @@
         :loading="batchLoading"
         row-key="id"
         size="small"
-        :pagination="fusionReadOnly ? { current: fusionPage, total: fusionTotal, pageSize: 20, showSizeChanger: false } : false"
+        :pagination="false"
         @change="onBatchTableChange"
         :scroll="{ x: 1080 }"
       >
@@ -209,10 +201,10 @@
             <SyncOverallProgress :run="record" show-activity />
           </template>
           <template v-else-if="column.key === 'actions'">
-            <SyncBatchAction v-if="!fusionReadOnly" :project-id="projectId" :batch="record" @changed="loadBatches()" />
+            <SyncBatchAction  :project-id="projectId" :batch="record" @changed="loadBatches()" />
             <a-button type="link" size="small" @click="openBatchDetail(record)">详情</a-button>
             <a-popconfirm
-              v-if="!fusionReadOnly && !['running', 'pending', 'queued'].includes(record.status)"
+              v-if="!['running', 'pending', 'queued'].includes(record.status)"
               title="删除这条同步记录？已写入目标的数据不会删除。"
               ok-text="删除"
               cancel-text="取消"
@@ -225,7 +217,7 @@
         <template #emptyText>
           <a-empty :description="emptyDescription">
             <a-button v-if="hasActiveFilters" size="small" @click="clearFilters">清除筛选</a-button>
-            <a-button v-else-if="!fusionReadOnly && activeSource === 'batches'" type="primary" size="small" @click="goStart">去数据发布</a-button>
+            <a-button v-else-if="activeSource === 'batches'" type="primary" size="small" @click="goStart">去数据发布</a-button>
             <a-button v-else-if="activeSource === 'flow'" type="primary" size="small" @click="goFlows">去自定义流程</a-button>
           </a-empty>
         </template>
@@ -289,8 +281,7 @@
       v-model:open="batchDetailOpen"
       :project-id="projectId"
       :batch-id="batchDetailId"
-      :fusion-read-only="fusionReadOnly"
-      @changed="loadBatches()"
+            @changed="loadBatches()"
       :type-label="batchDetailType.label"
       :type-color="batchDetailType.color"
     />
@@ -391,11 +382,7 @@ import request from '@/utils/request'
 import { apiDispatchTime } from '@/utils/apiSourcePresentation.js'
 import { isSyncActive, syncOverviewPercent } from '@/utils/syncProgress.js'
 import SyncBatchAction from './SyncBatchAction.vue'
-import { isFusionSyncRead, readFusionSync } from '@/utils/fusionSyncRead.js'
 
-const fusionReadOnly = isFusionSyncRead()
-const fusionPage = ref(1)
-const fusionTotal = ref(0)
 import SyncOverallProgress from './SyncOverallProgress.vue'
 import SyncProgressDetail from './SyncProgressDetail.vue'
 import BatchDetailDrawer from './BatchDetailDrawer.vue'
@@ -517,15 +504,13 @@ const activeSourceHint = computed(() => ({
   batches: '标准同步记录由「数据发布」创建的标准同步批次；API 源派发也会以批次形式出现在这里。',
   flow: '自定义流程执行来自同步编排：发布流程后运行或按计划触发；左栏胶囊也计入这里。',
 }[activeSource.value] || ''))
-const sourceOptions = computed(() => fusionReadOnly ? [{ key: 'batches', label: '标准同步记录', count: fusionTotal.value }] : [
+const sourceOptions = computed(() => [
   { key: 'batches', label: '标准同步记录', count: batchRuns.value.length },
   { key: 'api', label: 'API 源派发', count: apiDispatches.value.length },
   { key: 'flow', label: '自定义流程', count: flowTasks.value.length },
 ])
 const hasActiveFilters = computed(() => Boolean(filterTarget.value || filterStatus.value || filterKind.value))
 const emptyDescription = computed(() => {
-  if (fusionReadOnly && error.value) return '未能读取平台同步记录'
-  if (fusionReadOnly && batchLoading.value) return '正在读取平台同步记录'
   if (hasActiveFilters.value) return '没有符合筛选条件的记录'
   return {
     batches: '还没有标准同步记录',
@@ -727,7 +712,7 @@ async function refreshActive() {
 }
 
 async function deleteBatchRecord(record) {
-  if (fusionReadOnly || !projectId.value || !record?.id || deletingRecordId.value) return
+  if (!projectId.value || !record?.id || deletingRecordId.value) return
   deletingRecordId.value = `batch-${record.id}`
   try {
     await api.application.deleteReleaseBatch(projectId.value, record.id)
@@ -806,21 +791,13 @@ async function loadFlow() {
 let batchPollTimer
 let batchRequest = 0
 
-function onBatchTableChange(pagination) {
-  const page = pagination.current
-  if (!fusionReadOnly || !Number.isInteger(page) || page === fusionPage.value) return
-  fusionPage.value = page
-  void loadBatches()
-}
-
 async function loadBatches(silent = false) {
   clearTimeout(batchPollTimer)
   const version = ++batchRequest
   if (!projectId.value) return
   if (!silent) batchLoading.value = true
   try {
-    if (fusionReadOnly && !silent) error.value = ''
-    const payload = fusionReadOnly ? await readFusionSync('list', fusionPage.value) : await request({
+    const payload = await request({
       url: '/v1/data-sync/runs',
       method: 'get',
       params: { project_id: projectId.value, limit: 20, include_source_tables: false },
@@ -830,15 +807,10 @@ async function loadBatches(silent = false) {
     if (version !== batchRequest || (silent && data.unavailable)) return
     batchRuns.value = Array.isArray(data.items) ? data.items : []
     syncSummary.value = data
-    if (fusionReadOnly) fusionTotal.value = Number(data.total || 0)
   } catch (err) {
     if (version === batchRequest && !silent) {
       batchRuns.value = []
       syncSummary.value = {}
-      if (fusionReadOnly) {
-        fusionTotal.value = 0
-        error.value = err?.message || '平台同步记录暂不可用'
-      }
     }
   } finally {
     if (version === batchRequest) {
@@ -906,8 +878,8 @@ function openBatchDetail(recordOrId) {
     ? recordOrId
     : batchRuns.value.find(item => Number(item.id) === Number(recordOrId))
   const raw = record?.batchId || record?.release_batch_id || record?.id || record?.rawId || recordOrId || 0
-  const id = fusionReadOnly ? String(raw) : Number(raw)
-  if (!id || (fusionReadOnly && !/^[1-9]\d{0,18}$/.test(id))) {
+  const id = Number(raw)
+  if (!id) {
     message.warning('缺少同步批次标识，无法打开详情')
     return
   }
@@ -997,7 +969,7 @@ const canonicalFailedCount = computed(() => (
 ))
 
 watch(() => route.query.batch_id, (id) => {
-  if (/^[1-9]\d*$/.test(String(id || ''))) openBatchDetail(fusionReadOnly ? String(id) : Number(id))
+  if (/^[1-9]\d*$/.test(String(id || ''))) openBatchDetail(Number(id))
 }, { immediate: true })
 
 watch(projectId, () => {
@@ -1007,7 +979,6 @@ watch(projectId, () => {
 }, { immediate: true })
 
 onMounted(async () => {
-  if (fusionReadOnly) return
   await Promise.allSettled([loadTargets(), loadFlow(), loadApiDispatches()])
   const runId = Number(route.query.run || 0)
   if (runId) await openDetail(runId)

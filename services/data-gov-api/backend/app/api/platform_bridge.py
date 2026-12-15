@@ -25,9 +25,9 @@ from datetime import timedelta
 from pathlib import Path
 from typing import Optional
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Header
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
@@ -63,6 +63,7 @@ class PlatformSessionResponse(BaseModel):
     username: str
     role_code: str
     created: bool
+    project_id: Optional[int] = None
 
 
 def _secret() -> bytes:
@@ -157,6 +158,37 @@ async def _assert_platform_member(domain_id: str, user_id: str, login: str = "")
         raise AppException(403, "platform_membership_revoked: 你已不在该域的成员列表中")
 
 
+async def _ensure_domain_project(db: AsyncSession, domain: str) -> Project | None:
+    """Return the domain's governance project, creating one when the domain has none.
+
+    The platform application is not scoped to a platform project: two domains opening the
+    same application must not share project 1. The domain binding is the routing key.
+    """
+    domain = str(domain or "").strip()
+    if not domain:
+        return None
+    existing = (await db.execute(
+        select(Project).where(Project.config.op("->>")("platform_domain_id") == domain).order_by(Project.id)
+    )).scalars().first()
+    if existing is not None:
+        return existing
+    next_id = int((await db.scalar(select(func.max(Project.id)))) or 0) + 1
+    project = Project(
+        id=next_id,
+        name="数据治理项目",
+        description="由平台首次访问自动创建",
+        work_dir=f"projects/{next_id}",
+        status="active",
+        config={"platform_domain_id": domain, "provisioned_by": "platform_session", "platform_primary": True},
+    )
+    db.add(project)
+    await db.flush()
+    await db.execute(text(
+        "select setval(pg_get_serial_sequence('projects','id'), greatest((select coalesce(max(id), 0) from projects), :project_id))"
+    ), {"project_id": next_id})
+    return project
+
+
 @router.post("/session", response_model=PlatformSessionResponse)
 async def platform_session(payload: PlatformSessionRequest, db: AsyncSession = Depends(get_db)) -> PlatformSessionResponse:
     claims = read_assertion(payload.assertion)
@@ -212,10 +244,35 @@ async def platform_session(payload: PlatformSessionRequest, db: AsyncSession = D
     else:
         identity.last_login_at = utc_now()
 
+    resolved_project: Project | None = None
+    if not payload.project_id:
+        resolved_project = await _ensure_domain_project(db, domain_claim or claim_domain)
     if payload.project_id:
         project = await db.get(Project, int(payload.project_id))
         if project is None:
-            raise BadRequestException("项目不存在或不可用")
+            # 平台项目先于治理项目存在：首次访问即开通，避免"项目不存在"把整条链路挡在门外。
+            # 平台 projectId 是唯一键，治理项目沿用同一个 id，页面里的 projectId 无需再做映射。
+            bound_count = (await db.execute(
+                select(Project.id).where(Project.config.op("->>")("platform_domain_id") == (domain_claim or claim_domain))
+            )).scalars().all()
+            project = Project(
+                id=int(payload.project_id),
+                name=f"平台项目 {int(payload.project_id)}",
+                description="由平台首次访问自动创建",
+                work_dir=f"projects/{int(payload.project_id)}",
+                status="active",
+                config={
+                    "platform_domain_id": domain_claim or claim_domain,
+                    "provisioned_by": "platform_session",
+                    "platform_primary": not bound_count,
+                },
+            )
+            db.add(project)
+            await db.flush()
+            await db.execute(text(
+                "select setval(pg_get_serial_sequence('projects','id'), "
+                "greatest((select coalesce(max(id), 0) from projects), :project_id))"
+            ), {"project_id": int(payload.project_id)})
         member = (await db.execute(
             select(ProjectMember).where(
                 ProjectMember.project_id == project.id,
@@ -227,6 +284,8 @@ async def platform_session(payload: PlatformSessionRequest, db: AsyncSession = D
             # membership only records that, it grants nothing beyond the role.
             db.add(ProjectMember(project_id=project.id, user_id=user.id, default_identity=None))
 
+    if payload.project_id:
+        resolved_project = project
     role = await _role_for(db, claims)
     # The platform administrator is the backend administrator: role permissions
     # alone are incomplete for accounts created here, so the flag that the
@@ -258,4 +317,60 @@ async def platform_session(payload: PlatformSessionRequest, db: AsyncSession = D
         username=user.username,
         role_code=role.code,
         created=created,
+        project_id=int(resolved_project.id) if resolved_project is not None else None,
     )
+
+class PlatformProjectAccessResponse(BaseModel):
+    project_ids: list[int] = Field(default_factory=list)
+    default_project_id: int | None = None
+
+
+@router.get("/projects", response_model=PlatformProjectAccessResponse)
+async def platform_projects_for_subject(
+    subject: str,
+    db: AsyncSession = Depends(get_db),
+    x_data_sync_token: str = Header(default="", alias="X-Data-Sync-Token"),
+) -> PlatformProjectAccessResponse:
+    """Return the governance projects a platform identity may read.
+
+    Service-to-service: the sync read bridge has no user session of its own, so it presents
+    the shared internal token and asks which projects the platform subject (domain:user) is a
+    member of. Membership is the only source of truth; there is no static domain mapping.
+    """
+    expected = os.environ.get("DATA_SYNC_INTERNAL_TOKEN", "").strip()
+    if not expected or not hmac.compare_digest(str(x_data_sync_token or ""), expected):
+        raise UnauthorizedException("invalid internal token")
+    identity = (await db.execute(
+        select(ExternalIdentity).where(
+            ExternalIdentity.provider == PROVIDER,
+            ExternalIdentity.external_user_id == str(subject or ""),
+        )
+    )).scalar_one_or_none()
+    if identity is None:
+        return PlatformProjectAccessResponse(project_ids=[])
+    user = await db.get(User, identity.local_user_id)
+    if user is None or not user.is_active:
+        return PlatformProjectAccessResponse(project_ids=[])
+    domain = str(subject or "").partition(":")[0]
+    # 项目按域归属路由：自动开通时写入 config.platform_domain_id，一个域只看到自己的项目。
+    # 未写归属的历史项目回退到成员关系（普通用户）或全部（管理员）。
+    bound = (await db.execute(
+        select(Project.id).where(Project.config.op("->>")("platform_domain_id") == domain).order_by(Project.id)
+    )).scalars().all()
+    if bound:
+        ids = bound
+    elif user.is_superuser:
+        ids = (await db.execute(select(Project.id).order_by(Project.id))).scalars().all()
+    else:
+        ids = (await db.execute(
+            select(ProjectMember.project_id).where(ProjectMember.user_id == user.id).order_by(ProjectMember.project_id)
+        )).scalars().all()
+    primary = (await db.execute(
+        select(Project.id).where(
+            Project.config.op("->>")("platform_domain_id") == domain,
+            Project.config.op("->>")("platform_primary") == "true",
+        ).order_by(Project.id)
+    )).scalars().all()
+    ids_int = [int(value) for value in ids]
+    default_id = int(primary[0]) if primary else (ids_int[0] if ids_int else None)
+    return PlatformProjectAccessResponse(project_ids=ids_int, default_project_id=default_id)

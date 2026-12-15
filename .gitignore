@@ -39,3 +39,6 @@ scripts/feishu-requirement-ledger/config.json
 scripts/feishu-requirement-ledger/dist/
 # Requirement ledger skill: per-machine device-flow state
 scripts/feishu-requirement-ledger/_state/
+
+# Per-session scratch files (probes, screenshots) never belong to the repository
+.codex-tmp/

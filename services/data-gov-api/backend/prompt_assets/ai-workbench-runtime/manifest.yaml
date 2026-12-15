@@ -174,7 +174,7 @@ prompts:
   domain: ai_workbench_runtime
   path: domains/ontology_modeling.md
   renderer: plain-system/v1
-  content_digest: sha256:fa3b9deca59f42340dbf1ee4746fe78682225c8167eeb962dbe8fd7241a2d3c6
+  content_digest: sha256:de446c87fa95d1489f21a341cda355f904d6ee7071c2b98c414cd68c2eda9062
   variables:
     required: []
     optional: []

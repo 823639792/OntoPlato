@@ -190,6 +190,17 @@ def _canonical_inventory_key(row: Mapping[str, Any], stable_key_fields: List[str
     return json.dumps(payload, ensure_ascii=False, sort_keys=True, default=str)
 
 
+def _increment_bind_placeholders(connector_type: str, count: int) -> List[str]:
+    """按方言返回位置绑定占位符。
+
+    Oracle 的 SQL 不支持 ``%s``（那是 libpq/MySQL 驱动风格），必须用 ``:1`` 这类
+    位置绑定，否则增量轮询在 Oracle 上必然语法错误。
+    """
+    if (connector_type or "").strip().lower() == "oracle":
+        return [f":{index}" for index in range(1, int(count) + 1)]
+    return ["%s"] * int(count)
+
+
 def _rewind_watermark(value: Any, overlap_seconds: int) -> Any:
     """Rewind datetime watermarks for an overlap window.
 
@@ -1369,19 +1380,20 @@ class CDCService:
         for key in stable_key_fields or []:
             order_fields.append(self._quote_identifier(key, connector_type=connector_type))
         order_sql = ", ".join(order_fields)
+        binds = _increment_bind_placeholders(connector_type, 2)
         if last_sync is not None and safety_upper_bound is not None:
             return (
-                f"SELECT {col_list} FROM {table_ref} WHERE {increment_ref} > %s AND {increment_ref} <= %s ORDER BY {order_sql}",
+                f"SELECT {col_list} FROM {table_ref} WHERE {increment_ref} > {binds[0]} AND {increment_ref} <= {binds[1]} ORDER BY {order_sql}",
                 (last_sync, safety_upper_bound),
             )
         if last_sync is not None:
             return (
-                f"SELECT {col_list} FROM {table_ref} WHERE {increment_ref} > %s ORDER BY {order_sql}",
+                f"SELECT {col_list} FROM {table_ref} WHERE {increment_ref} > {binds[0]} ORDER BY {order_sql}",
                 (last_sync,),
             )
         if safety_upper_bound is not None:
             return (
-                f"SELECT {col_list} FROM {table_ref} WHERE {increment_ref} <= %s ORDER BY {order_sql}",
+                f"SELECT {col_list} FROM {table_ref} WHERE {increment_ref} <= {binds[0]} ORDER BY {order_sql}",
                 (safety_upper_bound,),
             )
         return (

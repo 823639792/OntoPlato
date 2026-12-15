@@ -21,6 +21,7 @@ from services.data_access_schema_refresh import (
 )
 from services.datasource_row_materialization import reconcile_persisted_file_row_state
 from services.datasource_types import FILE_SOURCE_TYPES
+from services.field_type_contract import FieldTypeAccumulator
 from services.file_import_admission_service import FileImportAdmissionService
 from services.file_onboarding import ACTIVE_STATUSES
 from services.file_source_contract import build_excel_source_ref
@@ -32,7 +33,7 @@ from services.source_observation_service import persist_schema_observation
 from services.typed_values import encode_persisted_row
 
 
-def _table_columns(raw_columns, metadata, sheet):
+def _table_columns(raw_columns, metadata, sheet, profiles, source_kind):
     columns = []
     missing = set(metadata).difference(column["name"] for column in raw_columns)
     if missing:
@@ -49,6 +50,14 @@ def _table_columns(raw_columns, metadata, sheet):
             "display_name": labels.get("display_name") or "",
             "semantic_description": labels.get("description") or "",
         }
+        # 分开记录原生承载与值域建议：CSV 不因值长得像数字而变成原生数字。
+        physical_type = raw["type"] if source_kind in {"excel", "parquet"} else ""
+        if physical_type:
+            column["physical_type"] = physical_type
+        evidence = profiles[name].build_evidence(physical_type=physical_type, source_kind=source_kind)
+        # 和过去的按需刷新一样，仅记录观测，禁止用导入画像自动重写列和已映射属性。
+        evidence["observation_only_refresh"] = True
+        column.update(type_evidence=evidence, type_validation_status=evidence["status"])
         if sheet:
             column["source_ref"] = build_excel_source_ref(
                 sheet_name=sheet, header_row=1, data_start_row=2,
@@ -176,12 +185,18 @@ async def _repair_legacy_excel_types(db, source, schemas, table_name, dataset, r
 
 
 def _fingerprinted_rows(dataset, digest):
+    from datetime import date, time
+
     decimal_fields = [c["name"] for c in dataset.columns if c["type"].startswith("decimal(")]
     for values in dataset.rows:
         for field in decimal_fields:
             if isinstance(values.get(field), str):
                 values[field] = Decimal(values[field])
-        row_hash = canonical_row_hash(values)
+        # 沿用已归档回执的 ISO 值指纹；原生表示由 typed_values 持久化。
+        row_hash = canonical_row_hash({
+            key: value.isoformat() if isinstance(value, (date, time)) else value
+            for key, value in values.items()
+        })
         digest.update(bytes.fromhex(row_hash))
         yield values, row_hash
     digest.update(bytes.fromhex(canonical_row_hash({"columns": dataset.columns})))
@@ -220,7 +235,10 @@ async def _write_rows(db, dataset, source_id, table_name, revision_id, sheet, on
         rows.clear()
 
     digest = hashlib.sha256()
+    profiles = {column["name"]: FieldTypeAccumulator() for column in dataset.columns}
     for count, (values, row_hash) in enumerate(_fingerprinted_rows(dataset, digest), 1):
+        for field, profile in profiles.items():
+            profile.add(values.get(field))
         payload, typed = encode_persisted_row(values)
         ref = {
             "contract": "source_row_ref/v1", "source_kind": "prepared_table",
@@ -244,7 +262,7 @@ async def _write_rows(db, dataset, source_id, table_name, revision_id, sheet, on
                 last_update = monotonic()
     if rows:
         await flush_batch()
-    return count, digest.hexdigest()
+    return count, digest.hexdigest(), profiles
 
 
 async def import_prepared_table(
@@ -372,8 +390,10 @@ async def import_prepared_table(
             db.add(revision)
             await db.flush()
             source.type = "staging" if grouped else source_type
-            count, table_digest = await _write_rows(db, dataset, source.id, table_name, revision.id, sheet, on_rows_written)
-            columns = _table_columns(dataset.columns, metadata, sheet)
+            count, table_digest, profiles = await _write_rows(
+                db, dataset, source.id, table_name, revision.id, sheet, on_rows_written,
+            )
+            columns = _table_columns(dataset.columns, metadata, sheet, profiles, source_type)
         if expected_rows is not None and count != expected_rows:
             raise ValueError(f"期望 {expected_rows} 行，文件实际读到 {count} 行")
         table = ConnectorTableSchema(table_name=table_name, table_ref=table_name, row_count=count,
