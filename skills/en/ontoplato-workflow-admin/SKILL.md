@@ -31,6 +31,8 @@ Delegate other layers and routine execution to their owning atomic skills—do n
 | Maintaining and searching business knowledge | `ontoplato-knowledge-governance` |
 | Routine initiation, inbox approvals, WorkItem handling, and business Action execution | `ontoplato-workflow-operator` |
 
+In hosted sessions keep temporary payloads in `tmp/` relative to the workspace root. For an inspection or draft save, report the business name and status without internal fields and IDs.
+
 ## Design the workflow
 
 1. **Run object**: what business record represents one run (e.g., `leave_request`) → fact class + PK + fields.

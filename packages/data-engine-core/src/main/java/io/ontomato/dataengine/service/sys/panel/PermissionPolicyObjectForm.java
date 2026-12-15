@@ -1401,7 +1401,7 @@ public class PermissionPolicyObjectForm {
         return items.stream().sorted(Comparator.comparing(CatalogItem::label, String.CASE_INSENSITIVE_ORDER)).toList();
     }
 
-    private List<CatalogItem> actionCatalog(String domainId) {
+    public List<CatalogItem> actionCatalog(String domainId) {
         if (actionDao == null) return List.of();
         List<Object[]> rows = actionDao.queryList(null, null, null, domainId);
         if (rows == null) return List.of();

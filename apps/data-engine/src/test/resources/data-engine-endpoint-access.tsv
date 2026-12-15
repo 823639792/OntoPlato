@@ -93,6 +93,7 @@ GET /platform/applications/{id}/legacy-maintenance	login-or-service-token	handle
 GET /platform/applications/{id}/panel-uses	login-or-service-token	handler-owned
 GET /platform/applications/{id}/panel-uses [purpose=management]	login-or-service-token	handler-owned
 GET /platform/events/service	login-or-service-token	service-token
+GET /platform/governance/policy-configuration/action-catalog	login-or-service-token	domain-operation:authorization.policies.read
 GET /platform/governance/policy-configuration/management-catalog	login-or-service-token	domain-operation:authorization.policies.read
 GET /platform/identity-plugins	login-or-service-token	super-admin
 GET /platform/identity-plugins/{pluginId}/directory/runs	login-or-service-token	super-admin
