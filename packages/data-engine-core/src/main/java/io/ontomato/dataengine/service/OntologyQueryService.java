@@ -67,7 +67,7 @@ public class OntologyQueryService {
     if (scope != null && !scope.isEmpty() && !scope.contains(normalized))
       throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Class is outside this run's scope");
     if (classes(access).stream().noneMatch(c -> normalized.equals(c.get("className"))))
-      throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Ontology class not found: " + name);
+      throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Ontology class not found in the current query scope: " + name);
     return normalized;
   }
 
