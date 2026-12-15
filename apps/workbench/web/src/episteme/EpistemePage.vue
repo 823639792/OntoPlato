@@ -8,7 +8,7 @@ import { PlatformPageHeader, PlatformTabs, confirmDanger, useUnsavedChanges, typ
 import { randomId } from "@ontomato/contracts/random-id";
 import { readRuntimeConfig } from "@ontomato/platform-web";
 import { ElMessage, ElMessageBox } from "element-plus";
-import { Search, Upload, RefreshCw, Download, Pencil, Plus, X, FileText, ArrowUpRight, ChevronRight, PanelLeft, ListChecks } from "lucide-vue-next";
+import { Search, Upload, RefreshCw, Download, Pencil, Plus, X, FileText, ArrowUpRight, ChevronRight, PanelLeft, ListChecks, Trash2, RotateCcw, Database, Network, FolderInput, Scissors, Sparkles, FilePlus2, CircleMinus } from "lucide-vue-next";
 import { ObjectKnowledge, ObjectBacklinks, KnowledgeEvidence } from "./knowledge";
 import type { BusinessDefinition } from "@ontomato/contracts/business-definitions";
 import { knowledgeAnswerSchema, knowledgeChunkingSchema, knowledgeRetrievalSchema, type KnowledgeCitation, type KnowledgeBacklink } from "@ontomato/contracts/episteme";
@@ -49,6 +49,48 @@ const citationTab = ref("passages");
 const user = getUserInfo();
 const ownerNames = ref(new Map<string, string>()), ownersLoading = ref(false);
 const spaces = ref<(Row & { id: string; title: string })[]>([]), space = ref(typeof route.value.query.spaceId === "string" ? route.value.query.spaceId : ""), documents = ref<Row[]>([]), terms = ref<Row[]>([]);
+const recycleOpen = ref(false), recycleRows = ref<Row[]>([]), recycleError = ref(""), recycleLoading = ref(false);
+let deletionRequest = 0;
+const deletionTarget = ref<Row>(), deletionPreview = ref<Row>(), deletionLoading = ref(false), deletionError = ref("");
+async function loadRecycleBin() {
+  recycleLoading.value = true; recycleError.value = "";
+  const requestedSpace = space.value;
+  try { const rows = await request(`/recycle-bin?space_id=${encodeURIComponent(requestedSpace)}`); if (space.value === requestedSpace) recycleRows.value = rows; }
+  catch (reason) { recycleError.value = reason instanceof Error ? reason.message : String(reason); }
+  finally { recycleLoading.value = false; }
+}
+async function openRecycleBin() { recycleOpen.value = true; await loadRecycleBin(); }
+async function restoreDocument(row: Row) {
+  await run(async () => {
+    try {
+      await request("/actions/restore-document", { document_id: row.id, revision: row.revision });
+      await loadRecycleBin(); await refresh();
+      ElMessage.success(text("文档已恢复，请检查后重新发布。", "Document restored. Review it before publishing again."));
+    } catch (reason) { recycleError.value = reason instanceof Error ? reason.message : String(reason); }
+  });
+}
+async function openDocumentDeletion(row: Row) {
+  const requestId = ++deletionRequest;
+  deletionTarget.value = row; deletionPreview.value = undefined; deletionError.value = ""; deletionLoading.value = true;
+  try {
+    const preview = await request(`/documents/${encodeURIComponent(row.id)}/deletion-preview`);
+    if (requestId === deletionRequest && deletionTarget.value?.id === row.id) deletionPreview.value = preview;
+  } catch (reason) {
+    if (requestId === deletionRequest) deletionError.value = reason instanceof Error ? reason.message : String(reason);
+  } finally { if (requestId === deletionRequest) deletionLoading.value = false; }
+}
+async function deleteDocument() {
+  const target = deletionTarget.value, preview = deletionPreview.value;
+  if (!target || !preview || deletionLoading.value || preview.pending_tasks) return;
+  await run(async () => {
+    try {
+      await request("/actions/delete-document", { document_id: target.id, revision: preview.revision });
+      deletionTarget.value = undefined; selected.value = null;
+      await navigate("documents"); await refresh(); await loadInquiryHistory(); conversation.value?.reset();
+      ElMessage.success(text("文档已移入回收站", "Document moved to the recycle bin"));
+    } catch (reason) { deletionError.value = reason instanceof Error ? reason.message : String(reason); }
+  });
+}
 const selected = ref<Row | null>(null), version = ref(""), selectedPassage = ref("");
 const busy = ref(false), error = ref(""), ready = ref(false);
 const view = computed<View>(() => ["documents", "graph", "search", "terms", "objects", "governance"].includes(String(route.value.query.view)) ? route.value.query.view as View : "assistant");
@@ -94,13 +136,16 @@ async function selectInquiry(id: string) {
   if (!row) return;
   let context: Row = {};
   try { context = typeof row.context_json === "string" ? JSON.parse(row.context_json) : row.context_json ?? {}; } catch { /* Older records may not have structured evidence. */ }
-  const result = knowledgeAnswerSchema.safeParse({ status: context.status, sentences: context.sentences, route: row.route, recordId: row.id });
+  const deletedSources = new Set<string>(row.deleted_source_ids ?? []);
+  const sentences = context.sentences?.map((sentence: Row) => ({ ...sentence, citations: sentence.citations.map((citation: KnowledgeCitation) =>
+    deletedSources.has(citation.documentId ?? "") ? { ...citation, availability: "deleted" } : citation) }));
+  const result = knowledgeAnswerSchema.safeParse({ status: context.status, sentences, route: row.route, recordId: row.id });
   if (!await navigate("assistant")) return;
   selectedInquiry.value = id;
   conversation.value?.showRecord({ id, question: row.question, ...(result.success ? { answer: result.data } : { error: text("此历史记录缺少完整的来源信息，请重新提问获取当前依据。", "This record has no complete source context. Ask again for current evidence.") }) });
 }
 async function newInquiry() { if (!await navigate("assistant")) return; selectedInquiry.value = ""; conversation.value?.reset(); }
-async function openConversationCitation(source: KnowledgeCitation) { inlineCitation.value = true; conversation.value?.collapse(); await showAnswerCitation(source); }
+async function openConversationCitation(source: KnowledgeCitation) { if (source.availability === "deleted") { ElMessage.info(text("来源文档已删除，可在回收站恢复后查看。", "The source document was deleted. Restore it from the recycle bin to view it.")); return; } inlineCitation.value = true; conversation.value?.collapse(); await showAnswerCitation(source); }
 async function closeWorkspace() { if (await navigate("assistant")) { await nextTick(); conversation.value?.focus(); } }
 const pageTitle = computed(() => isReader.value ? selected.value!.document.title : view.value === "assistant" ? t("answerMode") : t(view.value));
 const pageDescription = computed(() => isReader.value ? `${typeLabel(selected.value!.document.document_type)} · ${stateLabel(selected.value!.document.state)}` : t(({ assistant: "answerEmpty", documents: "description", graph: "graphDescription", search: "searchDescription", terms: "termsDescription", objects: "objectsDescription", governance: "governanceDescription" } as const)[view.value]));
@@ -267,6 +312,7 @@ const processingSummary = computed(() => [
 function documentTask(id: string) { return latestDocumentTasks.value.get(id); }
 function openTaskPanel() { taskPanelOpen.value = true; }
 watch(space, () => {
+  recycleOpen.value = false; deletionTarget.value = undefined; recycleRows.value = [];
   if (props.embedded) return;
   ingestionTasks.value = []; knownTaskStates.clear(); taskError.value = "";
   if (taskTimer) clearTimeout(taskTimer);
@@ -437,8 +483,28 @@ function openSpace(row?: Row) {
   spaceDraft.value = { title: row?.title ?? "", scope_type: row ? row.scope_type ?? "legacy" : "personal", organization_id: row?.organization_id ?? "", include_descendants: String(row?.include_descendants) === "true", access_json: list(row?.access_json), document_ids: list(row?.document_ids) };
   showDialog("space");
 }
+async function deleteSpace() {
+  const target = editingSpace.value;
+  if (!target?.can_delete || busy.value) return;
+  if (governancePanel.value && !await governancePanel.value.beforeLeave()) return;
+  const message = target.scope_type === "scenario"
+    ? text(`删除“${target.title}”后，该场景知识范围将不可用。来源知识空间及其文档不受影响。未保存的设置将被丢弃。`, `After deleting “${target.title}”, this scenario scope will be unavailable. Source knowledge spaces and documents are unaffected. Unsaved settings will be discarded.`)
+    : text(`删除“${target.title}”后，成员和智能体将无法再访问其中的文档、问答及检索结果。底层记录保留用于审计，界面暂不支持恢复。未保存的设置将被丢弃。`, `After deleting “${target.title}”, members and agents will no longer be able to access its documents, questions or search results. Records are retained for audit; restoration is not available in the interface. Unsaved settings will be discarded.`);
+  if (!await confirmDanger(message, text("删除知识空间", "Delete knowledge space"), {
+    confirmButtonText: text("删除知识空间", "Delete knowledge space"), cancelButtonText: t("cancel"),
+  })) return;
+  await run(async () => {
+    await request("/actions/delete-space", { id: target.id, revision: target.revision });
+    dialog.value = null;
+    selected.value = null;
+    space.value = "";
+    await refresh();
+    await changeSpace(space.value);
+    ElMessage.success(text("知识空间已删除", "Knowledge space deleted"));
+  });
+}
 function openUpload(target = "") {
-  if (!canUpload.value) { ElMessage.info(text("请在可维护的来源知识库中上传文档。", "Upload documents in a source knowledge base where you can contribute.")); return; }
+  if (!canUpload.value) { ElMessage.info(text("请在可维护的来源知识空间中上传文档。", "Upload documents in a source knowledge space where you can contribute.")); return; }
   chunking.value = knowledgeChunkingSchema.parse({});
   chunkPreset.value = "";
   preview.value = []; previewError.value = ""; previewFile.value = 0; reprocessVersion.value = "";
@@ -489,6 +555,8 @@ async function refresh() {
     try { await request("/spaces/personal", {}); spaces.value = await request("/spaces"); }
     catch { /* Existing read-only members can still use their shared knowledge spaces. */ }
   }
+  spaces.value = spaces.value.map(item => item.can_delete === false && item.title === "我的知识库"
+    ? { ...item, title: text("我的知识空间", "My knowledge space") } : item);
   spaces.value.sort((a, b) => Number(b.scope_type === "personal" && String(b.owner_id) === String(user?.userId ?? user?.id)) - Number(a.scope_type === "personal" && String(a.owner_id) === String(user?.userId ?? user?.id)));
   if (!spaces.value.some(row => row.id === space.value)) space.value = spaces.value[0]?.id ?? "";
   if (space.value) [documents.value, terms.value] = await Promise.all([request(`/documents?space_id=${encodeURIComponent(space.value)}`), request(`/terms?space_id=${encodeURIComponent(space.value)}`)]);
@@ -645,13 +713,21 @@ const actions = computed<PlatformPageAction[]>(() => isReader.value ? [
   ...(space.value && view.value === "terms" ? [{ id: "term", label: t("addTerm"), icon: Plus, primary: true, onClick: () => openTerm() }] : []),
 ]);
 const more = computed<PlatformPageAction[]>(() => isReader.value ? [
-  { id: "move", label: text("移动到知识库", "Move to knowledge base"), onClick: () => { moveTarget.value = ""; moveOpen.value = true; } },
-  ...(canUpload.value ? [{ id: "reprocess", label: text("重新分段", "Reprocess chunks"), onClick: openReprocess }] : []),
+  { id: "version", icon: FilePlus2, label: t("newVersion"), onClick: () => openUpload(selected.value!.document.id) },
+  ...(canUpload.value ? [{ id: "reprocess", icon: Scissors, label: text("重新分段", "Reprocess chunks"), onClick: openReprocess }] : []),
   ...(canUpload.value && ["failed", "restricted"].includes(currentVersion.value?.enhancement_state) && currentVersionState.value === "indexed"
-    ? [{ id: "retry-enhancement", label: text("重试本体增强", "Retry ontology enrichment"), onClick: () => run(retryEnhancement) }] : []),
-  { id: "version", label: t("newVersion"), onClick: () => openUpload(selected.value!.document.id) },
-  { id: "offline", label: t("takeOffline"), danger: true, disabled: busy.value || selected.value!.document.state !== "active", onClick: () => run(() => lifecycle("offline")) },
-] : [...(view.value === "documents" && space.value ? [{ id: "index-status", label: text("索引状态", "Index status"), onClick: showIndexStatus }] : []), { id: "sync-model", label: t("syncModel"), onClick: () => run(async () => { await request("/refresh-model", {}); ElMessage.success(t("modelSynced")); }) }]);
+    ? [{ id: "retry-enhancement", icon: Sparkles, label: text("重试本体增强", "Retry ontology enrichment"), onClick: () => run(retryEnhancement) }] : []),
+  { id: "move", icon: FolderInput, label: text("移动到知识空间", "Move to knowledge space"), onClick: () => { moveTarget.value = ""; moveOpen.value = true; } },
+  { id: "offline", icon: CircleMinus, label: t("takeOffline"), danger: true, disabled: busy.value || selected.value!.document.state !== "active", onClick: () => run(() => lifecycle("offline")) },
+  ...(selected.value!.document.can_delete ? [{ id: "delete-document", icon: Trash2, label: text("删除文档", "Delete document"), danger: true, disabled: busy.value, onClick: () => openDocumentDeletion(selected.value!.document) }] : []),
+] : [
+  ...(view.value === "documents" && space.value ? [
+    { id: "index-status", label: text("索引状态", "Index status"), icon: Database, onClick: showIndexStatus },
+    { id: "recycle-bin", label: text("回收站", "Recycle bin"), icon: Trash2, onClick: openRecycleBin },
+  ] : []),
+  { id: "sync-model", label: t("syncModel"), icon: Network, dividerBefore: view.value === "documents" && !!space.value,
+    onClick: () => run(async () => { await request("/refresh-model", {}); ElMessage.success(t("modelSynced")); }) },
+]);
 onMounted(async () => { if (props.embedded) return; await run(async () => { await refresh(); if (typeof route.value.query.documentId === "string") await loadDocument(route.value.query.documentId, typeof route.value.query.passageId === "string" ? route.value.query.passageId : undefined, typeof route.value.query.versionId === "string" ? route.value.query.versionId : undefined); }); ready.value = true; void loadInquiryHistory(); await pollTasks(true); });
 
 // Citation navigation owns its load so a newer click cannot be dropped by an earlier request.
@@ -775,14 +851,16 @@ watch(citationTab, async () => { await nextTick(); scrollToPassage(); });
         <template v-if="indexStatus">
           <dl class="index-status-data">
             <dt>{{ text('向量模型', 'Embedding model') }}</dt><dd>{{ indexStatus.model }}</dd>
-            <dt>{{ text('已索引片段', 'Indexed chunks') }}</dt><dd class="index-status-count">{{ indexStatus.indexed }} / {{ indexStatus.passages }}</dd>
+            <dt>{{ text('已索引 / 可向量化片段', 'Indexed / eligible chunks') }}</dt><dd class="index-status-count">{{ indexStatus.indexed }} / {{ indexStatus.eligible ?? indexStatus.passages }}</dd>
+            <template v-if="indexStatus.blockedByPolicy"><dt>{{ text('受策略限制的片段', 'Policy-restricted chunks') }}</dt><dd>{{ indexStatus.blockedByPolicy }}</dd></template>
           </dl>
+          <el-alert v-if="indexStatus.blockedByPolicy" type="info" :closable="false" show-icon :title="text('部分片段因标签策略不允许发送给当前模型，仍可使用关键词检索。重建索引不会解除此限制。', 'Label policies prevent sending some chunks to the current model. Keyword search remains available; rebuilding does not change this policy.')" />
           <p v-if="indexStatus.needsRebuild">{{ text('部分段落缺少当前模型的向量索引，检索可能使用关键词。', 'Some passages lack vectors for the current model. Retrieval may use keywords.') }}</p>
         </template>
       </div>
       <template #footer>
         <el-button :disabled="indexBusy" @click="loadIndexStatus()">{{ t('refresh') }}</el-button>
-        <el-button v-if="currentSpace?.access_role === 'manager'" :loading="indexBusy" type="primary" @click="loadIndexStatus(true)">{{ text('重建索引', 'Rebuild index') }}</el-button>
+        <el-button v-if="currentSpace?.access_role === 'manager'" :disabled="indexStatus?.eligible === 0" :loading="indexBusy" type="primary" @click="loadIndexStatus(true)">{{ text('重建索引', 'Rebuild index') }}</el-button>
       </template>
     </el-dialog>
     <el-drawer v-if="!embedded" v-model="taskPanelOpen" :title="t('processingTasks')" size="min(440px, 100vw)" class="episteme-tasks" append-to-body>
@@ -818,14 +896,14 @@ watch(citationTab, async () => { await nextTick(); scrollToPassage(); });
       <el-form label-position="top" class="dialog-stack">
         <el-form-item :label="text('选择智能体', 'Select an agent')"><el-select v-model="agentScopeId" :aria-label="text('选择智能体', 'Select an agent')" filterable @change="selectAgentScope"><el-option v-for="agent in agentOptions" :key="agent.id" :value="agent.id" :label="agent.name" /></el-select></el-form-item>
         <el-form-item :label="text('知识范围', 'Knowledge scope')"><el-select v-model="agentScopeIds" multiple filterable :aria-label="text('知识范围', 'Knowledge scope')"><el-option v-for="item in spaces" :key="item.id" :value="item.id" :label="item.title" /></el-select></el-form-item>
-        <p class="form-hint">{{ text('仅列出你可编辑的智能体。保存将替换其知识范围；留空表示使用执行用户可读的全部知识库。', 'Only editable agents are listed. Saving replaces their knowledge scope; an empty selection uses all bases readable by the executing user.') }}</p>
+        <p class="form-hint">{{ text('仅列出你可编辑的智能体。保存将替换其知识范围；留空表示使用执行用户可读的全部知识空间。', 'Only editable agents are listed. Saving replaces their knowledge scope; an empty selection uses all spaces readable by the executing user.') }}</p>
       </el-form>
       <template #footer><el-button @click="agentScopeOpen = false">{{ t('cancel') }}</el-button><el-button type="primary" :disabled="!agentScopeId" :loading="busy" @click="saveAgentScope">{{ t('save') }}</el-button></template>
     </el-dialog>
-    <el-dialog v-model="moveOpen" :title="text('移动到知识库', 'Move to knowledge base')" width="480px" class="episteme-dialog" :close-on-click-modal="false">
+    <el-dialog v-model="moveOpen" :title="text('移动到知识空间', 'Move to knowledge space')" width="480px" class="episteme-dialog" :close-on-click-modal="false">
       <div class="dialog-stack">
-        <p class="form-hint">{{ text('移动后，文档及其版本、段落将继承目标知识库的访问权限。', 'The document, versions and passages will inherit the destination access.') }}</p>
-        <el-select v-model="moveTarget" :aria-label="text('目标知识库', 'Destination knowledge base')"><el-option v-for="item in writableSpaces.filter(item => item.id !== selected?.document.space_id)" :key="item.id" :value="item.id" :label="item.title" /></el-select>
+        <p class="form-hint">{{ text('移动后，文档及其版本、段落将继承目标知识空间的访问权限。', 'The document, versions and passages will inherit the destination access.') }}</p>
+        <el-select v-model="moveTarget" :aria-label="text('目标知识空间', 'Destination knowledge space')"><el-option v-for="item in writableSpaces.filter(item => item.id !== selected?.document.space_id)" :key="item.id" :value="item.id" :label="item.title" /></el-select>
       </div>
       <template #footer><el-button @click="moveOpen = false">{{ t('cancel') }}</el-button><el-button type="primary" :loading="busy" :disabled="!moveTarget" @click="moveSelectedDocument">{{ t('save') }}</el-button></template>
     </el-dialog>
@@ -838,7 +916,32 @@ watch(citationTab, async () => { await nextTick(); scrollToPassage(); });
       </div>
       <template #footer><el-button :disabled="busy" @click="discardDialog">{{ t('cancel') }}</el-button><el-button :disabled="busy" @click="run(() => saveLinkReview('rejected'))">{{ t('reject') }}</el-button><el-button type="primary" :loading="busy" :disabled="!linkClass || !linkObject" @click="run(() => saveLinkReview('confirmed'))">{{ t('confirmed') }}</el-button></template>
     </el-dialog>
-    <el-dialog v-if="!embedded" :model-value="!!dialog" :title="dialog === 'space' ? (editingSpace ? text('知识库权限与范围', 'Knowledge access and scope') : text('新建知识库', 'New knowledge base')) : dialog === 'upload' ? reprocessVersion ? text('重新分段', 'Reprocess chunks') : t(uploadTarget ? 'newVersion' : 'upload') : dialog === 'metadata' ? t('edit') : t(editingTermId ? 'editTerm' : 'addTerm')" width="640px" align-center class="episteme-dialog episteme-overlay" :close-on-click-modal="false" :close-on-press-escape="!busy" :show-close="!busy" :before-close="beforeDialogClose" destroy-on-close>
+    <el-dialog v-if="!embedded" v-model="recycleOpen" :title="text('文档回收站', 'Document recycle bin')" width="760px" align-center class="episteme-dialog episteme-overlay document-recycle-dialog" :close-on-click-modal="false">
+      <div class="dialog-stack">
+        <el-alert :title="text('恢复后文档保持草稿或下线状态，检查后再发布。', 'Restored documents stay in draft or offline until reviewed and published.')" type="info" :closable="false" />
+        <el-alert v-if="recycleError" :title="recycleError" type="error" :closable="false" />
+        <el-table v-loading="recycleLoading" :data="recycleRows" :empty-text="text('回收站为空', 'The recycle bin is empty')">
+          <el-table-column prop="title" :label="t('title')" min-width="180" />
+          <el-table-column :label="text('删除时间', 'Deleted at')" min-width="150"><template #default="{ row }">{{ row.deleted_at ? new Date(row.deleted_at).toLocaleString() : '—' }}</template></el-table-column>
+          <el-table-column width="90"><template #default="{ row }"><el-button text type="primary" :icon="RotateCcw" :disabled="busy" @click="restoreDocument(row)">{{ text('恢复', 'Restore') }}</el-button></template></el-table-column>
+        </el-table>
+      </div>
+      <template #footer><el-button :disabled="recycleLoading || busy" @click="loadRecycleBin">{{ t('refresh') }}</el-button><el-button @click="recycleOpen = false">{{ text('关闭', 'Close') }}</el-button></template>
+    </el-dialog>
+    <el-dialog v-if="!embedded" :model-value="!!deletionTarget" :title="text('删除文档', 'Delete document')" width="560px" align-center class="episteme-dialog episteme-overlay document-delete-dialog" :close-on-click-modal="false" :close-on-press-escape="!busy" :show-close="!busy" @close="deletionTarget = undefined">
+      <div v-loading="deletionLoading" class="dialog-stack">
+        <p class="deletion-title">{{ deletionTarget?.title }}</p>
+        <el-alert :title="text('文档将移入回收站，不再用于检索和智能体问答。历史引用会标记来源已删除，可恢复文档后查看。', 'The document will move to the recycle bin and leave retrieval and agent answers. Historical citations will mark the deleted source; restore the document to view it.')" type="warning" :closable="false" />
+        <el-alert v-if="deletionError" :title="deletionError" type="error" :closable="false" />
+        <template v-if="deletionPreview">
+          <div class="deletion-references"><span>{{ text('当前可见关联', 'Visible references') }}</span><span>{{ text('问答', 'Questions') }} {{ deletionPreview.references.qa }}</span><span>{{ text('知识文章', 'Articles') }} {{ deletionPreview.references.article }}</span><span>{{ text('提案', 'Proposals') }} {{ deletionPreview.references.proposal }}</span><span>{{ text('场景范围', 'Scenario scopes') }} {{ deletionPreview.references.scenario }}</span><span>{{ text('已采纳事实', 'Adopted facts') }} {{ deletionPreview.references.adopted }}</span></div>
+          <p class="form-hint">{{ text('已采纳的业务事实保留，需在知识治理中单独检查。', 'Adopted business facts are retained and should be reviewed separately in knowledge governance.') }}</p>
+          <el-alert v-if="deletionPreview.pending_tasks" :title="text('文档仍有处理任务，请等待任务结束或取消后重试。', 'Processing is still running. Wait for completion or cancel the task before deleting.')" type="error" :closable="false" />
+        </template>
+      </div>
+      <template #footer><el-button :disabled="busy" autofocus @click="deletionTarget = undefined">{{ t('cancel') }}</el-button><el-button type="danger" :icon="Trash2" :loading="busy" :disabled="deletionLoading || !deletionPreview || !!deletionPreview.pending_tasks" @click="deleteDocument">{{ text('移入回收站', 'Move to recycle bin') }}</el-button></template>
+    </el-dialog>
+    <el-dialog v-if="!embedded" :model-value="!!dialog" :title="dialog === 'space' ? (editingSpace ? text('知识空间权限与范围', 'Knowledge space access and scope') : text('新建知识空间', 'New knowledge space')) : dialog === 'upload' ? reprocessVersion ? text('重新分段', 'Reprocess chunks') : t(uploadTarget ? 'newVersion' : 'upload') : dialog === 'metadata' ? t('edit') : t(editingTermId ? 'editTerm' : 'addTerm')" width="640px" align-center class="episteme-dialog episteme-overlay" :close-on-click-modal="false" :close-on-press-escape="!busy" :show-close="!busy" :before-close="beforeDialogClose" destroy-on-close>
       <el-alert v-if="error" :title="error" type="error" :closable="false" class="dialog-error" />
       <el-form label-position="top" :disabled="busy" class="dialog-stack" @submit.prevent="run(saveDialog)">
         <KnowledgeSpaceFields v-if="dialog === 'space'" v-model="spaceDraft" :request="request" :existing="!!editingSpace" />
@@ -857,12 +960,20 @@ v-if="uploadQuality" :quality="uploadQuality.quality" :passages="uploadQuality.p
         <template v-else-if="dialog === 'metadata'"><el-alert v-if="metadataDocument && documentDeadlines(metadataDocument).length" class="metadata-deadline-hint" :title="t('reviewDates')" :description="t('reviewReminderHint')" type="warning" show-icon :closable="false" /><DocumentFields v-model="metadata" /></template>
         <template v-else-if="dialog === 'term'"><el-form-item :label="t('term')" required><el-input v-model="term.text" maxlength="200" /></el-form-item><div class="form-grid"><el-form-item :label="t('termKind')"><el-select v-model="term.target_kind" @change="term.target_id = ''"><el-option :label="t('object')" value="object" /><el-option :label="t('objectType')" value="type" /><el-option :label="t('attribute')" value="property" /></el-select></el-form-item><el-form-item :label="t('language')"><el-select v-model="term.language" filterable allow-create><el-option label="中文" value="zh" /><el-option label="English" value="en" /></el-select></el-form-item></div><ObjectPicker v-model:class-name="term.target_class" v-model:object-id="term.target_id" v-model:property-name="term.target_id" :require-object="term.target_kind === 'object'" :show-property="term.target_kind === 'property'" :require-property="term.target_kind === 'property'" @error="error = $event" /></template>
       </el-form>
-      <template #footer><el-button :disabled="busy" @click="discardDialog">{{ t('cancel') }}</el-button><el-button type="primary" :loading="busy" :disabled="dialog === 'upload' && !files.length && !reprocessVersion" @click="run(saveDialog)">{{ busy && dialog === 'upload' ? t('uploadingFile') : reprocessVersion && dialog === 'upload' ? text('创建新版本', 'Create new version') : t(dialog === 'upload' ? 'upload' : 'save') }}</el-button></template>
+      <template #footer><div class="knowledge-dialog-footer"><el-button v-if="dialog === 'space' && editingSpace?.can_delete" class="space-delete" type="danger" plain :icon="Trash2" :disabled="busy" @click="deleteSpace">{{ text('删除知识空间', 'Delete knowledge space') }}</el-button><span v-else-if="dialog === 'space' && editingSpace?.can_delete === false" class="space-protected">{{ text('默认“我的知识空间”不能删除', 'The default personal knowledge space cannot be deleted') }}</span><div class="knowledge-dialog-actions"><el-button :disabled="busy" @click="discardDialog">{{ t('cancel') }}</el-button><el-button type="primary" :loading="busy" :disabled="dialog === 'upload' && !files.length && !reprocessVersion" @click="run(saveDialog)">{{ busy && dialog === 'upload' ? t('uploadingFile') : reprocessVersion && dialog === 'upload' ? text('创建新版本', 'Create new version') : t(dialog === 'upload' ? 'upload' : 'save') }}</el-button></div></div></template>
     </el-dialog>
   </div></main>
 </template>
 
 <style scoped>
+.deletion-title { margin: 0; font-weight: var(--font-medium); overflow-wrap: anywhere; }
+.deletion-references { display: flex; flex-wrap: wrap; gap: var(--spacing-sm) var(--spacing-lg); font-size: var(--text-sm); }
+
+.knowledge-dialog-footer { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: var(--spacing-md); flex-wrap: wrap; }
+.knowledge-dialog-actions { margin-inline-start: auto; display: flex; gap: var(--spacing-sm); }
+.knowledge-dialog-actions :deep(.el-button + .el-button) { margin-inline-start: 0; }
+.space-protected { max-width: 100%; color: var(--el-text-color-secondary); font-size: var(--text-xs); text-align: start; }
+
 .knowledge-home-error { position: absolute; inset: 58px var(--spacing-xl) auto; z-index: 3; width: auto; }
 .knowledge-stage { display: flex; flex: 1; min-width: 0; min-height: 0; position: relative; background: var(--el-bg-color); }
 .knowledge-stage > .knowledge-conversation { container-type: inline-size; }

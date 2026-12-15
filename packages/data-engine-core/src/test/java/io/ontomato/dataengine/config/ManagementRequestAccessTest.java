@@ -86,6 +86,7 @@ import io.ontomato.dataengine.service.authorization.AuthorizationTypes.Verb;
 import io.ontomato.dataengine.service.impl.WorkflowMetricGenerator;
 import io.ontomato.dataengine.service.impl.WorkflowServiceImpl;
 import io.ontomato.dataengine.service.sys.bean.UserDetail;
+import io.ontomato.dataengine.service.sys.panel.PermissionPolicyObjectForm;
 import io.ontomato.dataengine.service.sys.panel.RoleGovernancePanelSvc;
 import io.ontomato.dataengine.service.vector.VectorRebuildService;
 import io.ontomato.dataengine.service.vector.VectorRebuildStatus;
@@ -130,6 +131,7 @@ class ManagementRequestAccessTest {
     private final MemberPlatformAccessQuery platformAccess = mock(MemberPlatformAccessQuery.class);
     private final MemberPrincipalDirectory principalDirectory = mock(MemberPrincipalDirectory.class);
     private final RoleGovernancePanelSvc rolePanel = mock(RoleGovernancePanelSvc.class);
+    private final PermissionPolicyObjectForm objectForm = mock(PermissionPolicyObjectForm.class);
     private Set<String> granted = Set.of();
     private List<ObjectGrant> objectGrants = List.of();
     private boolean administrator;
@@ -251,7 +253,8 @@ class ManagementRequestAccessTest {
         ReflectionTestUtils.setField(workflowController, "management", management);
         var policyConfiguration = new PolicyConfigurationController(
                 new AuthorizationPolicies(policies, operations, authorization, mock(ActionDao.class), mock(AdminService.class), null, null, null),
-                authorization, identity, new PostPermissionSvcImpl(policyRows, dataRules, mock(ParameterizedRowPermissionSvc.class)));
+                authorization, identity, new PostPermissionSvcImpl(policyRows, dataRules, mock(ParameterizedRowPermissionSvc.class)),
+                objectForm);
         var directoryController = new PrincipalDirectoryController(identity, principalDirectory);
         var governanceController = new GovernancePanelController(null, rolePanel, null, null, null, null);
         StandaloneMockMvcBuilder builder = MockMvcBuilders
@@ -367,6 +370,22 @@ class ManagementRequestAccessTest {
 
         body(withJson(post("/panel/governance/roles/record"), "{\"id\":\"r1\"}"), 403);
         verifyNoInteractions(rolePanel);
+    }
+
+    @Test
+    void policyReadersCanFindPublishedActionsInTheirDomainWithoutReadingDefinitions() throws Exception {
+        current = user("d1");
+        String path = "/platform/governance/policy-configuration/action-catalog";
+        body(get(path), 403);
+        verifyNoInteractions(objectForm);
+
+        granted = Set.of(AuthorizationPolicies.READ);
+        when(objectForm.actionCatalog("d1")).thenReturn(List.of(
+                new PermissionPolicyObjectForm.CatalogItem("approve", "Approve order", "Order")));
+        mvc.perform(get(path)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].id").value("approve"))
+                .andExpect(jsonPath("$.data[0].name").value("Approve order"))
+                .andExpect(jsonPath("$.data[0].targetClass").value("Order"));
     }
 
     @Test
@@ -714,7 +733,7 @@ class ManagementRequestAccessTest {
     void retrieverModelUsesObjectAuthorizationWhileModelingTasksUseManagement() throws Exception {
         current = user("d1");
         var retrieverId = io.ontomato.dataengine.service.agent.OntologyAgentStore.RETRIEVER;
-        var taskId = io.ontomato.dataengine.service.agent.ActionCreationService.AGENT;
+        var taskId = io.ontomato.dataengine.service.agent.OntologyGenerationService.agentId("explain");
         var subject = new SubjectContext(new VerifiedIdentity("d1", "u1", CredentialLimit.UNRESTRICTED),
                 null, Map.of(), Set.of(), Set.of());
         when(retrieverAccess.subject(any())).thenReturn(subject);

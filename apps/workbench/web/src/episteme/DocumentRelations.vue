@@ -42,7 +42,7 @@ async function save(relation?: KnowledgeDocumentRelation) {
 </script>
 <template>
   <section v-loading="loading" class="direct-relations" :aria-label="text('文档间关系', 'Document relationships')">
-    <header><div><h3><Link2 :size="16" />{{ text('文档间关系', 'Document relationships') }}</h3><p>{{ text('手动关联同一知识库中的文档，引用方向按来源 → 目标记录。', 'Link documents in this knowledge base. Direction is recorded from source to target.') }}</p></div><el-button :disabled="busy" @click="create"><Plus :size="14" />{{ text('添加关系', 'Add relationship') }}</el-button></header>
+    <header><div><h3><Link2 :size="16" />{{ text('文档间关系', 'Document relationships') }}</h3><p>{{ text('手动关联同一知识空间中的文档，引用方向按来源 → 目标记录。', 'Link documents in this knowledge space. Direction is recorded from source to target.') }}</p></div><el-button :disabled="busy" @click="create"><Plus :size="14" />{{ text('添加关系', 'Add relationship') }}</el-button></header>
     <el-alert v-if="error && !open" :title="error" type="error" :closable="false" />
     <div v-for="relation in relations" :key="relation.id" class="relation-row">
       <div class="relation-path"><button @click="emit('open', relation.sourceId)">{{ relation.sourceTitle }}</button><el-tag size="small" effect="plain">{{ kinds[relation.kind] }}</el-tag><ArrowRight :size="14" /><button @click="emit('open', relation.targetId)">{{ relation.targetTitle }}</button><p v-if="relation.note">{{ relation.note }}</p></div>

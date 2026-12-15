@@ -53,7 +53,7 @@ epistemeRouter.post("/refresh-model", wrap(async (req, res) => { res.json(await 
 epistemeRouter.post("/install", wrap(async (req, res) => { res.json(await epistemePost(caller(req), "install", {})); }));
 epistemeRouter.post("/spaces/personal", wrap(async (req, res) => {
   const current = caller(req);
-  res.json(await knowledgeAction(current, "save-space", { title: "我的知识库", scope_type: "personal", ensure_personal: true, labels: [] }, `personal:${current.userId}`));
+  res.json(await knowledgeAction(current, "save-space", { title: "我的知识空间", scope_type: "personal", ensure_personal: true, labels: [] }, `personal:${current.userId}`));
 }));
 epistemeRouter.get("/scope-documents", wrap(async (req, res) => {
   res.json((await queryKnowledge(caller(req), "document")).map(row => ({ id: row.id, title: row.title, space_id: row.space_id })));
@@ -87,6 +87,12 @@ epistemeRouter.get("/documents", wrap(async (req, res) => {
       .some(value => typeof value === "string" && value.length > 0 && Date.parse(value) <= now);
     return { ...document, title: readableFilename(String(document.title)), review_due: overdue, review_assigned_to_me: overdue && document.owner_id === current.userId };
   }));
+}));
+epistemeRouter.get("/recycle-bin", wrap(async (req, res) => {
+  res.json(await epistemePost(caller(req), "recycle-bin", { space_id: z.string().min(1).parse(req.query.space_id) }));
+}));
+epistemeRouter.get("/documents/:id/deletion-preview", wrap(async (req, res) => {
+  res.json(await epistemePost(caller(req), "document-deletion-preview", { document_id: z.string().min(1).parse(req.params.id) }));
 }));
 epistemeRouter.get("/documents/:id", wrap(async (req, res) => {
   const c = caller(req), id = String(req.params.id);

@@ -1,5 +1,25 @@
 [
   {
+    "key": "Episteme.errors.EPISTEME_DOCUMENT_DELETED",
+    "value": "The document was deleted. Restore it from the recycle bin first"
+  },
+  {
+    "key": "Episteme.errors.EPISTEME_DOCUMENT_PROCESSING",
+    "value": "Document processing is still running. Wait for completion or cancel the task before retrying"
+  },
+  {
+    "key": "Episteme.errors.EPISTEME_TASK_STATUS_UNAVAILABLE",
+    "value": "Cannot verify document task status. Deletion is blocked; try again later"
+  },
+  {
+    "key": "Episteme.errors.EPISTEME_DEFAULT_SPACE_PROTECTED",
+    "value": "Die persönliche Standard-Wissensdatenbank kann nicht gelöscht werden"
+  },
+  {
+    "key": "Episteme.errors.EPISTEME_SPACE_REVISION_CHANGED",
+    "value": "Dieser Wissensbereich wurde geändert. Aktualisieren Sie die Seite und versuchen Sie es erneut"
+  },
+  {
     "key": "panels.modelSettings.modelCount",
     "value": "{count} Modelle"
   },
@@ -122,10 +142,6 @@
   {
     "key": "panels.modelSettings.fields.defaultRole",
     "value": "Standardrolle"
-  },
-  {
-    "key": "panels.agentDefinition.actionCreationName",
-    "value": "Action-Erstellung im Dialog"
   },
   {
     "key": "panels.agentDefinition.actionName",
@@ -1720,6 +1736,14 @@
     "value": "Zeit-Array"
   },
   {
+    "key": "PanelForm.parameter.type.object",
+    "value": "Objekt"
+  },
+  {
+    "key": "PanelForm.parameter.type.objectArray",
+    "value": "Objekt-Array"
+  },
+  {
     "key": "PanelForm.parameter.type.file",
     "value": "Datei"
   },
@@ -1858,14 +1882,6 @@
   {
     "key": "OntologyAgent.governance.description",
     "value": "Geschäftswissen prüfen und Empfehlungen speichern"
-  },
-  {
-    "key": "OntologyAgent.action.name",
-    "value": "Aktion erstellen"
-  },
-  {
-    "key": "OntologyAgent.action.description",
-    "value": "Beschreiben Sie im Gespräch eine schreibende Aktion. Der Agent entwirft und testet sie."
   },
   {
     "key": "OntologyAgent.useDenied",
@@ -2898,6 +2914,50 @@
   {
     "key": "PanelForm.error.valueTooLong",
     "value": "Darf höchstens {max} Zeichen enthalten."
+  },
+  {
+    "key": "PanelForm.error.parameterType.unsupported",
+    "value": "Nicht unterstützter Parametertyp."
+  },
+  {
+    "key": "PanelForm.error.parameterValue.required",
+    "value": "Ein Parameterwert ist erforderlich."
+  },
+  {
+    "key": "PanelForm.error.parameterValue.string",
+    "value": "Muss eine Zeichenkette sein."
+  },
+  {
+    "key": "PanelForm.error.parameterValue.number",
+    "value": "Muss eine Zahl sein."
+  },
+  {
+    "key": "PanelForm.error.parameterValue.time",
+    "value": "Muss eine Zeitzeichenkette sein."
+  },
+  {
+    "key": "PanelForm.error.parameterValue.stringArray",
+    "value": "Muss ein Zeichenketten-Array sein."
+  },
+  {
+    "key": "PanelForm.error.parameterValue.numberArray",
+    "value": "Muss ein Zahlen-Array sein."
+  },
+  {
+    "key": "PanelForm.error.parameterValue.timeArray",
+    "value": "Muss ein Zeit-Array sein."
+  },
+  {
+    "key": "PanelForm.error.parameterValue.object",
+    "value": "Muss ein JSON-Objekt sein."
+  },
+  {
+    "key": "PanelForm.error.parameterValue.objectArray",
+    "value": "Muss ein JSON-Array aus Objekten sein."
+  },
+  {
+    "key": "PanelForm.error.parameterValue.file",
+    "value": "Muss ein Dateiobjekt sein."
   },
   {
     "key": "Action.trialMissingSampleData",
