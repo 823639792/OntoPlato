@@ -600,6 +600,14 @@ async function assetCommand(api, prefix, argv) {
     return;
   }
   if (sub === "get") {
+    if (rest[0] === "--name") {
+      if (rest.length !== 2 || !rest[1].trim()) die("get --name requires one published name");
+      const { data } = await requestJson(api, "POST", `/${prefix}/queryList`, { status: "PUBLISHED" });
+      const matches = data.filter((item) => item.name === rest[1]);
+      if (!matches.length) die(`No visible published ${prefix} named "${rest[1]}".`);
+      if (matches.length > 1) die(`Multiple matches. Use get <id>: ${JSON.stringify(matches.map((item) => item.id))}`);
+      return print(matches[0]);
+    }
     if (rest[0] == null) die(`${prefix} get requires an id`);
     printData(
       await requestJson(api, "POST", `/${prefix}/queryById`, { id: rest[0] })
@@ -652,14 +660,14 @@ function usage() {
   metric-view generate [--save] <definition JSON or @file>
   metric-view execute <id> [<param json|@file>] [--binding <id>]
   metric-view find <class> [<question>]
-  metric-view get <id>
+  metric-view get <id> | get --name <published name>
   metric-view save <json|@file>
   metric-view publish <id> [--access self|domain|policy:<policyId>]   # optional; defaults to self on first publication
   metric-view delete <id>
   action context
   action trial <id> [--sample <json|@file>] [--parameters <json|@file>]
   action find <class> [<question>]
-  action get <id>
+  action get <id> | get --name <published name>
   action save <json|@file>
   action publish <id>
   action retire <id>
