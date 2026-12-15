@@ -19,13 +19,15 @@ OntoPlato 是本体平台：它描述一个业务领域，并用这套共同语�
 - [权限体系配置指南](references/permission-guide.md)：面向管理员的组织、岗位、授权与 API Key 配置手册；
 - [用户属性行权限操作手册](references/user-attribute-row-permissions.md)：动态参数行权限规则与排查。
 
-用户说清谁能做什么、涉及哪些数据后，直接查现状、办理并回读。自行匹配角色、策略和操作。不要求用户选策略类型、重复确认或手动提交。只在受众、目标或范围仍有歧义时，用业务语言问缺的那一项。用户只问现状时只读。
+只问影响结果、现有信息也无法确定的业务条件。用户只问现状时只读。要求办理且接收者、目标和范围明确时直接办，自行定位，不让用户选择策略类型、重复确认或手动提交。
 
 ## 直接办理动作和接口授权
 
 先分清用户要配置独立动作还是流程待办。待办由流程步骤和实际承办人决定，按 `ontoplato-workflow-admin` 或 `ontoplato-workflow-operator` 处理。不要给待办补独立执行权。
 
-使用 `node <this-skill>/scripts/permission.mjs`，平台内脚本沿用本轮身份，平台外使用 `ONTOMATO_URL` 加 `ONTOMATO_TK` 或 `ONTOMATO_API_KEY`。参数使用名称或 ID。按需选一条命令，用户明确要求办理时直接执行。
+使用 `node <this-skill>/scripts/permission.mjs`，平台内沿用本轮身份，平台外用 `ONTOMATO_URL` 加 `ONTOMATO_TK` 或 `ONTOMATO_API_KEY`。角色、策略、动作都能按准确名称或 ID 定位。
+
+**按目的选命令，下面的示例彼此独立。** 只查现状用 `inspect`。增加用 `grant`，撤销用 `revoke`。两条写命令已包含定位、读取原授权、仅增减指定项和回读。参数齐全时直接运行一次。只在缺参数时查目录，动作名不确定用 `actions`，缺字段名用 `fields`，缺接口操作 ID 用 `operations`。
 
 ```sh
 node <this-skill>/scripts/permission.mjs actions "审批订单"
@@ -39,7 +41,8 @@ node <this-skill>/scripts/permission.mjs grant --role "流程设计者" --operat
 
 - 只给某角色时传 `--role`。脚本读取角色策略及全域来源，必要时创建并关联独享策略，撤销只改独享来源。用户点名改某策略时才用 `--policy`，注意它会影响全部关联角色。`--everyone` 只用于明确面向本域全员的授权。
 - 执行权用 `--scope`，编辑权用 `--edit`，互不替代。仅在明确要求全部记录时用 `all`。组织范围 `self_organization`、`self_subtree`、`self_descendants` 和个人范围 `initiated_by_self`、`assigned_to_self` 要从 `fields` 查目标字段。角色经多个组织生效时，不能把本部门解释为固定的单个部门。无法判断按哪个业务字段划分时再问。
-- `inspect` 只读，省略动作和操作时列策略来源。`grant` 增加一项，`revoke` 移除指定项和范围。脚本自动保留其他项并回读，查看 `changedPolicies` 与 `sources`。若共享、全域或管理员固有权限仍生效，如实说明。只查过策略时不要推断所有成员实际权限。遇到拒绝先检查已保存的内容，不擅自换身份或扩大范围。
+- **看回执即可判断本次变化**。`changedPolicies` 列出实际修改的策略，空数组表示没有修改。`sources` 是所选受众的策略来源，列出关联角色 `audience`、全员标记 `domainWide`、执行范围 `scopes` 和编辑权 `edit`。角色方式会同时列出共享及全域来源。管理员固有接口权限见 `fixedAccess`。
+- 各来源取并集。若仍有 `all`，增加或移除部门范围都不会收窄这项执行授权。只报告查到的授权范围，不能据此承诺实际业务一定能执行。用户只要求配置和判断授权时，无需另写请求、查全域成员或读取实际业务记录。只有核验具体成员或数据时才进一步查对应证据。
 
 ## 权限模型总览
 
@@ -114,7 +117,7 @@ node <this-skill>/scripts/permission.mjs grant --role "流程设计者" --operat
 
 ## 核对与交付
 
-回读本次修改的授权和关联关系。涉及行列权限时，另查 `POST /user/getEffectivePermissions` 核对本人、组织共享、最终权限及来源（同时检查 `fullData` 与 `fullRowPermissions`）。
+随包命令以回执为准。手工调用接口时回读本次修改的授权和关联关系。涉及行列权限时，另查 `POST /user/getEffectivePermissions` 核对本人、组织共享、最终权限及来源（同时检查 `fullData` 与 `fullRowPermissions`）。
 
 HTTP 非 2xx、`success: false` 或操作拒绝均为失败。停止依赖该结果的写入，说明已完成项和拒绝原因，不自行提权。凭据只交付文件位置，不输出明文密码或令牌。
 

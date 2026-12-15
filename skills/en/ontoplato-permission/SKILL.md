@@ -19,13 +19,15 @@ Use the bundled commands below for Action grants and interface permissions. Cons
 - [Permission Architecture Configuration Guide](references/permission-guide.md): administrator guide for organizations, positions, grants, and batch API Keys;
 - [User Attribute Row Permission Operations Manual](references/user-attribute-row-permissions.md): dynamic parameter row conditions and troubleshooting.
 
-When the audience, task and data scope are clear, inspect current access, make the requested change and read it back. Resolve roles, policy types and operations yourself. Do not ask users to choose a policy type, approve technical steps or submit a form manually. If the audience, target or scope remains ambiguous, ask only for that business decision in plain language. Keep inquiries read-only.
+Ask only about unresolved business choices that affect the outcome. Keep inquiries read-only. When the requested change, audience and scope are clear, act directly without asking the user to choose a policy type, reconfirm steps or submit a form.
 
 ## Apply Action and interface grants
 
 Distinguish standalone Actions from workflow tasks. A workflow step and its assigned principal govern a work item. Use `ontoplato-workflow-admin` or `ontoplato-workflow-operator` for those requests. Do not grant standalone execution to fix an inbox task.
 
-Run `node <this-skill>/scripts/permission.mjs` using the current run identity. Outside the platform use `ONTOMATO_URL` and either `ONTOMATO_TK` or `ONTOMATO_API_KEY`. Use names or IDs. Choose the relevant command and carry out an explicit request directly.
+Run `node <this-skill>/scripts/permission.mjs` with the current run identity. Outside the platform use `ONTOMATO_URL` and either `ONTOMATO_TK` or `ONTOMATO_API_KEY`. Roles, policies and Actions accept exact names or IDs.
+
+**Choose by intent. The examples below are independent.** Use `inspect` for a read-only inquiry, `grant` to add or `revoke` to remove. Each write command locates the target, reads existing grants, changes only the requested item and reads back the result. Run it once when the inputs are known. Look up only missing information with `actions` for an Action name, `fields` for a field name or `operations` for an operation ID.
 
 ```sh
 node <this-skill>/scripts/permission.mjs actions "Approve order"
@@ -39,7 +41,8 @@ node <this-skill>/scripts/permission.mjs grant --role "Workflow designers" --ope
 
 - Use `--role` for a single role. The script reads role and domain sources, creates and binds a dedicated policy when needed and revokes only from dedicated policies. Use `--policy` only for a requested change to that policy, which affects every linked role. Reserve `--everyone` for an explicit domain-wide audience.
 - Use `--scope` for execution or `--edit` for editing. Use `all` only for explicit access to all records. For `self_organization`, `self_subtree`, `self_descendants`, `initiated_by_self` or `assigned_to_self`, look up the target field with `fields`. A role may apply through multiple organizations. Ask only if the business meaning of the field remains ambiguous.
-- `inspect` reads access without writing. Omit both Action and operation to list policy sources. `grant` adds one item and `revoke` removes the requested item at the specified scope. The script preserves unrelated items and reads back changes. Check `changedPolicies` and `sources`. Report remaining shared, domain or fixed administrator permissions. Do not infer every member’s access from policy data. After a refusal inspect the saved state without changing identity or expanding access.
+- **Use the receipt to report the change**. `changedPolicies` lists the policies modified. An empty list means nothing changed. The `sources` for the selected audience include linked roles (`audience`), the domain-wide flag (`domainWide`), execution scopes (`scopes`) and edit access (`edit`). Role results include shared and domain-wide sources. See `fixedAccess` for administrator privileges.
+- Grants combine across sources. If any source still grants `all`, adding or removing a department scope cannot narrow that execution grant. Report only the scope established by these grants. It does not guarantee a business operation will succeed. For policy configuration alone, skip custom HTTP calls, domain membership scans and business data queries. Seek further evidence only when asked to verify specific users or data.
 
 ## Permission model overview
 
@@ -114,7 +117,7 @@ Unified sync rule: locked memberships (`locked=1`) are always preserved; unlocke
 
 ## Verification and delivery
 
-Read back the grants and associations that changed. For row and column access, also call `POST /user/getEffectivePermissions` to verify individual, shared and effective data permissions and their sources. Check both `fullData` and `fullRowPermissions`.
+Use the bundled command’s receipt. For manual API calls, read back the grants and associations that changed. For row and column access, also call `POST /user/getEffectivePermissions` to verify individual, shared and effective data permissions and their sources. Check both `fullData` and `fullRowPermissions`.
 
 Treat a non-2xx response, `success: false` or a refused operation as a failure. Stop dependent writes, report completed changes and the reason for refusal, and never escalate privileges. Report credential file locations only, never plaintext passwords or tokens.
 
