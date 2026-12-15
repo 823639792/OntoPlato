@@ -69,7 +69,6 @@ Run application-layer commands via `node <this-skill>/scripts/ontomato.mjs` (see
 sdk icons                                    # List application icons available in the current SDK
 panel applications                           # List navigable applications for the current user
 panel uses <applicationId>                   # List entries of an application the caller may enter
-panel preview <working|commit>               # Read a single-panel workspace preview candidate
 panel register <dir|json|@file>              # Publish an app directory externally or register legacy single-panel material
 panel delete application <id>                # Delete a draft/trial application through its owner
 workspace <list|create|get|tree|commits|...> # Manage personal workspaces and commits outside the platform

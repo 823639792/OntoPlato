@@ -9,7 +9,7 @@ JSON 参数支持内联 JSON 或 `@file`；可用 `--lang <tag>` 指定响应语
 - **平台内运行**：宿主自动注入 `ONTOMATO_WORKBENCH_URL`、`ONTOMATO_ONTOLOGY_URL` 及会话凭据，CLI 自动解析当前工作区。直接编辑挂载的 `work/` 目录，不要将其导入自身、不要执行 `git commit`、不要写入凭据。用 `commit_files` 提交（路径相对于 `work/`），规则见 [SKILL.md 预览、提交与发布](SKILL.md#预览提交与发布)。
 - **平台外直连**：将 `ONTOMATO_URL` 设为部署根地址（含部署前缀，或配置 `application.yml` 中的 `envUrl`），并设置 `ONTOMATO_TK`（浏览器会话令牌）或 `ONTOMATO_API_KEY`（API Key 优先）。本地预览与发布流程见[检查、预览与发布](references/register-and-open.md)。
 
-工作区即应用源码树。业务定义留在后端，不要复制到工作区充当第二事实源；下载的参考文档与临时文件放在源码树之外。
+工作区的 `work/` 是应用源码树。业务定义留在后端。平台内的临时请求、目录查询结果和参考文件放在 `$TMPDIR`，不要提交到应用里。
 
 ### 从已登录浏览器接入 CLI
 
@@ -32,7 +32,6 @@ JSON 参数支持内联 JSON 或 `@file`；可用 `--lang <tag>` 指定响应语
 | --- | --- |
 | `sdk icons` | 当前 SDK 可用于应用的图标列表 |
 | `panel applications`、`panel uses <applicationId>` | 查看应用导航目录；`panel uses` 只列调用者自己能进入的入口，不能用来核对入口声明（本应用的入口以 `application.json` 为准） |
-| `panel preview <working\|commit> [--workspace <id>]` | 读取个人工作区的单面板预览候选 JSON |
 | `panel register <dir\|json\|@file> [--material <file>]` | 平台外发布应用目录或登记旧单面板材料 |
 | `panel delete application <id>` | 通过属主删除试制应用（删除面板用 `ontoplato-panel-builder`） |
 | `workspace list\|create\|get\|tree\|commits\|sessions\|content\|diff\|rename\|delete\|import\|restore` | 平台外管理个人工作区与提交历史 |
@@ -77,6 +76,8 @@ assets/
 
 ## 预览与发布
 
+完整应用用[构建器侧栏预览](SKILL.md#预览提交与发布)。个人工作区的单面板候选只返回登记材料，不会打开当前应用。
+
 发布前先通过 `ontoplato-panel-builder` 运行 `panel check <应用根目录>` 做到零报错。
 
 平台内收到发布要求后，使用应用构建器已登记的发布操作。默认会话在对话中确认，全自动会话按平台设置执行，不另问一次。若平台报告版本漂移，先同步并解决源码冲突。发布后核对实际入口。
@@ -98,7 +99,6 @@ assets/
 | --- | --- |
 | `sdk icons` | 无参数，返回当前 SDK 允许的应用图标列表。 |
 | `panel applications` / `panel uses <id>` | `uses` 必填应用 ID。 |
-| `panel preview <working\|commit>` | 平台外必填 `--workspace <id>`；平台内自动解析当前工作区。 |
 | `panel register` | 必填应用目录或登记材料 JSON/`@file`；旧单面板模式配 `--material`。 |
 | `panel delete application <id>` | 必填应用 ID。 |
 | `workspace list/commits/sessions/tree/create/get/rename/delete/content/diff/restore/import` | 除 `list` 外均须传所需 ID/路径/提交信息；不自动臆造缺失 ID 或 commit。 |
