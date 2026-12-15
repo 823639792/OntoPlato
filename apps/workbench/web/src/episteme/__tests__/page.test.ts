@@ -3,6 +3,7 @@ import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import { createI18n } from "vue-i18n";
 import { createMemoryHistory, createRouter } from "vue-router";
 import ElementPlus from "element-plus";
+import { PlatformPageHeader } from "@ontomato/platform-shell";
 import EpistemePage from "../EpistemePage.vue";
 import ObjectPicker from "../ObjectPicker.vue";
 import KnowledgeConversation from "../KnowledgeConversation.vue";
@@ -10,6 +11,8 @@ import KnowledgeWorkspaceNav from "../KnowledgeWorkspaceNav.vue";
 import DocumentFields from "../DocumentFields.vue";
 import DocumentDeadlineStatus from "../DocumentDeadlineStatus.vue";
 
+const { confirmDeletion } = vi.hoisted(() => ({ confirmDeletion: vi.fn() }));
+vi.mock("@ontomato/platform-shell", async importOriginal => ({ ...await importOriginal<Record<string, unknown>>(), confirmDanger: confirmDeletion }));
 vi.mock("@ontomato/platform-auth", () => ({ getToken: () => null, getApiKey: () => null, getUserInfo: () => ({ userId: "reader", userName: "Current reader" }) }));
 vi.mock("@ontomato/platform-web", () => ({ readRuntimeConfig: () => ({ apiBase: "/api" }) }));
 vi.mock("../knowledge", async importOriginal => ({ ...await importOriginal<Record<string, unknown>>(), ObjectBacklinks: { template: "<div />" }, KnowledgeEvidence: { template: "<div />" }, ObjectKnowledge: { props: ["objectId"], template: '<div data-lookup-result>{{ objectId }}</div>' } }));
@@ -17,15 +20,22 @@ const doc = { id: "doc-1", title: "Inspection guide", space_id: "space-1", docum
 const requests: { path: string; options?: RequestInit }[] = [];
 let mockDocumentPayload: Record<string, unknown> | undefined;
 let mockDocuments: Record<string, unknown>[];
+let mockSpaces: Record<string, unknown>[];
+let mockRecycle: Record<string, unknown>[];
+let mockDeletionPreview: Record<string, unknown>;
 let mockIngestions: Record<string, unknown>[] = [];
 let mockErrorResponse: { path: string; status: number; body: Record<string, unknown> } | undefined;
 let wrapper: VueWrapper | undefined;
 
 beforeEach(() => {
   requests.length = 0;
+  confirmDeletion.mockReset();
   mockDocumentPayload = undefined;
   mockDocuments = [doc];
+  mockSpaces = [{ id: "space-1", title: "Knowledge space" }];
   mockIngestions = [];
+  mockRecycle = [];
+  mockDeletionPreview = { document_id: "doc-1", title: doc.title, revision: 1, pending_tasks: 0, references: { qa: 1, article: 0, proposal: 0, scenario: 0, adopted: 0 } };
   mockErrorResponse = undefined;
   vi.stubGlobal("fetch", vi.fn(async (input: string, options?: RequestInit) => {
     const path = String(input); requests.push({ path, options });
@@ -36,7 +46,9 @@ beforeEach(() => {
     if (mockErrorResponse && path.includes(mockErrorResponse.path)) {
       return { ok: false, status: mockErrorResponse.status, json: async () => mockErrorResponse!.body };
     }
-    const value = path.endsWith("/spaces") ? [{ id: "space-1", title: "Knowledge space" }]
+    const value = path.endsWith("/spaces") ? mockSpaces
+      : path.includes("/recycle-bin?") ? mockRecycle
+      : path.endsWith("/deletion-preview") ? mockDeletionPreview
       : path.includes("/ingestions?") ? mockIngestions
       : path.includes("/documents?") ? mockDocuments
       : path.endsWith("/documents/doc-1") ? (mockDocumentPayload ?? { document: doc, versions: [{ id: "v1", version_no: 1, filename: "guide.md", parse_revision: 1, processing_state: "indexed" }], passages: [{ id: "p1", document_id: "doc-1", version_id: "v1", parse_revision: 1, ordinal: 1, text: "Inspect the pump weekly.", location: '{"startLine":1,"endLine":2}', heading_path: '["Inspection"]' }], mentions: [{ id: "m1", passage_id: "p1", target_class: "Pump", target_id: "P-1", state: "proposed" }], assertions: [] })
@@ -59,6 +71,83 @@ async function render(path = "/episteme?view=documents", locale = "en") {
 function button(label: string) { return wrapper!.findAll("button").find(item => item.text().trim() === label)!; }
 
 describe("Episteme user workflows", () => {
+  it("previews document deletion, blocks running jobs, and restores through the recycle bin", async () => {
+    mockDocumentPayload = { document: { ...doc, can_delete: true }, versions: [], passages: [], mentions: [], assertions: [] };
+    const router = await render("/episteme?view=documents&spaceId=space-1&documentId=doc-1");
+    const header = () => wrapper!.findComponent(PlatformPageHeader);
+    const preview = () => (header().props("more") ?? []).find((item: { id: string }) => item.id === "delete-document")!.onClick!();
+    mockDeletionPreview.pending_tasks = 1;
+    await preview(); await flushPromises();
+    let submit = document.querySelector<HTMLButtonElement>(".document-delete-dialog .el-button--danger")!;
+    expect(submit.disabled).toBe(true);
+    document.querySelector<HTMLButtonElement>(".document-delete-dialog .el-dialog__footer .el-button")!.click();
+    await flushPromises();
+    mockDeletionPreview.pending_tasks = 0;
+    await preview(); await flushPromises();
+    expect(requests.some(item => item.path.endsWith("/actions/delete-document"))).toBe(false);
+    mockDocuments = [];
+    document.querySelector<HTMLButtonElement>(".document-delete-dialog .el-button--danger")!.click();
+    await flushPromises();
+    const deletion = requests.find(item => item.path.endsWith("/actions/delete-document"));
+    expect(JSON.parse(String(deletion?.options?.body))).toEqual({ document_id: "doc-1", revision: 1 });
+    expect(router.currentRoute.value.query.documentId).toBeUndefined();
+    mockRecycle = [{ ...doc, revision: 2, state: "deleted", deleted_at: "2026-01-01T00:00:00Z" }];
+    await (header().props("more") ?? []).find((item: { id: string }) => item.id === "recycle-bin")!.onClick!();
+    await flushPromises();
+    mockDocuments = [{ ...doc, state: "offline" }];
+    document.querySelector<HTMLButtonElement>(".document-recycle-dialog .el-table__body button")!.click();
+    await flushPromises();
+    const restoration = requests.find(item => item.path.endsWith("/actions/restore-document"));
+    expect(JSON.parse(String(restoration?.options?.body))).toEqual({ document_id: "doc-1", revision: 2 });
+    expect(wrapper!.text()).toContain(doc.title);
+  });
+
+  it("confirms deletion before writing and switches away from a deleted space and its document", async () => {
+    mockSpaces = [
+      { id: "space-1", title: "Knowledge space", access_role: "manager", can_delete: true, revision: 3 },
+      { id: "personal", title: "My knowledge", owner_id: "reader", scope_type: "personal", access_role: "manager", can_delete: false },
+    ];
+    const router = await render("/episteme?view=documents&spaceId=space-1&documentId=doc-1");
+    wrapper!.getComponent(KnowledgeWorkspaceNav).vm.$emit("manageSpace");
+    await flushPromises();
+    confirmDeletion.mockResolvedValueOnce(false);
+    document.querySelector<HTMLButtonElement>(".space-delete")!.click();
+    await flushPromises();
+    expect(requests.some(item => item.path.endsWith("/actions/delete-space"))).toBe(false);
+    expect(router.currentRoute.value.query.documentId).toBe("doc-1");
+    mockSpaces = mockSpaces.filter(item => item.id !== "space-1");
+    mockDocuments = [];
+    confirmDeletion.mockResolvedValueOnce(true);
+    document.querySelector<HTMLButtonElement>(".space-delete")!.click();
+    await flushPromises();
+    const deletion = requests.find(item => item.path.endsWith("/actions/delete-space"));
+    expect(JSON.parse(String(deletion?.options?.body))).toEqual({ id: "space-1", revision: 3 });
+    expect(router.currentRoute.value.query.spaceId).toBe("personal");
+    expect(router.currentRoute.value.query.documentId).toBeUndefined();
+    expect(wrapper!.find(".document-title").exists()).toBe(false);
+  });
+
+  it("preserves the current space when deletion fails", async () => {
+    mockSpaces = [{ id: "space-1", title: "Knowledge space", access_role: "manager", can_delete: true, revision: 3 }];
+    const router = await render("/episteme?view=documents&spaceId=space-1");
+    wrapper!.getComponent(KnowledgeWorkspaceNav).vm.$emit("manageSpace");
+    await flushPromises();
+    mockErrorResponse = { path: "/actions/delete-space", status: 403, body: { message: "Denied" } };
+    confirmDeletion.mockResolvedValueOnce(true);
+    document.querySelector<HTMLButtonElement>(".space-delete")!.click();
+    await flushPromises();
+    expect(router.currentRoute.value.query.spaceId).toBe("space-1");
+    expect(document.querySelector(".episteme-dialog")?.textContent).toContain("Denied");
+  });
+
+  it("does not offer deletion for a protected default space", async () => {
+    mockSpaces = [{ id: "space-1", title: "My knowledge", access_role: "manager", can_delete: false }];
+    await render();
+    wrapper!.getComponent(KnowledgeWorkspaceNav).vm.$emit("manageSpace");
+    await flushPromises();
+    expect(document.querySelector(".space-delete")).toBeNull();
+  });
+
   it("resolves document owners as names without exposing their numeric identifiers", async () => {
     mockDocuments = [{ ...doc, owner_id: "920000000001" }];
     await render();

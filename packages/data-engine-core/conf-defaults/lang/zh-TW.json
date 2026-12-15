@@ -1,5 +1,25 @@
 [
   {
+    "key": "Episteme.errors.EPISTEME_DOCUMENT_DELETED",
+    "value": "文档已删除，请先从回收站恢复"
+  },
+  {
+    "key": "Episteme.errors.EPISTEME_DOCUMENT_PROCESSING",
+    "value": "文档仍有处理任务，请等待结束或取消任务后重试"
+  },
+  {
+    "key": "Episteme.errors.EPISTEME_TASK_STATUS_UNAVAILABLE",
+    "value": "无法确认文档处理任务状态，暂不能删除，请稍后重试"
+  },
+  {
+    "key": "Episteme.errors.EPISTEME_DEFAULT_SPACE_PROTECTED",
+    "value": "預設「我的知識空間」無法刪除"
+  },
+  {
+    "key": "Episteme.errors.EPISTEME_SPACE_REVISION_CHANGED",
+    "value": "知識空間已被其他操作更新，請重新整理後再試"
+  },
+  {
     "key": "panels.modelSettings.modelCount",
     "value": "{count} 個模型"
   },

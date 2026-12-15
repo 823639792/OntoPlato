@@ -509,6 +509,10 @@ public class EpistemeKnowledgeOperations {
         return "praxis:" + id + ":action:" + action.getId();
     }
 
+    JSONObject ingestionRun(User user, String runId) {
+        return praxis(user, "/runs/" + UUID.fromString(runId), null);
+    }
+
     private JSONObject praxis(User user, String path, JSONObject body) {
         try {
             var request = java.net.http.HttpRequest.newBuilder(java.net.URI.create(praxisUrl.replaceAll("/$", "") + path))

@@ -153,16 +153,24 @@ Source: `packages/data-engine-core/src/main/resources/applications/ontology.json
 | 中文 | English | Source | Meaning |
 | --- | --- | --- | --- |
 | 本体增强知识库 | Ontology-enhanced knowledge base | `packages/data-engine-core/src/main/resources/applications/episteme.json` | Knowledge application |
+| 知识空间 | Knowledge space | `apps/workbench/web/src/episteme/text.ts` | Document and access management unit. |
+| 当前知识空间 | Current knowledge space | `apps/workbench/web/src/episteme/KnowledgeWorkspaceNav.vue` | Selected space. |
+| 知识空间权限与范围 | Knowledge space access and scope | `apps/workbench/web/src/episteme/EpistemePage.vue` | Space settings. |
+| 删除知识空间 | Delete knowledge space | `apps/workbench/web/src/episteme/EpistemePage.vue` | Deactivate a space. |
+| 删除文档 | Delete document | `apps/workbench/web/src/episteme/EpistemePage.vue` | Document deletion preview. |
+| 移入回收站 | Move to recycle bin | `apps/workbench/web/src/episteme/EpistemePage.vue` | Recoverable document deletion. |
+| 文档回收站 | Document recycle bin | `apps/workbench/web/src/episteme/EpistemePage.vue` | Restore deleted documents. |
+| 来源已删除 | Source deleted | `apps/workbench/web/src/episteme/KnowledgeConversation.vue` | Unavailable historical citation. |
 | 相关知识 | Related knowledge | `packages/builtin-panels/ontology/object-detail/panel.json` | Object knowledge projection |
-| 新建知识库 | New knowledge base | `apps/workbench/web/src/episteme/KnowledgeWorkspaceNav.vue` | Creates and selects a knowledge space. |
-| 个人知识库 | Personal | `apps/workbench/web/src/episteme/KnowledgeSpaceFields.vue` | Private to the creator unless shared. |
-| 部门知识库 | Department | `apps/workbench/web/src/episteme/KnowledgeSpaceFields.vue` | Uses organization membership for access. |
-| 企业共享知识库 | Company shared | `apps/workbench/web/src/episteme/KnowledgeSpaceFields.vue` | Readable by members of the current domain. |
+| 新建知识空间 | New knowledge space | `apps/workbench/web/src/episteme/KnowledgeWorkspaceNav.vue` | Creates and selects a knowledge space. |
+| 个人知识空间 | Personal | `apps/workbench/web/src/episteme/KnowledgeSpaceFields.vue` | Private to the creator unless shared. |
+| 部门知识空间 | Department | `apps/workbench/web/src/episteme/KnowledgeSpaceFields.vue` | Uses organization membership for access. |
+| 企业共享知识空间 | Company shared | `apps/workbench/web/src/episteme/KnowledgeSpaceFields.vue` | Readable by members of the current domain. |
 | 场景知识范围 | Scenario scope | `apps/workbench/web/src/episteme/KnowledgeSpaceFields.vue` | A virtual selection of existing documents. |
 | 知识范围 | Knowledge scope | `packages/workbench-server/src/i18n/locales/en.ts` | Limits an Agent's knowledge retrieval. |
 | 智能体知识范围 | Agent knowledge scope | `apps/workbench/web/src/episteme/EpistemePage.vue` | Configures scopes for an editable Agent. |
-| 可查看 | Reader | `apps/workbench/web/src/episteme/KnowledgeSpaceFields.vue` | Reads a shared knowledge base. |
-| 可维护 | Contributor | `apps/workbench/web/src/episteme/KnowledgeSpaceFields.vue` | Reads and maintains a shared knowledge base. |
+| 可查看 | Reader | `apps/workbench/web/src/episteme/KnowledgeSpaceFields.vue` | Reads a shared knowledge space. |
+| 可维护 | Contributor | `apps/workbench/web/src/episteme/KnowledgeSpaceFields.vue` | Reads and maintains a shared knowledge space. |
 | 可管理 | Manager | `apps/workbench/web/src/episteme/KnowledgeSpaceFields.vue` | Maintains content and configures sharing. |
 | 切片设置 | Chunk settings | `apps/workbench/web/src/episteme/EpistemePage.vue` | Per-upload text chunk length and overlap. |
 | 文档间关系 | Document relationships | `apps/workbench/web/src/episteme/DocumentRelations.vue` | Explicit links between documents. |

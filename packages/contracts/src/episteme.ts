@@ -120,6 +120,7 @@ export const knowledgeCitationSchema = z.object({
   documentId: id.optional(),
   versionId: id.optional(),
   location: z.unknown().optional(),
+  availability: z.literal("deleted").optional(),
 }).strict();
 
 export const knowledgeAnswerSchema = z.object({

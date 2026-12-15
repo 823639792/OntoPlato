@@ -21,10 +21,10 @@ const documents = ref<{ id: string; title: string; space_id: string }[]>([]);
 const loadError = ref("");
 const originalType = model.value.scope_type;
 const kinds = [
-  ...(props.existing && originalType === "legacy" ? [{ value: "legacy", label: text("历史知识库（保持原权限）", "Legacy (keep existing access)"), description: text("保留原有平台数据权限；选择其他类型后启用知识库权限继承。", "Preserve existing data policies, or choose a type to enable space access inheritance.") }] : []),
-  { value: "personal", label: text("个人知识库", "Personal"), description: text("默认仅自己可见，可按需共享。", "Private to you unless explicitly shared.") },
-  { value: "department", label: text("部门知识库", "Department"), description: text("组织成员可查看与维护，成员变更自动生效。", "Organization members can read and contribute; membership changes apply automatically.") },
-  { value: "enterprise", label: text("企业共享知识库", "Company shared"), description: text("当前数据域成员可读，维护权限单独授予。", "Domain members can read; contribution requires an explicit grant.") },
+  ...(props.existing && originalType === "legacy" ? [{ value: "legacy", label: text("历史知识空间（保持原权限）", "Legacy (keep existing access)"), description: text("保留原有平台数据权限；选择其他类型后启用知识空间权限继承。", "Preserve existing data policies, or choose a type to enable space access inheritance.") }] : []),
+  { value: "personal", label: text("个人知识空间", "Personal"), description: text("默认仅自己可见，可按需共享。", "Private to you unless explicitly shared.") },
+  { value: "department", label: text("部门知识空间", "Department"), description: text("组织成员可查看与维护，成员变更自动生效。", "Organization members can read and contribute; membership changes apply automatically.") },
+  { value: "enterprise", label: text("企业共享知识空间", "Company shared"), description: text("当前数据域成员可读，维护权限单独授予。", "Domain members can read; contribution requires an explicit grant.") },
   { value: "scenario", label: text("场景知识范围", "Scenario scope"), description: text("圈选已有文档，不复制原文，也不扩大原文访问权限。", "Select existing documents without copying them or expanding their access.") },
 ];
 async function loadOrganizations(): Promise<{ id: string; name: string }[]> {
@@ -45,7 +45,7 @@ onMounted(async () => {
 <template>
   <div class="knowledge-space-fields">
     <el-alert v-if="loadError" :title="loadError" type="error" :closable="false" />
-    <el-form-item :label="text('知识库名称', 'Knowledge base name')" required><el-input v-model="model.title" maxlength="200" show-word-limit /></el-form-item>
+    <el-form-item :label="text('知识空间名称', 'Knowledge space name')" required><el-input v-model="model.title" maxlength="200" show-word-limit /></el-form-item>
     <el-form-item :label="text('知识范围类型', 'Scope type')" required>
       <el-select v-model="model.scope_type" :disabled="existing && originalType !== 'legacy'" :aria-label="text('知识范围类型', 'Scope type')"><el-option v-for="kind in kinds" :key="kind.value" :value="kind.value" :label="kind.label" :disabled="existing && kind.value === 'scenario'" /></el-select>
       <p class="field-hint">{{ kinds.find(kind => kind.value === model.scope_type)?.description }}</p>
