@@ -8,6 +8,7 @@ Example of a complete agent definition:
   "description": "Answers questions about customers",
   "icon": null,
   "enabled": true,
+  "publicationAccess": {"kind":"self"},
   "systemPrompt": "Answer follow-up questions from customer records. Include the latest contact date and flag missing records.",
   "modelSelection": {"modelId":null},
   "starterPrompts": ["Find customers we contacted recently"],
@@ -24,6 +25,7 @@ Example of a complete agent definition:
 | `name` | non-empty string | Name in the list. |
 | `description` | string | One-line description shown in the list. |
 | `icon` | string or `null` | Icon key. |
+| `publicationAccess` | object | Creation only. Defaults to `{"kind":"self"}`. For explicit sharing use `{"kind":"domain"}` or `{"kind":"policy","policyId":"POLICY_ID"}` subject to caller permissions. |
 | `enabled` | boolean | Whether available in conversations. |
 | `systemPrompt` | string | The agent's own prompt. |
 | `modelSelection` | `{"modelId": string\|null, "reasoningLevel"?: string}` | A `ref` from `models`; `{"modelId":null}` follows the domain default model and reasoning level and takes no `reasoningLevel`. With a named model, `reasoningLevel` must be one of that model's `levels` (omit to send no reasoning parameters). |
@@ -50,8 +52,8 @@ To validate a complete definition before handing over the form, call `POST $ONTO
 Inside the platform the script uses the current run’s workbench callback and identity. Outside it, follow [Connection and CLI](../SKILL.md#connection-and-cli).
 
 ```sh
-node <this-skill>/scripts/page.mjs create @work/agent.json        # POST /api/assistant/agent-definitions
-node <this-skill>/scripts/page.mjs update <id> @work/changes.json # PUT /api/assistant/agent-definitions/<id>
+node <this-skill>/scripts/page.mjs create @tmp/agent.json        # POST /api/assistant/agent-definitions
+node <this-skill>/scripts/page.mjs update <id> @tmp/changes.json # PUT /api/assistant/agent-definitions/<id>
 node <this-skill>/scripts/page.mjs delete <id>                    # DELETE /api/assistant/agent-definitions/<id>
 ```
 

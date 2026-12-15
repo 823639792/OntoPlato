@@ -48,9 +48,11 @@ import io.ontomato.dataengine.dao.KnowledgeEntity;
 import io.ontomato.dataengine.dao.sys.*;
 import io.ontomato.dataengine.service.ActionService;
 import io.ontomato.dataengine.service.AdminService;
+import io.ontomato.dataengine.service.ComponentReferences;
 import io.ontomato.dataengine.service.KnowledgeService;
 import io.ontomato.dataengine.service.MetricViewService.DomainConfigBinding;
 import io.ontomato.dataengine.service.OwnerFieldRefusal;
+import io.ontomato.dataengine.service.authorization.ApplicationEntryPolicies;
 import io.ontomato.dataengine.service.authorization.AuthorizationPolicies;
 import io.ontomato.dataengine.service.authorization.AuthorizationTypes.ObjectGrant;
 import io.ontomato.dataengine.service.authorization.AuthorizationTypes.ObjectTarget;
@@ -77,7 +79,7 @@ import org.springframework.web.server.ResponseStatusException;
 public class DomainConfigImportService {
     private static final String EXTERNAL_REFERENCE =
             "Target Actions or Functions are referenced by platform schedules outside the package. Resolve those task references before replacing configuration.";
-    private static final Set<Kind> JAVA_KINDS = Set.of(Kind.ENTRY, Kind.APPLICATION, Kind.WORKFLOW, Kind.TRIGGER, Kind.AGENT);
+    private static final Set<Kind> JAVA_KINDS = Set.of(Kind.ENTRY, Kind.APPLICATION, Kind.WORKFLOW, Kind.TRIGGER);
     private static final Set<Kind> PRODUCT_STORAGE_KINDS = Set.of(Kind.PANEL, Kind.PROJECTION, Kind.COMPONENT, Kind.AGENT, Kind.SKILL);
 
     private static final List<DomainDataTable> TABLES = DomainDataTable.CONFIG_PACKAGE_TABLES;
@@ -571,7 +573,6 @@ public class DomainConfigImportService {
 
     void requireExternalTargets(String domain, Map<RegistrationTarget, Row> external) {
         var javaTargets = external.keySet().stream().filter(target -> JAVA_KINDS.contains(target.kind()))
-                .filter(target -> target.kind() != Kind.AGENT || OntologyAgentStore.RETRIEVER.equals(target.key()))
                 .filter(target -> !isObjectDetailEntry(target))
                 .toList();
         Map<RegistrationTarget, Integer> matches = new HashMap<>();
@@ -580,7 +581,6 @@ public class DomainConfigImportService {
                     .forEach(target -> matches.merge(target, 1, Integer::sum));
         }
         external.keySet().stream().filter(target -> PRODUCT_STORAGE_KINDS.contains(target.kind()))
-                .filter(target -> target.kind() != Kind.AGENT || !OntologyAgentStore.RETRIEVER.equals(target.key()))
                 .filter(target -> products.registered(domain, ProductStorageTypes.Kind.valueOf(target.kind().name()), target.key()))
                 .forEach(target -> matches.put(target, 1));
         external.keySet().stream().filter(DomainConfigImportService::isObjectDetailEntry)
@@ -615,6 +615,9 @@ public class DomainConfigImportService {
         if (!dryRun && episteme != null) {
             episteme.acquireReconciliationLock();
         }
+        if (!dryRun) {
+            jdbc.execute("SELECT pg_advisory_xact_lock(" + ApplicationEntryPolicies.PLATFORM_COMPONENT_LOCK_KEY + ")");
+        }
         String lockMode = dryRun ? "ROW EXCLUSIVE" : "SHARE ROW EXCLUSIVE";
         jdbc.execute("LOCK TABLE " + TABLES.stream().map(DomainDataTable::sql).collect(Collectors.joining(", "))
                 + " IN " + lockMode + " MODE");
@@ -625,6 +628,16 @@ public class DomainConfigImportService {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "TARGET_CHANGED");
         requireTargetVectors(request.bundle(), domain);
         requireNoScheduleReferences(request.expectedTables());
+        if (!dryRun) {
+            for (var item : prepared.grants()) {
+                var target = item.grant().target();
+                if (target.kind() == Kind.COMPONENT
+                        && ComponentReferences.isPlatformComponent(target.id())
+                        && !products.registered(domain, ProductStorageTypes.Kind.COMPONENT, target.id())) {
+                    throw item.row().invalid("no owner registration for " + target.kind() + ", key " + target.id());
+                }
+            }
+        }
 
         String previousGrants = dryRun ? null : jdbc.queryForObject(OBJECT_ROWS, String.class, domain);
         var ids = mapIds(bundle, domain);

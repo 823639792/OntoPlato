@@ -31,6 +31,8 @@ compatibility: Node.js 24+
 | 维护与查询业务知识 | `ontoplato-knowledge-governance` |
 | 日常发起、待办审批、办理 WorkItem 与执行业务 Action | `ontoplato-workflow-operator` |
 
+平台内从工作区根目录使用 `tmp/` 存放临时定义。仅查询或保存草稿时，按业务名称和状态报告，省去内部字段与 ID。
+
 ## 设计业务流程
 
 1. **运行对象**：单次流转承载什么业务单据（如 `leave_request`）→ 事实层类 + 主键 + 业务字段。

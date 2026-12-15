@@ -342,6 +342,7 @@ public class EpistemeReadService {
     public List<JSONObject> candidates(QueryAccessService.Access access, String text) {
         if (text == null || text.length() > 4_000_000) throw new IllegalArgumentException("Invalid candidate text");
         var result = new ArrayList<JSONObject>();
+        var identifiers = new HashSet<String>();
         for (Object item : (List<?>) ontology.rule(access).get("classDef")) {
             var definition = JSONObject.from(item);
             String type = definition.getString("className");
@@ -366,12 +367,32 @@ public class EpistemeReadService {
                     String alias = row.getString(field);
                     // Bare numeric identifiers in financial tables are not evidence of an ontology object.
                     // Explicit space terms remain available for intentionally numeric aliases.
-                    if (alias != null && alias.length() >= 2 && !alias.matches("[\\p{N}\\s.,+%/-]+") && text.contains(alias))
-                        result.add(JSONObject.of("text", alias, "target_kind", "object", "target_class", type, "target_id", row.getString("id")));
+                    if (alias != null && alias.length() >= 2 && !alias.matches("[\\p{N}\\s.,+%/-]+")
+                        && !genericObjectLabel(alias) && EpistemeExtraction.mentionOffset(text, alias, 0) >= 0) {
+                        var candidate = JSONObject.of("text", alias, "target_kind", "object", "target_class", type, "target_id", row.getString("id"));
+                        result.add(candidate);
+                        if (List.of("id", "account", "code").contains(field)) identifiers.add(candidateIdentity(candidate));
+                    }
                 }
             }
         }
+        var targets = new HashMap<String, Set<String>>();
+        for (var candidate : result) targets.computeIfAbsent(candidate.getString("text"), ignored -> new HashSet<>())
+            .add(candidate.getString("target_class") + "\0" + candidate.getString("target_id"));
+        // Highly ambiguous names require an explicit curated term; IDs and codes remain usable.
+        result.removeIf(candidate -> targets.get(candidate.getString("text")).size() > 8 && !identifiers.contains(candidateIdentity(candidate)));
         return result;
+    }
+
+    private static String candidateIdentity(JSONObject candidate) {
+        return candidate.getString("text") + "\0" + candidate.getString("target_class") + "\0" + candidate.getString("target_id");
+    }
+
+    private static boolean genericObjectLabel(String alias) {
+        // Status/category values need a curated space term before they can identify an object.
+        return Set.of("在职", "离职", "离校", "退休", "正常", "异常", "启用", "停用", "是", "否", "其他", "未知",
+            "active", "inactive", "enabled", "disabled", "normal", "unknown", "other", "yes", "no")
+            .contains(alias.strip().toLowerCase(java.util.Locale.ROOT));
     }
 
     public List<JSONObject> objectTypes(QueryAccessService.Access access) {
@@ -628,16 +649,21 @@ public class EpistemeReadService {
         one(access, "space", space);
         var passages = filteredPassages(access, JSONObject.of("space_id", space)).stream()
             .filter(EpistemeReadService::searchable).toList();
+        var eligibleDocuments = documentsForSearch(access, space, "active").values().stream().filter(this::modelEligible)
+            .map(doc -> doc.getString("id")).collect(java.util.stream.Collectors.toSet());
+        var eligible = passages.stream().filter(row -> eligibleDocuments.contains(row.getString("document_id"))).toList();
         var selection = embedding.selection(access.user().getDomainId());
         String table = EpistemeSchema.table(access.user().getDomainId(), "episteme_index");
         var exists = jdbc.queryForObject("SELECT to_regclass(?) IS NOT NULL", Boolean.class, table);
         List<Map<String, Object>> generations = !Boolean.TRUE.equals(exists) || passages.isEmpty() ? List.of()
             : jdbc.queryForList("SELECT model_ref,dimensions,COUNT(*) AS passages FROM " + table
                 + " WHERE id=ANY(?) GROUP BY model_ref,dimensions", new org.springframework.jdbc.support.SqlArrayValue("text", passages.stream().map(row -> row.getString("id")).toArray()));
-        long indexed = generations.stream().filter(row -> selection.getModelId().equals(row.get("model_ref")))
-            .mapToLong(row -> ((Number) row.get("passages")).longValue()).sum();
+        long indexed = !Boolean.TRUE.equals(exists) || eligible.isEmpty() ? 0 : jdbc.queryForObject(
+            "SELECT COUNT(*) FROM " + table + " WHERE id=ANY(?) AND model_ref=? AND embedding IS NOT NULL", Long.class,
+            new org.springframework.jdbc.support.SqlArrayValue("text", eligible.stream().map(row -> row.getString("id")).toArray()), selection.getModelId());
         return Map.of("model", selection.getModelId(), "passages", passages.size(), "indexed", indexed,
-            "needsRebuild", indexed < passages.size(), "generations", generations,
+            "eligible", eligible.size(), "blockedByPolicy", passages.size() - eligible.size(),
+            "needsRebuild", indexed < eligible.size(), "generations", generations,
             "scopeLimited", passages.size() >= 10000);
     }
 

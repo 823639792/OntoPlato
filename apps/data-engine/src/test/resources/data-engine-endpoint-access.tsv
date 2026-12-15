@@ -93,6 +93,7 @@ GET /platform/applications/{id}/legacy-maintenance	login-or-service-token	handle
 GET /platform/applications/{id}/panel-uses	login-or-service-token	handler-owned
 GET /platform/applications/{id}/panel-uses [purpose=management]	login-or-service-token	handler-owned
 GET /platform/events/service	login-or-service-token	service-token
+GET /platform/governance/policy-configuration/action-catalog	login-or-service-token	domain-operation:authorization.policies.read
 GET /platform/governance/policy-configuration/management-catalog	login-or-service-token	domain-operation:authorization.policies.read
 GET /platform/identity-plugins	login-or-service-token	super-admin
 GET /platform/identity-plugins/{pluginId}/directory/runs	login-or-service-token	super-admin
@@ -266,6 +267,10 @@ POST /internal/product-storage/component-packages/save	login-or-service-token	se
 POST /internal/product-storage/delete	login-or-service-token	service-token-and-conditional-user
 POST /internal/product-storage/get	login-or-service-token	service-token
 POST /internal/product-storage/list	login-or-service-token	service-token
+POST /internal/product-storage/platform-component-packages/delete	login-or-service-token	service-token
+POST /internal/product-storage/platform-component-packages/get	login-or-service-token	service-token
+POST /internal/product-storage/platform-component-packages/list	login-or-service-token	service-token
+POST /internal/product-storage/platform-component-packages/save	login-or-service-token	service-token
 POST /internal/product-storage/product-graph	login-or-service-token	service-token-and-user
 POST /internal/product-storage/references/used-by	login-or-service-token	service-token
 POST /internal/product-storage/revisions	login-or-service-token	service-token
@@ -430,7 +435,7 @@ POST /platform/triggers	login-or-service-token	handler-owned
 POST /platform/triggers/applications/{appId}/form	login-or-service-token	handler-owned
 POST /platform/triggers/panel-operation/record	login-or-service-token	handler-owned
 POST /platform/triggers/panel-operation/{operation:create|save|run-now|enabled|status|delete}	login-or-service-token	handler-owned
-POST /platform/triggers/{id}/events	login-or-service-token	handler-owned
+POST /platform/triggers/{id}/events	public	handler-owned
 POST /platform/triggers/{id}/runs	login-or-service-token	handler-owned
 POST /platform/triggers/{id}/runs/{runId}/cancel	login-or-service-token	handler-owned
 POST /platform/triggers/{id}/runs/{runId}/retry	login-or-service-token	handler-owned
