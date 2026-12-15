@@ -263,10 +263,10 @@ class PlatformIdentityIntegrationTest {
                 new OntologyAgentStore.Owner("admin", "domain"), null, null, null, "en", null, null));
         var models = mock(OntologyAgentModelSettings.class);
         var updated = JSONObject.of("modelSelection", JSONObject.of("modelId", "new-model"));
-        when(models.save(eq("domain"), eq(retriever), any())).thenReturn(updated);
-        var controller = new ModelSettingsController(null, callers, models, access, null);
-        controller.agent(retriever, updated, new MockHttpServletRequest());
-        verify(models).save("domain", retriever, updated);
+        var controller = new ModelSettingsController(null, callers, models, null);
+        assertEquals(404, assertThrows(io.ontomato.dataengine.service.agent.AgentHttpException.class,
+                () -> controller.agent(retriever, updated)).status());
+        verifyNoInteractions(models);
 
         var adminPolicy = store.policies("domain", Set.of("admin-role")).getFirst().policyId();
         store.replaceObjectLevel(adminPolicy, target, null);
