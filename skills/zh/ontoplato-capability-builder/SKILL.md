@@ -12,7 +12,7 @@ compatibility: Node.js 24+
 
 `<this-skill>` 表示本技能目录。使用当前任务的工具和回执判断能做什么。沙箱中存在回调地址不能证明本轮已获授权。
 
-- **应用构建、普通配置或平台外开发**。使用 `node <this-skill>/scripts/capability.mjs <命令>`。先用 `action find` 或 `metric-view find` 按类查找，必要时按 ID 读取已有定义。写动作前用 `action context` 查实际助手签名。按需看[动作命令和完整样例](references/actions.md)或[指标命令和完整样例](references/metrics.md)。只要求修改草稿就不发布。
+- **应用构建、普通配置或平台外开发**。使用 `node <this-skill>/scripts/capability.mjs <命令>`。已知发布名称时直接用 `action get --name "动作名"` 或 `metric-view get --name "指标名"`，不用猜所属类。已知 ID 或遇到重名时用 `get <id>`。只知道业务对象时才用 `find <类名> [问题]` 查找候选。写动作前用 `action context` 查实际助手签名。按需看[动作命令和完整样例](references/actions.md)或[指标命令和完整样例](references/metrics.md)。只要求修改草稿就不发布。
 - **宿主明确交给本轮的生成、解释、质检或数据集结算任务**。按任务使用下方 `generation.mjs` 及交付格式，生成结果由宿主处理。编写期自测不能代替已保存动作的正式试跑。
 - **办理实际业务**。按 `ontoplato-workflow-operator` 识别独立动作与当前待办。不要为验证定义直接执行业务动作。
 

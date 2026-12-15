@@ -12,6 +12,8 @@ compatibility: 需要 Node.js 24+。平台内自动使用宿主注入地址与�
 
 从用户要完成的操作倒推界面。先找已有面板和投影，列表负责定位，详情解释当前对象，表单收集这次变更。只改布局或文字时沿用现有数据和操作。新页面先选组件，再从当前 SDK 查它接受的数据、配置和事件。设计或调整布局时读[应用设计指南](references/application-design.md)。
 
+先按[面板与投影源码文件](GUIDE.md#面板与投影源码文件)组织文件。样式和交互分别放在面板目录的 `panel.css` 与 `panel.mjs`。用 `sdk read` 读取当前版本的组件文档，`sdk current` 返回的浏览器路径不能当作工作区目录。直接运行 `panel check <应用根目录>`，按报错修正，无需翻查校验器源码。
+
 ## 常用命令
 
 所有命令通过 `node <this-skill>/scripts/ontomato.mjs` 运行（连接方式见 [GUIDE.md](GUIDE.md#连接方式)）：

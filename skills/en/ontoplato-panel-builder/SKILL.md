@@ -12,6 +12,8 @@ This skill owns **product-layer UI authoring and validation**: selecting SDK bas
 
 Start with what the user needs to do. Look for reusable panels and projections. A list helps locate a record, a detail view explains it, and a form collects changes. Keep existing data and operations for layout or wording edits. For a new page, select components and look up their data, configuration and events in the current SDK. See the [application design guide](references/application-design.md) for layout work.
 
+Start with [Panel and projection source files](GUIDE.md#panel-and-projection-source-files). Place styles and interaction code in the panel’s `panel.css` and `panel.mjs`. Use `sdk read` for the current component documentation. The browser paths in `sdk current` are not workspace directories. Run `panel check <application-root>` and address the reported issues without inspecting the checker source.
+
 ## Common commands
 
 Run commands via `node <this-skill>/scripts/ontomato.mjs` (see [GUIDE.md](GUIDE.md#connection) for connection setup):
