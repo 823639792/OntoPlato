@@ -107,7 +107,7 @@ class AgentChannelBoundaryTest {
     when(retrieverAccess.decide(subject,Verb.USE)).thenReturn(new Decision(true,null,null));
     var actions=mock(ActionCreationService.class);
     if (!canCreateAction) {
-      doThrow(new AgentHttpException(403, "CREATE_FORBIDDEN", "Action creation is forbidden"))
+      doThrow(new AgentHttpException(403, "MANAGEMENT_FORBIDDEN", "Action creation is forbidden"))
           .when(actions).authorize(new OntologyAgentStore.Owner("user", "a"));
     }
     var labels=mock(OntologyAgentLabels.class);

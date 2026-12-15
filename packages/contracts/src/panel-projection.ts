@@ -12,7 +12,7 @@ import {
 } from "./product-catalog-query";
 import { z } from "zod";
 import { workspaceCommitSchema, workspacePathSchema } from "./workspaces";
-import { componentIdSchema } from "./product-record-id";
+import { componentReferenceIdSchema } from "./component-reference";
 import { agentSkillTargetSchema } from "./skills";
 import {
   runtimeIdSchema, runtimeJsonObjectSchema, runtimeJsonValueSchema, sessionOriginSchema,
@@ -282,7 +282,7 @@ export function projectionOperationIsRowScoped(binding: Pick<ProjectionOperation
 }
 
 export const directProjectionPortsSchema = z.object({
-  componentId: componentIdSchema,
+  componentId: componentReferenceIdSchema,
   inputs: z.record(readKey, directProjectionInputTypeSchema),
   outputs: z.record(readKey, directPanelPortTypeSchema),
   data: z.record(readKey, directProjectionDataSchema).default({}),

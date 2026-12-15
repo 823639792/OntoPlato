@@ -212,6 +212,7 @@ POST /episteme/document-graph	login-or-service-token	handler-owned
 POST /episteme/document-links	login-or-service-token	handler-owned
 POST /episteme/egress	login-or-service-token	handler-owned
 POST /episteme/index/rebuild	login-or-service-token	domain-operation:episteme.install
+POST /episteme/index/status	login-or-service-token	handler-owned
 POST /episteme/index/update	login-or-service-token	handler-owned
 POST /episteme/install	login-or-service-token	domain-operation:episteme.install
 POST /episteme/object-backlinks	login-or-service-token	handler-owned
@@ -260,6 +261,11 @@ POST /internal/praxis/caller-registration	login-or-service-token	praxis-service-
 POST /internal/praxis/run-credential	login-or-service-token	praxis-service-token
 POST /internal/praxis/step-credential	login-or-service-token	praxis-service-token
 POST /internal/product-storage/batch-upsert	login-or-service-token	service-token-and-conditional-user
+POST /internal/product-storage/component-packages/asset	login-or-service-token	service-token-and-user
+POST /internal/product-storage/component-packages/delete	login-or-service-token	service-token-and-user
+POST /internal/product-storage/component-packages/prepare	login-or-service-token	service-token-and-user
+POST /internal/product-storage/component-packages/resolve	login-or-service-token	service-token-and-user
+POST /internal/product-storage/component-packages/save	login-or-service-token	service-token-and-user
 POST /internal/product-storage/delete	login-or-service-token	service-token-and-conditional-user
 POST /internal/product-storage/get	login-or-service-token	service-token
 POST /internal/product-storage/list	login-or-service-token	service-token

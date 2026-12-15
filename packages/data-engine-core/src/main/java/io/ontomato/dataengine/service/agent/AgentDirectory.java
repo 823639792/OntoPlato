@@ -39,7 +39,7 @@ public class AgentDirectory {
       actionAllowed = true;
       agents.add(JSONObject.of("ref",JSONObject.of("providerId","ontology","agentId",ActionCreationService.AGENT),"name","Action creation","description","Draft and test an action"));
     } catch (AgentHttpException denied) {
-      if (denied.status() != 403 || !"CREATE_FORBIDDEN".equals(denied.code())) throw denied;
+      if (denied.status() != 403 || !Set.of("CREATE_FORBIDDEN", "MANAGEMENT_FORBIDDEN").contains(denied.code())) throw denied;
     } catch (org.springframework.web.server.ResponseStatusException denied) {
       if (denied.getStatusCode().value() != 403) throw denied;
     }
