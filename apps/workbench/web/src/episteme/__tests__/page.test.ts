@@ -74,6 +74,19 @@ async function render(path = "/episteme?view=documents", locale = "en") {
 function button(label: string) { return wrapper!.findAll("button").find(item => item.text().trim() === label)!; }
 
 describe("Episteme user workflows", () => {
+  it("shows spreadsheet data beyond its first printed page without requesting a cropped image", async () => {
+    mockDocumentPayload = { document: doc, versions: [{ id: "v1", version_no: 1, filename: "wide.xlsx", parse_revision: 1, processing_state: "indexed" }],
+      passages: [{ id: "sheet", version_id: "v1", parse_revision: 1, ordinal: 1, kind: "table", text: "Sheet data", heading_path: '["Overview"]', location: '{"kind":"source","path":"xl/worksheets/sheet1.xml"}',
+        structure_json: JSON.stringify({ headers: ["Item", "Far column"], rows: Array.from({ length: 25 }, (_, index) => [`Row ${index + 1}`, index === 24 ? "OUTSIDE PRINT AREA" : "value"]) }) }], mentions: [], assertions: [] };
+    await render("/episteme?view=documents&spaceId=space-1&documentId=doc-1");
+    const source = wrapper!.get(".original-pane");
+    expect(source.find("table").exists()).toBe(true);
+    expect(source.text()).toContain("Row 1");
+    await source.get("button.btn-next").trigger("click");
+    expect(source.text()).toContain("OUTSIDE PRINT AREA");
+    expect(requests.some(item => item.path.includes("/source?page="))).toBe(false);
+  });
+
   it("previews document deletion, blocks running jobs, and restores through the recycle bin", async () => {
     mockDocumentPayload = { document: { ...doc, can_delete: true }, versions: [], passages: [], mentions: [], assertions: [] };
     const router = await render("/episteme?view=documents&spaceId=space-1&documentId=doc-1");
