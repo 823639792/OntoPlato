@@ -54,7 +54,6 @@ export default {
     "formMatrixChoiceHeader": "Livello",
     "formVariablesToggle": "Parametri disponibili ({count})",
     "apps": "Applicazioni",
-    "railAgents": "Agenti",
     "expandRail": "Fissa la barra laterale",
     "agentBuilder": "Creazione agenti",
     "builtApplication": "Creazione app",

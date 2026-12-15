@@ -97,8 +97,6 @@ const moreToggleAriaLabel = (section: RailSectionView) =>
 
 interface RailSectionView {
   key: PlatformRailSection;
-  /** The section's name, shown when the rail is expanded; the platform's own sections carry none. */
-  title?: string;
   apps: PlatformApp[];
   showToggle: boolean;
   expanded: boolean;
@@ -112,15 +110,14 @@ interface RailSectionView {
  */
 const scrolling = computed<RailSectionView[]>(() => {
   const sections: RailSectionView[] = [];
-  for (const key of ["top", "applications", "agents", "builders", "apps"] as const) {
+  for (const key of ["top", "applications", "agents", "apps"] as const) {
     const sectionApps = props.apps.filter((app) => (app.rail ?? "apps") === key);
     if (sectionApps.length === 0 && !(key === "top" && props.shortcutReadFailure)) continue;
-    const title = key === "applications" || key === "agents" ? props.labels.railSections?.[key] : undefined;
     const fixed = sectionApps.filter((app) => !app.personal);
     const personal = sectionApps.filter((app) => app.personal);
     const expanded = expandedSections.value.includes(key);
     if (personal.length <= PERSONAL_FOLD_LIMIT || expanded) {
-      sections.push({ key, title, apps: sectionApps, showToggle: personal.length > PERSONAL_FOLD_LIMIT, expanded, hiddenCount: 0 });
+      sections.push({ key, apps: sectionApps, showToggle: personal.length > PERSONAL_FOLD_LIMIT, expanded, hiddenCount: 0 });
       continue;
     }
     const head = personal.slice(0, PERSONAL_FOLD_LIMIT);
@@ -129,7 +126,6 @@ const scrolling = computed<RailSectionView[]>(() => {
     const hiddenCount = tail.length - (activeInTail ? 1 : 0);
     sections.push({
       key,
-      title,
       apps: [...fixed, ...head, ...(activeInTail ? [activeInTail] : [])],
       showToggle: hiddenCount > 0,
       expanded,
@@ -376,11 +372,9 @@ onBeforeUnmount(() => document.removeEventListener("pointerdown", onDocumentPoin
       </div>
       <template v-for="(section, index) in scrolling" :key="section.key">
         <div v-if="index > 0" class="rail-divider" aria-hidden="true" />
-        <div v-if="section.title && visuallyExpanded" class="rail-section-title" aria-hidden="true">{{ section.title }}</div>
         <ul
           class="rail-section"
           :data-section="section.key"
-          :aria-label="section.title"
           @dragover="onSectionDragOver(section.key, $event)"
           @drop="onSectionDrop(section.key, $event)"
         >
@@ -811,16 +805,6 @@ onBeforeUnmount(() => document.removeEventListener("pointerdown", onDocumentPoin
   height: 1px;
   margin: 8px 6px;
   background: var(--el-border-color);
-}
-/* The name of the applications or agents section: only on the expanded rail, aligned with the rows' icons. */
-.rail-section-title {
-  padding: 0 10px 4px var(--rail-icon-inset);
-  color: var(--el-text-color-secondary);
-  font-size: var(--text-xs);
-  line-height: 1.25;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 .rail-item {
   position: relative;

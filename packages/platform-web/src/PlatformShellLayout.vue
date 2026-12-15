@@ -260,7 +260,6 @@ const labels = computed(() => ({
   expandRail: t("platform.expandRail"),
   collapseRail: t("platform.collapseRail"),
   applications: t("platform.apps"),
-  railSections: { applications: t("platform.apps"), agents: t("platform.railAgents") },
   home: t("ontology.productHomeTitle"),
   builtApplication: t("platform.builtApplication"),
   brand: t("platform.serviceName"),
