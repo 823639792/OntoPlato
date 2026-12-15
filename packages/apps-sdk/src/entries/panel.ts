@@ -20,6 +20,7 @@ export type { PanelDefinitionContent } from "@ontomato/contracts/product-panels"
 export type { PanelComponent, PanelMount } from "@ontomato/panel-runtime/core/panel-api";
 export { mountPanel, Projection } from "@ontomato/panel-runtime/core/panel-api";
 export { useProjectionSlot, useProjectionForm } from "@ontomato/panel-runtime/core/context";
+export { useApplicationFiles } from "@ontomato/panel-runtime/core/application-files";
 export { registerHandler, handlerFor, registeredHandlers, type RegisteredHandler } from "@ontomato/panel-runtime/core/handlers";
 export {
   provideEntryTargets,
