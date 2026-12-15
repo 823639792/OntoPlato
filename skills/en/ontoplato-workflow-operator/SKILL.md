@@ -14,8 +14,8 @@ Run `node scripts/client.mjs <command>` from the skill directory. The host suppl
 
 | Request | Command and stopping point |
 | --- | --- |
-| List my tasks | Read Praxis `inbox`. Use `item <runId> <workItemId>` for details if needed. Stop after listing the items |
-| Check an application | Use `runs --mine` or `run-status <runId>` to report the current node, assignee and reason for waiting or termination |
+| List my tasks | Read `inbox` for work assigned to me. For `[]`, report “You have no pending tasks” and stop without checking requests I started. Otherwise list the workflows and current nodes. Use `item <runId> <workItemId>` only for missing details |
+| Check requests I started | Use `runs --mine` to find requests by initiator. For a specific request, use `run-status <runId>` for its current node, assignee and reason for waiting or termination. Limit conclusions to records actually inspected. Partial results cannot establish the status of all requests |
 | Approve, reject or reassign one item | Match the workflow, requester, business object and node in `inbox`. Follow the user's decision with `decide-item <runId> <workItemId> approve\|reject [comment]` or `assign-item <runId> <workItemId> <principal>` |
 | Answer a workflow question | Read `interaction` for an `agentQuestion`. Use an existing answer or ask for the missing detail. Send it to the original session with `answer-item <runId> <workItemId> <message>` |
 | Submit a new request | Find a matching ACTIVE workflow using `workflows "<request>"`. Build inputs from the start node in `template <workflowId>`, then call `start <workflowId> '<inputsJson>'` once. For initiation alone, report the returned progress and leave subsequent approvals pending |
