@@ -8,7 +8,7 @@ compatibility: Requires Node.js 24+. Uses host-injected context and credentials 
 
 Start with what the user needs.
 
-- **Definition.** For a class, field, relationship or term, look up the schema or business knowledge with `ontoplato-query`.
+- **Definition.** Choose the relevant `ontoplato-query` command. Use `dataset-desc` for a dataset description, `classes` for visible classes, `schema <class>...` for fields, `relationships <class>...` for relationships or `knowledge <question>` for a business term.
 - **Follow-up.** Reuse the delivered dataset if its population, period, grain and completeness cover the question. Explaining a figure or changing the chart alone needs no new retrieval.
 - **New data.** Carry forward the conditions settled in the conversation. Look for metrics and delegate retrieval in parallel as described below. Use the delivered scope, including filters, deduplication and grouping.
 - **Business operation.** Analysis leaves records unchanged. For a separate request to act, use `ontoplato-workflow-operator` to distinguish inbox items from standalone Actions.
