@@ -92,7 +92,7 @@ function isDegraded(directory: RoleDirectory): boolean {
   return directory.degraded !== undefined ? directory.degraded : directory.subjects.length === 0;
 }
 
-/** Build a RoleDirectory view from one live `/workflow/subjects` + `/workflow/grants` fetch. */
+/** Build a RoleDirectory view from one live `/platform/governance/members` + `/workflow/grants` fetch. */
 export function buildRoleDirectory(
   subjects: DomainSubject[],
   grants: GrantRow[],
@@ -115,7 +115,7 @@ export function buildRoleDirectory(
   };
 }
 
-/** Build a step-scoped RoleDirectory view from one live `/workflow/candidates` response. */
+/** Build a step-scoped RoleDirectory view from one live `/internal/praxis/step-candidates` response. */
 export function directoryFromStepCandidates(
   result: StepCandidatesResult,
   singleSubject: string | null,
@@ -301,7 +301,14 @@ export function assertEligible(
 
   const expression = parseAssignee(step.assignee);
   if (expression.kind === "principal") {
-    if (!samePrincipal(expression.value, decider)) {
+    const matchesDeclared =
+      samePrincipal(expression.value, decider) ||
+      context.directory.subjects.some(
+        (subject) =>
+          principalsOf(subject).some((name) => samePrincipal(name, expression.value)) &&
+          principalsOf(subject).some((name) => samePrincipal(name, decider)),
+      );
+    if (!matchesDeclared) {
       return {
         ok: false,
         reason: `Step ${step.stepRef} belongs to ${expression.value}`,

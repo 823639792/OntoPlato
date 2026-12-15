@@ -300,7 +300,7 @@ export function createApp(
     templateRef: string,
     templateVersion: number | null | undefined,
     stepRef: string,
-  ): { workflowId: string; version: number; stepNo: number } | null {
+  ): { workflowId: string; version: number; step: number } | null {
     if (!templateRef.startsWith("workflow:") || !templateVersion || templateVersion < 1) {
       return null;
     }
@@ -309,7 +309,7 @@ export function createApp(
     return {
       workflowId: templateRef.slice("workflow:".length),
       version: templateVersion,
-      stepNo,
+      step: stepNo,
     };
   }
 
@@ -334,17 +334,15 @@ export function createApp(
 
   async function stepDirectory(
     runtime: DomainRuntime,
-    coords: { workflowId: string; version: number; stepNo: number } | null,
-    caller: VerifiedCaller | null,
+    coords: { workflowId: string; version: number; step: number | string } | null,
   ): Promise<RoleDirectory> {
-    if (!coords || !caller) {
+    if (!coords) {
       return EMPTY_DEGRADED_DIRECTORY(runtime.singleSubject);
     }
     const result = await runtime.provider.stepCandidates(
       coords.workflowId,
       coords.version,
-      coords.stepNo,
-      caller.credential,
+      coords.step,
     );
     return directoryFromStepCandidates(result, runtime.singleSubject);
   }
@@ -354,16 +352,17 @@ export function createApp(
     run: RunRecord,
     node: TaskNode,
     assignedActor: string | null,
-    caller: VerifiedCaller | null,
   ): Promise<RoleDirectory> {
     const eligible = node.actor?.eligible;
-    if (!caller || assignedActor || !eligible || (eligible.kind !== "role" && eligible.kind !== "any")) {
+    if (
+      assignedActor ||
+      !eligible ||
+      (eligible.kind !== "role" && eligible.kind !== "any" && eligible.kind !== "principal")
+    ) {
       return EMPTY_DEGRADED_DIRECTORY(runtime.singleSubject);
     }
-    if (eligible.kind === "role") {
-      return stepDirectory(runtime, modelStepCoordinates(run, node), caller);
-    }
-    return buildRoleDirectory(await runtime.provider.subjects(caller.credential), [], runtime.singleSubject);
+    const { workflowId, version } = modelStepCoordinates(run, node);
+    return stepDirectory(runtime, { workflowId, version, step: node.id });
   }
 
   /**
@@ -393,10 +392,10 @@ export function createApp(
         (expression.kind === "role" || expression.kind === "any") &&
         (Boolean(input.assignments?.[step.id]) || Boolean(runtime.singleSubject));
       const coords = template.model && template.version
-        ? { workflowId: template.ref.slice("workflow:".length), version: template.version, stepNo: step.ordinal }
+        ? { workflowId: template.ref.slice("workflow:".length), version: template.version, step: step.id }
         : stepCoordsOf(template.ref, template.version, step.id);
       const directory = needsLookup
-        ? await stepDirectory(runtime, coords, caller)
+        ? await stepDirectory(runtime, coords)
         : EMPTY_DEGRADED_DIRECTORY(runtime.singleSubject);
       const resolved = resolveAssignment(step, {
         requester: input.requester,
@@ -464,6 +463,16 @@ export function createApp(
         const workflow = await runtime.provider.workflow(
           input.workflowId,
           caller.credential,
+        );
+        if (typeof workflow.version !== "number" || workflow.version < 1) {
+          throw new PlatformHttpError(400, "Active workflow revision has no version");
+        }
+        const acceptLanguage = request.header("accept-language")?.trim();
+        await runtime.provider.authorizeStart(
+          workflow.id,
+          workflow.version,
+          caller.id,
+          acceptLanguage && acceptLanguage !== "*" ? acceptLanguage : undefined,
         );
         const template = await compileWorkflow(workflow, runtime.provider, {
           schemaRef: input.schemaRef,
@@ -662,7 +671,6 @@ export function createApp(
         ? await stepDirectory(
             runtime,
             stepCoordsOf(step.runTemplateRef, step.runTemplateVersion, step.stepRef),
-            caller,
           )
         : EMPTY_DEGRADED_DIRECTORY(runtime.singleSubject);
       const runId = step.runId;
@@ -703,7 +711,7 @@ export function createApp(
       if (input.retryInterrupted && node.performer !== "human") {
         return response.status(400).json({ error: "Only human decisions support interrupted retry" });
       }
-      const loaded = await workItemDirectory(runtime, run, node, item.actor, caller);
+      const loaded = await workItemDirectory(runtime, run, node, item.actor);
       const outcome = await ledger.withRunLock(run.id, async () => {
         const result = await ledger.recordWorkItemDecision(
           run.id,
@@ -761,7 +769,7 @@ export function createApp(
           }
         }
       }
-      const loaded = await workItemDirectory(runtime, run, node, null, caller);
+      const loaded = await workItemDirectory(runtime, run, node, null);
       const eligibility = workItemEligibility(
         node,
         null,
@@ -798,7 +806,7 @@ export function createApp(
       }
       const node = run.model?.nodes.find((candidate) => candidate.id === item.nodeId);
       if (!node) return response.status(400).json({ error: "Work item has no canonical task node" });
-      const loaded = await workItemDirectory(runtime, run, node, item.actor, caller);
+      const loaded = await workItemDirectory(runtime, run, node, item.actor);
       const eligibility = workItemEligibility(
         node,
         item.actor,
@@ -861,7 +869,6 @@ export function createApp(
           ? await stepDirectory(
               runtime,
               stepCoordsOf(step.runTemplateRef, step.runTemplateVersion, step.stepRef),
-              caller,
             )
           : EMPTY_DEGRADED_DIRECTORY(runtime.singleSubject);
         const check = assertEligible(
@@ -885,18 +892,17 @@ export function createApp(
   app.get("/steps/:id/candidates", async (request, response) => {
     try {
       const runtime = await runtimeOf(request, { stepId: request.params.id });
-      const caller = await requireCaller(request, runtime.provider);
+      await requireCaller(request, runtime.provider);
       const step = await ledger.getStep(request.params.id);
       if (!step) return response.status(404).json({ error: "Step not found" });
       const expression = step.assignee ?? null;
       const roleCode = expression?.startsWith("role:") ? expression.slice(5) : null;
       const coords = stepCoordsOf(step.runTemplateRef, step.runTemplateVersion, step.stepRef);
-      if (coords && caller) {
+      if (coords) {
         const result = await runtime.provider.stepCandidates(
           coords.workflowId,
           coords.version,
-          coords.stepNo,
-          caller.credential,
+          coords.step,
         );
         return response.json({
           stepId: step.id,
@@ -1003,7 +1009,7 @@ export function createApp(
               workItem.actor,
               assignee,
               full.requester,
-              await workItemDirectory(runtime, full, node, workItem.actor, caller),
+              await workItemDirectory(runtime, full, node, workItem.actor),
             );
             if (!eligibility.ok) continue;
           }
@@ -1043,18 +1049,17 @@ export function createApp(
                       directory: EMPTY_DEGRADED_DIRECTORY(runtime.singleSubject),
                     },
                   ).ok;
-                } else if (caller && full) {
+                } else if (full) {
                   const coords = stepCoordsOf(full.templateRef, full.templateVersion, step.stepRef);
                   if (coords) {
-                    const key = `${coords.workflowId}:${coords.version}:${coords.stepNo}`;
+                    const key = `${coords.workflowId}:${coords.version}:${coords.step}`;
                     let result = stepCandidateCache.get(key);
                     if (result === undefined) {
                       try {
                         result = await runtime.provider.stepCandidates(
                           coords.workflowId,
                           coords.version,
-                          coords.stepNo,
-                          caller.credential,
+                          coords.step,
                         );
                       } catch {
                         // A superseded or deactivated workflow version cannot be resolved; skip it
