@@ -1085,22 +1085,21 @@ async function download() {
             :edge-count="resolved.links.length"
           ></slot>
         </div>
+        <div v-if="$slots.overlay" class="sdk-object-graph-canvas-overlay" data-graph-overlay>
+          <slot
+            name="overlay"
+            :selected-node="selectedNode.value.value"
+            :selected-edge="selectedEdge.value.value"
+            :path-result="pathResult"
+            :node-count="resolved.nodes.length"
+            :edge-count="resolved.links.length"
+          ></slot>
+        </div>
         <div v-if="canvasHint" class="sdk-object-graph-canvas-op-hint" data-graph-op-hint>
           <span aria-hidden="true"></span>
           {{ canvasHint }}
         </div>
       </template>
-      <!-- Host controls stay available while a model is loading, empty, or unavailable. -->
-      <div v-if="$slots.overlay" class="sdk-object-graph-canvas-overlay" data-graph-overlay>
-        <slot
-          name="overlay"
-          :selected-node="selectedNode.value.value"
-          :selected-edge="selectedEdge.value.value"
-          :path-result="pathResult"
-          :node-count="resolved.nodes.length"
-          :edge-count="resolved.links.length"
-        ></slot>
-      </div>
     </div>
   </div>
 </template>

@@ -1,4 +1,6 @@
 <style>
+  .model-layer-control { width: 148px; flex-shrink: 0; }
+
   .visual-modeling {
     display: flex;
     flex-direction: column;
@@ -299,7 +301,9 @@
     @back="backToGraph"
   >
     <template #actions>
-
+      <sdk-select class="model-layer-control" :model-value="modelLayer" :aria-label="t('modelLayer.label')" :title="modelLayerHint" @update:model-value="setModelLayer">
+            <sdk-option v-for="option in modelLayerOptions" :key="option.value" :label="option.label" :value="option.value"></sdk-option>
+          </sdk-select>
       <sdk-button icon="link" @click="openRelationDialog">{{ t("visualModeling.addRelation") }}</sdk-button>
       <sdk-button type="primary" icon="plus" @click="openClassDialog">{{ t("visualModeling.addObjectType") }}</sdk-button>
     </template>
@@ -347,9 +351,6 @@
   <div class="vm-body">
     <div class="vm-canvas">
       <projection slot="graph" :values="{ hint: t('visualModeling.hint') }" @choose="onGraphChoose">
-        <template #overlay>
-          <segmented-control floating class="vm-model-tabs" :model-value="modelLayer" :options="modelLayerOptions" :aria-label="t('modelLayer.label')" @update:model-value="setModelLayer"></segmented-control>
-        </template>
         <template #toolbar-actions>
           <div class="vm-selection">
             <sdk-tag v-if="selectedNode" type="primary" size="small" disable-transitions>

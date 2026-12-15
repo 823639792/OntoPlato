@@ -69,8 +69,8 @@ const { t, te } = useI18n();
 const panel = inject(panelContextKey, null);
 const memberGetter = inject(panelMemberKey, null);
 const member = memberGetter ? memberGetter() : null;
-const countsData = props.modelValue === undefined && member && "counts" in member.projection.data ? useMemberData("counts") : null;
-const valueParam = member && !props.state && props.modelValue === undefined ? useMemberParam("value") : null;
+const countsData = member && "counts" in member.projection.data ? useMemberData("counts") : null;
+const valueParam = member && !props.state ? useMemberParam("value") : null;
 const buttonRefs = ref<HTMLButtonElement[]>([]);
 const chevron = appIcon("chevron-down");
 
@@ -130,7 +130,6 @@ const currentValue = computed<ScalarValue | null>(() => {
     if (raw !== null && raw !== undefined && typeof raw !== "object") return raw;
     return props.defaultValue ?? null;
   }
-  if (props.modelValue !== undefined) return props.modelValue;
   if (valueParam) {
     const raw = valueParam.value.value;
     if (raw !== null && raw !== undefined && typeof raw !== "object") return raw;
@@ -156,7 +155,7 @@ function select(option: ResolvedOption) {
   if (props.state) {
     if (!panel) throw new Error(`SegmentedControl state '${props.state}' requires a panel context`);
     applied = panel.instance.state.set(props.state, option.value);
-  } else if (props.modelValue === undefined && panel && member) {
+  } else if (panel && member) {
     if (panel.manifest.members[member.key]?.outputs?.value) {
       applied = panel.instance.output(member.key, "value", option.value);
     } else {
