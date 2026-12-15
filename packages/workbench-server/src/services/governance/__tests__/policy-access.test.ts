@@ -531,12 +531,12 @@ describe("member access inspection", () => {
           entries: rootFacts.entries.filter(entry => !entryIds.length || entryIds.includes(entry.entryId)),
         });
       }
-      if (url.endsWith("/workflow/subjects")) {
-        return json([
+      if (url.endsWith("/platform/governance/members")) {
+        return json({ members: [
           { id: subjectId, loginCode: "ada", displayName: "Ada", roleIds: ["role-1"] },
           { id: "member-2", loginCode: "bo", displayName: "Bo", roleIds: ["role-1", "role-2"] },
           { id: "member-3", loginCode: "cy", displayName: "Cy", roleIds: ["role-3"] },
-        ]);
+        ] });
       }
       if (url.endsWith("/platform/governance/role-policies")) {
         return json({ rolePolicies: [
