@@ -25,6 +25,7 @@ import { businessCallbackEnvironment } from "./business-callback";
 import { egressEnvironment } from "./egress";
 import { openSkillCallback } from "./skill-callback";
 import { removeWorkerFiles } from "./worker";
+import { historyHandoff } from "./history-handoff";
 
 export interface SessionEngineEgressBinding {
   readonly caBundlePath: string;
@@ -68,6 +69,11 @@ interface LiveSession {
   exited(): boolean;
   credential: Buffer;
   runId?: string;
+  /**
+   * Database history for a new native session whose engine cannot import it, handed to each turn until one confirms
+   * its opening input in the model context.
+   */
+  handoff?: string;
   contextOutdated?: boolean;
   idle?: ReturnType<typeof setTimeout>;
 }
@@ -178,11 +184,13 @@ export class SessionEngines {
           `/v1/channel/hosts/${encodeURIComponent(scope.hostId)}/domains/${encodeURIComponent(scope.domainId)}/sessions/${encodeURIComponent(id)}`,
           processSpace.callbackBaseUrl,
         ).href;
+        const history = engineRef === null ? await request.previousContext() : null;
+        const imports = request.plugin.importsHistory;
         const handle = await request.plugin.open({
           sessionId: id,
           domainId: scope.domainId,
           engineRef,
-          previousContext: engineRef === null ? await request.previousContext() : null,
+          previousContext: imports ? history : null,
           sandbox: {
             spawn(command, args, env) {
               const child = processSpace.spawn(command, args, {
@@ -221,7 +229,10 @@ export class SessionEngines {
           language: request.language,
           signal: request.signal,
         });
-        return { handle, sandbox: processSpace, exited: () => exited };
+        return {
+          handle, sandbox: processSpace, exited: () => exited,
+          handoff: !imports && history?.length ? historyHandoff(history) : undefined,
+        };
       };
 
       let opened;
@@ -261,6 +272,11 @@ export class SessionEngines {
       await this.closeResources(lease, sandbox, handle);
       throw error;
     }
+  }
+
+  /** The engine has taken the history handover into its context; later turns go without it. */
+  handoffTaken(scope: Scope, id: string) {
+    this.live.get(key(scope, id))!.handoff = undefined;
   }
 
   beginRun(scope: Scope, id: string, runId: string) {
@@ -341,6 +357,8 @@ export class SessionEngines {
     clearTimeout(entry.idle);
     entry.idle = undefined;
     this.live.delete(sessionKey);
+    // A native session that never took its history handover is opened anew from the database next time.
+    if (entry.handoff) this.rebuildPending.set(sessionKey, (this.rebuildPending.get(sessionKey) ?? 0) + 1);
     await this.closeResources(entry.lease, entry.sandbox, entry.handle);
   }
 

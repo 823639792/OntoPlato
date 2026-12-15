@@ -11,7 +11,8 @@ import type { BusinessCallbackDispatcher } from "./business-callback";
 import type { RuntimeBusinessCallbacks } from "@ontomato/contracts/agent-runtime-business-callbacks";
 import { SessionEngines, type SessionEngineSandboxFactory } from "./session-engines";
 import { defaultEngineId, type HarnessRegistry } from "./adapters/registry";
-import type { HarnessEvent, HarnessPlugin, HarnessSession } from "./adapters/contract";
+import type { HarnessPlugin, HarnessSession } from "./adapters/contract";
+import { EngineTurn, toolDisplay, type TurnEvent } from "./engine-turn";
 import { mkdir, chmod, readFile, rm } from "node:fs/promises";
 import { CodeExecutor } from "./code";
 import { removeWorkerFiles, type WorkerPolicy } from "./worker";
@@ -110,6 +111,10 @@ interface Active {
   // Arguments of the tool calls in progress: the end event does not carry them.
   toolArgs: Map<string, unknown>;
   sealed: boolean;
+  /** The runtime ending this run's engine work after cancellation; the run settles only once it has. */
+  cancelling?: Promise<void>;
+  /** The input that carried the history handover to the engine, until the engine confirms it in the model context. */
+  handoffInput?: string;
 }
 /** Aborts a run on its own behalf with the stop reason and notice message to record. */
 class RunStop extends Error {
@@ -252,6 +257,7 @@ export class AgentRuntime {
   async initialize() {
     runtimeLogging.initialize({ directory: process.env.AGENT_RUNTIME_LOG_DIR || path.join(this.options.root, "logs"), level: process.env.LOG_LEVEL });
     await this.store.initialize();
+    await this.store.backfillToolDisplay((engine, name, args) => toolDisplay(this.sessionEngines.plugin(engine), name, args));
     await this.models.initialize();
     runtimeLogging.attach(this.logs);
     if (!this.worker.development) {
@@ -649,7 +655,7 @@ export class AgentRuntime {
       return envelope;
     });
   }
-  private async receive(active: Active, event: HarnessEvent, beginTurn: (turn: number) => void) {
+  private async receive(active: Active, event: TurnEvent, beginTurn: (turn: number) => void) {
     if (event.type === "turn_start") {
       active.turnIndex++;
       active.turnMessage = undefined;
@@ -667,9 +673,8 @@ export class AgentRuntime {
     }
     if (event.type === "message_start") {
       const id = randomUUID();
-      active.messageIds.set(event.nativeId, id);
+      active.messageIds.set(event.key, id);
       const message = structuredClone(event.message);
-      if (message.role === "assistant" && message.stopReason === "pending") message.content = [];
       await this.locked(active.scope, active.run.sessionId, async () => {
         const envelope = await this.store.append(active.scope, active.run.id, { type: "message_start", messageId: id, message }, false, this.allocateSeq(active));
         active.pending.set(id, structuredClone(message));
@@ -678,41 +683,17 @@ export class AgentRuntime {
       return;
     }
     if (event.type === "message_update") {
-      const id = this.platformMessageId(active, event.nativeId);
-      const change = event.assistantMessageEvent;
-      const { type } = change;
-      const wire = runtimeAssistantStreamEventSchema.parse({
-        type,
-        ...("contentIndex" in change ? { contentIndex: change.contentIndex } : {}),
-        ...("delta" in change ? { delta: change.delta } : {}),
-        ...("reason" in change ? { reason: change.reason } : {}),
-      });
+      const id = active.messageIds.get(event.key)!;
       await this.locked(active.scope, active.run.sessionId, async () => {
-        const partial = active.pending.get(id);
-        if (partial?.role === "assistant" && "contentIndex" in change) {
-          const index = change.contentIndex;
-          const block = partial.content[index];
-          switch (change.type) {
-            case "text_start": partial.content[index] = { type: "text", text: "" }; break;
-            case "thinking_start": partial.content[index] = { type: "thinking", thinking: "" }; break;
-            case "text_delta": if (block?.type === "text") block.text += change.delta; break;
-            case "thinking_delta": if (block?.type === "thinking") block.thinking += change.delta; break;
-            case "text_end": partial.content[index] = { type: "text", text: change.content }; break;
-            case "thinking_end": partial.content[index] = { type: "thinking", thinking: change.content }; break;
-            case "toolcall_start":
-              partial.content[index] = { type: "toolCall", id: change.id, name: change.toolName, arguments: {} };
-              break;
-            case "toolcall_end": partial.content[index] = change.toolCall; break;
-          }
-        }
+        active.pending.set(id, event.message);
         this.publishVolatile(active, {
-          type: "message_update", messageId: id, assistantMessageEvent: wire,
+          type: "message_update", messageId: id, assistantMessageEvent: runtimeAssistantStreamEventSchema.parse(event.update),
         });
       });
       return;
     }
     if (event.type === "message_end") {
-      const id = this.platformMessageId(active, event.nativeId);
+      const id = active.messageIds.get(event.key)!;
       const source = event.message;
       const message = runtimeSettledMessageSchema.parse(source.role === "toolResult"
         ? { ...source, details: active.toolResults.get(source.toolCallId)?.details, outcome: source.isError ? "failure" : "success" }
@@ -733,7 +714,6 @@ export class AgentRuntime {
         content: event.result.content,
         details: { ...event.result.details, artifactIds: await this.collect(active, event.toolCallId) },
       };
-      if (!active.toolArgs.has(event.toolCallId)) throw new Error("Tool ended without a recorded start");
       await this.emit(active, { ...event, result, outcome: event.isError ? "failure" : "success" });
       active.toolResults.set(event.toolCallId, result);
       const args = active.toolArgs.get(event.toolCallId);
@@ -741,29 +721,32 @@ export class AgentRuntime {
       this.enforceToolCallPolicy(active, event.toolName, args);
       return;
     }
-    if (event.type === "tool_execution_start") active.toolArgs.set(event.toolCallId, event.args);
+    if (event.type === "tool_execution_start") {
+      active.toolArgs.set(event.toolCallId, event.args);
+      await this.emit(active, event);
+      return;
+    }
     if (event.type === "run_detail") {
-      const detail = event.detail.scope === "message"
-        ? { ...event.detail, ref: this.platformMessageId(active, event.detail.ref!) }
-        : event.detail;
-      await this.emit(active, { type: "run_detail", detail: runtimeRunDetailSchema.parse(detail) });
+      await this.emit(active, { type: "run_detail", detail: runtimeRunDetailSchema.parse(event.detail) });
       return;
     }
     if (event.type === "usage_updated") {
-      const { nativeId, ...usage } = event.usage;
-      await this.emit(active, {
-        type: "usage_updated",
-        usage: { ...usage, messageId: nativeId === null ? null : this.platformMessageId(active, nativeId) },
-      });
+      await this.emit(active, { type: "usage_updated", usage: { ...event.usage, messageId: null } });
       return;
     }
-    await this.emit(active, event);
+    await this.consumed(active, event.inputId);
   }
 
-  private platformMessageId(active: Active, nativeId: string) {
-    const id = active.messageIds.get(nativeId);
-    if (!id) throw new Error("Engine referenced a message before its start");
-    return id;
+  /**
+   * The runtime ends a cancelled turn of the engine it opened for this run: the engine's own interrupt when it has one,
+   * otherwise, or when that fails, the engine's process. The native session stays on disk for the next turn.
+   */
+  private async cancelEngine(handle: HarnessSession, sandbox: { stop(): Promise<void> }) {
+    if (!handle.interrupt) return sandbox.stop();
+    await handle.interrupt().catch(error => {
+      runtimeLogger.error("Engine interrupt failed; ending its process", runtimeDiagnostic(error));
+      return sandbox.stop();
+    });
   }
 
   private pushInputs(active: Active) {
@@ -789,10 +772,12 @@ export class AgentRuntime {
       for (const row of pending) {
         if (active.sealed || signal.aborted) return;
         if (active.sentInputs.has(row.id)) continue;
+        // An engine that cannot steer leaves later inputs queued; the next turn takes them once this one ends.
+        if (!active.engine!.steer) return;
         const input = await this.channel.prepareSteer(scope, run, row, signal);
         if (active.sealed || signal.aborted) return;
         active.sentInputs.set(row.id, { message: row.message, context: input.context });
-        const receipt = await active.engine!.steer({
+        const receipt = await active.engine!.steer!({
           ...input, message: await attachmentModelMessage(active.workspace!, input.message, active.vision!),
         });
         if (!receipt.accepted) {
@@ -800,7 +785,6 @@ export class AgentRuntime {
           active.sealed = true;
           return;
         }
-        this.channel.inputHandedOff(scope, run.sessionId);
       }
     }
   }
@@ -816,6 +800,10 @@ export class AgentRuntime {
       active.sentInputs.delete(inputId);
       if (input.context !== null) await this.updateHostContext(scope, run.id, input.context);
       this.publish(active, envelope);
+      if (active.handoffInput === inputId) {
+        active.handoffInput = undefined;
+        this.sessionEngines.handoffTaken(scope, run.sessionId);
+      }
     });
   }
 
@@ -921,6 +909,7 @@ export class AgentRuntime {
       const { workspaceId } = await this.store.session(scope, run.sessionId);
       const bound = bindPlatformTools({
         runId: run.id,
+        engineToolNames: plugin.nativeTools,
         mcpTools: mcp.tools,
         channelTool: run.channel ? this.channel.tool(scope, run) : undefined,
         workspaceCommitTool: workspaceId ? this.workspaces.commitTool(scope, workspaceId) : undefined,
@@ -968,19 +957,31 @@ export class AgentRuntime {
       const input = await attachmentModelMessage(active.workspace, await this.channel.modelMessage(scope.domainId, request.input), active.vision);
       active.sentInputs.set(openingInputId, { message: request.input, context: null });
       this.sessionEngines.beginRun(scope, run.sessionId, run.id);
-      const pending = engine.handle.startTurn({
-        runId: run.id,
-        context: run.definition.context ?? null,
-        inputs: [{ id: openingInputId, message: input, context: null }],
-        host: {
-          emit: event => this.receive(active, event, turn => bound.beginTurn(turn)),
-          invokeTool: call => bound.invoke({ ...call, signal: AbortSignal.any([signal, call.signal]) }),
-          consumed: id => this.consumed(active, id),
-        },
-      }, signal);
-      active.engine = engine.handle;
-      if (run.channel) this.pushInputs(active);
-      const result = await pending;
+      const turn = new EngineTurn(event => this.receive(active, event, step => bound.beginTurn(step)), plugin, config.name);
+      const handoff = engine.handoff;
+      if (handoff) active.handoffInput = openingInputId;
+      const cancel = () => { active.cancelling = this.cancelEngine(engine.handle, engine.sandbox); };
+      signal.throwIfAborted();
+      signal.addEventListener("abort", cancel, { once: true });
+      let result;
+      try {
+        const pending = engine.handle.startTurn({
+          runId: run.id,
+          context: [handoff, run.definition.context].filter(Boolean).join("\n\n") || null,
+          input: { id: openingInputId, message: input, context: null },
+          host: {
+            emit: fact => turn.fact(fact),
+            invokeTool: call => bound.invoke({ ...call, signal: AbortSignal.any([signal, call.signal]) }),
+          },
+        });
+        active.engine = engine.handle;
+        if (run.channel) this.pushInputs(active);
+        result = await pending;
+      } finally {
+        signal.removeEventListener("abort", cancel);
+        await active.cancelling;
+      }
+      await turn.finish(signal.aborted ? "aborted" : result.stopReason);
       reason = active.inputError ? "error" : signal.aborted ? stopReason(signal) : result.stopReason;
       failure = active.inputError?.message ?? (signal.aborted ? stopMessage(signal) : result.errorMessage);
     } catch (error) {
@@ -1244,6 +1245,7 @@ export class AgentRuntime {
           toolCallId: event.toolCallId,
           toolName: event.toolName,
           args: event.args,
+          display: event.display,
           status: "running",
           result: null,
         });
@@ -1252,6 +1254,7 @@ export class AgentRuntime {
           toolCallId: event.toolCallId,
           toolName: event.toolName,
           args: tools.get(event.toolCallId)?.args ?? {},
+          display: event.display,
           status:
             event.outcome === "unknown"
               ? "unknown"

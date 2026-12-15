@@ -18,8 +18,8 @@ import type {
   RuntimeEventEnvelope,
 } from "@ontomato/contracts/agent-runtime-events";
 import type { RuntimeArtifact } from "@ontomato/contracts/agent-runtime-artifacts";
-import type { RuntimeMessage, RuntimeRunInput } from "@ontomato/contracts/agent-runtime-messages";
-import type { RuntimeStopReason } from "@ontomato/contracts/agent-runtime-values";
+import type { RuntimeMessage, RuntimeRunInput, RuntimeToolDisplay } from "@ontomato/contracts/agent-runtime-messages";
+import type { RuntimeJsonObject, RuntimeStopReason } from "@ontomato/contracts/agent-runtime-values";
 import { RuntimeError, missing } from "./errors";
 import { answerMessageId } from "./answer";
 
@@ -294,6 +294,65 @@ export class RuntimeStore {
     this.lease.on("error", () => {
       runtimeLogger.error("Runtime ownership connection lost");
       process.exit(1);
+    });
+  }
+  /**
+   * Tool calls stored before they carried a display get it once, from their own session's engine. Each call is
+   * described once, from the record that carries its arguments (its assistant tool-call block, else its execution
+   * start), and that display is written to the call's block and to all its execution events, as live records have it.
+   */
+  async backfillToolDisplay(describe: (engine: string, name: string, args: RuntimeJsonObject) => RuntimeToolDisplay) {
+    await this.transaction(async (c) => {
+      await c.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`${this.schema}:migrations`]);
+      if ((await c.query(`SELECT 1 FROM ${this.table("schema_migrations")} WHERE version=8`)).rowCount) return;
+      const engines = new Map<string, string>();
+      for (const row of (await c.query(`SELECT host_id,domain_id,id,engine FROM ${this.table("sessions")}`)).rows)
+        engines.set(canonical([row.host_id, row.domain_id, row.id]), row.engine ?? defaultEngineId);
+      const displays = new Map<string, RuntimeToolDisplay>();
+      type Run = { host_id: string; domain_id: string; run_id: string; session_id: string };
+      const decide = (run: Run, id: string, name: string, args: RuntimeJsonObject) => {
+        const call = canonical([run.host_id, run.domain_id, run.run_id, id]);
+        if (!displays.has(call))
+          displays.set(call, describe(engines.get(canonical([run.host_id, run.domain_id, run.session_id]))!, name, args));
+        return displays.get(call)!;
+      };
+      type Stored = { role: string; content: { type: string; id: string; name: string; arguments: RuntimeJsonObject; display?: RuntimeToolDisplay }[] };
+      const blocks = (run: Run, message: Stored) => {
+        if (message.role !== "assistant") return;
+        for (const block of message.content)
+          if (block.type === "toolCall") block.display = decide(run, block.id, block.name, block.arguments);
+      };
+      const messages = await c.query(
+        `SELECT host_id,domain_id,id,session_id,run_id,message FROM ${this.table("messages")}
+         WHERE message->>'role'='assistant' AND message::text LIKE '%"toolCall"%'`,
+      );
+      for (const row of messages.rows) {
+        blocks(row, row.message);
+        await c.query(`UPDATE ${this.table("messages")} SET message=$4 WHERE host_id=$1 AND domain_id=$2 AND id=$3`,
+          [row.host_id, row.domain_id, row.id, row.message]);
+      }
+      const events = await c.query(
+        `SELECT host_id,domain_id,run_id,seq,envelope,envelope->>'sessionId' AS session_id FROM ${this.table("events")}
+         WHERE envelope->'event'->>'type' IN ('message_start','message_end','turn_end','agent_end',
+           'tool_execution_start','tool_execution_update','tool_execution_end')
+         ORDER BY host_id,domain_id,run_id,seq`,
+      );
+      for (const row of events.rows) {
+        const event = row.envelope.event;
+        switch (event.type) {
+          case "message_start": case "message_end": case "turn_end": blocks(row, event.message); break;
+          case "agent_end": for (const message of event.messages) blocks(row, message); break;
+          case "tool_execution_start": case "tool_execution_update":
+            event.display = decide(row, event.toolCallId, event.toolName, event.args);
+            break;
+          case "tool_execution_end":
+            event.display = displays.get(canonical([row.host_id, row.domain_id, row.run_id, event.toolCallId]))!;
+            break;
+        }
+        await c.query(`UPDATE ${this.table("events")} SET envelope=$5 WHERE host_id=$1 AND domain_id=$2 AND run_id=$3 AND seq=$4`,
+          [row.host_id, row.domain_id, row.run_id, row.seq, row.envelope]);
+      }
+      await c.query(`INSERT INTO ${this.table("schema_migrations")} VALUES (8)`);
     });
   }
   /** Runs stored before answer identities get theirs from the same rule, in the run and in its agent_end event. */
@@ -1211,7 +1270,7 @@ export class RuntimeStore {
       const { toolCallId, toolName } = event;
       const result = event.type === "tool_execution_end" ? event : {
         type: "tool_execution_end" as const,
-        toolCallId, toolName, isError: true, outcome: "unknown" as const,
+        toolCallId, toolName, display: event.display, isError: true, outcome: "unknown" as const,
         result: { content: [{ type: "text" as const, text: unknownToolMessage }], details: { artifactIds: [] } },
       };
       if (event.type === "tool_execution_start") await append(result);
