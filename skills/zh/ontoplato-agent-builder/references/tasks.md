@@ -2,13 +2,15 @@
 
 直接写入和页面操作的选择见[技能入口](../SKILL.md#按任务选择操作)，命令和载荷见[表单与直接写入](forms.md)。
 
+平台内可直接传内联 JSON。需要文件时从工作区根目录使用 `tmp/`，避免把临时请求写入应用源码。
+
 ## 新建智能体
 
-先查是否已有合适的智能体。根据任务拟好职责、提示词和开场问题，按需查 `skills draft` 和 `models`。选择满足任务所需的技能和数据范围。未要求设置自动化身份时保留 `executionUserId` 默认值。执行 `create @work/agent.json`。
+先查是否已有合适的智能体。根据任务拟好职责、提示词和开场问题，按需查 `skills draft` 和 `models`。选择满足任务所需的技能和数据范围。未要求设置自动化身份时保留 `executionUserId` 默认值。执行 `create @tmp/agent.json`。
 
 ## 修改提示词、开场问题、技能或模型
 
-按[当前页或列表](pages.md)找到目标。要基于原内容修改时用 `get <id>`。在 `work/changes.json` 只写变动字段，执行 `update <id> @work/changes.json`。
+按[当前页或列表](pages.md)找到目标。要基于原内容修改时用 `get <id>`。在 `tmp/changes.json` 只写变动字段，执行 `update <id> @tmp/changes.json`。
 
 ### 调整技能选择
 

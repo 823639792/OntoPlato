@@ -2,13 +2,15 @@
 
 See [Choose the operation](../SKILL.md#choose-the-operation) for the choice between direct and live form edits and [forms](forms.md) for commands and payloads.
 
+Pass inline JSON when convenient. In a hosted session put temporary payloads in `tmp/` relative to the workspace root, outside application source.
+
 ## Create an agent
 
-Look for an existing agent that fits. Draft its role, prompt and conversation starters from the task. Consult `skills draft` and `models` as needed. Choose skills and data scope for the task. Leave `executionUserId` at its default unless the user requests an automation identity. Run `create @work/agent.json`.
+Look for an existing agent that fits. Draft its role, prompt and conversation starters from the task. Consult `skills draft` and `models` as needed. Choose skills and data scope for the task. Leave `executionUserId` at its default unless the user requests an automation identity. Run `create @tmp/agent.json`.
 
 ## Change a prompt, conversation starters, skills or model
 
-Locate the agent from the [current page or list](pages.md). Use `get <id>` if you need the original content. Put only changed fields in `work/changes.json` and run `update <id> @work/changes.json`.
+Locate the agent from the [current page or list](pages.md). Use `get <id>` if you need the original content. Put only changed fields in `tmp/changes.json` and run `update <id> @tmp/changes.json`.
 
 ### Change the skill selection
 

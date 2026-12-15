@@ -26,8 +26,14 @@ See [pages](references/pages.md) for read commands and page addresses, [forms](r
 
 - For an explicit request to create or change an agent, use the [direct write commands](references/forms.md#direct-writes) as the current caller. No page or additional request to save is needed. A request for advice alone leaves the definition unchanged.
 - For live edits, a draft to review or an existing unsaved change, use the [live form](references/forms.md#live-page-targets-and-operations-inside-the-platform) with `ontoplato-page-operator`. Initiate a requested save and let the platform handle confirmation. Never overwrite a draft or bypass pending confirmation with another request.
-- Consult the relevant catalog when choosing a model or skills. When the user specifies no model, follow the domain default on creation and keep the current selection on edits. Write names, descriptions, conversation starters and prompts in the user’s language. Scope data to the task. An empty `classNames` array leaves object classes unrestricted.
+- Consult the relevant catalog when choosing a model or skills. When the user specifies no model, follow the domain default on creation and keep the current selection on edits. Write names, descriptions, conversation starters and prompts in the user’s language.
 - Creation and editing require save permission. Editing also requires edit access to the target. See `ontoplato-permission`. Report refusals and incomplete work without escalating privileges.
+
+## Distinguish audience, data scope and tools
+
+- **Audience**. A new agent defaults to Only me. Keep this default unless sharing is requested. Enabling the agent does not open it to the whole domain.
+- **Data scope**. `classNames: []` adds no class restriction. The caller’s existing permissions still apply. Never report this as blocking all data access.
+- **Tools**. Instructions describe the task and the skill selection determines which skills are loaded. Neither enforces access control.
 
 ### Protected skills and execution identity rules
 
@@ -36,4 +42,4 @@ See [pages](references/pages.md) for read commands and page addresses, [forms](r
 
 ## Identify the target and report the result
 
-Use the [page context or list](references/pages.md) to identify the target. Delete only on an explicit request with a known target. Describe actual changes and unfinished work. Distinguish a saved definition from verified agent behavior.
+Use the [page context or list](references/pages.md) to identify the target. Delete only on an explicit request with a known target. Report just the requested result and unfinished work, without internal IDs or field names unless requested. Distinguish a saved definition from verified agent behavior.

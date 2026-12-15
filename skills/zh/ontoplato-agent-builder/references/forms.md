@@ -8,6 +8,7 @@
   "description": "回答客户相关业务问题",
   "icon": null,
   "enabled": true,
+  "publicationAccess": {"kind":"self"},
   "systemPrompt": "根据客户记录回答跟进问题，注明最近跟进的时间，缺少记录时如实说明。",
   "modelSelection": {"modelId":null},
   "starterPrompts": ["查找最近跟进的客户"],
@@ -24,6 +25,7 @@
 | `name` | 非空字符串 | 列表名称。 |
 | `description` | 字符串 | 列表单行说明。 |
 | `icon` | 字符串或 `null` | 图标键。 |
+| `publicationAccess` | 对象 | 仅新建使用。默认 `{"kind":"self"}`。明确要求共享时可用 `{"kind":"domain"}` 或 `{"kind":"policy","policyId":"策略ID"}`，由平台鉴权。 |
 | `enabled` | 布尔 | 是否在对话中可用。 |
 | `systemPrompt` | 字符串 | 智能体专属提示词。 |
 | `modelSelection` | `{"modelId": string\|null, "reasoningLevel"?: string}` | `ref` 取自 `models`；`{"modelId":null}` 跟随域默认模型与推理级别且不带 `reasoningLevel`。指定模型时，`reasoningLevel` 须在该模型 `levels` 内，省略则不传推理参数。 |
@@ -50,8 +52,8 @@
 平台内脚本沿用当前运行的工作台回调和身份。平台外按[连接方式](../SKILL.md#连接方式与-cli)配置。
 
 ```sh
-node <this-skill>/scripts/page.mjs create @work/agent.json        # POST /api/assistant/agent-definitions
-node <this-skill>/scripts/page.mjs update <id> @work/changes.json # PUT /api/assistant/agent-definitions/<id>
+node <this-skill>/scripts/page.mjs create @tmp/agent.json        # POST /api/assistant/agent-definitions
+node <this-skill>/scripts/page.mjs update <id> @tmp/changes.json # PUT /api/assistant/agent-definitions/<id>
 node <this-skill>/scripts/page.mjs delete <id>                    # DELETE /api/assistant/agent-definitions/<id>
 ```
 
