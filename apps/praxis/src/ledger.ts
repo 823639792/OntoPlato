@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { samePrincipal } from "./assignment.js";
 import type { Db } from "./db.js";
 import { DomainRegistry, quoteSchema } from "./registry.js";
 import type {
@@ -1006,6 +1007,7 @@ export class Ledger {
     });
   }
 
+  /** Interrupted retries must hold withRunLock through admission, after the previous tick exits. */
   async recordWorkItemDecision(
     runId: string,
     workItemId: string,
@@ -1013,20 +1015,22 @@ export class Ledger {
     verdict: "approve" | "reject",
     comment: string | null,
     verify?: WorkItemDecisionVerifier,
-  ): Promise<void> {
+    retryInterrupted = false,
+  ): Promise<"submitted" | "unchanged"> {
     const schema = await this.domains.schemaForRun(runId);
-    await this.tx(async (client) => {
+    return this.tx(async (client) => {
       const selected = await client.query(
-        `SELECT w.*, r.requester
+        `SELECT w.*, r.requester, r.status AS run_status, n.status AS node_status
            FROM ${this.t(schema, "_work_item")} w
            JOIN ${this.t(schema, "_workflow_run")} r ON r.id = w.run_id
+           JOIN ${this.t(schema, "_node_instance")} n ON n.id = w.node_instance_id
           WHERE w.id = $1 AND w.run_id = $2
           FOR UPDATE OF w`,
         [workItemId, runId],
       );
       if (!selected.rowCount) throw new Error("Work item not found");
       const row = selected.rows[0];
-      if (!["available", "assigned", "ready"].includes(row.status)) {
+      if (!retryInterrupted && !["available", "assigned", "ready"].includes(row.status)) {
         throw new Error(`Work item is ${row.status}, not open for decision`);
       }
       if (verify) {
@@ -1038,6 +1042,39 @@ export class Ledger {
           requester: row.requester,
         });
         if (!check.ok) throw new Error(`Not eligible to decide: ${check.reason ?? "unknown reason"}`);
+      }
+      if (retryInterrupted) {
+        const decision = row.decision;
+        if (!row.actor || !samePrincipal(row.actor, decider) ||
+            !decision || !samePrincipal(decision.decider, decider)) {
+          throw new Error("Not eligible to decide: only the original actor and decider may retry");
+        }
+        if (decision.verdict !== verdict || (decision.comment ?? null) !== comment) {
+          throw new Error("Interrupted retry must preserve the original verdict and comment");
+        }
+        if (["completed", "rejected"].includes(row.status)) return "unchanged";
+        if (["completed", "failed", "cancelled"].includes(row.run_status) ||
+            !["waiting", "running", "routing"].includes(row.node_status)) {
+          throw new Error("Cannot retry a work item outside an active run and node");
+        }
+        if (row.performer !== "human" || !["running", "submitted"].includes(row.status)) {
+          throw new Error(`Work item is ${row.status}, not an interrupted human decision`);
+        }
+        if (row.status === "submitted") return "submitted";
+        // The downstream Action may have committed before its receipt was lost. Replay is explicit.
+        await client.query(
+          `UPDATE ${this.t(schema, "_work_item")}
+              SET status = 'submitted', updated_at = now()
+            WHERE id = $1`,
+          [workItemId],
+        );
+        await this.appendEvent(client, schema, runId, row.node_instance_id, "work-item.retry-requested", {
+          workItemId,
+          decider,
+          previousStatus: row.status,
+          previousAttempt: row.attempt,
+        });
+        return "submitted";
       }
       await client.query(
         `UPDATE ${this.t(schema, "_work_item")}
@@ -1051,6 +1088,7 @@ export class Ledger {
         verdict,
         comment,
       });
+      return "submitted";
     });
   }
 
