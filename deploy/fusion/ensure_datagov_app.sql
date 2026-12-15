@@ -1,12 +1,12 @@
--- 让「数据治理」成为所有域可见的平台应用（幂等）
+-- Make the Data Governance product application visible in every domain (idempotent).
 --
--- 背景：平台的应用可见性由 object_policy_grant 的 ENTRY 授权决定，产品应用默认只对
--- 安装域授权。把应用标记为 native 并把条目授权补到每个域后，它就和仪表盘/对象浏览器
--- 一样对所有域可见；数据隔离仍由治理侧「域 -> 项目」绑定保证。
+-- Application visibility is controlled by ENTRY grants in object_policy_grant.
+-- Copying those grants to each domain exposes the application entry, while the
+-- governance domain-to-project binding continues to isolate data.
 --
--- 用法（平台 PostgreSQL）：
+-- Usage (platform PostgreSQL):
 --   psql -U ontoplato -d ontoplato_engine -f ensure_datagov_app.sql
--- 新域创建后重跑一次即可。
+-- Run again after creating a domain.
 
 BEGIN;
 
@@ -21,10 +21,10 @@ SET kind = 'product', domain_id = NULL,
         '{0,pageKey}', '"datagov-workbench-main"'::jsonb)::json
 WHERE id = 'app-datagov-workbench';
 
--- 面板 use 的 id/pageKey 必须是 <panelId>-main，否则面板入口解析不到
+-- The panel use id and pageKey must be <panelId>-main for the entry to resolve.
 DELETE FROM object_policy_grant WHERE target_key = 'app-datagov-workbench/datagov-overview';
 
--- 以每个域已授权的 home 条目为模板，取该域的成员策略
+-- Use the home entry as the template for each domain member policy.
 INSERT INTO object_policy_grant(domain_id, policy_id, target_kind, target_key, verb, scope)
 SELECT domain_id, policy_id, 'ENTRY', 'app-datagov-workbench/datagov-workbench-main', 'ENTER', 'null'::jsonb
 FROM object_policy_grant
@@ -39,7 +39,7 @@ ON CONFLICT DO NOTHING;
 
 
 
--- 面板定义本身也是域级产品对象：每个域都要有同一份，应用入口才能解析。
+-- Copy the domain-scoped panel definition so the entry resolves in every domain.
 INSERT INTO governed_product_object(domain_id, kind, id, owner_id, name, status, revision, definition, created_at, updated_at)
 SELECT d.id, p.kind, p.id, p.owner_id, p.name, p.status, p.revision, p.definition, now(), now()
 FROM sys_domain d

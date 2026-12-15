@@ -1,6 +1,6 @@
+# DataGov 接入 OntoPlato 5.0：实施评估与分期方案
+>
 > 本文档自 DataGov 融合实施过程迁入，随本仓分发；如需追溯原始提交，请见 `feature-datagov-fusion` 分支历史。
-
-﻿# DataGov 接入 OntoPlato 5.0：实施评估与分期方案
 
 **日期：**2026-12-06　**状态：**联合评审稿，未实施；不作为生产发布许可。
 
@@ -17,7 +17,7 @@
 
 ### 核查范围
 
-- 参考对方[《产品层原生化改造方案》](<（外部工作区文档，未随本仓分发）>)与[《OntoPlato 开发者接入》](<（外部工作区文档，未随本仓分发）>)。前者是目标，后者是开发/仓库接入手册，不是能力验收证明。
+- 参考对方《产品层原生化改造方案》（未随本仓分发）与《OntoPlato 开发者接入》（未随本仓分发）。前者是目标，后者是开发/仓库接入手册，不是能力验收证明。
 - 已克隆公开产品仓 `ontomato-ai/OntoPlato` 到 `E:\AiProject\OntoPlato`，核查 `develop@4b768cfed81cf3218f6c084423f90cd9cb3b291f`（见 [GitHub 固定提交](https://github.com/ontomato-ai/OntoPlato/commit/4b768cfed81cf3218f6c084423f90cd9cb3b291f)），比对方文档基线 `4734ae9c` 多 10 个提交；DataGov 本仓基线 `fff23cafc`。本机已有 `E:\AiProject\Ontomato` 是 4.1.2 旧仓，不拿它代替 5.0。未拉私有插件、部署、InfoHub 仓；它们不阻塞源码评估，部署差异需在联调前由对方补证。
 - 以下为源码和契约核查，不是部署验证。Docker 服务端当前不可用，没有安装依赖、启动服务或执行跨系统联调；实际交付须在约定测试环境复核镜像、网关前缀、站点功能开关和权限。
 
@@ -25,12 +25,12 @@
 
 | 能力 | 已证实 | 不应据此推断 |
 | --- | --- | --- |
-| 免登录跳转 | [外部入口声明](<../../../packages/data-engine-core/src/main/resources/applications/data-governance.json#L1-L24>)为 `kind: link`；[前端渲染器](<../../../apps/workbench/web/src/edition/external-renderers.ts#L5-L21>)调签名 URL 并开新标签；[跳转控制器](<../../../packages/data-engine-core/src/main/java/io/ontomato/dataengine/controller/DataGovernanceController.java#L21-L60>)只要求登录；[签票服务](<../../../packages/data-engine-core/src/main/java/io/ontomato/dataengine/service/DataGovernanceSsoSvc.java#L80-L110>)传外部用户 ID，建模分支传域名称映射出的 namespace；`DataGov 消费票据`（DataGov 原仓）换本地会话并决定落点。 | 能看到菜单或取到 URL 不等于允许看某个治理项目；不能把 namespace 或姓名当成新接入的授权主键。 |
-| 官方整页接入 | [Connected 接入契约](<../../../packages/data-engine-core/docs/application-catalog.md#L57-L111>)、[网关](<../../../docker/gateway/nginx.conf.template#L69-L115>)及[页面](<../../../packages/platform-web/src/pages/ApplicationRoute.vue#L7-L23>)均存在。 | 不等于旧 DataGov 支持任意前缀，也不等于 iframe 能隔离同源代码。网关的入口校验用 entry cookie，主代理转发的 `tk` / API Key 来自原请求；入口校验不自动给上游 API 注入凭据。需逐项验证 API、静态资源、上传下载和 SSE/WS 的实际行为。 |
-| 原生读写 | 工作台根据入口和授权解析面板与读法，[读法注册与调度](<../../../packages/workbench-server/src/services/product-panels/registered-read-plan.ts#L37-L105>)明确走产品绑定；客户对象可用通用表单和正式 Action，[创建/编辑配方](<../../../skills/zh/ontoplato-app-builder/references/panel-authoring/recipes/customer-object-forms-and-actions.md#L123-L137>)还列出了受限范围下无目标创建的限制。 | 给面板填 REST URL、把任意 Python API 直接登记成读法、把平台 Action 默认当任意外部 HTTP 客户端，均无源码依据。 |
-| 身份与委派 | [登录校验 API](<../../../packages/data-engine-core/src/main/java/io/ontomato/dataengine/controller/sys/SSOController.java#L154-L176>)支持 `tk` / API Key；[Python 执行授权](<../../../packages/data-engine-core/src/main/java/io/ontomato/dataengine/service/QueryGrantService.java#L73-L146>)和 [Workbench 单运行回调](<../../../packages/workbench-server/src/services/agent-runtime/callback-credential.ts#L69-L138>)已有受限机制。 | 这些是平台内部已定义目的和路由的能力，不可直接当 DataGov 通用委派凭据；`verify` 是身份校验，不是项目权限裁决。 |
-| 正式语义写入 | 5.0 保留 [getSchema/setSchema](<../../../packages/data-engine-core/src/main/java/io/ontomato/dataengine/controller/AdminController.java#L651-L681>)，按当前域读写并有管理权限；[整域导入](<../../../packages/data-engine-core/src/main/java/io/ontomato/dataengine/service/sys/impl/DomainConfigImportService.java#L551-L592>)有锁、事务和目标快照比较。 | `setSchema` 没有期望版本和可查询发布回执；整域导入会替换多类配置和授权，不是项目级正式发布协议。 |
-| 数据与产品扩展 | 有 [Java 数据适配器 SPI](<../../../docs/zh/capabilities/data-adapter-plugins.md#L25-L57>)和[应用/组件包扩展](<../../../docs/zh/architecture.md#L82-L98>)。 | 数据适配器是物理数据读写扩展，不是治理业务 API 执行器；私有插件仓不是任意完整产品挂载机制。 |
+| 免登录跳转 | 外部入口声明（源码：`packages/data-engine-core/src/main/resources/applications/data-governance.json#L1-L24`）为 `kind: link`；前端渲染器（源码：`apps/workbench/web/src/edition/external-renderers.ts#L5-L21`）调签名 URL 并开新标签；跳转控制器（源码：`packages/data-engine-core/src/main/java/io/ontomato/dataengine/controller/DataGovernanceController.java#L21-L60`）只要求登录；签票服务（源码：`packages/data-engine-core/src/main/java/io/ontomato/dataengine/service/DataGovernanceSsoSvc.java#L80-L110`）传外部用户 ID，建模分支传域名称映射出的 namespace；`DataGov 消费票据`（DataGov 原仓）换本地会话并决定落点。 | 能看到菜单或取到 URL 不等于允许看某个治理项目；不能把 namespace 或姓名当成新接入的授权主键。 |
+| 官方整页接入 | Connected 接入契约（源码：`packages/data-engine-core/docs/application-catalog.md#L57-L111`）、网关（源码：`docker/gateway/nginx.conf.template#L69-L115`）及页面（源码：`packages/platform-web/src/pages/ApplicationRoute.vue#L7-L23`）均存在。 | 不等于旧 DataGov 支持任意前缀，也不等于 iframe 能隔离同源代码。网关的入口校验用 entry cookie，主代理转发的 `tk` / API Key 来自原请求；入口校验不自动给上游 API 注入凭据。需逐项验证 API、静态资源、上传下载和 SSE/WS 的实际行为。 |
+| 原生读写 | 工作台根据入口和授权解析面板与读法，读法注册与调度（源码：`packages/workbench-server/src/services/product-panels/registered-read-plan.ts#L37-L105`）明确走产品绑定；客户对象可用通用表单和正式 Action，创建/编辑配方（源码：`skills/zh/ontoplato-app-builder/references/panel-authoring/recipes/customer-object-forms-and-actions.md#L123-L137`）还列出了受限范围下无目标创建的限制。 | 给面板填 REST URL、把任意 Python API 直接登记成读法、把平台 Action 默认当任意外部 HTTP 客户端，均无源码依据。 |
+| 身份与委派 | 登录校验 API（源码：`packages/data-engine-core/src/main/java/io/ontomato/dataengine/controller/sys/SSOController.java#L154-L176`）支持 `tk` / API Key；Python 执行授权（源码：`packages/data-engine-core/src/main/java/io/ontomato/dataengine/service/QueryGrantService.java#L73-L146`）和 Workbench 单运行回调（源码：`packages/workbench-server/src/services/agent-runtime/callback-credential.ts#L69-L138`）已有受限机制。 | 这些是平台内部已定义目的和路由的能力，不可直接当 DataGov 通用委派凭据；`verify` 是身份校验，不是项目权限裁决。 |
+| 正式语义写入 | 5.0 保留 getSchema/setSchema（源码：`packages/data-engine-core/src/main/java/io/ontomato/dataengine/controller/AdminController.java#L651-L681`），按当前域读写并有管理权限；整域导入（源码：`packages/data-engine-core/src/main/java/io/ontomato/dataengine/service/sys/impl/DomainConfigImportService.java#L551-L592`）有锁、事务和目标快照比较。 | `setSchema` 没有期望版本和可查询发布回执；整域导入会替换多类配置和授权，不是项目级正式发布协议。 |
+| 数据与产品扩展 | 有 Java 数据适配器 SPI（源码：`docs/zh/capabilities/data-adapter-plugins.md#L25-L57`）和应用/组件包扩展（源码：`docs/zh/architecture.md#L82-L98`）。 | 数据适配器是物理数据读写扩展，不是治理业务 API 执行器；私有插件仓不是任意完整产品挂载机制。 |
 
 ## 3. 目标结构和权威归属
 
@@ -46,7 +46,7 @@
 - **身份与授权：**单一登录和授予入口是 OntoPlato。身份用 `(平台部署标识, 平台用户 ID)`，业务边界用 `(平台部署标识, 平台域 ID, 治理项目 ID)`；外部用户 ID 映射到 DataGov 本地归属 ID，以保留历史，不能按用户名、邮箱、域名或旧 `is_superuser` 自动提升权限。现有项目成员仍外键关联本地用户（见`项目成员实体`（DataGov 原仓））；`DataGov 的 Domain`（DataGov 原仓）是项目内分域，不升格成 OntoPlato 域。旧 SmartQA 目标域也不从登录域名推断，应显式映射。
 - **数据库：**首期保持现状，后续按运维需要可共用 PG 实例而非同库混表。当前 OntoPlato 默认 PG18 + pgvector；DataGov `仓库通用编排`（DataGov 原仓）也用 PG18，但`本机编排`（DataGov 原仓）仍指定 PG16，不能从源码声明推断客户环境。实际 PG 版本、扩展、迁移和备份恢复须单独验证再合并实例；集成建议分库分账号，无跨服务直读、无两套迁移改同一张表。业务数据库目标独立于两套控制库，发布实例数据不是把业务数据写进平台系统表。
 - **资源属主：**平台拥有账号、域、权限策略、原生产品资源和正式生效本体。DataGov 保持工作稿、资料实体、规则、报告、执行记录的单写权威，先登记 `GovernanceProject`、证据、工作稿、候选与同步任务的业务语义和读写契约，再按对方原生验收要求分批迁移可浏览/操作的核心记录。大文件、执行缓存、队列状态不搬。目录投影如需派生数据，只保留可重建的最小字段；它不是第二个可编辑项目。
-- **文件、向量、模型：**上传、预览、下载、索引和任务结果都必须核对当前域/项目/资源，不能把公开链接或前端过滤当授权。[平台架构已说明部分向量附件下载免登录](<../../../docs/zh/architecture.md#L82-L88>)，敏感证据不得接该路径。证据检索、Agent 记忆和正式知识索引不混用；只有换模型或切块规范时再做重建与切换。原生 Agent 用平台模型配置；DataGov 仍承载的专用任务后续走受控模型通路，不复制平台密钥。
+- **文件、向量、模型：**上传、预览、下载、索引和任务结果都必须核对当前域/项目/资源，不能把公开链接或前端过滤当授权。平台架构已说明部分向量附件下载免登录（源码：`docs/zh/architecture.md#L82-L88`），敏感证据不得接该路径。证据检索、Agent 记忆和正式知识索引不混用；只有换模型或切块规范时再做重建与切换。原生 Agent 用平台模型配置；DataGov 仍承载的专用任务后续走受控模型通路，不复制平台密钥。
 - **人员权限：**以真实角色测试入口、项目数据、操作三层授权；建议起步为项目管理员、数据接入、建模、审核发布、查看五类模板，建模不自动带发布。平台授予为权威，DataGov 校验受权对象、状态、版本等业务不变量；旧规则仅用于过渡项目、迁移核对，不让已切换项目双边新增角色。对非成员、同域其他项目、跨域、普通域管理员均做负例。
 
 ## 4. 推荐实施顺序
@@ -60,15 +60,15 @@
 ### M1｜原生项目目录、详情和一个受控任务
 
 - 在一个测试域、两个项目、四类测试主体（成员、同域非成员、跨域用户、审核者）中做「治理应用 → 项目目录 → 项目详情 → 启动一个非破坏性分析作业并回读状态」。一期不做创建项目、通用文件编辑、整套画布和迁库。避免受限数据范围下无目标创建限制，也不通过扩大项目权限绕开。
-- 应用采用原生入口；按[应用构建器现有流程](<../../../skills/zh/ontoplato-app-builder/references/panel-authoring/recipes/register-and-open.md#L3-L17>)导入源码、检查、预览、发布，不需先改公开产品仓。列表与详情用 `ObjectList` / 通用详情投影，绑定类型化分页读取。**不通过平台直接查询 DataGov 业务库。** 优先验证平台侧登记的通用远程属主读法；如果当前无部署型远程驱动，先验证一条小的、通用的服务器端注册路径，或用平台拥有的少量测试项目目录验证 UI/ACL（后者只算壳和权限验证，不能替代接通 DataGov）。不为单个页面在浏览器内开直连例外。
+- 应用采用原生入口；按应用构建器现有流程（源码：`skills/zh/ontoplato-app-builder/references/panel-authoring/recipes/register-and-open.md#L3-L17`）导入源码、检查、预览、发布，不需先改公开产品仓。列表与详情用 `ObjectList` / 通用详情投影，绑定类型化分页读取。**不通过平台直接查询 DataGov 业务库。** 优先验证平台侧登记的通用远程属主读法；如果当前无部署型远程驱动，先验证一条小的、通用的服务器端注册路径，或用平台拥有的少量测试项目目录验证 UI/ACL（后者只算壳和权限验证，不能替代接通 DataGov）。不为单个页面在浏览器内开直连例外。
 - Python 适配层尽量调用原有确定性服务，不把 HTML、前端状态和旧 JWT 暴露成平台契约。建议最小接口只含 `project.list`、`project.detail`、`source.analyze`、`task.detail`（**拟议名，不是现有 API**）。读取先按有权项目过滤后分页；操作声明目标、输入输出、允许状态、调用者与影响范围。操作接收返回 `taskRef`，前端通过受权读法查终态；长任务不让面板请求挂到完成。
 - 选择现有平台受限执行机制的可扩展路径；需要新增则由平台发行短时、限定目标服务、主体、域/项目、操作、请求/审计 ID 的可校验委派，Python 验证后收窄范围。不能拿公共管理员令牌、静态 MCP Header 或可伪造的用户头代替个人授权。后台任务在敏感读取/提交阶段复核，身份不确定即拒绝；后台用单独受限执行身份，不用浏览器刷新令牌续跑。
 - **退出标准：**项目列表能被另一个原生面板复用但不扩大数据范围；同域其他项目和跨域资源在接口层不可读；任务真实执行与可查；撤权后不能发新任务或提交敏感结果；这一闭环不请求旧 Vue 前端、不走旧 SSO。
 
 ### M2｜样板项目原生闭环和正式本体切换验证
 
-1. 用合成资料跑通「上传 → 提取 → 证据浏览 → 创建/编辑工作稿 → 校验与差异 → 人工审核 → 平台正式发布 → 用独立账号核对对象及查询结果」。复杂画布先验证现有 [ModelingGraphEditor](<../../../packages/apps-sdk/src/catalogue.ts#L1255-L1294>) 的节点、边、选中与连线草稿，配合受控字段编辑。其临时边不写属主；DataGov 要补工作稿的读法、草稿模型和登记保存动作。映射画布、差异视图再按缺口抽专业组件，不搭一个巨型旧 Vue 组件。
-2. 平台 Agent 先接一个只读工具、一个只影响工作稿的操作；人与 Agent 经同一能力入口与权限；正式发布仍是服务端强制的人工审批，不依赖会话“默认确认”（[平台支持关闭会话确认](<../../../docs/zh/architecture.md#L59-L63>)）。选原生 PI/Codex 引擎跑业务场景，只有经验证存在引擎层不可替代能力才评估 DeepAgents `HarnessPlugin`。[引擎契约](<../../../packages/agent-runtime/src/adapters/contract.ts#L19-L45>)仅承载模型工具循环，不能包进旧会话、权限和项目中心。历史 checkpoint 留旧引擎只读/续接，不宣称跨引擎可导入。
+1. 用合成资料跑通「上传 → 提取 → 证据浏览 → 创建/编辑工作稿 → 校验与差异 → 人工审核 → 平台正式发布 → 用独立账号核对对象及查询结果」。复杂画布先验证现有 ModelingGraphEditor（源码：`packages/apps-sdk/src/catalogue.ts#L1255-L1294`） 的节点、边、选中与连线草稿，配合受控字段编辑。其临时边不写属主；DataGov 要补工作稿的读法、草稿模型和登记保存动作。映射画布、差异视图再按缺口抽专业组件，不搭一个巨型旧 Vue 组件。
+2. 平台 Agent 先接一个只读工具、一个只影响工作稿的操作；人与 Agent 经同一能力入口与权限；正式发布仍是服务端强制的人工审批，不依赖会话“默认确认”（平台支持关闭会话确认（源码：`docs/zh/architecture.md#L59-L63`））。选原生 PI/Codex 引擎跑业务场景，只有经验证存在引擎层不可替代能力才评估 DeepAgents `HarnessPlugin`。引擎契约（源码：`packages/agent-runtime/src/adapters/contract.ts#L19-L45`）仅承载模型工具循环，不能包进旧会话、权限和项目中心。历史 checkpoint 留旧引擎只读/续接，不宣称跨引擎可导入。
 3. 使用第 5 节正式发布门槛：若平台暂缺原子的目标变更和回执，仅可完成证据/工作稿试点或在一次性隔离测试域做兼容读写实验；**不在共享生产域打开新发布入口**。
 
 ### M3｜功能覆盖、批次切换及退出旧路径
@@ -94,8 +94,8 @@
 
 ### 为什么不能“原接口完全不动”
 
-- 当前 DataGov `发布候选实现`（DataGov 原仓）先锁候选、校验和确认，再`保存本地 `OntologyVersion` 并提交`（DataGov 原仓），提交后才按策略尝试自动同步。同步执行器`严格校验带已发布候选的冻结计划`（DataGov 原仓）。只把 5.0 的 schema 调用接在前端后面，会绕过这些不变量。
-- 5.0 兼容写入口[按域无条件覆盖单行](<../../../packages/data-engine-core/src/main/java/io/ontomato/dataengine/dao/JSONRuleDao.java#L73-L78>)，而[平台原生类编辑也读、改、写规则](<../../../packages/data-engine-core/src/main/java/io/ontomato/dataengine/service/impl/OntologyModelServiceImpl.java#L164-L206>)；仅在 DataGov 网关加锁不能阻止平台原生编辑覆盖。隔离试点只用最小合成结构（一个带启用文本主键的类、一行数据，再加一个关系），正式验收还要测与原生编辑交叉并发。
+- 当前 DataGov `发布候选实现`（DataGov 原仓）先锁候选、校验和确认，再`保存本地`OntologyVersion`并提交`（DataGov 原仓），提交后才按策略尝试自动同步。同步执行器`严格校验带已发布候选的冻结计划`（DataGov 原仓）。只把 5.0 的 schema 调用接在前端后面，会绕过这些不变量。
+- 5.0 兼容写入口按域无条件覆盖单行（源码：`packages/data-engine-core/src/main/java/io/ontomato/dataengine/dao/JSONRuleDao.java#L73-L78`），而平台原生类编辑也读、改、写规则（源码：`packages/data-engine-core/src/main/java/io/ontomato/dataengine/service/impl/OntologyModelServiceImpl.java#L164-L206`）；仅在 DataGov 网关加锁不能阻止平台原生编辑覆盖。隔离试点只用最小合成结构（一个带启用文本主键的类、一行数据，再加一个关系），正式验收还要测与原生编辑交叉并发。
 - 当前 `SmartQA 客户端`（DataGov 原仓）执行 `setSchema → getSchema 核对 → 可选旧接口自动授权`，常用入口默认自动授予；新版的 schema 路由同名，不意味着域、登录、自动授予、对象映射和回读都兼容。试点禁用旧自动授予、禁止自动建域与借用域管理员账号，把最小权限显式配置在测试域；上线用平台真实用户独立回读和查询验收。
 - 5.0 的正式本体映射与业务实例写入是不同目标：现有 DataGov 批次可持续写专用业务库或 M3，OntoPlato 以自己的适配器读取经授权数据。不要写 OntoPlato 系统库，不要让两个通道同时改相同语义结构。原有 M3/老 SmartQA 项目按原协议保留；只有转到 5.0 的目标走新适配。
 
@@ -116,7 +116,7 @@
 | DataGov Python、Worker、同步引擎、数据库迁移 | 保留当前仓，独立构建与维护 | 一个代码事实源；原生和旧入口复用同一确定性服务。API 分版本，冻结任务按原版本可继续执行。 |
 | 私有部署模板与联调材料 | 公司部署仓 | 记录三方版本矩阵：平台镜像、DataGov 镜像、资源包和契约；上游白名单、权限初始化、Vault/环境变量、内网服务与回退配置留部署侧。产品公开仓不得含客户数据、地址、私有包和凭据。 |
 
-当前[应用交付契约](<../../../packages/contracts/src/product-catalogue-values.ts#L127-L141>)只列面板、投影、组件包、Agent 和技能依赖，不负责部署 Python 服务或安装业务模型；两项分别在私有部署清单管理。[应用发布实现](<../../../packages/workbench-server/src/services/app-builder/project-service.ts#L801-L863>)依次保存投影、面板、资产和应用目录，目录注册失败显式恢复资产，不承诺整个安装原子；部署清单须支持重复执行、核对部分成功和明确回退。[组件包安装接口](<../../../packages/workbench-server/src/api/routes/component-packages.ts#L31-L65>)要求无域平台超级管理员，先 inspect 再 install；域应用作者不可自行全站装包。组件包资产以静态资源提供，不打包秘密或客户资料。
+当前应用交付契约（源码：`packages/contracts/src/product-catalogue-values.ts#L127-L141`）只列面板、投影、组件包、Agent 和技能依赖，不负责部署 Python 服务或安装业务模型；两项分别在私有部署清单管理。应用发布实现（源码：`packages/workbench-server/src/services/app-builder/project-service.ts#L801-L863`）依次保存投影、面板、资产和应用目录，目录注册失败显式恢复资产，不承诺整个安装原子；部署清单须支持重复执行、核对部分成功和明确回退。组件包安装接口（源码：`packages/workbench-server/src/api/routes/component-packages.ts#L31-L65`）要求无域平台超级管理员，先 inspect 再 install；域应用作者不可自行全站装包。组件包资产以静态资源提供，不打包秘密或客户资料。
 
 部署优先维持现有两套服务的故障隔离。生产前用明确发布版本/镜像摘要替代开发分支浮动版本；必测平台或 Python 不可用时的拒绝与提示、版本兼容、任务队列不重复执行、跨服务日志以追踪 ID 贯通且不记录凭据。应用卸载只撤入口/执行授权，业务数据走显式生命周期，不级联删正式资产。
 
@@ -130,6 +130,7 @@
 | V3：交付与退役 | 双方联合在干净域安装，测角色、组件兼容、权限撤销、备份恢复、卸载和老账号入口退场；记录各模块覆盖和未覆盖。 | 回退入口不回退外部写入；按项目保持单一写入通道，恢复前对账。 |
 
 **团队本轮应先拍三件事：**① 是否真的需要同窗展示旧工作台（默认否，需抢交付复用现有 `link`）；② 由谁维护平台远程属主和执行委派，先做一个原生项目和一个任务；③ 5.0 正式发布版本协议由谁提供，未通过是否同意暂不切共享域正式发布。排期按上述验证的结果和试点功能覆盖估算，不在静态评估阶段承诺整站迁移日期。
+
 ## 8. 落地修订（2026-12-09）
 
 本节记录实施后的真实状态，与前述静态评估结论不一致处以本节为准；前文保留为评审时的判断依据。
@@ -185,6 +186,7 @@
 - 普通成员：自动开通并授予只读角色，加入"域映射项目"；
 - 无平台身份：拒绝，不再使用服务账号注入；
 - 票据签名密钥由部署编排生成一次、两侧共享，运维无需填写。
+
 ### 8.7 对话与数据源口径补充（2026-12-09 晚）
 
 - 对话：中栏是本产品对话，**普通发送不再转交平台**；只有输入区的"平台智能体"按钮或知识点/治理入口才会打开平台会话覆盖层，覆盖层头部写明"由平台智能体回答，记录在平台会话里"。

@@ -1,70 +1,43 @@
-# 融合部署运行期设施
+# DataGov fusion deployment
 
-把「平台 + 治理 + 同步引擎」之间**每个环境都要有、但又不该写死环境值**的运行期设施收在一处：
+Use these scripts to configure model projection, the sync release worker, and the DataGov application entry. Keep deployment-specific values in an environment file rather than in the scripts.
 
-| 设施 | 作用 | 没有它的后果 |
-|---|---|---|
-| 模型投影（`sync_platform_models.sh` + cron） | 读平台 `agent_runtime.model_settings`，投影到治理侧通用/轻量模型 | 对话报“无可用 LLM 配置” |
-| 发布 worker（`ensure_sync_worker.sh`） | 消费 ReleaseBatch | 批次永远停在 `running` |
+| Component | Purpose |
+| --- | --- |
+| `sync_platform_models.sh` and cron | Project `agent_runtime.model_settings` into the governance model configuration. |
+| `ensure_sync_worker.sh` | Ensure the worker that processes release batches is running. |
+| `ensure_datagov_app.sql` | Provision domain-scoped application entry and panel grants. |
 
-以上全部幂等，重复执行安全。
+## Install runtime operations
 
-## 安装
-
-```bash
-cd deploy/fusion
-cp fusion.env.example fusion.env
-vi fusion.env          # 填平台/治理地址、容器名、网络、socket 目录、平台 PG
-sudo ./install_fusion_ops.sh --env ./fusion.env --dry-run
-sudo ./install_fusion_ops.sh --env ./fusion.env
-```
-
-安装器会：
-
-1. 把运维脚本复制到 `OPS_DIR`；
-2. 按 `MODEL_SYNC_CRON` 写 `/etc/cron.d/ontoplato-model-sync`；
-3. 幂等拉起发布 worker；
-4. 配了 `VERIFY_TK` 时自检同步记录读取。
-
-## 不在这里的部署项
-
-以下仍由 compose/环境文件负责，因为它们是环境资产而不是脚本：
-
-- 镜像版本：`EXECUTION_WORKER_IMAGE` 必须与后端同版本；
-- 执行器需要与后端相同的 `PLATFORM_MEMBERS_URL` / `PLATFORM_ASSERTION_SECRET` / `REDIS_URL`；
-- 同步引擎需要 `DATA_SYNC_SOURCE_DATABASE_URL`（由 worker 脚本从后端 `DATABASE_URL` 派生）；
-- 平台侧：数据源属于平台域配置，同步目标由用户在「数据同步 → 概览」里自行添加，均不由本安装器预置。
-
-## 两个 Docker daemon 的现场
-
-平台栈与治理栈可能跑在不同 daemon：`DOCKER_HOST_VALUE` 给治理栈，`DOCKER_CLI` 指向能访问平台库的 docker 包装脚本（安装器在两者一致时会自动生成一个）。
-
-## 验收
+From the repository root, copy the example and set the platform and governance URLs, Docker socket and network, PostgreSQL container, and operations directory for your deployment:
 
 ```bash
-# worker
-docker ps | grep sync-worker
-# 模型投影
-tail -n 5 "$OPS_DIR/logs/model-sync.log"
+cp deploy/fusion/fusion.env.example deploy/fusion/fusion.env
+sudo bash deploy/fusion/install_fusion_ops.sh --env deploy/fusion/fusion.env --dry-run
 ```
 
+After reviewing the dry run, repeat the command without `--dry-run`. The installer copies operations scripts into `OPS_DIR`, ensures the release worker is running if `ENSURE_WORKER=true`, and installs `/etc/cron.d/ontoplato-model-sync` if `MODEL_SYNC_CRON` is nonempty. It stores cron credentials separately in a root-only environment file. The execution worker image must match the governance backend version and use the same `PLATFORM_MEMBERS_URL`, `PLATFORM_ASSERTION_SECRET`, and `REDIS_URL`.
 
-## 数据治理作为平台应用
+When the platform database and governance stack run on different Docker daemons, set `DOCKER_HOST_VALUE` for the governance stack and supply a `DOCKER_CLI` wrapper that can reach platform PostgreSQL.
 
-`ensure_datagov_app.sql` 把「数据治理」登记为 **product** 平台应用，并把条目、面板定义和授权补到每个域。
-平台按域授权应用可见性、按域存面板定义，所以**新域创建后要重跑一次**该脚本；数据隔离仍由治理侧
-`config.platform_domain_id` 与项目绑定保证。
+## Provision the application entry
 
-## 同步引擎（只有宿主模式）
+Run `ensure_datagov_app.sql` against platform PostgreSQL to register the Data Governance product application and provision its entry and panel grants. Run it again after creating a domain. The governance service still isolates data using the `config.platform_domain_id` project binding.
 
-同步引擎不再支持 offline 独立模式，部署即融合模式：
+## Install the sync engine
+
+The sync engine supports host mode only. Set the image, networks, shared internal token, and sync database URL in a copy of the environment template:
 
 ```bash
-cp deploy/fusion/sync-engine.env.example /opt/fusion/sync-engine.env
-# 填写镜像、网络、内部令牌、DataSync 数据库连接
-deploy/fusion/install_sync_engine.sh --env-file /opt/fusion/sync-engine.env
+cp deploy/fusion/sync-engine.env.example deploy/fusion/sync-engine.env
+bash deploy/fusion/install_sync_engine.sh --env-file deploy/fusion/sync-engine.env
 ```
 
-- `MAIN_BACKEND_API_BASE` 指向数据治理后端（默认 `http://backend:8080/api/v1`），发布时实时取血缘/语义上下文；
-- 不再需要、也不接受 `DATA_SYNC_CONTEXT_MODE=offline`；
-- 重复执行脚本会原地重建 api/worker，保留数据库与卷，不会丢配置。
+- `MAIN_BACKEND_API_BASE` points to the governance backend that provides runtime lineage and semantics.
+- The installer reads the source database URL from the governance backend container. It recreates the API and worker containers without removing databases or volumes. Do not set `DATA_SYNC_CONTEXT_MODE=offline`.
+- Configure data sources per platform domain and add synchronization targets in the DataGov UI. The installer does not create either.
+
+## Verify
+
+Confirm that the sync engine installer reports a healthy API running in host mode and that the release worker is running. If model projection is configured, inspect `model-sync.log` in `OPS_DIR/logs`. Open Data Governance as a member of the target domain and verify that the application resolves to the associated project.

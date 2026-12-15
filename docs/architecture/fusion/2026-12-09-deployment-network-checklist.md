@@ -26,7 +26,7 @@
 
 ## 三、175 的实测结果（2026-12-09）
 
-```
+```text
 INPUT 默认策略 ACCEPT，但链尾有 REJECT
 FORWARD 链尾有 REJECT
 后端容器网络 datagov-4410_datagov-net（internal=false）

@@ -14,7 +14,7 @@
 
 ## 2. 目录形状
 
-```
+```text
 applications/<application-id>/
   application.json          必需：应用声明
   panels/<panel-id>/        面板（html/css/module/manifest）

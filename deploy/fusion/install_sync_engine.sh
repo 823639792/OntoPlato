@@ -1,13 +1,12 @@
 #!/usr/bin/env bash
-# 安装/重建融合部署的同步引擎（api + worker）。
+# Install or recreate the sync engine API and worker for a fused deployment.
 #
-# 用法：
+# Usage:
 #   ./install_sync_engine.sh --env-file /opt/fusion/sync-engine.env [--docker-host unix:///var/run/docker.sock]
 #
-# 设计要点：
-# - 只有宿主（融合）模式：同步引擎向数据治理后端取运行时上下文，不再有 offline 分支；
-# - 镜像、网络、后端地址全部来自 env 文件，重新部署时不会丢配置；
-# - 容器名固定，重复执行即原地重建，保留数据库与卷。
+# Host mode is required: the sync engine reads runtime context from the governance backend.
+# The env file supplies the image, networks, and backend URL on each run.
+# Re-running replaces the named containers without removing databases or volumes.
 set -euo pipefail
 
 ENV_FILE=""
@@ -17,29 +16,29 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --env-file) ENV_FILE="$2"; shift 2 ;;
     --docker-host) DOCKER_HOST_URI="$2"; shift 2 ;;
-    *) echo "未知参数: $1" >&2; exit 2 ;;
+    *) echo "Unknown argument: $1" >&2; exit 2 ;;
   esac
 done
 
-[[ -n "$ENV_FILE" && -f "$ENV_FILE" ]] || { echo "缺少 --env-file 或文件不存在" >&2; exit 2; }
+[[ -n "$ENV_FILE" && -f "$ENV_FILE" ]] || { echo "--env-file must point to an existing file" >&2; exit 2; }
 
 # shellcheck disable=SC1090
 set -a; . "$ENV_FILE"; set +a
 
-: "${DATA_SYNC_IMAGE:?DATA_SYNC_IMAGE 必填}"
-: "${DATA_SYNC_NETWORK_HOST:?DATA_SYNC_NETWORK_HOST 必填}"
-: "${DATA_SYNC_NETWORK_APP:?DATA_SYNC_NETWORK_APP 必填}"
-: "${DATA_SYNC_INTERNAL_TOKEN:?DATA_SYNC_INTERNAL_TOKEN 必填}"
-: "${DATA_SYNC_SOURCE_DB_CONTAINER:?DATA_SYNC_SOURCE_DB_CONTAINER 必填}"
+: "${DATA_SYNC_IMAGE:?DATA_SYNC_IMAGE is required}"
+: "${DATA_SYNC_NETWORK_HOST:?DATA_SYNC_NETWORK_HOST is required}"
+: "${DATA_SYNC_NETWORK_APP:?DATA_SYNC_NETWORK_APP is required}"
+: "${DATA_SYNC_INTERNAL_TOKEN:?DATA_SYNC_INTERNAL_TOKEN is required}"
+: "${DATA_SYNC_SOURCE_DB_CONTAINER:?DATA_SYNC_SOURCE_DB_CONTAINER is required}"
 
 DOCKER=(docker -H "$DOCKER_HOST_URI")
 API=datagov-fusion-sync-api
 WORKER=datagov-fusion-sync-worker
 
-# 从数据治理后端容器里取同步源库连接串（asyncpg 驱动换成同步 psycopg 可用的 URL）
+# Read the governance database URL and convert it for psycopg.
 SOURCE_DB_URL="$("${DOCKER[@]}" exec "$DATA_SYNC_SOURCE_DB_CONTAINER" sh -c 'echo "$DATABASE_URL"' \
   | sed 's#^postgresql+asyncpg://#postgresql://#')"
-[[ -n "$SOURCE_DB_URL" ]] || { echo "无法从 $DATA_SYNC_SOURCE_DB_CONTAINER 读取 DATABASE_URL" >&2; exit 1; }
+[[ -n "$SOURCE_DB_URL" ]] || { echo "Could not read DATABASE_URL from $DATA_SYNC_SOURCE_DB_CONTAINER" >&2; exit 1; }
 
 start_api() {
   "${DOCKER[@]}" rm -f "$API" >/dev/null 2>&1 || true
@@ -64,15 +63,15 @@ start_worker() {
 start_api
 start_worker
 
-echo "等待同步引擎健康检查…"
+echo "Waiting for the sync engine health check..."
 for _ in $(seq 1 30); do
   if "${DOCKER[@]}" exec "$API" python -c 'import urllib.request;urllib.request.urlopen("http://127.0.0.1:19081/health",timeout=3)' >/dev/null 2>&1; then
-    echo "同步引擎已就绪（宿主模式）"
+    echo "The sync engine is ready (host mode)"
     "${DOCKER[@]}" exec "$API" python -c 'import urllib.request,json;print(json.load(urllib.request.urlopen("http://127.0.0.1:19081/runtime-mode")))'
     exit 0
   fi
   sleep 2
 done
 
-echo "同步引擎健康检查超时，请查看 $API 日志" >&2
+echo "Sync engine health check timed out; check the $API logs" >&2
 exit 1

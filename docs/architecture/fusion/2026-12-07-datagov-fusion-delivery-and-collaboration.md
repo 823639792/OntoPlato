@@ -1,10 +1,10 @@
+# DataGov 原生化改造补充：Worker、镜像、交付与联合联调
+>
 > 本文档自 DataGov 融合实施过程迁入，随本仓分发；如需追溯原始提交，请见 `feature-datagov-fusion` 分支历史。
-
-﻿# DataGov 原生化改造补充：Worker、镜像、交付与联合联调
 
 日期：2026-12-07｜状态：供双方评审，未实施。
 
-**采用 [《DataGov 产品层原生化改造方案》](<（外部工作区文档，未随本仓分发）>)作为主方案，保留原生化 R1–R10 与 P0–P4。** 本稿不是另一条接入路线：建议把 §1–3 并入主方案 §11/13，把 §4–5 并入 §14/15/17。不修改对方原件，不把外链或 iframe 计进任何原生阶段的验收。
+**采用 《DataGov 产品层原生化改造方案》（未随本仓分发）作为主方案，保留原生化 R1–R10 与 P0–P4。** 本稿不是另一条接入路线：建议把 §1–3 并入主方案 §11/13，把 §4–5 并入 §14/15/17。不修改对方原件，不把外链或 iframe 计进任何原生阶段的验收。
 
 ## 1. 主方案缺什么，是否阻塞
 
@@ -24,7 +24,7 @@
 
 | 角色 | 现行职责 | 原生化取舍 |
 | --- | --- | --- |
-| OntoPlato Agent Runtime | PI/Codex 会话、工具循环、沙箱、事件、模型通路；有独立卷与安全配置。见 [Agent Runtime 定义](<../../../deploy/docker-compose.yml#L88-L124>)。 | **保留独立服务和安全边界**；平台统一的是人的会话和工具授权，不是 DataGov 批处理进程。 |
+| OntoPlato Agent Runtime | PI/Codex 会话、工具循环、沙箱、事件、模型通路；有独立卷与安全配置。见 Agent Runtime 定义（源码：`deploy/docker-compose.yml#L88-L124`）。 | **保留独立服务和安全边界**；平台统一的是人的会话和工具授权，不是 DataGov 批处理进程。 |
 | DataGov `ai` | `datagov-heavy`：旧交互 Harness 及仍依赖同消费者的专用生成、定时任务。 | 试点保留容量，不能把旧入口关闭等同于整个重任务队列可停。逐任务名核对生产者和消费者，交互会话按项目排空或归档、专用任务迁好才缩减。 |
 | DataGov `data` | 文件接入、行物化、质量相关三个队列；执行解析、表处理等重任务。 | 必须保留。P1 先接一个小样本分析任务，路由到该任务实际现有消费者；不要为联调另起第二套队列。 |
 | DataGov `control` / `scheduler` | 控制队列派发与看护；Beat 做周期巡检、补偿及源变更等。 | 保留内部看护/恢复/CDC，平台只拥有新业务触发入口。迁移某一项定时触发时关掉旧触发再开新触发，写明唯一调度方。 |
@@ -89,6 +89,7 @@
 - 聚焦测试为 **3 通过 / 1 失败**：当前编译器设静态 MLflow 并移除 `observability` profile；`测试仍预期 host-agent 和 profile`（DataGov 原仓）。两个文件与 HEAD 一致，是当前基线的交付口径漂移；本次只记录，联合发布前由部署负责人按实际目标更新断言并以冷启动验证。
 
 **本次会需要定下来的四项：**① P1 用哪个小分析任务及队列；② OntoPlato 谁负责项目授权和远程动作；③ 部署仓和测试环境由谁维护，如何锁定双方版本；④ 正式发布契约何时可交付，在此之前哪些生产写入明确禁止。Worker/镜像数量不应先于这四项成为搭建目标。
+
 ## 6. 落地修订（2026-12-09）
 
 ### 6.1 镜像归属已变
@@ -207,28 +208,33 @@
   - 用返回的 token 调 `/api/v1/projects` → 200（空列表，因新用户尚无项目成员资格）；
   - 模块旅程仍 `PASS`。
 - 尚未完成：平台侧签票路由（为当前读者签发断言）与模块改用该会话（替换预览的服务账号注入）。这两步需要重建 workbench 镜像，安排在下一工作时段，避免夜间破坏可用状态。
+
 ### 6.7 身份链路联调结果（2026-12-09 上午）
 
 - 平台会话 → 业务会话的完整链路已通：面板带平台 `tk` 调同源 `/session`，会话桥校验 `tk`（走平台自身校验接口）、签发 HMAC 断言、与业务后端换票；业务后端按平台 `sub` 查找/新建用户、登记外部身份、按项目补成员、映射角色（管理员/只读）。
 - 预览的"服务账号兜底注入"已默认关闭（仅 `DATAGOV_PREVIEW_FALLBACK_AUTH=1` 时启用）；关闭后实测帧内 `hasSession=true`，模块以平台读者身份启动，旅程 `PASS`。
 - 联调中修复的三个问题：平台校验接口不接受表单编码体；预览访问 `127.0.0.1` 而桥监听在宿主 IP；跨域 `POST /session` 需要预览转发 `OPTIONS` 预检。
+
 ### 6.8 本轮收尾（2026-12-09）
 
 - 预览的"服务账号兜底注入"默认关闭，模块只以平台读者身份启动；实测帧内 `hasSession=true`、停在项目工作台，旅程 `PASS`。
 - 页面上已显示平台连接目录（空态一行 `平台连接：postgresql`），数据源页其余部分仍读业务后端，待表结构接口到位后再收口。
 - `NOTICE` 已登记导入的产品代码（界面、业务后端、同步引擎）与行业知识包的性质（AI 生成、无第三方原文）；导入目录不放置独立 LICENSE 文件。
 - 仍未完成且受外部条件约束：平台正式发布对象与回执（阻塞）、平台无壳会话路由（阻塞中栏内嵌）、治理数据的行列权限（需先注册平台对象）。
+
 ### 6.9 旧产品镜像退出运行（2026-12-09）
 
 - 业务后端直接对外映射本机端口，预览与会话桥都直连后端；旧前端 nginx 与旧同步服务容器已停止（保留用于回退）。
 - 运行中的旧栈只剩 PostgreSQL 与 Redis 两个基础镜像；业务后端、同步引擎、界面产物全部出自本仓。
 - 注意：`--api-origin` 与桥的 `--backend` 必须同时改，漏改一处会导致帧拿不到会话、旅程直接失败（本轮踩到）。
+
 ### 6.10 会话交换上移到平台（2026-12-09）
 
 - 平台新增 `POST /api/datagov-session?projectId=`：以部署密钥签当前读者的断言，向业务后端换取会话并返回 `accessToken`；浏览器不接触密钥，也不再有独立会话桥进程。
 - 实现方式与既有 `datagov-sync`、`datagov-sources` 一致，只新增路由与挂载，不改平台认证、权限及其他路由；工作台镜像按"只覆盖两个文件"的方式叠层构建（`scripts/fusion/workbench-session-layer/`）。
 - 验收：该路由返回 200（域管理员映射 `system_admin`）；帧内 `hasSession=true`；旅程 PASS；仓库结构约束 5/5。
 - 删除的临时件：独立会话桥、预览的 `/session` 代理与 `OPTIONS` 转发；旅程的"非读请求"断言放行该 POST（它只交换会话，不写治理数据）。
+
 ### 6.11 平台侧可加扩展端点（2026-12-09，解除"Java 改不了"的判断）
 
 - 事实纠正：数据引擎镜像只有 JRE，其类为 Java 21 字节码，宿主机只有 JDK 17，**无法直接编译引用引擎类的源码**。
@@ -236,6 +242,7 @@
 - 两个必踩坑：生成类必须带无参构造（否则整个引擎启动失败）；`Map.of` 等接口静态方法调用必须标为 interface（否则 `IncompatibleClassChangeError`）。
 - 已验证：`GET /api/data-query/platform/fusion/ping` → 200 `{"component":"data-engine","ok":true}`，引擎 healthy，模块旅程 PASS。
 - 影响：物理表/字段接口与正式发布对象不再是"无工具链不可做"，可按此方式逐步补齐；权限码复用平台已登记的读操作。
+
 ### 6.12 物理表接口的调查结论（2026-12-09）
 
 - 平台**没有**现成的物理表/字段接口：全仓搜索 `physicalTables` 只在 agent-runtime 的测试里出现；引擎现有的 `admin/getschemamarkdown`、`getschemamarkdown-v2`、`getAllClassNames` 都是本体类口径，不是源库表。
@@ -243,18 +250,21 @@
 - 建议顺序：先做只读端点 `GET /api/data-query/platform/physicalTables?datasourceId=…`，复用平台已登记的读权限码；字段级信息优先用 JDBC `DatabaseMetaData`，并把 `asOf`、`nextCursor`、`columnsTruncated` 一次做进契约，避免二次改接口。
 - 风险：连接串与口令不得出现在响应里；连不通与无权限要可区分（502/403），这一点在字节码扩展里需要显式处理。
 - 当前运行状态（本轮快照）：平台 code 200、数据引擎 healthy、业务后端 healthy、同步引擎 3 容器运行、旅程 PASS。
+
 ### 6.13 物理表接口的现状阻塞（2026-12-09 二次核查）
 
 - 平台连接配置（`businessConfig/getConfig`）在该测试域只有 `dataAdapter=postgresql`，`dataAdapterConnections` **为空**（单源模式未存连接明细），`multiDataSource.dataSources` 也为空。
 - 结论：当前测试域**没有可枚举的真实连接**，物理表接口即使实现也没有对象可读；此前"页面连接显示 postgresql"来自适配器类型投影，不代表存在可用连接。
 - 因此 `physicalTables` 的验收前置条件改为：先在测试域保存一条可用连接（主机、端口、库、账号），再实现并验证表/字段返回。
 - 同一机制（§6.11 字节码扩展）仍然可用于该接口；也可在平台 Node 侧实现（已有 `pg` 依赖），二选一在下一轮按连接可用性决定。
+
 ### 6.14 真实连接已就绪，接口实现位置随之确定（2026-12-09）
 
 - 已在测试域保存一条真实 PostgreSQL 连接：`type=postgresql`，字段为适配器声明的 `url / user / password`（不是 host/port，首次按猜测字段保存导致沙箱探测报 "url cannot be null"）。
 - 保存接口 `POST /api/data-query/businessConfig/useDataAdapter` 返回 200，沙箱能力探测 `status=passed`（真的建表并删除），说明连接可用。
 - 关键限制：`businessConfig/getConfig` 读回的 `password` **是掩码**（长度为掩码串），因此**平台 Node 侧无法用它连库**。物理表接口必须实现于持有明文配置的一侧——即数据引擎内部（§6.11 的字节码扩展），而不是 Node 路由。
 - 下一轮：在扩展里注册 `GET /platform/physicalTables?datasourceId=…`，通过引擎的 `BusinessConfigService` 取明文连接并枚举 `information_schema`，按 §6.12 契约返回。
+
 ### 6.15 物理表接口已实现并验证（2026-12-09）
 
 - 端点：`GET /api/data-query/platform/fusion/tables`，返回 `{success,data:{schema,tables[{name,comment,columns[{name,type,nullable,ordinal}]}],nextCursor,asOf}}`，权限沿用平台 `members.read`。
@@ -262,12 +272,14 @@
 - 两个实现坑：配置服务必须**按类型**注入（按 bean 名注入会启动失败）；无界类型的列长度是哨兵值，输出时省略。
 - 实测：45 张表带字段类型/可空/序号；引擎 healthy；模块旅程 PASS；镜像 `datagov-fusion/data-engine:fusion-r9`。
 - 下一步：把该端点接进数据源页（面板中继读取），并补 `schema/limit/cursor` 参数与 403/502 区分。
+
 ### 6.16 物理表端点参数与验收（2026-12-09）
 
 - `?limit=` 生效（`limit=5` 返回 5 表）；`?schema=` 生效（`pg_catalog` 返回 0 表，因为该 schema 下没有 TABLE/VIEW 类型对象）；无 token 或错误 token 返回 `401`（平台鉴权先行）。
 - 生成器修正三处：参数必须先 `visitParameter` 再挂注解；参数注解下标是参数序号（0 起）；Java 源码里的换行被误写成字面量 `\r\n`。
 - 镜像 `datagov-fusion/data-engine:fusion-r13`，引擎 healthy，模块旅程 PASS；提交 `47c442b`。
 - 未完成：错误以 `200 + success:false` 返回（契约要求 403/502 区分）；`cursor` 分页未实现；数据源页尚未接入该端点。
+
 ### 6.17 表清单中继：代码已就位，握手未验证（2026-12-09）
 
 - 面板已加 `datagov:source-tables` 分支与 `answerTables`，注册（revision 37）确认面板定义里同时存在 `datagov-session` 与 `source-tables` 字符串。
@@ -275,12 +287,14 @@
 - 已排除：token 缺失（从父页面 iframe src 取到的 token 有效）、帧数量（仅 1 个 15175 帧）、注册缺失（数据库中确有分支）。
 - 待查假设：面板 `onMessage` 的 `event.source === frame.contentWindow` 判断；面板监听是否在 `onMounted` 之外提前返回；`answerTables` 抛错后静默（需在平台页面捕获 console/pageerror 验证）。
 - 结论：该中继**不得**被当作已可用；页面接线继续等待握手验证通过。
+
 ### 6.18 中继"失败"是探针方法问题，不是中继坏了（2026-12-09 修正）
 
 - 事实：面板 `phase` 已进入 `ready`（`.datagov-loading` 不存在、`aria-busy=false`），说明面板**确实收到**了工作台发出的 `datagov:workbench-ready`，监听器与 token 校验都是通的。
 - 外部探针用同一套 `{type, token, requestId}` 却拿不到任何回包——包括界面上已在使用的 `datagov:source-catalog`（页面里"平台连接"一行正是靠它显示的）。两条都超时，说明**探针的发送方式/上下文与真实页面不同**，不能据此判定中继失效。
 - 结论：中继机制以"界面实际渲染"为准；`source-tables` 分支代码与 `source-catalog` 同构，可进入页面接线阶段，但接线后仍需以页面真实渲染作为验收，不能只看探针。
 - 同轮修正：平台管理员此前只映射角色，页面静默 403（`ontology.view`）；改为同时设置 `is_superuser` 后 403 消失，旅程 PASS（提交 `e62843c`）。
+
 ### 6.19 数据源页已渲染平台表清单（2026-12-09，已验证）
 
 - 界面新增 `requestOntoPlatoSourceTables()`（`src/utils/ontoplatoSourcesHandoff.js`），与连接目录同构：`datagov:source-tables` → 平台端点 → `datagov:source-tables-result`。
@@ -288,17 +302,20 @@
 - 实测（真实页面渲染，非探针）：`SRC {"chips":"平台连接：postgresql · 平台表（public）：8 张 · ..."}`；模块旅程 PASS。
 - 结论修正：此前的"中继超时"确系外部探针方法问题（见 §6.18），页面内真实通路可用。
 - 构建注意：r106 首次构建在内存不足时被中断（产物缺 `index.html`）；清理 24 个遗留探针容器释放内存后构建成功（`✓ built in 52.23s`）。**构建后必须校验 `dist/index.html` 存在**。
+
 ### 6.20 错误语义：平台统一包装为 200 + code（2026-12-09）
 
 - 尝试让扩展端点抛 `ResponseStatusException` 以返回真实 403/502。实测：异常确实被抛出，但平台控制器建议层把它包装成 `200 + {code,message,success:false}`，与平台既有约定一致。
 - 因此契约里的"403/502 状态码"在本平台无法单独实现；正确做法是随平台约定返回 `code` 字段（`code=403` 无权限、`code=502` 连不通、`code=501` 适配器不支持）。
 - 验证路径：把域连接临时切成 `mysql` → 端点返回 `{"code":200,"message":"source unreachable: adapter not supported by this endpoint: mysql","success":false}`；切回 `postgresql` → 正常返回 2 张表。连接已恢复，旅程 PASS。
 - 镜像：`datagov-fusion/data-engine:fusion-r14`。
+
 ### 6.21 截图证据与首次引导（2026-12-09）
 
 - 截图：`E:\AiProject\data-gov-fusion\frontend\output\playwright\175-platform-tables.png`，可见中栏"可以这样开始"下方的 `平台连接：postgresql · 平台表（public）：8 张 · analysis_report_hot_cards / analysis_task_events / analysis_task_turns`。
 - 观察：自动开通的平台用户是"新用户"，进入模块会看到产品自带的九步新手引导浮层（`项目页由三栏组成`）。这是产品既有行为，不是本次改动引入；若希望融合场景不弹，需要按账号或设置有选择地关闭，属产品决策。
 - 其他：三栏、菜单、数据源页与"暂无会话"左栏均正常；无 403。
+
 ## 9. 融合现状总览（2026-12-09 巡检）
 
 | 项 | 状态 | 证据 |
@@ -314,33 +331,39 @@
 | 健康 | 平台 200、后端 200、表端点 200、会话 200、预览 200、旅程 PASS | 本轮巡检 |
 
 **下一步优先级**：① 数据源页从"汇总一行"扩到完整表/字段列表并替换旧接口；② 表端点补 `cursor` 分页与 `datasourceId` 多源支持；③ 发布对象只读契约（沿平台扩展路径）。
+
 ### 6.22 数据源模块的收口边界（2026-12-09）
 
 - 测试项目 `project 1` 在业务库中的 `data_sources` 计数为 **0**：数据源页本身没有旧列表内容，页面上呈现的就是平台连接 + 平台表 + 字段。
 - 因此"数据源页换成平台读取"在当前测试域已成立；**但**对于已有 DataGov 数据源的项目，旧源列表仍会显示——删除它属于数据迁移决策（要把既有源映射成平台连接），不能在本轮直接删。
 - 下一步若要覆盖"已有源的项目"，需要先定迁移规则：旧源 → 平台连接（一对一？合并？），以及迁移后旧源的写入口如何关闭。
+
 ### 6.23 表端点支持游标分页（2026-12-09）
 
 - 端点新增 `cursor`：返回 `nextCursor` 为本次最后一页的表名；下一页从该名之后继续，按名称稳定排序，不重不漏。
 - 实测：`limit=3` 首页 3 张、`nextCursor=analysis_task_turns`；带 `cursor` 的第二页首行 `analysis_tasks`、并给出新的 `nextCursor`；引擎 healthy、旅程 PASS、镜像 `fusion-r15`。
 - 备注：`cursor` 是表名而非不透明令牌，契约里的 "opaque" 尚未严格实现；对单 schema 列表足够稳定，跨 schema 时应改为签名令牌。
+
 ### 6.24 发布读取已验证，正式发布对象仍缺失（2026-12-09）
 
 - 平台读取 `GET /api/datagov-sync/releases?page=1` 返回 200，`data.total=2`，两条均为合成批次（`SYNC-20261208-9186BAB6` 等，`status=completed`、`progress_percent=100`）。
 - 说明：**读取链路是通的、数据来自隔离同步引擎**；但批次内容是合成夹具，没有"版本 + 质量 + 目标资格 + 校验和"的正式发布对象，也没有可查询回执。
 - 按既定口径：合成批次**不得**用于放行真实同步；正式发布对象仍属平台侧缺口，继续如实记录。
 - 契约细节：该读取端点只接受 `page`，传 `limit` 会返回 `400 INVALID_REQUEST`（我第一遍就是因此误判"读取坏了"，实际是参数不合法）。
+
 ### 6.25 正式发布对象与回执契约草案（2026-12-09）
 
 - 已新建草案：`docs/architecture/2026-12-09-platform-release-object-contract.md`，定义发布对象字段（域、本体修订、计划哈希、质量结论、目标资格、状态机、取代关系）、回执结构、只读端点与四条不变量。
 - 关键区分：**批次是执行记录，发布对象是决定记录**；没有发布对象时，界面只能显示演练数据且必须标注，不得出现"已发布成功"的措辞。
 - 该草案只读先行，写端点（approve/execute/revoke）明确不在范围内，避免在建对象语义未定时引入写路径。
 - 现状不变：正式同步放行仍阻塞，合成批次不放行。
+
 ### 6.26 旧数据源迁移规则草案（2026-12-09）
 
 - 新建草案：`docs/architecture/2026-12-09-legacy-datasource-migration-rules.md`，定义迁移单元（一个旧源 → 一个平台连接）、四种判定（已映射/可自动/待人工/歧义）、写入口冻结三步、幂等键与回滚边界、四项验收。
 - 关键点：迁移前必须先冻结旧源写入口（页面隐藏 + 接口拒绝 + 暂停旧触发），否则会出现"页面看不到、后台还在写"的分裂。
 - 当前测试项目旧源为 0，规则暂无迁移对象；**在规则确认前不删旧源代码、不改接口行为**（避免为了"看起来完成"而破坏历史可追溯性）。
+
 ### 6.27 六个模块标签逐个验证（2026-12-09）
 
 - 用浏览器逐个点击 `本体模型 / 资料库 / 知识资产 / 数据源 / 问数语义 / 数据同步`，每次等待 3.5s 采集 console：
@@ -349,6 +372,7 @@
   - 数据源标签下可见 `平台连接：postgresql · 平台表（public）：8 张` 与逐表字段数（`analysis_report_hot_cards 11 字段` 等）。
 - 说明：平台身份下模块整体可用；但"右栏内容随标签变化"这一点本轮只验证了无错误与文本存在，**没有逐模块断言具体内容**，因为测试项目为空、各模块本就无数据。
 - 结论：可以据此认为"平台身份下模块不报权限错"成立；不能据此认为各模块的功能闭环已验证。
+
 ## 8. 验收对照（2026-12-09）
 
 | 目标条款 | 证据 | 判定 |
@@ -374,7 +398,7 @@
 
 ### 10.1 形态
 
-```
+```text
 平台（OntoPlato 壳）
   └─ 应用入口 → 面板 datagov-workbench（HTML/CSS/模块）
        ├─ 中栏：本产品对话（ChatView），普通发送不离开此对话
@@ -421,6 +445,7 @@
 1. B 出发布对象只读契约端点（列表 / 详情 / 回执），A 在同步页加"正式发布"分区；
 2. B 做迁移冻结 + 映射脚本，A 把数据源页切成只显示平台连接；
 3. 平台对象注册到位后再接行列权限，不提前自造。
+
 ### 10.6 数据源不做平台对接（2026-12-09 晚，已回退此前尝试）
 
 结论：**数据源仍由本产品后端提供，不复用平台连接目录，也不把平台表清单搬进数据源页。**
@@ -438,6 +463,7 @@
 - 验收脚本去掉"平台表读取"一项。
 
 仍然有效的平台对接范围：**身份（会话交换）、域成员与入口准入、同步批次读取**。数据源侧不再对接。
+
 ### 10.7 执行器（execution-worker）的部署口径（2026-12-09 晚）
 
 原先只跑 `backend`，执行器一直没起，于是对话报“AI Worker 当前不可用”。现在执行器按本仓镜像部署，并写进编排：
@@ -458,13 +484,14 @@
 实测：容器 `Up (healthy)`，日志中 `ai@… ready` / `data_worker_ready` / `control@… ready` / `beat: Starting` 俱全。
 
 仍然缺的：**模型未配置**（`llm_configs` 0 行），因此对话任务仍会 `status=skipped`（`无可用 LLM 配置`）。执行器通、模型未通，这是两件事。
+
 ### 10.8 复用平台的模型配置（不再让用户重配）
 
 平台模型设置存在 `agent_runtime.model_settings`（按域），形如：
 
 ```json
 {"models":{"deepseek-flash":{...,"connection":"datagov-test-model"}},
- "connections":{"datagov-test-model":{"apiBase":"https://token.uino.com/v1","provider":"custom_openai","apiKey":"enc:v1:..."}}}
+ "connections":{"datagov-test-model":{"apiBase":"https://llm.example.com/v1","provider":"custom_openai","apiKey":"enc:v1:..."}}}
 ```
 
 `apiKey` 是平台用 `ONTOMATO_MODEL_RUNTIME_TOKEN` 做 AES-256-GCM 封装后的值（`packages/contracts/src/model-key-seal.ts`）。融合侧的处理：
@@ -476,6 +503,7 @@
 实测：`/api/v1/llm-configs/test` 两条都返回“连接成功”；页面发一条消息 10 秒内正常回复（“你好！很高兴见到你，有什么可以帮你的吗？”），worker 日志 `datagov.ai_runtime.execute_harness ... duration_ms≈9s`。
 
 以后换模型只需要改平台侧那一份，融合侧按同样方式重新投影，不需要用户再填一次 Base URL / Key / 模型名。
+
 ### 10.9 授权由平台负责，产品许可证退出融合链路
 
 融合部署里"谁能用"由平台的域成员与入口准入决定，产品自己的授权码没有任何判断依据，也不该再要求现场填写。处理方式：
