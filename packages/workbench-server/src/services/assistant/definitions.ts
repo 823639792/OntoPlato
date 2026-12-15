@@ -2,7 +2,9 @@ import { queryKnowledge } from "../episteme/service";
 import { tForLocale as agentDefinitionOperationText } from "../../i18n";
 import { z } from "zod";
 import type { AgentRef } from "@ontomato/contracts/agent-channel";
+import type { RuntimeEngineCatalog } from "@ontomato/contracts/agent-runtime";
 import type { AssistantCredentials } from "../../platform/agent-runtime/runtime";
+import { validateEngineSelection } from "../../platform/agent-runtime/engine-selection";
 import { validateModelSelection } from "../../platform/agent-runtime/model-selection";
 import {
   assistantAgentDefinitionSchema,
@@ -76,7 +78,7 @@ export const agentDefinitionFromRow = (
     icon: a.icon ?? null,
     enabled: a.enabled,
     applicationId: a.application_id,
-    engine: a.engine,
+    engine: a.engine ?? null,
     modelSelection: a.model_selection,
     skills: overrides?.skills ?? a.skills,
     classNames: a.class_names,
@@ -272,6 +274,8 @@ export async function checkedDefinition(
     builtInSkills: readonly RuntimeSkillSelection[];
     changed?: (field: "enabled" | "systemPrompt" | "skills") => boolean;
   },
+  oldEngine?: string | null,
+  engineCatalog?: RuntimeEngineCatalog,
 ) {
   let skillsToCheck = input.skills;
   if (systemLock && isSystemAgentKind(systemLock.kind)) {
@@ -296,6 +300,12 @@ export async function checkedDefinition(
       throw AgentDefinitionFieldError.fromOption(error, "/executionUserId", "invalid_option");
     }
     throw error;
+  }
+  try {
+    await validateEngineSelection(owner.domainId, input.engine, oldEngine, engineCatalog);
+  } catch (error) {
+    if (!(error instanceof HttpError) || error.status !== 400 || error.code !== "INVALID_REQUEST") throw error;
+    throw AgentDefinitionFieldError.fromOption(error, "/engine", "target_unavailable");
   }
   try {
     await validateModelSelection(owner.domainId, input.modelSelection);
@@ -358,7 +368,7 @@ export async function validateAgentDefinition(
     systemLock = { kind: old.kind, currentSystemPrompt: current.systemPrompt, builtInSkills };
   }
   await checkedDefinition(
-    draft.form, owner, credentials, old?.execution_user_id ?? null, old?.skills ?? [], undefined, old?.delegation_targets ?? null, systemLock,
+    draft.form, owner, credentials, old?.execution_user_id ?? null, old?.skills ?? [], undefined, old?.delegation_targets ?? null, systemLock, old ? (old.engine ?? null) : undefined,
   );
 }
 export async function saveAgentDefinition(
@@ -431,6 +441,7 @@ export async function saveAgentDefinitionSnapshot(
       access,
       agent.delegation_targets ?? null,
       isSystem ? { kind: agent.kind, currentSystemPrompt: current.systemPrompt, builtInSkills, changed } : undefined,
+      agent.engine ?? null,
     );
     if (input.executionUserId != null && input.executionUserId !== agent.execution_user_id)
       await prepareExecutionSetting(owner, agent.execution_user_id, input.executionUserId, credentials);

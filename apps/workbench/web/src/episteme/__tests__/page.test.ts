@@ -3,12 +3,14 @@ import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import { createI18n } from "vue-i18n";
 import { createMemoryHistory, createRouter } from "vue-router";
 import ElementPlus from "element-plus";
+import { PagePane } from "@ontomato/agent-shell-ui";
 import { PlatformPageHeader } from "@ontomato/platform-shell";
 import EpistemePage from "../EpistemePage.vue";
 import ObjectPicker from "../ObjectPicker.vue";
 import KnowledgeConversation from "../KnowledgeConversation.vue";
 import KnowledgeWorkspaceNav from "../KnowledgeWorkspaceNav.vue";
 import DocumentFields from "../DocumentFields.vue";
+import KnowledgeSpaceFields from "../KnowledgeSpaceFields.vue";
 import DocumentDeadlineStatus from "../DocumentDeadlineStatus.vue";
 
 const { confirmDeletion } = vi.hoisted(() => ({ confirmDeletion: vi.fn() }));
@@ -24,6 +26,7 @@ let mockSpaces: Record<string, unknown>[];
 let mockRecycle: Record<string, unknown>[];
 let mockDeletionPreview: Record<string, unknown>;
 let mockIngestions: Record<string, unknown>[] = [];
+let mockAgentOptions: Record<string, unknown>[] = [];
 let mockErrorResponse: { path: string; status: number; body: Record<string, unknown> } | undefined;
 let wrapper: VueWrapper | undefined;
 
@@ -34,6 +37,7 @@ beforeEach(() => {
   mockDocuments = [doc];
   mockSpaces = [{ id: "space-1", title: "Knowledge space" }];
   mockIngestions = [];
+  mockAgentOptions = [];
   mockRecycle = [];
   mockDeletionPreview = { document_id: "doc-1", title: doc.title, revision: 1, pending_tasks: 0, references: { qa: 1, article: 0, proposal: 0, scenario: 0, adopted: 0 } };
   mockErrorResponse = undefined;
@@ -46,7 +50,7 @@ beforeEach(() => {
     if (mockErrorResponse && path.includes(mockErrorResponse.path)) {
       return { ok: false, status: mockErrorResponse.status, json: async () => mockErrorResponse!.body };
     }
-    const value = path.endsWith("/spaces") ? mockSpaces
+    const value = path.endsWith("/agent-options") ? mockAgentOptions : path.endsWith("/spaces") ? mockSpaces
       : path.includes("/recycle-bin?") ? mockRecycle
       : path.endsWith("/deletion-preview") ? mockDeletionPreview
       : path.includes("/ingestions?") ? mockIngestions
@@ -71,6 +75,53 @@ async function render(path = "/episteme?view=documents", locale = "en") {
 function button(label: string) { return wrapper!.findAll("button").find(item => item.text().trim() === label)!; }
 
 describe("Episteme user workflows", () => {
+  it("opens a versioned answer citation beside the conversation and preserves its draft through layout changes", async () => {
+    const router = await render("/episteme?spaceId=space-1");
+    const routeBefore = router.currentRoute.value.fullPath;
+    const conversation = wrapper!.getComponent(KnowledgeConversation);
+    const citation = { kind: "passage" as const, id: "p1", documentId: "doc-1", versionId: "v1", title: doc.title, href: "/episteme?documentId=doc-1&passageId=p1" };
+    conversation.vm.showRecord({ id: "qa-1", question: "How often?", answer: { status: "answered", route: "narrative", recordId: "qa-1", sentences: [{ text: "Inspect weekly.", citations: [citation] }] } });
+    await flushPromises();
+    await conversation.get("textarea").setValue("My follow-up draft");
+    await conversation.get(".knowledge-inline-citation").trigger("click");
+    await flushPromises();
+
+    const pane = wrapper!.getComponent(PagePane);
+    const reader = pane.getComponent(EpistemePage);
+    expect(pane.props("view")).toBe("side");
+    expect(conversation.get(".inquiry-answer").isVisible()).toBe(true);
+    expect(conversation.props("floating")).toBe(false);
+    expect(reader.props("address")).toContain("versionId=v1");
+    expect(pane.get(".citation-focus").text()).toContain("Inspect the pump weekly.");
+    expect(router.currentRoute.value.fullPath).toBe(routeBefore);
+
+    await pane.get(".pane-layout").trigger("click");
+    expect(pane.props("view")).toBe("full");
+    expect(conversation.isVisible()).toBe(false);
+    expect(pane.getComponent(EpistemePage).element).toBe(reader.element);
+    await pane.get(".pane-layout").trigger("click");
+    expect(conversation.isVisible()).toBe(true);
+    await pane.get('button[aria-label="Close preview"]').trigger("click");
+    expect(wrapper!.findComponent(PagePane).exists()).toBe(false);
+    expect(wrapper!.getComponent(KnowledgeConversation).element).toBe(conversation.element);
+    expect(conversation.get(".inquiry-answer").isVisible()).toBe(true);
+    expect((conversation.get("textarea").element as HTMLTextAreaElement).value).toBe("My follow-up draft");
+    expect(router.currentRoute.value.fullPath).toBe(routeBefore);
+  });
+
+  it("shows spreadsheet data beyond its first printed page without requesting a cropped image", async () => {
+    mockDocumentPayload = { document: doc, versions: [{ id: "v1", version_no: 1, filename: "wide.xlsx", parse_revision: 1, processing_state: "indexed" }],
+      passages: [{ id: "sheet", version_id: "v1", parse_revision: 1, ordinal: 1, kind: "table", text: "Sheet data", heading_path: '["Overview"]', location: '{"kind":"source","path":"xl/worksheets/sheet1.xml"}',
+        structure_json: JSON.stringify({ headers: ["Item", "Far column"], rows: Array.from({ length: 25 }, (_, index) => [`Row ${index + 1}`, index === 24 ? "OUTSIDE PRINT AREA" : "value"]) }) }], mentions: [], assertions: [] };
+    await render("/episteme?view=documents&spaceId=space-1&documentId=doc-1");
+    const source = wrapper!.get(".original-pane");
+    expect(source.find("table").exists()).toBe(true);
+    expect(source.text()).toContain("Row 1");
+    await source.get("button.btn-next").trigger("click");
+    expect(source.text()).toContain("OUTSIDE PRINT AREA");
+    expect(requests.some(item => item.path.includes("/source?page="))).toBe(false);
+  });
+
   it("previews document deletion, blocks running jobs, and restores through the recycle bin", async () => {
     mockDocumentPayload = { document: { ...doc, can_delete: true }, versions: [], passages: [], mentions: [], assertions: [] };
     const router = await render("/episteme?view=documents&spaceId=space-1&documentId=doc-1");
@@ -388,4 +439,63 @@ describe("Episteme user workflows", () => {
     expect((wrapper!.get(".search-line input").element as HTMLInputElement).value).toBe("pump inspection");
     expect(wrapper!.get(".search-results").text()).toContain("Inspect the pump weekly.");
   });
+});
+
+
+it("clears previous search evidence on failure and drops the error when leaving search", async () => {
+  await render("/episteme?view=search");
+  await wrapper!.find(".search-line input").setValue("inspection");
+  await wrapper!.find("form.search-form").trigger("submit"); await flushPromises();
+  expect(wrapper!.findAll("button.result-title").length).toBeGreaterThan(0);
+  mockErrorResponse = { path: "/search", status: 422, body: { error: { code: "RERANK_INVALID", message: "Ranking unavailable" } } };
+  await wrapper!.find("form.search-form").trigger("submit"); await flushPromises();
+  expect(wrapper!.findAll("button.result-title")).toHaveLength(0);
+  expect(wrapper!.get(".error-banner").text()).toContain("Ranking unavailable");
+  wrapper!.getComponent(KnowledgeWorkspaceNav).vm.$emit("navigate", "documents"); await flushPromises();
+  expect(wrapper!.find(".error-banner").exists()).toBe(false);
+});
+
+it("restores the uniquely assigned agent and its saved knowledge scope when reopened", async () => {
+  mockAgentOptions = [{ id: "agent-1", name: "Reviewer", spaceIds: ["space-1"] }, { id: "agent-2", name: "Other", spaceIds: [] }];
+  await render();
+  const open = async () => { wrapper!.getComponent(KnowledgeWorkspaceNav).vm.$emit("configureAgent"); await flushPromises(); };
+  await open();
+  const agent = () => wrapper!.findAllComponents({ name: "ElSelect" }).find(select => select.props("ariaLabel") === "Select an agent")!;
+  expect(agent().props("modelValue")).toBe("agent-1");
+  document.querySelector<HTMLButtonElement>(".episteme-dialog .el-dialog__footer .el-button")!.click(); await flushPromises();
+  await open();
+  expect(agent().props("modelValue")).toBe("agent-1");
+});
+
+it("requires an explicit return online action for an offline document", async () => {
+  mockDocumentPayload = { document: { ...doc, state: "offline" }, versions: [{ id: "v1", version_no: 1, processing_state: "indexed" }], passages: [], mentions: [], assertions: [] };
+  await render("/episteme?documentId=doc-1");
+  const header = wrapper!.getComponent(PlatformPageHeader);
+  expect(header.props("actions")!.find((action: any) => action.id === "publish")!.disabled).toBe(true);
+  expect(header.props("more")!.find((action: any) => action.id === "version")!.disabled).toBe(true);
+  const reactivate = header.props("more")!.find((action: any) => action.id === "reactivate")!;
+  confirmDeletion.mockResolvedValue(true);
+  await reactivate.onClick(); await flushPromises();
+  const action = requests.find(item => item.path.endsWith("/actions/publish"));
+  expect(JSON.parse(String(action?.options?.body))).toMatchObject({ reactivate: true, document_id: "doc-1" });
+});
+
+it("offers a direct retry for a failed document version without requiring another file", async () => {
+  mockDocumentPayload = { document: { ...doc, state: "draft" }, versions: [{ id: "v1", version_no: 1, processing_state: "failed" }], passages: [], mentions: [], assertions: [] };
+  await render("/episteme?documentId=doc-1");
+  const retry = wrapper!.getComponent(PlatformPageHeader).props("more")!.find((action: any) => action.id === "retry-processing")!;
+  expect(retry).toBeDefined();
+  await retry.onClick(); await flushPromises();
+  const request = requests.find(item => item.path.endsWith("/retry-processing"));
+  expect(JSON.parse(String(request?.options?.body))).toEqual({ version_id: "v1" });
+});
+
+it("keeps missing department validation inside the editor and clears it on reopening", async () => {
+  await render();
+  wrapper!.getComponent(KnowledgeWorkspaceNav).vm.$emit("createSpace"); await flushPromises();
+  const fields = wrapper!.getComponent(KnowledgeSpaceFields);
+  fields.vm.$emit("update:modelValue", { ...fields.props("modelValue"), title: "Department guides", scope_type: "department", organization_id: "" }); await flushPromises();
+  document.querySelector<HTMLButtonElement>(".episteme-dialog .el-dialog__footer .el-button--primary")!.click(); await flushPromises();
+  expect(wrapper!.find(".error-banner").exists()).toBe(false);
+  expect(document.querySelector(".episteme-dialog .dialog-error")).not.toBeNull();
 });

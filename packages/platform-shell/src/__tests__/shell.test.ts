@@ -72,7 +72,7 @@ async function mount(component: unknown, props: Record<string, unknown>, slots: 
 describe("platform rail", () => {
   it.each([false, true])("identifies published builder applications when collapsed is %s", async (collapsed) => {
     const root = await mount(PlatformRail, {
-      apps: [...apps, { id: "app-sales", label: "Sales", icon: "pages", rail: "builders", built: true, href: "#/applications/app-sales" }],
+      apps: [...apps, { id: "app-sales", label: "Sales", icon: "pages", rail: "apps", built: true, href: "#/applications/app-sales" }],
       activeAppId: "app-sales", account, preferences: preferences(), labels, collapsed,
     });
     const row = root.querySelector<HTMLAnchorElement>('a[aria-label="Sales · App Builder · Opens in a new tab"]')!;
@@ -354,8 +354,8 @@ describe("platform rail", () => {
     }));
     const railApps: PlatformApp[] = [
       { id: "home", label: "Home", icon: "home", rail: "top" },
-      { id: "agent-builder", label: "Agent Builder", icon: "agent-builder", rail: "builders" },
-      { id: "app-builder", label: "App Builder", icon: "builder", rail: "builders" },
+      { id: "agent-builder", label: "Agent Builder", icon: "agent-builder", rail: "apps" },
+      { id: "app-builder", label: "App Builder", icon: "builder", rail: "apps" },
       ...builtApps,
       { id: "ontology", label: "Ontology", icon: "ontology", rail: "apps" },
       { id: "settings", label: "Settings", icon: "settings", rail: "bottom" },
@@ -458,7 +458,7 @@ describe("platform rail", () => {
 
   it("keeps an unpinned floating rail expanded while dragging a personal row", async () => {
     const railApps: PlatformApp[] = [
-      { id: "app-builder", label: "App Builder", icon: "builder", rail: "builders" },
+      { id: "app-builder", label: "App Builder", icon: "builder", rail: "apps" },
       { id: "built-1", label: "App 1", icon: "pages", rail: "applications", personal: true },
       { id: "built-2", label: "App 2", icon: "pages", rail: "applications", personal: true },
     ];

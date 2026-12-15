@@ -631,8 +631,6 @@ export default {
     "featureSchedule": "Aufgabenauslöser",
     "featureOntologyService": "Ontologie-Service",
     "opensInNewTab": "Öffnet in einem neuen Tab",
-    "toolRead": "Lesen",
-    "toolWrite": "Schreiben",
     "toolEdit": "Bearbeiten",
     "toolBash": "Ausführen",
     "toolSkill": "Skill",
@@ -1217,6 +1215,7 @@ export default {
     "personalLayoutReadFailed": "Das persönliche Layout konnte nicht gelesen werden",
     "retry": "Erneut versuchen",
     "customHomeUnavailable": "Ihr benutzerdefiniertes Startpanel ist nicht mehr verfügbar oder Sie haben keinen Zugriff darauf.",
+    "customHomeMountFailed": "Das Startpanel konnte nicht geladen werden. Sie können den Standard-Arbeitsbereich wiederherstellen.",
     "restoreDefaultWorkspace": "Standard-Arbeitsbereich wiederherstellen",
     "restoreDefaultWorkspaceFailed": "Standard-Arbeitsbereich konnte nicht wiederhergestellt werden: {reason}",
     "dashboardPicker": {
