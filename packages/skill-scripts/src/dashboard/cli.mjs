@@ -39,8 +39,13 @@ async function call(endpoint,body){
 function readDashboard(dashboardId){
   return call("/"+encodeURIComponent(dashboardCardRequestSchema.shape.dashboardId.parse(dashboardId)));
 }
-function dashboardLink(label,query){
-  return `[${label}](#/dashboards?${query})`;
+function dashboardLink(dashboard,card){
+  const query=new URLSearchParams({dashboardId:dashboard.id,dashboardName:dashboard.name});
+  if(card){
+    query.set("cardId",card.id);
+    query.set("cardName",card.name);
+  }
+  return `[Open dashboard](#/dashboards?${query})`;
 }
 function readFormInput(raw){
   if(!raw)throw new Error("Provide --form <file|@file|json>");
@@ -67,7 +72,8 @@ async function restyleChart(){
     metrics:group.metrics.map(keep),tables:(group.tables??[]).map(keep),
   }));
   const action=dashboardAuthoring["dashboard.layout"];
-  return call(action.path,action.schema.parse({id:dashboardId,groups}));
+  const receipt=await call(action.path,action.schema.parse({id:dashboardId,groups}));
+  return {...receipt,link:dashboardLink(dashboard,target)};
 }
 async function run(){
   if(command==="list")return call("");
@@ -75,14 +81,12 @@ async function run(){
   if(command==="link"){
     const cardId=dashboardCardRequestSchema.shape.cardId.optional().parse(values["card-id"]);
     const {data:dashboard}=await readDashboard(values["dashboard-id"]);
-    const query=new URLSearchParams({dashboardId:dashboard.id,dashboardName:dashboard.name});
+    let card;
     if(cardId!==undefined){
-      const card=dashboard.groups.flatMap(group=>[...group.charts,...group.metrics,...(group.tables??[])]).find(item=>item.id===cardId);
+      card=dashboard.groups.flatMap(group=>[...group.charts,...group.metrics,...(group.tables??[])]).find(item=>item.id===cardId);
       if(!card)throw new Error(`Card ${cardId} is not on dashboard ${dashboard.id}`);
-      query.set("cardId",card.id);
-      query.set("cardName",card.name);
     }
-    return {link:dashboardLink("Open dashboard",query)};
+    return {link:dashboardLink(dashboard,card)};
   }
   if(command==="card"||command==="parameters"){
     const body=dashboardCardRequestSchema.parse({dashboardId:values["dashboard-id"],cardId:values["card-id"]});
