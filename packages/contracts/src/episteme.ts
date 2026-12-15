@@ -97,7 +97,7 @@ export const knowledgeRetrievalSchema = z.object({
   mode: z.enum(["keyword", "vector", "hybrid"]).default("hybrid"),
   topK: z.number().int().min(1).max(50).default(12),
   candidateLimit: z.number().int().min(1).max(50).default(40),
-  rerank: z.boolean().default(true),
+  rerank: z.boolean().default(false),
   minRelevance: z.number().min(0).max(1).default(0.35),
   parentContext: z.boolean().default(true),
 }).strict();
