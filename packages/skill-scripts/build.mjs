@@ -115,6 +115,7 @@ const BUNDLED_SCRIPTS = [
   { skill: "ontoplato-agent-builder", entry: "entries/agent-builder.mjs", out: "scripts/page.mjs" },
   { skill: "ontoplato-ops-diagnosis", entry: "entries/ops-diagnosis.mjs", out: "scripts/ops.mjs" },
   { skill: "ontoplato-permission", entry: "entries/permission.mjs", out: "scripts/permission.mjs" },
+  { skill: "ontoplato-feedback", entry: "entries/feedback.mjs", out: "scripts/submit.mjs" },
 ];
 
 // Panel-builder modules synced verbatim with a generated header to preserve named ESM exports for tests and builtin-panels.

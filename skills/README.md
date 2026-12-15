@@ -1,6 +1,6 @@
 # OntoPlato Agent Skills
 
-This directory is the single canonical source of OntoPlato's 22 official Agent Skills, maintained with strict Chinese (`skills/zh/`) and English (`skills/en/`) parity. Both the platform runtime (`workbench-server`) and external Agent Skills clients consume this same tree.
+This directory is the single canonical source of OntoPlato's 23 official Agent Skills, maintained with strict Chinese (`skills/zh/`) and English (`skills/en/`) parity. Both the platform runtime (`workbench-server`) and external Agent Skills clients consume this same tree.
 
 ## Installing Skills
 
@@ -27,7 +27,7 @@ Inside a running OntoPlato deployment, open **Ontology Manager → Skills** (`/o
 
 Installed skills follow the OntoPlato instance they connect to, so updating the server is enough. Each time a skill script connects with credentials (`ONTOMATO_API_KEY`, `ONTOMATO_TK`, or `application.yml`), it compares every built-in skill installed beside it with the instance's copy (`GET /api/platform-skills`) and replaces each one that differs as a whole package, keeping that skill's own `application.yml`. Skills that are not installed are not added. When the skill running the command was replaced, the command stops and asks the Agent to read its `SKILL.md` again and rerun. Platform-hosted runs, skills inside a source checkout of this repository, and instances without that endpoint are left alone. Keep each skill in a directory named after its ID (for example `ontoplato-query`) so it can be matched.
 
-## Skill Catalog (22 Official Skills)
+## Skill Catalog (23 Official Skills)
 
 | Skill ID | Chinese Title | English Title | Layer / Purpose | Host Callbacks / Scope (`ontoplato.json`) |
 | --- | --- | --- | --- | --- |
@@ -36,6 +36,7 @@ Installed skills follow the OntoPlato instance they connect to, so updating the 
 | `ontoplato-data-retrieval` | 数据提取 | OntoPlato Data Retrieval | Deliver verified `.dataset.json` files from DSL or Python packages | `callbacks: ["retrieval-session"]` (the retriever's own session; runs that cannot provide it do not load the skill), `selectionScope: "system-only"` |
 | `ontoplato-chart` | 图表制作 | OntoPlato Chart | Generate `.chart.json` charts, WGS-84 point maps, and China province choropleths | — |
 | `ontoplato-report` | 分析报告 | OntoPlato Report | Produce evidence-based Markdown reports and on-demand PPTX decks | — |
+| `ontoplato-feedback` | 产品反馈 | Product Feedback | Organize and anonymously submit product issues or feature requests after user confirmation | — |
 | `ontoplato-knowledge-submit` | 知识提交 | OntoPlato Knowledge Submit | Submit user-confirmed business scope as pending business knowledge | `callbacks: ["knowledge-submit"]`, `selectionScope: "all"` |
 | `ontoplato-knowledge-governance` | 知识治理 | OntoPlato Knowledge Governance | Audit ontology/knowledge, extract source-backed knowledge, and track work records | `callbacks: ["governance"]`, `selectionScope: "all"` |
 | `ontoplato-model-builder` | 本体建模 | OntoPlato Model Builder | Connect data sources, build/update ontomap definitions, and import business/vector data | — |
