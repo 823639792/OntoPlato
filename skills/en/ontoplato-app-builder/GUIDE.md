@@ -9,7 +9,7 @@ JSON arguments accept inline JSON or `@file`; pass `--lang <tag>` to choose the 
 - **Inside the platform**: the host injects `ONTOMATO_WORKBENCH_URL`, `ONTOMATO_ONTOLOGY_URL`, and session credentials, and the CLI resolves the active workspace automatically. Edit the mounted `work/` directory directly—never import it into itself, never run `git commit`, and never write credentials into it. Commit with `commit_files` (paths relative to `work/`) as described in [SKILL.md Preview, committing, and publishing](SKILL.md#preview-committing-and-publishing).
 - **Outside the platform**: set `ONTOMATO_URL` to the deployment root URL (including any deployment prefix, or configure `envUrl` in `application.yml`) and set `ONTOMATO_TK` (browser session token) or `ONTOMATO_API_KEY` (API key takes precedence). See [Check, preview, and publish](references/register-and-open.md) for the external workflow.
 
-The workspace is the application source tree. Keep business definitions on the backend—never copy them into the workspace as a second source of truth—and keep downloaded reference docs or temporary files outside the source tree.
+The workspace’s `work/` directory holds application source. Keep business definitions on the backend. In hosted sessions put temporary payloads, catalog results and downloaded references in `$TMPDIR` and keep them out of commits.
 
 ### Connect the CLI from a signed-in browser
 
@@ -32,7 +32,6 @@ Omit the path prefix when the deployment runs at the origin root; if the token e
 | --- | --- |
 | `sdk icons` | List application icon names supported by the current SDK |
 | `panel applications`, `panel uses <applicationId>` | List navigable applications; `panel uses` lists only entries the caller may enter and cannot verify declared entries (`application.json` is the source of truth) |
-| `panel preview <working\|commit> [--workspace <id>]` | Fetch the single-panel preview candidate JSON for a personal workspace |
 | `panel register <dir\|json\|@file> [--material <file>]` | Publish an application directory externally or register legacy single-panel material |
 | `panel delete application <id>` | Delete a trial application through its owner (delete panels via `ontoplato-panel-builder`) |
 | `workspace list\|create\|get\|tree\|commits\|sessions\|content\|diff\|rename\|delete\|import\|restore` | Manage personal workspaces and commits outside the platform |
@@ -77,6 +76,8 @@ Place images or videos owned by this application directly under `assets/` in the
 
 ## Preview and publishing
 
+Use the [builder preview pane](SKILL.md#preview-committing-and-publishing) for a complete application. A personal workspace’s single-panel candidate only returns a descriptor and cannot open the current application.
+
 Before publishing, run `panel check <app-root>` via `ontoplato-panel-builder` until there are zero errors.
 
 For a requested in-platform publication, use Application Builder's registered Publish operation. The platform handles confirmation in default mode and execution in full-auto mode. Do not ask again. If the platform reports drift, sync and resolve source conflicts first. Check the deployed entry after publication.
@@ -98,7 +99,6 @@ Positional arguments (names, IDs, paths) are strings; unbracketed arguments are 
 | --- | --- |
 | `sdk icons` | No arguments; returns the application icon names supported by the current SDK. |
 | `panel applications` / `panel uses <id>` | `uses` requires an application ID. |
-| `panel preview <working\|commit>` | Requires `--workspace <id>` outside the platform; resolves the current workspace automatically inside the platform. |
 | `panel register` | Requires an application directory or registration JSON/`@file`; use `--material` for legacy single-panel directories. |
 | `panel delete application <id>` | Requires an application ID. |
 | `workspace list/commits/sessions/tree/create/get/rename/delete/content/diff/restore/import` | Every subcommand except `list` requires its ID, path, or commit message; never invent missing IDs or commits. |

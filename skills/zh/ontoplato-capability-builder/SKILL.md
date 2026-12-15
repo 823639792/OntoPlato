@@ -10,7 +10,7 @@ compatibility: Node.js 24+
 
 ## 按任务选择工具
 
-`<this-skill>` 表示本技能目录。使用当前任务的工具和回执判断能做什么。沙箱中存在回调地址不能证明本轮已获授权。
+`<this-skill>` 表示本技能目录。使用当前任务的工具和回执判断能做什么。沙箱中存在回调地址不能证明本轮已获授权。平台内可以用 Node.js 直接处理命令输出的 JSON，需要临时文件时用 `$TMPDIR`。
 
 - **应用构建、普通配置或平台外开发**。使用 `node <this-skill>/scripts/capability.mjs <命令>`。已知发布名称时直接用 `action get --name "动作名"` 或 `metric-view get --name "指标名"`，不用猜所属类。已知 ID 或遇到重名时用 `get <id>`。只知道业务对象时才用 `find <类名> [问题]` 查找候选。写动作前用 `action context` 查实际助手签名。按需看[动作命令和完整样例](references/actions.md)或[指标命令和完整样例](references/metrics.md)。只要求修改草稿就不发布。
 - **宿主明确交给本轮的生成、解释、质检或数据集结算任务**。按任务使用下方 `generation.mjs` 及交付格式，生成结果由宿主处理。编写期自测不能代替已保存动作的正式试跑。
@@ -21,7 +21,7 @@ compatibility: Node.js 24+
 
 ## 何时可以交付
 
-用草稿回执核对保存。正式发布动作前，检查当前版本的试跑结果和写入范围。以服务返回的 `trialStatus`、`publishBlockedReason` 和 `effectiveWriteClasses` 为准。定义发生变化时按平台要求重跑，发布后写入范围冻结。发布和授予使用权是两件事。按 `ontoplato-permission` 核对请求中的受众。
+只查定义时，用 `get` 返回的字段回答。解释中的提示可能来自较早的模型版本，未核对当前结构时只把它当作提示。修改动作代码前区分草稿和已发布状态，按[动作命令](references/actions.md)选取试跑目标。正式发布前以服务返回的 `trialStatus`、`publishBlockedReason` 和 `effectiveWriteClasses` 判断试跑是否通过和允许写入哪些类。按 `ontoplato-permission` 另行核对使用授权。
 
 ## 编写函数包
 

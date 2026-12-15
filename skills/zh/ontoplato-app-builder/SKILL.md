@@ -69,7 +69,6 @@ compatibility: 需要 Node.js 24+。平台内自动使用宿主注入地址、�
 sdk icons                                    # 查看当前 SDK 可用于应用的图标列表
 panel applications                           # 查看当前用户可导航的应用目录
 panel uses <applicationId>                   # 查看当前用户可进入的某应用入口
-panel preview <working|commit>               # 读取单面板工作区预览候选
 panel register <dir|json|@file>              # 平台外发布应用目录或登记旧单面板材料
 panel delete application <id>                # 通过属主删除试制应用
 workspace <list|create|get|tree|commits|...> # 平台外管理个人工作区与提交
