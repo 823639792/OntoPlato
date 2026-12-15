@@ -43,6 +43,8 @@ const props = withDefaults(
     ariaLabelKey?: string;
     /** Maximum number of inline options shown before collapsing remaining options into a "More" dropdown menu. */
     maxVisible?: number;
+    /** Floats the switch at the top center of its positioned graph canvas. */
+    floating?: boolean;
     /** Disables all options. */
     disabled?: boolean;
   }>(),
@@ -55,6 +57,7 @@ const props = withDefaults(
     ariaLabelKey: undefined,
     maxVisible: undefined,
     disabled: false,
+    floating: false,
   },
 );
 
@@ -66,8 +69,8 @@ const { t, te } = useI18n();
 const panel = inject(panelContextKey, null);
 const memberGetter = inject(panelMemberKey, null);
 const member = memberGetter ? memberGetter() : null;
-const countsData = member && "counts" in member.projection.data ? useMemberData("counts") : null;
-const valueParam = member && !props.state ? useMemberParam("value") : null;
+const countsData = props.modelValue === undefined && member && "counts" in member.projection.data ? useMemberData("counts") : null;
+const valueParam = member && !props.state && props.modelValue === undefined ? useMemberParam("value") : null;
 const buttonRefs = ref<HTMLButtonElement[]>([]);
 const chevron = appIcon("chevron-down");
 
@@ -127,6 +130,7 @@ const currentValue = computed<ScalarValue | null>(() => {
     if (raw !== null && raw !== undefined && typeof raw !== "object") return raw;
     return props.defaultValue ?? null;
   }
+  if (props.modelValue !== undefined) return props.modelValue;
   if (valueParam) {
     const raw = valueParam.value.value;
     if (raw !== null && raw !== undefined && typeof raw !== "object") return raw;
@@ -152,7 +156,7 @@ function select(option: ResolvedOption) {
   if (props.state) {
     if (!panel) throw new Error(`SegmentedControl state '${props.state}' requires a panel context`);
     applied = panel.instance.state.set(props.state, option.value);
-  } else if (panel && member) {
+  } else if (props.modelValue === undefined && panel && member) {
     if (panel.manifest.members[member.key]?.outputs?.value) {
       applied = panel.instance.output(member.key, "value", option.value);
     } else {
@@ -213,6 +217,7 @@ function onKeydown(event: KeyboardEvent, currentIndex: number) {
 <template>
   <div
     class="sdk-segmented-control"
+    :class="{ floating }"
     role="radiogroup"
     :aria-label="resolvedAriaLabel"
     :aria-disabled="disabled || undefined"
@@ -328,5 +333,27 @@ function onKeydown(event: KeyboardEvent, currentIndex: number) {
 .sdk-segmented-overflow-selected {
   color: var(--el-color-primary);
   font-weight: var(--font-medium);
+}
+/* Canvas scopes share one placement and surface across graph and modeling views. */
+.sdk-segmented-control.floating {
+  position: absolute;
+  z-index: 10;
+  top: var(--spacing-lg);
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: calc(100% - 2 * var(--spacing-lg));
+  overflow-x: auto;
+  border: 1px solid var(--el-border-color-lighter);
+  background: var(--el-bg-color-overlay);
+  box-shadow: var(--elevation-overlay);
+  padding: var(--spacing-xs);
+}
+.floating .sdk-segmented-option {
+  flex-shrink: 0;
+}
+.floating .sdk-segmented-option.active {
+  background: var(--el-color-primary-light-9);
+  color: var(--el-color-primary);
 }
 </style>

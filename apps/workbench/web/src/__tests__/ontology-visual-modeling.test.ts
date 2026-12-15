@@ -629,10 +629,12 @@ describe("ontology-visual-modeling builtin panel", () => {
       return Response.json({ status: "ready", value: body.dataName === "edges" ? []
         : body.inputs.modelLayer === "knowledge" ? documents : sampleNodes });
     } });
-    const { app } = await harness.open();
+    const { app, element } = await harness.open();
     try {
       await vi.waitFor(() => expect(canvasState.fitCalls.some(call => call.nodes.includes("Order"))).toBe(true));
-      harness.controller()!.applyState({ modelLayer: "knowledge" });
+      const scopeTabs = element.querySelector<HTMLElement>(".vm-model-tabs")!;
+      expect(scopeTabs.closest(".sdk-object-graph-canvas-stage")).not.toBeNull();
+      scopeTabs.querySelector<HTMLButtonElement>('[data-value="knowledge"]')!.click();
       await vi.waitFor(() => expect(canvasState.fitCalls.some(call =>
         call.nodes.includes("episteme_document") && call.options.keepNames !== true,
       )).toBe(true));
@@ -645,6 +647,22 @@ describe("ontology-visual-modeling builtin panel", () => {
     } finally {
       app.unmount();
     }
+  });
+
+  it("keeps the canvas scope switch available when a model has no nodes", async () => {
+    const harness = mountVisualModeling({ onRead(body) {
+      if (body.memberPath[0]?.member !== "graph") return;
+      return Response.json({ status: "ready", value: body.dataName === "edges" || body.inputs.modelLayer === "knowledge" ? [] : sampleNodes });
+    } });
+    const { app, element } = await harness.open();
+    try {
+      await vi.waitFor(() => expect(canvasState.nodes.some(node => node.id === "Order")).toBe(true));
+      element.querySelector<HTMLButtonElement>('.vm-model-tabs [data-value="knowledge"]')!.click();
+      await vi.waitFor(() => expect(element.querySelector(".sdk-object-graph-canvas-stage .el-empty")).not.toBeNull());
+      element.querySelector<HTMLButtonElement>('.vm-model-tabs [data-value="business"]')!.click();
+      await vi.waitFor(() => expect(harness.router.currentRoute.value.query.modelLayer).toBe("business"));
+      await vi.waitFor(() => expect(element.querySelector(".sdk-object-graph-canvas-stage .el-empty")).toBeNull());
+    } finally { app.unmount(); }
   });
 
   it("composes exclusively from official projections with zero PanelData or DOM fit hacks", () => {

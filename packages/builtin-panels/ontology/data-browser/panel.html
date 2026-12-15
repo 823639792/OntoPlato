@@ -116,6 +116,7 @@
   }
 
   .db-graph-canvas {
+    position: relative;
     display: flex;
     flex-direction: column;
     grid-column: 1;
@@ -587,51 +588,22 @@
       overflow: visible;
     }
   }
-  .db-root .db-page-header.compact {
-    border-bottom: 0;
-  }
-  .db-scopebar {
+  .db-class-filter-row {
     display: flex;
     align-items: center;
-    justify-content: space-between;
-    gap: var(--spacing-sm) var(--spacing-lg);
-    flex-shrink: 0;
-    min-height: 42px;
-    padding-inline: var(--page-gutter);
-    border-bottom: 1px solid var(--sdk-border-color-lighter);
+    gap: var(--spacing-sm);
+    min-width: 0;
   }
-  .db-root .db-model-scope {
-    align-self: stretch;
-    gap: var(--spacing-lg);
-    background: transparent;
-    border-radius: 0;
-    padding: 0;
+  .db-model-scope {
+    width: 112px;
+    flex: 0 0 112px;
   }
-  .db-root .db-model-scope .sdk-segmented-option {
-    height: 100%;
-    min-height: 42px;
-    padding: 0 var(--spacing-xs);
-    border-radius: 0;
-    border-bottom: 2px solid transparent;
-    background: transparent;
-    color: var(--sdk-text-color-secondary);
+  .db-graph-class-picker {
+    min-width: 0;
+    flex: 1;
   }
-  .db-root .db-model-scope .sdk-segmented-option.active {
-    border-bottom-color: var(--sdk-color-primary);
-    color: var(--sdk-color-primary);
-  }
-  .db-root .db-model-scope .sdk-segmented-option:hover {
-    background: transparent;
-    color: var(--sdk-text-color-primary);
-  }
-  .db-scopebar .db-graph-stats-bar {
-    margin-inline-start: auto;
-    font-size: var(--text-xs);
-  }
-  @container data-browser-page (max-width: 640px) {
-    .db-scopebar { flex-wrap: wrap; padding-bottom: var(--spacing-sm); }
-    .db-scopebar .db-graph-stats-bar { width: 100%; margin-inline-start: 0; white-space: normal; }
-    .db-root .db-model-scope { gap: var(--spacing-md); }
+  .db-graph-class-picker > .sdk-panel-member {
+    width: 100%;
   }
 </style>
 <div id="app">
@@ -654,18 +626,6 @@
 
     <page-header class="db-page-header" :title="t('db.title')" :description="t('db.description')">
       <template #actions>
-        <segmented-control
-          class="db-view-switch"
-          state="viewMode"
-          default-value="graph"
-          :options="viewModeOptions"
-          :aria-label="t('db.modeSwitchLabel')"
-        ></segmented-control>
-      </template>
-    </page-header>
-
-    <div v-if="dataSource === 'business' || isGraphMode && (graphStatsLabel || graphDrawingLabel)" class="db-scopebar">
-      <segmented-control v-if="dataSource === 'business'" class="db-model-scope" :model-value="modelLayer" :options="modelLayerOptions" :aria-label="t('db.modelLayer.label')" @update:model-value="setModelLayer"></segmented-control>
       <div v-if="isGraphMode && (graphStatsLabel || graphDrawingLabel)" class="db-graph-stats-bar">
           <span v-if="graphStatsLabel" data-graph-stats-summary>{{ graphStatsLabel }}</span>
           <span v-if="graphDrawingLabel" class="db-graph-progress-pill" data-graph-drawing-progress>
@@ -713,18 +673,30 @@
             </div>
           </sdk-popover>
         </div>
-    </div>
+        <segmented-control
+          class="db-view-switch"
+          state="viewMode"
+          default-value="graph"
+          :options="viewModeOptions"
+          :aria-label="t('db.modeSwitchLabel')"
+        ></segmented-control>
+      </template>
+    </page-header>
 
     <!-- Instance graph mode -->
     <div v-if="isGraphMode" class="db-graph-workspace">
       <div class="db-graph-stage">
         <div class="db-graph-canvas">
+          <segmented-control v-if="dataSource === 'business'" floating class="db-canvas-tabs" :model-value="modelLayer" :options="modelLayerOptions" :aria-label="t('db.modelLayer.label')" @update:model-value="setModelLayer"></segmented-control>
           <projection :key="`${dataSource}:${modelLayer}`" slot="instanceGraph"></projection>
         </div>
 
         <aside class="db-inspector" :aria-label="t('db.nodeAttributes')" data-graph-inspector>
           <div class="db-inspector-search">
-            <projection slot="graphSearchClassPicker"></projection>
+            <div class="db-class-filter-row">
+
+              <div class="db-graph-class-picker"><projection slot="graphSearchClassPicker"></projection></div>
+            </div>
             <sdk-input
               v-model="graphQueryInput"
               class="db-graph-search-input"
@@ -915,6 +887,9 @@
           @clear-filters="onListClearFilters"
         >
           <template #filters>
+            <sdk-select v-if="dataSource === 'business'" class="db-model-scope" :model-value="modelLayer" :aria-label="t('db.modelLayer.label')" @update:model-value="setModelLayer">
+                <sdk-option v-for="option in modelLayerOptions" :key="option.value" :value="option.value" :label="option.label"></sdk-option>
+              </sdk-select>
             <div class="db-table-class-picker">
               <projection slot="classPicker"></projection>
             </div>
@@ -963,6 +938,9 @@
         </projection>
         <template v-else>
           <div class="db-table-fallback-bar">
+            <sdk-select v-if="dataSource === 'business'" class="db-model-scope" :model-value="modelLayer" :aria-label="t('db.modelLayer.label')" @update:model-value="setModelLayer">
+                <sdk-option v-for="option in modelLayerOptions" :key="option.value" :value="option.value" :label="option.label"></sdk-option>
+              </sdk-select>
             <div class="db-table-class-picker">
               <projection slot="classPicker"></projection>
             </div>

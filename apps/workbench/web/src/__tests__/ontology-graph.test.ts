@@ -389,7 +389,7 @@ describe("ontology-graph builtin panel (OG-08 / OG-10 / OG-11)", () => {
     const { app, element } = await harness.open();
     try {
       await waitFor(() => expect(graphCanvasState.nodes.some(node => node.id === "Order")).toBe(true));
-      const knowledgeTab = [...element.querySelectorAll<HTMLElement>(".og-model-tabs .el-segmented__item")]
+      const knowledgeTab = [...element.querySelectorAll<HTMLElement>(".og-model-tabs .sdk-segmented-option")]
         .find(node => node.textContent?.trim() === "Knowledge model");
       expect(knowledgeTab).toBeDefined();
       knowledgeTab!.click();

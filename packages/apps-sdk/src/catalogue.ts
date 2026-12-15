@@ -786,7 +786,7 @@ const components: readonly ComponentMetadata[] = [
       "Switches one declared scalar panel state between mutually exclusive options — the owner's own counts, or a fixed set; use for a compact filter or view switch. A set larger than the visible limit collapses the rest into a More dropdown whose trigger shows the selected one, and it binds no ontology element.",
     data: { counts: { results: ["panelGroupCounts"], required: false } },
     outputs: { value: { kind: "scalar", type: "string" } },
-    configProps: ["options", "state", "modelValue", "defaultValue", "ariaLabel", "ariaLabelKey", "maxVisible", "disabled"],
+    configProps: ["options", "state", "modelValue", "defaultValue", "ariaLabel", "ariaLabelKey", "maxVisible", "disabled", "floating"],
   }),
   defineComponentMeta({
     componentId: "TwoPaneLayout",

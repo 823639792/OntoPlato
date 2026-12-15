@@ -610,8 +610,12 @@ describe("builtin-product-data-browser panel", () => {
     try {
       await vi.waitFor(() => expect(route.readLog.some(read => read.member === "instanceGraph" && read.dataName === "overview" && read.inputs.modelLayer === "business")).toBe(true));
       canvasRecorder.emitSelect?.([encodeGraphNodeId({ className: "Order", primaryKey: "ord-1" })]);
-      const knowledge = Array.from(element.querySelectorAll<HTMLButtonElement>(".db-model-scope button")).find(button => button.textContent?.trim() === "Knowledge objects")!;
-      knowledge.click();
+      async function chooseScope(label: string) {
+        const option = Array.from(element.querySelectorAll<HTMLElement>(".db-canvas-tabs .sdk-segmented-option")).find(item => item.textContent?.trim() === label);
+        expect(option).toBeTruthy();
+        option!.click();
+      }
+      await chooseScope("Knowledge objects");
       await vi.waitFor(() => {
         expect(route.router.currentRoute.value.query.modelLayer).toBe("knowledge");
         expect(route.personalStateSaves.some(value => value.preferredModelLayer === "knowledge")).toBe(true);
@@ -620,7 +624,7 @@ describe("builtin-product-data-browser panel", () => {
           expect(route.readLog.some(read => read.member === member && read.dataName === dataName && read.inputs.modelLayer === "knowledge"), `${member}.${dataName}`).toBe(true);
         }
       });
-      Array.from(element.querySelectorAll<HTMLButtonElement>(".db-model-scope button")).find(button => button.textContent?.trim() === "All")!.click();
+      await chooseScope("All");
       await vi.waitFor(() => expect(route.router.currentRoute.value.query.modelLayer).toBe("all"));
       await route.router.push("/browser/data");
       await vi.waitFor(() => expect(route.router.currentRoute.value.query.modelLayer).toBe("all"));
@@ -1122,7 +1126,7 @@ describe("builtin-product-data-browser panel", () => {
       });
 
       // Opening the graph search class picker renders instanceCount meta values via ReferencePicker metaField.
-      const pickerTrigger = element.querySelector<HTMLElement>("[data-graph-inspector] .el-select__wrapper")!;
+      const pickerTrigger = element.querySelector<HTMLElement>("[data-graph-inspector] .db-graph-class-picker .el-select__wrapper")!;
       expect(pickerTrigger).toBeTruthy();
       pickerTrigger.click();
       await vi.waitFor(() => {
@@ -1220,7 +1224,7 @@ describe("builtin-product-data-browser panel", () => {
       });
 
       // Class picker keeps failed class visible with danger "Read failed" meta (never "0") and readable reason.
-      const pickerTrigger = element.querySelector<HTMLElement>("[data-graph-inspector] .el-select__wrapper")!;
+      const pickerTrigger = element.querySelector<HTMLElement>("[data-graph-inspector] .db-graph-class-picker .el-select__wrapper")!;
       pickerTrigger.click();
       await vi.waitFor(() => {
         const items = Array.from(document.querySelectorAll<HTMLElement>(".el-select-dropdown__item"));
