@@ -167,8 +167,7 @@ export const productCatalogueTypes: Readonly<Record<string, OwnerObjectDeclarati
   [APPLICATION]: {
     ...describeType("application", "product"),
     reads: {
-      count: countRead, requiredParams: ["request"], result: sdkResults.panelRecord,
-      },
+      count: countRead,
       query: {
         source: "type", parameterMode: "fixed",
         params: { search: "keyword", scope: "applicationScope", sort: "applicationSort", cursor: "cursor", size: "size" },
