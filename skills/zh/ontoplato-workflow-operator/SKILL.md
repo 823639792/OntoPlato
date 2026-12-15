@@ -14,8 +14,8 @@ compatibility: Node.js 24+
 
 | 用户要做什么 | 用什么命令，何时结束 |
 | --- | --- |
-| 看看我有哪些待办 | 只读 Praxis `inbox`。按需用 `item <runId> <workItemId>` 看详情，列出待办后结束 |
-| 查申请进度 | 用 `runs --mine` 或 `run-status <runId>`，说明当前节点、承办人和等待或终止原因 |
+| 看看我有哪些待办 | 只查本人要处理的 `inbox`。返回 `[]` 就答“当前没有待办”并结束，无需查发起记录。非空时按流程和当前节点列出，缺少详情才用 `item <runId> <workItemId>` |
+| 查我发起的申请进度 | 用 `runs --mine` 查本人发起的实例。对指定申请用 `run-status <runId>` 查当前节点、承办人和等待或终止原因。只概括实际查到的范围，不能从部分记录推断全部申请的状态 |
 | 同意、驳回或转交某一项 | 在 `inbox` 中按流程、申请人、业务对象和节点定位当前项。按用户决定用 `decide-item <runId> <workItemId> approve\|reject [comment]` 或 `assign-item <runId> <workItemId> <principal>` |
 | 回复流程中的问题 | 对 `agentQuestion` 读取 `interaction`，用已有答复或询问缺失内容，再用 `answer-item <runId> <workItemId> <message>` 送回原会话 |
 | 提交新申请 | 用 `workflows "<原话>"` 找匹配的 ACTIVE 流程，按 `template <workflowId>` 的开始节点组织输入，调用一次 `start <workflowId> '<inputsJson>'`。只要求发起时，报告返回的实例进度，保留后续审批 |
