@@ -123,52 +123,79 @@ public class EpistemeReadService {
             return visible;
         }
         if (List.of("qa", "article", "evaluation", "evaluation_run", "feedback", "proposal").contains(kind)) {
-            var visible = new JSONArray();
-            for (Object value : rows) {
-                var row = JSONObject.from(value);
-                if ("qa".equals(kind) && row.getString("fact_sources_json") != null && !"[]".equals(row.getString("fact_sources_json"))
-                    && !access.user().getId().equals(row.getString("created_by"))) continue;
-                var sources = "feedback".equals(kind) ? JSONArray.of(JSONObject.of("passage_id", row.get("passage_id"), "document_id", row.get("document_id")))
-                    : row.getString("sources_json") == null ? new JSONArray() : JSONArray.parseArray(row.getString("sources_json"));
-                boolean allowed = true;
-                var deletedSources = new HashSet<String>();
-                for (Object source : sources) {
-                    var evidence = JSONObject.from(source);
-                    try {
-                        if ("feedback".equals(kind) && row.getString("qa_id") != null)
-                            one(access, "qa", row.getString("qa_id"));
-                        else {
-                            one(access, "passage", evidence.getString("passage_id"));
-                            one(access, "document", evidence.getString("document_id"));
-                        }
-                    } catch (ResponseStatusException denied) {
-                        if (denied.getStatusCode().value() != 403 && denied.getStatusCode().value() != 404) throw denied;
-                        if (!("feedback".equals(kind) && row.getString("qa_id") != null) && readableDeletedSource(access, evidence))
-                            deletedSources.add(evidence.getString("document_id"));
-                        else { allowed = false; break; }
-                    }
-                }
-                if (allowed) {
-                    if (!deletedSources.isEmpty()) row.put("deleted_source_ids", deletedSources);
-                    visible.add(row);
-                }
-            }
-            return visible;
+            return readableRecords(access, kind, rows);
         }
         return rows;
     }
 
-    private boolean readableDeletedSource(QueryAccessService.Access access, JSONObject evidence) {
-        String document = evidence.getString("document_id"), passage = evidence.getString("passage_id");
-        if (spaceAccess == null || access.grant() != null || document == null || passage == null) return false;
-        try {
-            var deleted = deletedDocuments(access, eq("id", document), false);
-            if (deleted.stream().map(JSONObject::from).noneMatch(row -> document.equals(row.getString("id")))) return false;
-            return readableDeletedPassageIds(access, Set.of(document), Set.of(passage)).contains(passage);
-        } catch (ResponseStatusException denied) {
-            if (denied.getStatusCode().value() != 403 && denied.getStatusCode().value() != 404) throw denied;
-            return false;
+    /** Revalidate distinct sources per request, without retaining grants across requests. */
+    private JSONArray readableRecords(QueryAccessService.Access access, String kind, JSONArray rows) {
+        var candidates = new LinkedHashMap<JSONObject, JSONArray>();
+        var passageIds = new HashSet<String>();
+        var documentIds = new HashSet<String>();
+        var questionIds = new HashSet<String>();
+        for (Object value : rows) {
+            var row = JSONObject.from(value);
+            if ("qa".equals(kind) && row.getString("fact_sources_json") != null && !"[]".equals(row.getString("fact_sources_json"))
+                && !access.user().getId().equals(row.getString("created_by"))) continue;
+            if ("feedback".equals(kind) && row.getString("qa_id") != null) {
+                questionIds.add(row.getString("qa_id"));
+                candidates.put(row, new JSONArray());
+                continue;
+            }
+            var sources = "feedback".equals(kind)
+                ? JSONArray.of(JSONObject.of("passage_id", row.get("passage_id"), "document_id", row.get("document_id")))
+                : row.getString("sources_json") == null ? new JSONArray() : JSONArray.parseArray(row.getString("sources_json"));
+            candidates.put(row, sources);
+            for (Object source : sources) {
+                var evidence = JSONObject.from(source);
+                if (evidence.getString("passage_id") != null) passageIds.add(evidence.getString("passage_id"));
+                if (evidence.getString("document_id") != null) documentIds.add(evidence.getString("document_id"));
+            }
         }
+        var readablePassages = readableRecordSourceIds(access, "passage", passageIds);
+        var readableDocuments = readableRecordSourceIds(access, "document", documentIds);
+        var readableQuestions = readableRecordSourceIds(access, "qa", questionIds);
+        var deletedDocuments = new HashSet<String>();
+        var missingDocuments = new HashSet<>(documentIds);
+        missingDocuments.removeAll(readableDocuments);
+        if (spaceAccess != null && access.grant() == null && !missingDocuments.isEmpty()) {
+            try {
+                for (Object value : deletedDocuments(access, in("id", new ArrayList<>(missingDocuments)), false))
+                    deletedDocuments.add(JSONObject.from(value).getString("id"));
+            } catch (ResponseStatusException denied) {
+                if (denied.getStatusCode().value() != 403 && denied.getStatusCode().value() != 404) throw denied;
+            }
+        }
+        var deletedPassages = deletedDocuments.isEmpty() ? Set.<String>of()
+            : readableDeletedPassageIds(access, deletedDocuments, passageIds);
+        var visible = new JSONArray();
+        for (var entry : candidates.entrySet()) {
+            var row = entry.getKey();
+            if ("feedback".equals(kind) && row.getString("qa_id") != null) {
+                if (readableQuestions.contains(row.getString("qa_id"))) visible.add(row);
+                continue;
+            }
+            boolean allowed = true;
+            var deletedSources = new HashSet<String>();
+            for (Object source : entry.getValue()) {
+                var evidence = JSONObject.from(source);
+                if (deletedDocuments.contains(evidence.getString("document_id")) && deletedPassages.contains(evidence.getString("passage_id"))) {
+                    deletedSources.add(evidence.getString("document_id"));
+                    continue;
+                }
+                if (!readablePassages.contains(evidence.getString("passage_id"))
+                        || !readableDocuments.contains(evidence.getString("document_id"))) {
+                    allowed = false;
+                    break;
+                }
+            }
+            if (allowed) {
+                if (!deletedSources.isEmpty()) row.put("deleted_source_ids", deletedSources);
+                visible.add(row);
+            }
+        }
+        return visible;
     }
 
     /** Validate original passage field/row access without making deleted evidence available to retrieval. */
