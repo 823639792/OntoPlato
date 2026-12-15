@@ -74,7 +74,12 @@ export const agentChannelService = {
     }
     const prepared = await assistantService.prepare(body, owner, credentials);
     const callback = presentationCallback(provider, body, owner, credentials);
-    return callback ? { ...prepared, presentationCallback: callback } : prepared;
+    if (callback) return { ...prepared, presentationCallback: callback };
+    // A page reference or read callback can outlive the connected display.
+    if (prepared.businessCallbacks?.panelOperations) {
+      prepared.definition.systemPrompt += "\n\nNo live display is connected to this run. Page discovery and reads are available, but present, observe_display, fill_form and page_action are unavailable. If no installed skill command supports the requested change, stop and report what remains unsaved. Do not search for alternative endpoints or inspect callback credentials.";
+    }
+    return prepared;
   },
   async execution(raw: unknown, domain: string) {
     const body = agentProviderExecutionSchema.parse(raw), { owner, credentials } = await restoreAgentCaller(body.actor, domain, true);
