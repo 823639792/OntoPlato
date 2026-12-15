@@ -9,7 +9,7 @@
       "source" : "draft"
     },
     "batch" : false,
-    "permission" : "members.save",
+    "requiredManagement" : [ "members.save" ],
     "inputSchema" : {
       "type" : "object",
       "properties" : {
@@ -88,7 +88,7 @@
       "input" : "user"
     },
     "batch" : true,
-    "permission" : "members.remove",
+    "requiredManagement" : [ "members.remove" ],
     "inputSchema" : {
       "type" : "object",
       "properties" : { },
@@ -141,7 +141,7 @@
       "input" : "user"
     },
     "batch" : false,
-    "permission" : "members.password.reset",
+    "requiredManagement" : [ "members.password.reset" ],
     "inputSchema" : {
       "type" : "object",
       "properties" : {
@@ -203,7 +203,7 @@
       "source" : "none"
     },
     "batch" : false,
-    "permission" : "members.add",
+    "requiredManagement" : [ "members.add" ],
     "inputSchema" : {
       "type" : "object",
       "properties" : {
@@ -264,7 +264,7 @@
       "input" : "user"
     },
     "batch" : false,
-    "permission" : "members.api-keys.revoke",
+    "requiredManagement" : [ "members.api-keys.revoke" ],
     "inputSchema" : {
       "type" : "object",
       "properties" : { },
@@ -317,7 +317,7 @@
       "source" : "none"
     },
     "batch" : false,
-    "permission" : "members.api-keys.issue-batch",
+    "requiredManagement" : [ "members.api-keys.issue-batch" ],
     "inputSchema" : {
       "type" : "object",
       "properties" : {
@@ -418,7 +418,7 @@
       "source" : "draft"
     },
     "batch" : false,
-    "permission" : "members.permission-attributes.define",
+    "requiredManagement" : [ "members.permission-attributes.define" ],
     "inputSchema" : {
       "type" : "object",
       "properties" : {
@@ -496,7 +496,7 @@
       "input" : "attribute"
     },
     "batch" : false,
-    "permission" : "members.permission-attributes.define",
+    "requiredManagement" : [ "members.permission-attributes.define" ],
     "inputSchema" : {
       "type" : "object",
       "properties" : { },
@@ -548,7 +548,7 @@
       "source" : "draft"
     },
     "batch" : false,
-    "permission" : "roles.save",
+    "requiredManagement" : [ "roles.save" ],
     "inputSchema" : {
       "type" : "object",
       "properties" : {
@@ -629,7 +629,7 @@
       "input" : "role"
     },
     "batch" : false,
-    "permission" : "roles.delete",
+    "requiredManagement" : [ "roles.delete" ],
     "inputSchema" : {
       "type" : "object",
       "properties" : { },
@@ -682,7 +682,7 @@
       "input" : "role"
     },
     "batch" : false,
-    "permission" : "roles.save",
+    "requiredManagement" : [ "roles.save" ],
     "inputSchema" : {
       "type" : "object",
       "properties" : {
@@ -745,7 +745,7 @@
       "input" : "role"
     },
     "batch" : false,
-    "permission" : "roles.save",
+    "requiredManagement" : [ "roles.save" ],
     "inputSchema" : {
       "type" : "object",
       "properties" : {
@@ -808,7 +808,7 @@
       "input" : "role"
     },
     "batch" : false,
-    "permission" : "roles.save",
+    "requiredManagement" : [ "roles.save" ],
     "inputSchema" : {
       "type" : "object",
       "properties" : {
@@ -871,7 +871,7 @@
       "input" : "role"
     },
     "batch" : false,
-    "permission" : "roles.save",
+    "requiredManagement" : [ "roles.save" ],
     "inputSchema" : {
       "type" : "object",
       "properties" : {
@@ -934,7 +934,7 @@
       "input" : "policy"
     },
     "batch" : false,
-    "permission" : "authorization.policies.change",
+    "requiredManagement" : [ "authorization.policies.change" ],
     "inputSchema" : {
       "type" : "object",
       "properties" : { },
@@ -986,7 +986,7 @@
       "source" : "draft"
     },
     "batch" : false,
-    "permission" : "organization.units.save",
+    "requiredManagement" : [ "organization.units.save" ],
     "inputSchema" : {
       "type" : "object",
       "properties" : {
@@ -1061,7 +1061,7 @@
       "input" : "orgUnit"
     },
     "batch" : false,
-    "permission" : "organization.units.delete",
+    "requiredManagement" : [ "organization.units.delete" ],
     "inputSchema" : {
       "type" : "object",
       "properties" : { },
@@ -1146,7 +1146,7 @@
       "input" : "orgUnit"
     },
     "batch" : false,
-    "permission" : "organization.memberships.add",
+    "requiredManagement" : [ "organization.memberships.add" ],
     "inputSchema" : {
       "type" : "object",
       "properties" : {
@@ -1234,7 +1234,7 @@
       "input" : "membership"
     },
     "batch" : false,
-    "permission" : "organization.memberships.lock",
+    "requiredManagement" : [ "organization.memberships.lock" ],
     "inputSchema" : {
       "type" : "object",
       "properties" : {
@@ -1324,7 +1324,7 @@
       "input" : "membership"
     },
     "batch" : false,
-    "permission" : "organization.memberships.remove",
+    "requiredManagement" : [ "organization.memberships.remove" ],
     "inputSchema" : {
       "type" : "object",
       "properties" : { },
@@ -1388,7 +1388,7 @@
       "source" : "draft"
     },
     "batch" : false,
-    "permission" : "organization.positions.save",
+    "requiredManagement" : [ "organization.positions.save" ],
     "inputSchema" : {
       "type" : "object",
       "properties" : {
@@ -1466,7 +1466,7 @@
       "input" : "position"
     },
     "batch" : false,
-    "permission" : "organization.positions.delete",
+    "requiredManagement" : [ "organization.positions.delete" ],
     "inputSchema" : {
       "type" : "object",
       "properties" : { },
@@ -1529,7 +1529,7 @@
       "source" : "draft"
     },
     "batch" : false,
-    "permission" : "organization.grants.save",
+    "requiredManagement" : [ "organization.grants.save" ],
     "inputSchema" : {
       "type" : "object",
       "properties" : {
@@ -1614,7 +1614,7 @@
       "input" : "grant"
     },
     "batch" : false,
-    "permission" : "organization.grants.delete",
+    "requiredManagement" : [ "organization.grants.delete" ],
     "inputSchema" : {
       "type" : "object",
       "properties" : { },
@@ -1669,7 +1669,7 @@
       "source" : "draft"
     },
     "batch" : false,
-    "permission" : [ "settings.general.read", "settings.general.change" ],
+    "requiredManagement" : [ "settings.general.read", "settings.general.change" ],
     "fixedForm" : {
       "primaryKey" : "general",
       "read" : "form"
@@ -1764,7 +1764,7 @@
       "const" : "domain"
     },
     "targetLabelKey" : "panels.modelSettings.usageTitle",
-    "permission" : "settings.vectors.change",
+    "requiredManagement" : [ "settings.vectors.change" ],
     "inputSchema" : {
       "type" : "object",
       "properties" : { },
@@ -1813,7 +1813,7 @@
       "const" : "domain"
     },
     "targetLabelKey" : "panels.modelSettings.usageTitle",
-    "permission" : "settings.vectors.change",
+    "requiredManagement" : [ "settings.vectors.change" ],
     "inputSchema" : {
       "type" : "object",
       "properties" : { },
@@ -1849,7 +1849,7 @@
     "target" : {
       "source" : "draft"
     },
-    "permission" : [ ],
+    "requiredManagement" : [ "workflow.save" ],
     "inputSchema" : {
       "type" : "object",
       "properties" : {
@@ -1925,7 +1925,7 @@
       "source" : "input",
       "input" : "workflow"
     },
-    "permission" : "workflow.lifecycle.change",
+    "requiredManagement" : [ "workflow.lifecycle.change" ],
     "inputSchema" : {
       "type" : "object",
       "properties" : { },
@@ -1987,7 +1987,7 @@
       "source" : "input",
       "input" : "workflow"
     },
-    "permission" : "workflow.lifecycle.change",
+    "requiredManagement" : [ "workflow.lifecycle.change" ],
     "inputSchema" : {
       "type" : "object",
       "properties" : { },
@@ -2049,7 +2049,7 @@
       "source" : "input",
       "input" : "workflow"
     },
-    "permission" : [ ],
+    "requiredManagement" : [ ],
     "inputSchema" : {
       "type" : "object",
       "properties" : { },
@@ -2106,7 +2106,7 @@
       "source" : "draft"
     },
     "labelKey" : "platformSchedules.panelManagement.save",
-    "permission" : [ "TRIGGER:VIEW", "TRIGGER:EDIT" ],
+    "requiredManagement" : [ "trigger.save" ],
     "inputSchema" : {
       "type" : "object",
       "properties" : {
@@ -2185,7 +2185,7 @@
       "source" : "draft"
     },
     "labelKey" : "platformSchedules.panelManagement.create",
-    "permission" : "TRIGGER:CREATE",
+    "requiredManagement" : [ "trigger.save" ],
     "inputSchema" : {
       "type" : "object",
       "properties" : {
@@ -2262,7 +2262,7 @@
       "input" : "task"
     },
     "labelKey" : "platformSchedules.action.runNow",
-    "permission" : [ "TRIGGER:VIEW", "TRIGGER:USE" ],
+    "requiredManagement" : [ ],
     "inputSchema" : {
       "type" : "object",
       "properties" : { },
@@ -2318,7 +2318,7 @@
       "input" : "task"
     },
     "labelKey" : "platformSchedules.panelManagement.setEnabled",
-    "permission" : [ "TRIGGER:VIEW", "TRIGGER:EDIT" ],
+    "requiredManagement" : [ ],
     "inputSchema" : {
       "type" : "object",
       "properties" : {
@@ -2376,7 +2376,7 @@
       "input" : "task"
     },
     "labelKey" : "platformSchedules.panelManagement.setStatus",
-    "permission" : [ "TRIGGER:VIEW", "TRIGGER:EDIT" ],
+    "requiredManagement" : [ ],
     "inputSchema" : {
       "type" : "object",
       "properties" : {
@@ -2438,7 +2438,7 @@
       "input" : "task"
     },
     "labelKey" : "platformSchedules.panelManagement.delete",
-    "permission" : [ "TRIGGER:VIEW", "TRIGGER:EDIT" ],
+    "requiredManagement" : [ ],
     "inputSchema" : {
       "type" : "object",
       "properties" : {
@@ -2498,7 +2498,7 @@
       "source" : "draft"
     },
     "batch" : false,
-    "permission" : "business-knowledge.change",
+    "requiredManagement" : [ "business-knowledge.change" ],
     "inputSchema" : {
       "type" : "object",
       "properties" : {
@@ -2577,7 +2577,7 @@
       "input" : "knowledge"
     },
     "batch" : true,
-    "permission" : "business-knowledge.change",
+    "requiredManagement" : [ "business-knowledge.change" ],
     "inputSchema" : {
       "type" : "object",
       "properties" : { },
@@ -2623,7 +2623,7 @@
       "input" : "knowledge"
     },
     "batch" : true,
-    "permission" : "business-knowledge.change",
+    "requiredManagement" : [ "business-knowledge.change" ],
     "inputSchema" : {
       "type" : "object",
       "properties" : { },
@@ -2678,7 +2678,7 @@
     "target" : {
       "source" : "draft"
     },
-    "permission" : [ ],
+    "requiredManagement" : [ "actions.save" ],
     "inputSchema" : {
       "type" : "object",
       "properties" : {
@@ -2754,7 +2754,7 @@
       "source" : "input",
       "input" : "action"
     },
-    "permission" : [ ],
+    "requiredManagement" : [ ],
     "inputSchema" : {
       "type" : "object",
       "properties" : { },
@@ -2811,7 +2811,7 @@
       "source" : "input",
       "input" : "action"
     },
-    "permission" : [ ],
+    "requiredManagement" : [ ],
     "inputSchema" : {
       "type" : "object",
       "properties" : {
@@ -2886,7 +2886,7 @@
       "source" : "input",
       "input" : "action"
     },
-    "permission" : [ ],
+    "requiredManagement" : [ ],
     "inputSchema" : {
       "type" : "object",
       "properties" : {
@@ -3103,7 +3103,7 @@
       "source" : "input",
       "input" : "action"
     },
-    "permission" : [ ],
+    "requiredManagement" : [ ],
     "inputSchema" : {
       "type" : "object",
       "properties" : {
@@ -3203,7 +3203,7 @@
     "target" : {
       "source" : "none"
     },
-    "permission" : "settings.connections.probe-sandbox",
+    "requiredManagement" : [ "settings.connections.probe-sandbox" ],
     "inputSchema" : {
       "type" : "object",
       "properties" : { },
@@ -3281,7 +3281,7 @@
     "batch" : false,
     "objectType" : "platform:ObjectType",
     "labelKey" : "panels.ontologyModel.operations.saveObjectType",
-    "permission" : "ontology-model.change",
+    "requiredManagement" : [ "ontology-model.change" ],
     "target" : {
       "source" : "draft"
     },
@@ -3410,7 +3410,7 @@
     "batch" : false,
     "objectType" : "platform:Attribute",
     "labelKey" : "panels.ontologyModel.operations.saveAttribute",
-    "permission" : "ontology-model.change",
+    "requiredManagement" : [ "ontology-model.change" ],
     "target" : {
       "source" : "draft"
     },
@@ -3536,7 +3536,7 @@
     "batch" : false,
     "objectType" : "platform:Relationship",
     "labelKey" : "panels.ontologyModel.operations.saveRelationship",
-    "permission" : "ontology-model.change",
+    "requiredManagement" : [ "ontology-model.change" ],
     "target" : {
       "source" : "draft"
     },
@@ -3641,7 +3641,7 @@
     "batch" : false,
     "objectType" : "platform:ObjectType",
     "labelKey" : "panels.ontologyModel.operations.deleteObjectType",
-    "permission" : "ontology-model.change",
+    "requiredManagement" : [ "ontology-model.change" ],
     "target" : {
       "source" : "input",
       "input" : "objectType"
@@ -3702,7 +3702,7 @@
     "batch" : false,
     "objectType" : "platform:Attribute",
     "labelKey" : "panels.ontologyModel.operations.deleteAttribute",
-    "permission" : "ontology-model.change",
+    "requiredManagement" : [ "ontology-model.change" ],
     "target" : {
       "source" : "input",
       "input" : "attribute"
@@ -3754,7 +3754,7 @@
     "batch" : false,
     "objectType" : "platform:Relationship",
     "labelKey" : "panels.ontologyModel.operations.deleteRelationship",
-    "permission" : "ontology-model.change",
+    "requiredManagement" : [ "ontology-model.change" ],
     "target" : {
       "source" : "input",
       "input" : "relationship"
@@ -3803,7 +3803,7 @@
     "batch" : false,
     "objectType" : "platform:Attribute",
     "labelKey" : "panels.ontologyModel.operations.setPrimaryKey",
-    "permission" : "ontology-model.change",
+    "requiredManagement" : [ "ontology-model.change" ],
     "target" : {
       "source" : "input",
       "input" : "attribute"
@@ -3915,7 +3915,7 @@
     "targetKey" : {
       "const" : "domain"
     },
-    "permission" : [ "settings.connections.read", "settings.connections.change" ],
+    "requiredManagement" : [ "settings.connections.read", "settings.connections.change" ],
     "inputSchema" : {
       "type" : "object",
       "properties" : {
@@ -4038,7 +4038,7 @@
     "targetKey" : {
       "const" : "domain"
     },
-    "permission" : [ "settings.connections.read", "ontology-model.read", "settings.connections.change" ],
+    "requiredManagement" : [ "settings.connections.read", "ontology-model.read", "settings.connections.change" ],
     "inputSchema" : {
       "type" : "object",
       "properties" : {
@@ -4163,7 +4163,7 @@
       "const" : "domain"
     },
     "targetLabelKey" : "panels.dataAdapters.sandbox.title",
-    "permission" : "settings.connections.probe-sandbox",
+    "requiredManagement" : [ "settings.connections.probe-sandbox" ],
     "inputSchema" : {
       "type" : "object",
       "properties" : { },
@@ -4248,7 +4248,7 @@
       "const" : "domain"
     },
     "readTarget" : "optionalObject",
-    "permission" : [ "settings.connections.read", "settings.connections.test" ],
+    "requiredManagement" : [ "settings.connections.read", "settings.connections.test" ],
     "inputSchema" : {
       "type" : "object",
       "properties" : {
@@ -4530,7 +4530,7 @@
     "target" : {
       "source" : "draft"
     },
-    "permission" : [ ],
+    "requiredManagement" : [ ],
     "inputSchema" : {
       "type" : "object",
       "properties" : {
@@ -4651,7 +4651,7 @@
       "source" : "input",
       "input" : "function"
     },
-    "permission" : [ ],
+    "requiredManagement" : [ ],
     "inputSchema" : {
       "type" : "object",
       "properties" : { },
@@ -4709,7 +4709,7 @@
       "source" : "input",
       "input" : "function"
     },
-    "permission" : [ ],
+    "requiredManagement" : [ ],
     "inputSchema" : {
       "type" : "object",
       "properties" : {
@@ -4811,7 +4811,7 @@
     "target" : {
       "source" : "draft"
     },
-    "permission" : [ ],
+    "requiredManagement" : [ ],
     "inputSchema" : {
       "type" : "object",
       "properties" : {
@@ -4920,7 +4920,7 @@
     "target" : {
       "source" : "draft"
     },
-    "permission" : [ ],
+    "requiredManagement" : [ "metrics.save" ],
     "inputSchema" : {
       "type" : "object",
       "properties" : {
@@ -5038,7 +5038,7 @@
       "source" : "input",
       "input" : "metric"
     },
-    "permission" : [ ],
+    "requiredManagement" : [ ],
     "inputSchema" : {
       "type" : "object",
       "properties" : { },
@@ -5097,7 +5097,7 @@
       "source" : "input",
       "input" : "metric"
     },
-    "permission" : [ ],
+    "requiredManagement" : [ ],
     "inputSchema" : {
       "type" : "object",
       "properties" : {
@@ -5195,7 +5195,7 @@
     "target" : {
       "source" : "draft"
     },
-    "permission" : [ ],
+    "requiredManagement" : [ ],
     "inputSchema" : {
       "type" : "object",
       "properties" : {
@@ -5286,7 +5286,7 @@
     "target" : {
       "source" : "draft"
     },
-    "permission" : [ ],
+    "requiredManagement" : [ ],
     "inputSchema" : {
       "type" : "object",
       "properties" : {
@@ -5409,7 +5409,7 @@
       "source" : "draft"
     },
     "batch" : false,
-    "permission" : "settings.models.change",
+    "requiredManagement" : [ "settings.models.change" ],
     "inputSchema" : {
       "type" : "object",
       "properties" : {
@@ -5487,7 +5487,7 @@
       "input" : "connection"
     },
     "batch" : false,
-    "permission" : "settings.models.change",
+    "requiredManagement" : [ "settings.models.change" ],
     "inputSchema" : {
       "type" : "object",
       "properties" : { },
@@ -5539,7 +5539,7 @@
       "source" : "none"
     },
     "batch" : false,
-    "permission" : "settings.models.discover",
+    "requiredManagement" : [ "settings.models.discover" ],
     "inputSchema" : {
       "type" : "object",
       "properties" : {
@@ -5625,7 +5625,7 @@
       "source" : "none"
     },
     "batch" : false,
-    "permission" : "settings.models.test",
+    "requiredManagement" : [ "settings.models.test" ],
     "inputSchema" : {
       "anyOf" : [ {
         "type" : "object",
@@ -5745,7 +5745,7 @@
       "source" : "draft"
     },
     "batch" : false,
-    "permission" : "settings.models.change",
+    "requiredManagement" : [ "settings.models.change" ],
     "inputSchema" : {
       "type" : "object",
       "properties" : {
@@ -5825,7 +5825,7 @@
       "source" : "draft"
     },
     "batch" : false,
-    "permission" : "settings.models.change",
+    "requiredManagement" : [ "settings.models.change" ],
     "inputSchema" : {
       "type" : "object",
       "properties" : {
@@ -5913,7 +5913,7 @@
       "input" : "model"
     },
     "batch" : false,
-    "permission" : "settings.models.change",
+    "requiredManagement" : [ "settings.models.change" ],
     "inputSchema" : {
       "type" : "object",
       "properties" : { },
@@ -5968,7 +5968,7 @@
       "source" : "draft"
     },
     "batch" : false,
-    "permission" : "settings.models.change",
+    "requiredManagement" : [ "settings.models.change" ],
     "inputSchema" : {
       "type" : "object",
       "properties" : {
@@ -6288,7 +6288,10 @@
       "panels.dataAdapters.operations.testConnection" : "Test connection",
       "panels.dataAdapters.record.summary" : "Summary",
       "panels.dataAdapters.sandbox.checkFailed" : "Could not check sandbox permissions.",
+      "panels.dataAdapters.sandbox.savedFailed" : "Configuration saved, but the sandbox permission check failed. Action trials and publishing are unavailable until create and drop permission is granted. {reason}",
+      "panels.dataAdapters.sandbox.savedUnsupported" : "Configuration saved. This data source is read-only and does not support write actions.",
       "panels.dataAdapters.sandbox.title" : "Action trial & sandbox permission",
+      "panels.dataAdapters.saved" : "Data adapter configuration saved.",
       "panels.dataAdapters.test.catalog" : "Catalog",
       "panels.dataAdapters.test.cluster" : "Cluster",
       "panels.dataAdapters.test.colName" : "Name",
@@ -6563,7 +6566,10 @@
       "panels.dataAdapters.operations.testConnection" : "测试连接",
       "panels.dataAdapters.record.summary" : "摘要",
       "panels.dataAdapters.sandbox.checkFailed" : "无法检查沙箱权限。",
+      "panels.dataAdapters.sandbox.savedFailed" : "配置已保存，但沙箱权限检查失败。获得建表和删表权限后才能试跑或发布动作。{reason}",
+      "panels.dataAdapters.sandbox.savedUnsupported" : "配置已保存。当前数据源为只读，不支持写动作。",
       "panels.dataAdapters.sandbox.title" : "动作试跑与沙箱权限",
+      "panels.dataAdapters.saved" : "数据适配器配置已保存。",
       "panels.dataAdapters.test.catalog" : "Catalog",
       "panels.dataAdapters.test.cluster" : "集群",
       "panels.dataAdapters.test.colName" : "名称",
@@ -6838,7 +6844,10 @@
       "panels.dataAdapters.operations.testConnection" : "測試連線",
       "panels.dataAdapters.record.summary" : "摘要",
       "panels.dataAdapters.sandbox.checkFailed" : "無法檢查沙箱權限。",
+      "panels.dataAdapters.sandbox.savedFailed" : "設定已儲存，但沙箱權限檢查失敗。取得建表與刪表權限後才能試跑或發佈動作。{reason}",
+      "panels.dataAdapters.sandbox.savedUnsupported" : "設定已儲存。目前資料來源為唯讀，不支援寫入動作。",
       "panels.dataAdapters.sandbox.title" : "動作試跑與沙箱權限",
+      "panels.dataAdapters.saved" : "資料轉接器設定已儲存。",
       "panels.dataAdapters.test.catalog" : "Catalog",
       "panels.dataAdapters.test.cluster" : "叢集",
       "panels.dataAdapters.test.colName" : "名稱",
@@ -7113,7 +7122,10 @@
       "panels.dataAdapters.operations.testConnection" : "接続テスト",
       "panels.dataAdapters.record.summary" : "概要",
       "panels.dataAdapters.sandbox.checkFailed" : "サンドボックス権限を確認できませんでした。",
+      "panels.dataAdapters.sandbox.savedFailed" : "設定を保存しましたが、サンドボックス権限を確認できませんでした。テーブルの作成・削除権限が付与されるまで、アクションの試行と公開はできません。{reason}",
+      "panels.dataAdapters.sandbox.savedUnsupported" : "設定を保存しました。このデータソースは読み取り専用で、書き込みアクションには対応していません。",
       "panels.dataAdapters.sandbox.title" : "アクションの試行とサンドボックス権限",
+      "panels.dataAdapters.saved" : "データアダプター設定を保存しました。",
       "panels.dataAdapters.test.catalog" : "カタログ",
       "panels.dataAdapters.test.cluster" : "クラスター",
       "panels.dataAdapters.test.colName" : "名前",
@@ -7388,7 +7400,10 @@
       "panels.dataAdapters.operations.testConnection" : "Tester la connexion",
       "panels.dataAdapters.record.summary" : "Résumé",
       "panels.dataAdapters.sandbox.checkFailed" : "Impossible de vérifier les autorisations du bac à sable.",
+      "panels.dataAdapters.sandbox.savedFailed" : "La configuration est enregistrée, mais la vérification des autorisations du bac à sable a échoué. Les actions ne peuvent être essayées ni publiées tant que les droits de création et de suppression de tables ne sont pas accordés. {reason}",
+      "panels.dataAdapters.sandbox.savedUnsupported" : "La configuration est enregistrée. Cette source est en lecture seule et ne prend pas en charge les actions d’écriture.",
       "panels.dataAdapters.sandbox.title" : "Essai d’action et autorisations du bac à sable",
+      "panels.dataAdapters.saved" : "Configuration de l'adaptateur de données enregistrée.",
       "panels.dataAdapters.test.catalog" : "Catalogue",
       "panels.dataAdapters.test.cluster" : "Cluster",
       "panels.dataAdapters.test.colName" : "Nom",
@@ -7663,7 +7678,10 @@
       "panels.dataAdapters.operations.testConnection" : "Verbindung testen",
       "panels.dataAdapters.record.summary" : "Zusammenfassung",
       "panels.dataAdapters.sandbox.checkFailed" : "Die Sandbox-Berechtigungen konnten nicht geprüft werden.",
+      "panels.dataAdapters.sandbox.savedFailed" : "Konfiguration gespeichert, aber die Prüfung der Sandbox-Berechtigungen ist fehlgeschlagen. Aktionen können erst getestet und veröffentlicht werden, wenn die Berechtigungen zum Anlegen und Löschen von Tabellen erteilt wurden. {reason}",
+      "panels.dataAdapters.sandbox.savedUnsupported" : "Konfiguration gespeichert. Diese Datenquelle ist schreibgeschützt und unterstützt keine schreibenden Aktionen.",
       "panels.dataAdapters.sandbox.title" : "Aktionstest und Sandbox-Berechtigung",
+      "panels.dataAdapters.saved" : "Datenadapter-Konfiguration gespeichert.",
       "panels.dataAdapters.test.catalog" : "Katalog",
       "panels.dataAdapters.test.cluster" : "Cluster",
       "panels.dataAdapters.test.colName" : "Name",
@@ -7938,7 +7956,10 @@
       "panels.dataAdapters.operations.testConnection" : "Testa connessione",
       "panels.dataAdapters.record.summary" : "Riepilogo",
       "panels.dataAdapters.sandbox.checkFailed" : "Impossibile verificare le autorizzazioni della sandbox.",
+      "panels.dataAdapters.sandbox.savedFailed" : "Configurazione salvata, ma la verifica delle autorizzazioni della sandbox non è riuscita. Le azioni si possono provare e pubblicare solo dopo aver ottenuto le autorizzazioni per creare ed eliminare tabelle. {reason}",
+      "panels.dataAdapters.sandbox.savedUnsupported" : "Configurazione salvata. Questa origine dati è in sola lettura e non supporta le azioni di scrittura.",
       "panels.dataAdapters.sandbox.title" : "Prova delle azioni e autorizzazioni della sandbox",
+      "panels.dataAdapters.saved" : "Configurazione adattatore dati salvata.",
       "panels.dataAdapters.test.catalog" : "Catalogo",
       "panels.dataAdapters.test.cluster" : "Cluster",
       "panels.dataAdapters.test.colName" : "Nome",
@@ -8213,7 +8234,10 @@
       "panels.dataAdapters.operations.testConnection" : "اختبار الاتصال",
       "panels.dataAdapters.record.summary" : "الملخص",
       "panels.dataAdapters.sandbox.checkFailed" : "تعذّر التحقق من أذونات بيئة الاختبار.",
+      "panels.dataAdapters.sandbox.savedFailed" : "تم حفظ الإعدادات، لكن فشل التحقق من أذونات بيئة الاختبار. لا يمكن تجربة الإجراءات أو نشرها حتى يتم منح أذونات إنشاء الجداول وحذفها. {reason}",
+      "panels.dataAdapters.sandbox.savedUnsupported" : "تم حفظ الإعدادات. مصدر البيانات هذا للقراءة فقط ولا يدعم إجراءات الكتابة.",
       "panels.dataAdapters.sandbox.title" : "تجربة الإجراءات وأذونات بيئة الاختبار",
+      "panels.dataAdapters.saved" : "تم حفظ إعدادات محول البيانات.",
       "panels.dataAdapters.test.catalog" : "الفهرس",
       "panels.dataAdapters.test.cluster" : "المجموعة",
       "panels.dataAdapters.test.colName" : "الاسم",

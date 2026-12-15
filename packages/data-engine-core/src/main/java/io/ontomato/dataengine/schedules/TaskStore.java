@@ -427,6 +427,16 @@ public class TaskStore {
   }
 
   public void deleteUser(String id) {
+    if (Boolean.TRUE.equals(db.queryForObject("SELECT to_regclass('object_policy_grant') IS NOT NULL", Boolean.class))) {
+      db.update("""
+          DELETE FROM object_policy_grant g
+          USING trigger_def t
+          WHERE t.creator_id = ?
+            AND g.domain_id = t.domain_id
+            AND g.target_kind = 'TRIGGER'
+            AND g.target_key = t.id
+          """, id);
+    }
     db.update("DELETE FROM trigger_def WHERE creator_id=?", id);
     db.update("DELETE FROM platform_task_credential WHERE creator_id=?", id);
   }

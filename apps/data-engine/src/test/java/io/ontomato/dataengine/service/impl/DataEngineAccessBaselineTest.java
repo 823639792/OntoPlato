@@ -298,9 +298,9 @@ class DataEngineAccessBaselineTest {
         String controller = handler.getBeanType().getSimpleName();
         String method = handler.getMethod().getName();
         var operation = handler.getMethodAnnotation(ManagementEndpoint.class);
-        if (operation != null) {
+        if (operation != null && operation.enforced()) {
             return (operation.systemAdministrator() ? "super-admin-or-domain-operation:" : "domain-operation:")
-                    + operation.value();
+                    + String.join(",", operation.value());
         }
         assertTrue(handler.hasMethodAnnotation(Owned.class) || handler.getBeanType().isAnnotationPresent(Owned.class),
                 () -> "No access rule for " + handler);
@@ -330,8 +330,9 @@ class DataEngineAccessBaselineTest {
             };
         }
         if ("ObjectAuthorizationController".equals(controller) || "WorkbenchManagementController".equals(controller)
+                || "DomainComponentPackageController".equals(controller)
                 || ("ApplicationController".equals(controller)
-                    && Set.of("registeredEntry", "prepareSourcePublication", "publishValidatedSource", "candidateEntryResolution",
+                    && Set.of("registeredEntry", "relocateSource", "prepareSourcePublication", "publishValidatedSource", "candidateEntryResolution",
                         "preparePanelOperation", "commitPanelOperation").contains(method))
                 || ("AuthorizationPolicyGovernanceController".equals(controller)
                     && SERVICE_METHODS.get(controller).contains(method))) {

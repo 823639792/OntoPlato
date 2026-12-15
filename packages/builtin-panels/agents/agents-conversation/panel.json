@@ -61,6 +61,13 @@
           "type": "string"
         }
       },
+      "reportSkill": {
+        "type": {
+          "kind": "scalar",
+          "type": "boolean"
+        },
+        "default": false
+      },
       "diagnosisPath": {
         "type": {
           "kind": "scalar",

@@ -78,6 +78,10 @@ const decideSchema = z.object({
   comment: z.string().nullish(),
 });
 
+const workItemDecideSchema = decideSchema.extend({
+  retryInterrupted: z.boolean().optional(),
+});
+
 const assignSchema = z.object({
   /** The principal to pin the step to. Absent clears the pin and returns the step to its pool. */
   principal: z.string().min(1).nullish(),
@@ -687,7 +691,7 @@ export function createApp(
   app.post("/runs/:id/work-items/:workItemId/decide", async (request, response) => {
     try {
       const runtime = await runtimeOf(request, { runId: request.params.id });
-      const input = decideSchema.parse(request.body);
+      const input = workItemDecideSchema.parse(request.body);
       const caller = requireMember(await requireCaller(request, runtime.provider));
       input.decider = claimedSubject(caller, input.decider, "decider");
       const run = await ledger.getRun(request.params.id);
@@ -696,9 +700,12 @@ export function createApp(
       if (!item) return response.status(404).json({ error: "Work item not found" });
       const node = run.model?.nodes.find((candidate) => candidate.id === item.nodeId);
       if (!node) return response.status(400).json({ error: "Work item has no canonical task node" });
+      if (input.retryInterrupted && node.performer !== "human") {
+        return response.status(400).json({ error: "Only human decisions support interrupted retry" });
+      }
       const loaded = await workItemDirectory(runtime, run, node, item.actor, caller);
-      await ledger.withRunLock(run.id, async () => {
-        await ledger.recordWorkItemDecision(
+      const outcome = await ledger.withRunLock(run.id, async () => {
+        const result = await ledger.recordWorkItemDecision(
           run.id,
           item.id,
           input.decider,
@@ -706,9 +713,14 @@ export function createApp(
           input.comment ?? null,
           (subject) =>
             workItemEligibility(node, subject.actor, input.decider, subject.requester, loaded),
+          input.retryInterrupted,
         );
-        await runtime.provider.registerCaller({ runId: run.id, workItemId: item.id }, caller.credential);
+        if (result !== "unchanged") {
+          await runtime.provider.registerCaller({ runId: run.id, workItemId: item.id }, caller.credential);
+        }
+        return result;
       });
+      if (outcome === "unchanged") return response.json(await ledger.getRun(run.id));
       response.json(await runtime.engine.tick(run.id, actorCredentialOf(caller)));
     } catch (error) {
       sendError(response, error);

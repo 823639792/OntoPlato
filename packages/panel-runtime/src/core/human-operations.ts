@@ -113,8 +113,8 @@ async function sent(response: Promise<Response>): Promise<Response> {
     const problem =
       (error instanceof ApiRequestError ? error.problem : undefined)
       ?? parsePlatformErrorBody((error as { payload?: unknown })?.payload);
-    if (problem?.message) {
-      throw Object.assign(new Error(problem.message, { cause: error }), { code: problem.code, problem });
+    if (problem) {
+      throw Object.assign(new Error(problem.message ?? problem.code, { cause: error }), { code: problem.code, problem });
     }
     const payload = (error as {
       payload?: { error?: string | { code?: string; message?: string }; message?: string; details?: unknown };

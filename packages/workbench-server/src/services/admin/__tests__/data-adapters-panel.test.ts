@@ -242,12 +242,16 @@ describe("data adapter owner operations", () => {
   it.each([
     [saveId, "saveDataAdapter"],
     [SAVE_DATA_ADAPTER_ROUTING, "saveDataAdapterRouting"],
-  ])("forwards the form submission and maps the owner refresh for %s", async (id, endpoint) => {
+  ])("forwards the form submission, owner message/tone, and refresh for %s", async (id, endpoint) => {
     const handler = saveHandler(id);
     const input = { values: { classRoutes: [{ className: "Order", sourceId: "crm" }] }, submittedFields: [] };
-    mockFetch.mockResolvedValueOnce(Response.json({ kind: "success", data: {
-      adapterMode: multiDataSourceType, sandboxCapability: failedCapability,
-    } }));
+    const warningMessage = "Configuration saved, but the sandbox permission check failed. CREATE denied";
+    mockFetch.mockResolvedValueOnce(Response.json({
+      kind: "success",
+      tone: "warning",
+      message: warningMessage,
+      data: { adapterMode: multiDataSourceType, sandboxCapability: failedCapability },
+    }));
 
     const receipt = await handler.execute(makeHost(), handler.targetSchema.parse(domainTarget),
       handler.inputSchema.parse(input), "intent");
@@ -255,6 +259,8 @@ describe("data adapter owner operations", () => {
     expect(mockFetch.mock.calls[0][0]).toBe(`/api/data-query/businessConfig/panel/${endpoint}`);
     expect(receipt).toMatchObject({
       kind: "success",
+      tone: "warning",
+      message: warningMessage,
       data: { adapterMode: multiDataSourceType, sandboxCapability: failedCapability },
       affected: { objects: [{ objectType: DATA_ADAPTER_CONFIG, primaryKey: "domain" }], objectTypes: [DATA_ADAPTER_CONFIG, ACTION] },
     });
@@ -359,7 +365,7 @@ describe("data adapter owner operations", () => {
 describe("built-in data-adapters panel validation", () => {
   it("passes checkBuiltinPanelSource, projection expansion, reference checks, 8-locale parity, and settings.json registration", async () => {
     const repoRoot = resolve(__dirname, "../../../../../..");
-    const { checkBuiltinPanelSource } = await import(resolve(repoRoot, "skills/en/ontoplato-app-builder/scripts/panel-check.mjs"));
+    const { checkBuiltinPanelSource } = await import(resolve(repoRoot, "skills/en/ontoplato-panel-builder/scripts/panel-check.mjs"));
     const { components } = await import(resolve(repoRoot, "packages/apps-sdk/src/catalogue.ts"));
 
     const typeMap = platformTypeEntries();

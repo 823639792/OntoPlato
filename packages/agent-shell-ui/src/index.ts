@@ -23,6 +23,7 @@ export { pageCounterKey, usePageCounter, type PageCounter } from "./page-counter
 export { createAttachmentTray, type AttachmentRefusalReason, type AttachmentTray, type PendingAttachment } from "./composer-attachments";
 export { panelChatHostKey, usePanelChatHost, type PanelChatHost } from "./panel-chat";
 export { entryAgent, servePageComposerKey, type ComposerEntry, type EntryAgentResolution, type PageComposerExpand, type PageComposerRequest, type ServePageComposer } from "./page-composer-entry";
+export { composerCandidatesForbidden, composerInitialAgent, readPageComposerCandidates, type PageComposerCandidates } from "./page-composer-candidates";
 export {
   displayLink,
   useConversationDisplay,
@@ -50,7 +51,7 @@ export {
   type SessionRunPort,
 } from "./host";
 export type { PageSkillContext } from "@ontomato/contracts/page-context";
-export type { AgentArtifactTarget, AgentHostAgent, AgentRunComplete, AgentSkillShortcut } from "@ontomato/contracts/agent-host";
+export type { AgentArtifactTarget, AgentHostAgent, AgentRunComplete } from "@ontomato/contracts/agent-host";
 export type {
   ArtifactActionsSlotScope,
   ArtifactLinkSlotScope,

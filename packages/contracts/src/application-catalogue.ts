@@ -3,8 +3,11 @@ import { applicationMetadataSchema } from "./application-metadata";
 import { panelFormRequestSchema } from "./panel-read-values";
 import { applicationFormSectionSchema } from "./product-catalog-query";
 import { productCurrentIdParamsSchema } from "./product-record-id";
-import { applicationCatalogueEntriesSchema, applicationPanelUsesManagementSchema } from "./product-catalogue-values";
-import { registerApplicationPanelUsesRequestSchema } from "./product-panels";
+import {
+  applicationCatalogueEntriesSchema, applicationPanelUseSchema, applicationPanelUsesManagementSchema,
+  frameConversationEntrySchema,
+} from "./product-catalogue-values";
+import { applicationDeliverySchema, panelApplicationEntrySchema, registerApplicationPanelUsesRequestSchema } from "./product-panels";
 
 export { applicationCatalogueEntriesSchema } from "./product-catalogue-values";
 
@@ -100,3 +103,30 @@ export const applicationSourceManifestSchema = registerApplicationPanelUsesReque
   entry: sourceEntry,
 });
 export type ApplicationSourceManifest = z.infer<typeof applicationSourceManifestSchema>;
+
+const idMapSchema = z.record(z.string().min(1), z.string().min(1));
+
+const relocationEntryUseSchema = z.union([applicationPanelUseSchema, frameConversationEntrySchema]);
+
+export const relocateApplicationSourceRequestSchema = z.object({
+  entry: sourceEntryBase,
+  panelUses: z.array(relocationEntryUseSchema),
+  framePanelId: productCurrentIdParamsSchema.shape.id.optional(),
+  delivery: applicationDeliverySchema.optional(),
+  ownedPanelIds: z.array(productCurrentIdParamsSchema.shape.id),
+  ownedProjectionIds: z.array(productCurrentIdParamsSchema.shape.id),
+}).strict();
+export type RelocateApplicationSourceRequest = z.infer<typeof relocateApplicationSourceRequestSchema>;
+
+export const relocateApplicationSourceResultSchema = z.object({
+  entry: panelApplicationEntrySchema,
+  panelUses: z.array(relocationEntryUseSchema),
+  initialOpenEntryIds: z.array(z.string()),
+  framePanelId: productCurrentIdParamsSchema.shape.id.nullable().optional(),
+  delivery: applicationDeliverySchema.nullable().optional(),
+  panelIdMap: idMapSchema,
+  projectionIdMap: idMapSchema,
+  pathMap: idMapSchema,
+  pageKeyMap: idMapSchema,
+}).strict();
+export type ApplicationRelocationPlan = z.infer<typeof relocateApplicationSourceResultSchema>;

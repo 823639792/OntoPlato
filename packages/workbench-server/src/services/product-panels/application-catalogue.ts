@@ -5,7 +5,8 @@ import { runtimeJsonObjectSchema } from "@ontomato/contracts/agent-runtime-value
 import {
   applicationCatalogueCreateSchema, applicationCatalogueFormRequestSchema, applicationCatalogueQueryResultSchema,
   applicationCatalogueRecordSchema, applicationEntriesUpdateSchema, applicationEntryAdmissionSchema, applicationIdentityUpdateSchema,
-  type ApplicationCatalogueFormRequest,
+  relocateApplicationSourceRequestSchema, relocateApplicationSourceResultSchema,
+  type ApplicationCatalogueFormRequest, type RelocateApplicationSourceRequest,
 } from "@ontomato/contracts/application-catalogue";
 import type { PanelFormOption } from "@ontomato/contracts/form-fields";
 import { panelFormDescriptionSchema, panelReadParameterSchemas, panelRecordFieldText, type PanelFormDescription, type PanelFormField, type PanelRecord, type PanelRecordQuery } from "@ontomato/contracts/panel-projection";
@@ -474,6 +475,16 @@ export function applicationCatalogueClient(viewer: AssistantCredentials) {
         sourceOptions(),
       );
       return ownerData(response.text, applicationCandidateEntryResolutionSchema);
+    },
+    async relocateSource(id: string, request: RelocateApplicationSourceRequest) {
+      const payload = relocateApplicationSourceRequestSchema.parse(request);
+      const response = await backendPost(
+        "application-catalogue-relocate-source",
+        url(`/internal${entryPath(id)}/relocate`),
+        payload,
+        sourceOptions(),
+      );
+      return ownerData(response.text, relocateApplicationSourceResultSchema);
     },
     async prepareSourcePublication(id: string, values: unknown, create: boolean) {
       const registration = (create ? applicationCatalogueCreateSchema : registerApplicationPanelUsesRequestSchema).parse(values);

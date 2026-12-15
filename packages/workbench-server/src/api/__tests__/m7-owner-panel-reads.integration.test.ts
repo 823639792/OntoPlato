@@ -291,7 +291,6 @@ beforeAll(async () => {
       sortOrder: 0,
       applicationId: "agents",
       executionUserId: null,
-      modelReferenceMigrated: true,
     },
   });
   seedAgent(regularAgentId, "regular", "QA", "QA", []);
@@ -494,7 +493,7 @@ beforeAll(async () => {
   };
   app.post("/authorization/objects/read-ranges", (req, res) => {
     expect(["PANEL", "PROJECTION"]).toContain(req.body.kind);
-    res.json({ ranges: { USE: { all: false, fixed: false, authorId: "owner-1", objectIds: [] } } });
+    res.json({ ranges: { USE: { all: false, authorId: "owner-1", objectIds: [] } } });
   });
   mountWorkbenchPanelReadsOwner(app, {
     token: "fixture-service", viewer: () => ({ domainId, userId: "owner-1" }), read: m7OwnerRead,

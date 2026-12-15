@@ -13,11 +13,16 @@ import {
   parseSkillMarkdown,
 } from "./manifest";
 
+const SKILL_PACKAGE_MAX_SIZE_LABEL = `${Math.round(SKILL_PACKAGE_MAX_BYTES / (1024 * 1024))} MiB`;
+
 /** Decode one canonical Base64 skill file as strict UTF-8 text (used only for SKILL.md and ontoplato.json). */
 export function decodeSkillPackageText(encoded: string, filePath: string): string {
   const decoded = decodeSkillFileUtf8(encoded);
   if (decoded === null) {
-    throw new InvalidSkillPackageError(`Skill file ${filePath} must be valid UTF-8`);
+    throw new InvalidSkillPackageError(`Skill file ${filePath} must be valid UTF-8`, {
+      key: "panels.skill.invalidReason.invalidUtf8",
+      params: { path: filePath },
+    });
   }
   return decoded;
 }
@@ -31,8 +36,11 @@ export function parseSkillPackage(files: { path: string; content: string }[], sk
   const request = result.data;
   const skillMdFile = request.files.find((file) => file.path === "SKILL.md")!;
   const parsed = parseSkillMarkdown(decodeSkillPackageText(skillMdFile.content, "SKILL.md"));
-  if (!parsed || parsed.manifest.name !== skill.name)
-    throw new InvalidSkillPackageError("SKILL.md must declare the package name");
+  if (!parsed || parsed.manifest.name !== skill.name) {
+    throw new InvalidSkillPackageError("SKILL.md must declare the package name", {
+      key: "panels.skill.invalidReason.missingFrontmatter",
+    });
+  }
   const configFile = request.files.find((file) => file.path === ONTOPLATO_SKILL_CONFIG_FILE);
   if (configFile) parseOntoplatoConfig(decodeSkillPackageText(configFile.content, ONTOPLATO_SKILL_CONFIG_FILE));
   return request;
@@ -50,10 +58,18 @@ export async function readSkillPackage(root: string, skill: RuntimeSkillRef) {
         const raw = await readFile(path.join(directory, entry.name));
         totalBytes += raw.byteLength;
         if (totalBytes > SKILL_PACKAGE_MAX_BYTES) {
-          throw new InvalidSkillPackageError(`Skill package exceeds maximum size of ${SKILL_PACKAGE_MAX_BYTES} bytes`);
+          throw new InvalidSkillPackageError(`Skill package exceeds maximum size of ${SKILL_PACKAGE_MAX_BYTES} bytes`, {
+            key: "panels.skill.invalidReason.packageTooLarge",
+            params: { maxSize: SKILL_PACKAGE_MAX_SIZE_LABEL },
+          });
         }
         files.push({ path: relative, content: raw.toString("base64") });
-      } else throw new InvalidSkillPackageError("Skill packages must contain regular files, not links");
+      } else {
+        throw new InvalidSkillPackageError("Skill packages must contain regular files, not links", {
+          key: "panels.skill.invalidReason.symlinkNotAllowed",
+          params: { path: relative },
+        });
+      }
     }
   }
   await walk(root);

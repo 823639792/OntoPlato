@@ -11,7 +11,7 @@ This skill is the single authoritative specification for OntoPlato capability fu
 ## Runtime modes and connection
 
 - **Platform generation session (sandbox mode)**: the bundled script `node <this-skill>/scripts/generation.mjs <command>` (where `<this-skill>` is the directory containing this `SKILL.md`) relies on host-injected `ONTOMATO_GENERATION_URL` and callback credential `ONTOMATO_EXECUTION_CALLBACK`, and is only available inside an active platform generation session.
-- **Outside generation sessions / general administration (including regular page assistants)**: when `ONTOMATO_GENERATION_URL` is not injected (outside a system generation session), do not invoke `generation.mjs`; use the live management page form or call public platform APIs via `ontoplato-app-builder` (`action` / `metric-view` commands) or `ontoplato-workflow-admin` (`action-save`, `action-trial`, `action-reexplain`, `action-publish`, `action-retire`), following the "Action 3-step release lifecycle" below. For MetricViews, follow [Saving and publishing MetricViews outside generation sessions](#saving-and-publishing-metricviews-outside-generation-sessions).
+- **Outside generation sessions / general administration (including regular page assistants and task conversations)**: when `ONTOMATO_GENERATION_URL` is not injected (outside a system generation session), do not invoke `generation.mjs`; use the live management page form or run the bundled CLI `node <this-skill>/scripts/capability.mjs action|metric-view|function <command>` to save, trial, re-explain, publish, retire, or manage functions. See [Saving and publishing MetricViews outside generation sessions](#saving-and-publishing-metricviews-outside-generation-sessions) and [Saving, trialing, and publishing Actions outside generation sessions](#saving-trialing-and-publishing-actions-outside-generation-sessions).
 - **Ontology exploration and DSL**: use `ontoplato-query` to explore permitted schema, relationships, and distinct values, and follow its DSL specification when writing read queries.
 - **Bundled contracts**: read [Function files](references/function-package.md) and [Query subgraph](references/query-subgraph.md) before authoring any package (both files are mirrored verbatim from the single-source English contracts in `@ontomato/contracts`). Java server paths are never workspace paths.
 
@@ -22,7 +22,6 @@ Run `node <this-skill>/scripts/generation.mjs <command> [arguments]` from the wo
 | Command | Arguments and purpose |
 | --- | --- |
 | `source [filePath]` | List draft source files when omitted; pass `filePath` to read that file's full source (e.g., for `explain`). |
-| `explain` | Call `explainDraft` to refresh the structured explanation of the current conversation's newest draft when explicitly requested (do not edit source). |
 | `helpers` | Return exact Python helper signatures and parameter rules for the current gate, generated from the single `python/query_runtime.py` source. Always run before authoring an Action. |
 | `prepare <data.json>` | Validate and stage an Action sandbox fixture `{objDatas, relDatas, vectorDatas}` (`objDatas` items contain `className` and `rows`; `relDatas` items contain `relationName`, `sourceObjId`, `targetObjId`). Stages data only—does not import it into the sandbox yet. |
 | `reset` | Clear the Action sandbox and import the fixture staged by `prepare`. Re-run before every independent Action test. |
@@ -60,7 +59,7 @@ node <this-skill>/scripts/generation.mjs query verify-dsl.json
 
 ## Action 3-step release lifecycle (platform-wide authoritative contract)
 
-Whether creating and publishing Actions from the UI, `ontoplato-app-builder`, or `ontoplato-workflow-admin`, always follow the three-step loop (**save draft → sandbox trial → gated publish**):
+Whether creating and publishing Actions from the UI or `node <this-skill>/scripts/capability.mjs`, always follow the three-step loop (**save draft → sandbox trial → gated publish**):
 
 1. **Save draft (`POST /action/save`)**:
    - Saves the Action as `PENDING_REVIEW`. **Never invent `id` (or `function.id`) on create**—omit `id` so the server generates and returns it, and pass `id` only when editing an existing draft.
@@ -83,7 +82,7 @@ Whether creating and publishing Actions from the UI, `ontoplato-app-builder`, or
 
 ## Saving and publishing MetricViews outside generation sessions
 
-Use the `ontoplato-app-builder` script `node <app-builder>/scripts/ontomato.mjs metric-view <command>` (where `<app-builder>` is the directory containing that skill's `SKILL.md`):
+Use this skill's script `node <this-skill>/scripts/capability.mjs metric-view <command>` (also supports `function list|get|save|delete` for standalone functions):
 
 1. **Test and save**: `metric-view generate --save @metric.json` first runs the package on live data with each parameter's `value`, and only when every run passes saves it as a draft and prints the definition with its `id`; without `--save` it only tests. To change a saved metric, keep its `id` and `function.id` in the definition (without `id` a second metric is created), then publish it again after saving.
 2. **Publish**: `metric-view publish <id> [--access <audience>]`. First publication defaults to `self` (only the author); the user may also choose `domain` (everyone in the domain), or `policy:<policyId>` when the caller has `authorization.policies.change` (selecting a specific policy without permission is rejected at the boundary). Later publications keep existing grants and omit `--access`.
@@ -118,11 +117,11 @@ Complete example (one parameter; replace class and field names with the real nam
 
 ## Saving, trialing, and publishing Actions outside generation sessions
 
-Use the `ontoplato-app-builder` script `node <app-builder>/scripts/ontomato.mjs action <command>` and follow the three-step lifecycle above:
+Use this skill's script `node <this-skill>/scripts/capability.mjs action <command>` and follow the three-step lifecycle above:
 
 1. **Save the draft**: `action save @action.json`. Omit `id` to create; pass `id` to change an existing draft. Check the exact write helper signatures with `action context` first.
 2. **Sandbox trial**: `action trial <id> --sample @sample.json --parameters '{"org_id":"e2e-org-1","name":"New name"}'`; the command exits non-zero when `passed` is `false`.
-3. **Publish**: `action publish <id>`. A published Action has no role that may execute it until its execute right is granted to the roles that need it in a permission policy (`ontoplato-permission`).
+3. **Publish and retire**: `action publish <id>` (a published Action has no role that may execute it until its execute right is granted to the roles that need it via `ontoplato-permission`); retire with `action retire <id>`, refresh explanations with `action re-explain [--missing] [--id <id> ...]`, and execute with `action execute <id> [<params>] [--file <path> ...]`.
 
 Definition: write `name`, `description`, and an embedded `function` at the top level. An Action that changes an existing object writes `target: {className, keyParameter}` (`keyParameter` names a `TYPE_STRING` parameter declared in `function.parameters`); an Action that creates objects omits `target`. `function.operation` is `OPERATION_WRITE`; write the package as in "Authoring function packages" above, with paths without the `outputs/` prefix, reading inputs from `query_runtime.parameters`. For an Action that drives a Praxis workflow, read `references/praxis-helpers.md` in the `ontoplato-workflow-admin` skill first; never put the platform-injected `ONTOMATO_CALLER_TK` into parameters, logs, ontology objects, or return values.
 
@@ -184,7 +183,7 @@ The trial sample (`--sample`) holds sample rows per class for the sandbox; a vec
 
 ## Code explanation (`explain`) and query quality (`quality`)
 
-- **Code explanation (`explain`)**: call `source` first to list and read every source file in full, then produce a package-wide structured explanation (`segs` citing file path and line ranges, `operations`, `negativeEffect`, plus `outputColumns` for read functions and optional `joins` when Python associates multiple queries on matching fields). When the user only asks to refresh the current draft's explanation, invoke the `explain` command without modifying source.
+- **Code explanation (`explain`)**: call `source` first to list and read every source file in full, then produce a package-wide structured explanation (`segs` citing file path and line ranges, `operations`, `negativeEffect`, plus `outputColumns` for read functions and optional `joins` when Python associates multiple queries on matching fields).
 - **Program description (`describe`)**: summarize the full program logic (`meaning`) and concise `summary` strictly from the source files without prompt hints.
 - **Query quality (`quality`)**: evaluate the result against the user's original wording and execution evidence according to the task's scoring rubric, outputting `conclusion`, numeric `score`, and `fittedQuestion`.
 

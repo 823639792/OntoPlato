@@ -4,9 +4,7 @@ import {
   productStorageDeleteResponseSchema,
   productStorageErrorCodeSchema,
   productStorageGetResponseSchema,
-  productStorageInitializePresetAgentsResponseSchema,
   productStorageListResponseSchema,
-  productStorageMigrateResponseSchema,
   productStorageObjectInUseErrorSchema,
   productStorageProductGraphResponseSchema,
   productStorageRevisionsResponseSchema,
@@ -18,13 +16,9 @@ import {
   type ProductStorageDeleteRequest,
   type ProductStorageDeleteResponse,
   type ProductStorageFirstPublication,
-  type ProductStorageInitializePresetAgentsRequest,
-  type ProductStorageInitializePresetAgentsResponse,
   type ProductStorageKnownRevision,
   type ProductStorageListRequest,
   type ProductStorageListResponse,
-  type ProductStorageMigrateRequest,
-  type ProductStorageMigrateResponse,
   type ProductStorageObjectInUseError,
   type ProductStorageProductGraphRequest,
   type ProductStorageProductGraphResponse,
@@ -40,7 +34,7 @@ import type { FirstPublicationAccess } from "@ontomato/contracts/object-publicat
 import { config } from "../config/application";
 import { environment } from "../config/environment";
 import { isQueryRuntimeGrant, type AssistantCredentials } from "../utils/assistant-credentials";
-import { BackendResponseError, backendPost, buildBackendHeaders } from "../utils/backend-client";
+import { BackendResponseError, backendPost, backendPostStream, buildBackendHeaders } from "../utils/backend-client";
 import { HttpError } from "../utils/errors";
 
 const MAX_CACHE_ENTRIES = 1024;
@@ -100,7 +94,13 @@ function ownerHeaders(credentials: AssistantCredentials): Record<string, string>
   });
 }
 
-async function postStorage(
+export function postStorageAsset(path: string, body: unknown, credentials: AssistantCredentials) {
+  return backendPostStream("product-storage-asset", config.dataQuery.baseUrl + path, body, {
+    headers: ownerHeaders(credentials), retries: 1,
+  });
+}
+
+export async function postStorage(
   operation: string,
   path: string,
   body: unknown,
@@ -373,27 +373,11 @@ export async function readStoredProductUsedBy(
   return productStorageUsedByResponseSchema.parse(raw);
 }
 
-/** 8. POST /internal/product-storage/migrate */
-export async function migrateStoredProducts(
-  request: ProductStorageMigrateRequest,
-): Promise<ProductStorageMigrateResponse> {
-  const raw = await postStorage("migrate", JAVA_PRODUCT_STORAGE_PATHS.migrate, request);
-  return productStorageMigrateResponseSchema.parse(raw);
-}
-
-/** 9. POST /internal/product-storage/product-graph */
+/** 8. POST /internal/product-storage/product-graph */
 export async function readStoredProductGraph(
   request: ProductStorageProductGraphRequest,
   credentials: AssistantCredentials,
 ): Promise<ProductStorageProductGraphResponse> {
   const raw = await postStorage("product-graph", JAVA_PRODUCT_STORAGE_PATHS.productGraph, request, credentials);
   return productStorageProductGraphResponseSchema.parse(raw);
-}
-
-/** 10. POST /internal/product-storage/initialize-preset-agents */
-export async function initializeStoredPresetAgents(
-  request: ProductStorageInitializePresetAgentsRequest = {},
-): Promise<ProductStorageInitializePresetAgentsResponse> {
-  const raw = await postStorage("initialize-preset-agents", JAVA_PRODUCT_STORAGE_PATHS.initializePresetAgents, request);
-  return productStorageInitializePresetAgentsResponseSchema.parse(raw);
 }

@@ -2,8 +2,10 @@
 export default {
   conversationResults: {
     "dashboard": "إنشاء لوحة معلومات",
+    "ppt": "إنشاء عرض PPT",
     "pdf": "تنزيل PDF",
     "dashboardName": "لوحة التحليل",
+    "pptRequest": "أعد قراءة المهارة الحالية ontoplato-report وأعد إنشاء PowerPoint لهذا التقرير، حتى لو كان عرض موجودا. حافظ على الأدلة ونطاق التحليل وأعد رابط ملف .pptx الجديد. التقرير: {source}",
     "dashboardSaved": "تم الحفظ في لوحات المعلومات.",
     "dashboardSavedWithoutSomeCharts": "تم حفظ لوحة المعلومات. لم تُضف المخططات التي ليس لها مصدر بيانات.",
     "openDashboardFailed": "تم حفظ لوحة المعلومات، ولكن تعذر فتحها. افتحها من صفحة لوحات المعلومات.",
@@ -286,11 +288,11 @@ export default {
     "effectivePermissionsSharedData": "البيانات المشتركة",
     "effectivePermissionsSharedDataHint": "نطاق البيانات المشترك مع هذا العضو عبر منح المؤسسة والمنصب.",
     "effectivePermissionsEntryAndObject": "صلاحيات الدخول والكائنات",
-    "effectivePermissionsManagementGroups": "صلاحيات الواجهة",
-    "effectivePermissionsGroupCount": "{count} مجموعات وظيفية",
+    "effectivePermissionsManagementOperations": "صلاحيات الواجهة",
+    "effectivePermissionsOperationCount": "{count} عمليات واجهة",
     "effectivePermissionsExpand": "توسيع",
     "effectivePermissionsCollapse": "طي",
-    "effectivePermissionsSearchGroups": "البحث في المجموعات الوظيفية",
+    "effectivePermissionsSearchOperations": "البحث في عمليات الواجهة",
     "effectivePermissionsNone": "لا يوجد",
     "effectivePermissionsAll": "الكل",
     "effectivePermissionsAllRows": "كل الصفوف",
@@ -606,6 +608,7 @@ export default {
           "skills": "مراجع المهارات المحددة للوكيل.",
           "classNames": "أسماء فئات الأنطولوجيا ضمن نطاق البيانات المكوّن للوكيل.",
           "enabledMcpServiceIds": "معرّفات خدمات MCP المفعّلة للوكيل.",
+          "starterPrompts": "قائمة مقترحات البداية التي تظهر في المحادثة الفارغة بملء الصفحة لهذا الوكيل.",
           "executionUserId": "معرّف مستخدم التنفيذ الافتراضي للتشغيلات المؤتمتة دون حضور مستخدم، أو فارغ. الجلسات التفاعلية ترث دائمًا صلاحيات المستخدم المسجّل دخوله.",
           "sortOrder": "الموضع المستخدم لترتيب التعريف في قوائم الوكلاء."
         }

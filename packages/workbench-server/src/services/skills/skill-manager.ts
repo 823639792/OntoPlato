@@ -79,38 +79,102 @@ function tryDecodeSkillPreviewText(bytes: Buffer): string | null {
   }
 }
 
+const DOMAIN_SKILL_MAX_SIZE_LABEL = `${Math.round(DOMAIN_SKILL_MAX_PACKAGE_BYTES / (1024 * 1024))} MiB`;
+
+/** Ignore OS packaging metadata entries at the ZIP import boundary without relaxing skill-directory checks. */
+function isOsArchiveMetadataPath(normalizedPath: string): boolean {
+  const segments = normalizedPath.split("/");
+  if (segments.includes("__MACOSX")) return true;
+  const baseName = segments[segments.length - 1]!;
+  return baseName === ".DS_Store" || baseName.startsWith("._") || baseName === "Thumbs.db";
+}
+
+function isZipSymlink(entry: AdmZip.IZipEntry): boolean {
+  return ((entry.attr >>> 16) & 0o170000) === 0o120000;
+}
+
 /** Validate and extract the single standard skill package (raw bytes encoded as Base64) from an uploaded ZIP archive. */
 function openSkillZip(bytes: Buffer) {
   let zip: AdmZip;
   try { zip = new AdmZip(bytes); }
-  catch { throw new InvalidSkillPackageError("Cannot read skill ZIP"); }
-  const allEntries = zip.getEntries();
-  for (const entry of allEntries) {
-    if (!normalizeSkillPackagePath(entry.entryName.replace(/\/$/, "")) ||
-        ((entry.attr >>> 16) & 0o170000) === 0o120000)
-      throw new InvalidSkillPackageError(`Invalid skill ZIP path: ${entry.entryName}`);
+  catch (error) {
+    throw new InvalidSkillPackageError("Cannot read skill ZIP", {
+      key: "panels.skill.invalidReason.unreadableZip",
+      detail: String(error),
+    });
   }
-  const entries = allEntries.filter((entry) => !entry.isDirectory);
+  const allEntries = zip.getEntries();
+  const entries: AdmZip.IZipEntry[] = [];
+  for (const entry of allEntries) {
+    const normalized = normalizeSkillPackagePath(entry.entryName.replace(/\/$/, ""));
+    if (!normalized) {
+      throw new InvalidSkillPackageError(`Invalid skill ZIP path: ${entry.entryName}`, {
+        key: "panels.skill.invalidReason.invalidPath",
+        params: { path: entry.entryName },
+      });
+    }
+    if (isZipSymlink(entry)) {
+      throw new InvalidSkillPackageError(`Symbolic links are not allowed in skill ZIP: ${entry.entryName}`, {
+        key: "panels.skill.invalidReason.symlinkNotAllowed",
+        params: { path: entry.entryName },
+      });
+    }
+    if (isOsArchiveMetadataPath(normalized)) continue;
+    if (!entry.isDirectory) entries.push(entry);
+  }
   const roots = entries.filter((entry) => /^(?:[^/]+\/)?SKILL\.md$/.test(entry.entryName));
-  if (roots.length !== 1) throw new InvalidSkillPackageError("ZIP must contain one standard skill package");
+  if (roots.length === 0) {
+    throw new InvalidSkillPackageError("ZIP must contain SKILL.md at the root or inside a single top-level directory", {
+      key: "panels.skill.invalidReason.missingSkillMd",
+    });
+  }
+  if (roots.length > 1) {
+    const paths = roots.map((entry) => entry.entryName).join(", ");
+    throw new InvalidSkillPackageError(`ZIP contains multiple SKILL.md files: ${paths}`, {
+      key: "panels.skill.invalidReason.multipleSkillPackages",
+      params: { paths },
+    });
+  }
   const prefix = roots[0]!.entryName.slice(0, -"SKILL.md".length);
+  const directory = prefix.slice(0, -1);
 
   const paths = new Set<string>();
   const files: DomainSkillFile[] = [];
   let totalBytes = 0;
   for (const entry of entries) {
-    if (!entry.entryName.startsWith(prefix)) throw new InvalidSkillPackageError("Files outside the skill directory");
+    if (!entry.entryName.startsWith(prefix)) {
+      throw new InvalidSkillPackageError(`File "${entry.entryName}" is outside the skill directory "${directory}"`, {
+        key: "panels.skill.invalidReason.fileOutsideSkillDir",
+        params: { path: entry.entryName, directory },
+      });
+    }
     const relative = normalizeSkillPackagePath(entry.entryName.slice(prefix.length));
-    if (!relative || paths.has(relative) || ((entry.attr >>> 16) & 0o170000) === 0o120000)
-      throw new InvalidSkillPackageError(`Invalid or repeated skill file: ${entry.entryName}`);
+    if (!relative) {
+      throw new InvalidSkillPackageError(`Invalid skill file path: ${entry.entryName}`, {
+        key: "panels.skill.invalidReason.invalidPath",
+        params: { path: entry.entryName },
+      });
+    }
+    if (paths.has(relative)) {
+      throw new InvalidSkillPackageError(`Duplicate skill file path: ${entry.entryName}`, {
+        key: "panels.skill.invalidReason.duplicateFile",
+        params: { path: entry.entryName },
+      });
+    }
     paths.add(relative);
     if (entry.header.size > DOMAIN_SKILL_MAX_PACKAGE_BYTES - totalBytes) {
-      throw new InvalidSkillPackageError(`Domain skill package exceeds maximum size of ${DOMAIN_SKILL_MAX_PACKAGE_BYTES} bytes`);
+      throw new InvalidSkillPackageError(`Domain skill package exceeds maximum size of ${DOMAIN_SKILL_MAX_PACKAGE_BYTES} bytes`, {
+        key: "panels.skill.invalidReason.packageTooLarge",
+        params: { maxSize: DOMAIN_SKILL_MAX_SIZE_LABEL },
+      });
     }
     const raw = entry.getData();
     totalBytes += raw.byteLength;
     if (totalBytes > DOMAIN_SKILL_MAX_PACKAGE_BYTES) {
-      throw new InvalidSkillPackageError(`Domain skill package exceeds maximum size of ${DOMAIN_SKILL_MAX_PACKAGE_BYTES} bytes`);
+      throw new InvalidSkillPackageError(`Domain skill package exceeds maximum size of ${DOMAIN_SKILL_MAX_PACKAGE_BYTES} bytes`, {
+        key: "panels.skill.invalidReason.packageTooLarge",
+        params: { maxSize: DOMAIN_SKILL_MAX_SIZE_LABEL },
+      });
     }
     files.push({ path: relative, content: raw.toString("base64") });
   }
@@ -123,7 +187,11 @@ function openSkillZip(bytes: Buffer) {
 
   const skillMd = files.find(file => file.path === "SKILL.md")!;
   const parsed = parseSkillMarkdown(decodeSkillPackageText(skillMd.content, "SKILL.md"));
-  if (!parsed) throw new InvalidSkillPackageError("Standard SKILL.md frontmatter is required");
+  if (!parsed) {
+    throw new InvalidSkillPackageError("Standard SKILL.md frontmatter is required", {
+      key: "panels.skill.invalidReason.missingFrontmatter",
+    });
+  }
   const id = parsed.manifest.name;
   const displayTitle = extractSkillHeading(parsed.content);
   const configFile = files.find(file => file.path === ONTOPLATO_SKILL_CONFIG_FILE);
@@ -131,7 +199,9 @@ function openSkillZip(bytes: Buffer) {
   if (configFile) {
     config = parseOntoplatoConfig(decodeSkillPackageText(configFile.content, ONTOPLATO_SKILL_CONFIG_FILE));
     if (config.selectionScope === "system-only") {
-      throw new InvalidSkillPackageError("Domain skill packages cannot declare selectionScope: system-only");
+      throw new InvalidSkillPackageError("Domain skill packages cannot declare selectionScope: system-only", {
+        key: "panels.skill.invalidReason.systemOnlyNotAllowed",
+      });
     }
   }
   return { id, manifest: parsed.manifest, displayTitle, config, files: validatedDef.data.files };

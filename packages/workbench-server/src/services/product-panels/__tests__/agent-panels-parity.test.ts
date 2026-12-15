@@ -9,7 +9,7 @@ const repoRoot = path.resolve(__dirname, "../../../../../..");
 describe("agent-settings and agent-detail builtin panels", () => {
   it("pass builtin panel source checks without authoring violations", async () => {
     const { checkBuiltinPanelSource } = await import(
-      path.resolve(repoRoot, "skills/en/ontoplato-app-builder/scripts/panel-check.mjs")
+      path.resolve(repoRoot, "skills/en/ontoplato-panel-builder/scripts/panel-check.mjs")
     );
     const settingsResult = await checkBuiltinPanelSource(
       builtinPanelDir("agent-settings"),
@@ -54,6 +54,15 @@ describe("agent-settings and agent-detail builtin panels", () => {
       changeSummaryTitle: "detail.changeSummary",
       presentation: "tabs",
     });
+    expect(json.manifest.members.chat).toMatchObject({
+      component: "OperationButton",
+      target: "selected",
+      operation: "agents.createSession",
+      config: { triggerOnly: true, labelKey: "action.chatWithAgent" },
+    });
+    expect(html).toContain('operation="chat.createSession"');
+    expect(html).toContain("trigger-only");
+    expect(html).toContain('@trigger="openChat"');
     expect(html).toContain(':values="{ title: liveTitle, fallbackTitle: selectedKey }"');
     expect(html).toContain("#leading");
 

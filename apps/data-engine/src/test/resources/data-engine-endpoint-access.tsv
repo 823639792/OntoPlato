@@ -5,7 +5,6 @@ DELETE /ontology/retrievals/{id}	login-or-service-token	handler-owned
 DELETE /platform/applications/entry-cookie	public	handler-owned
 DELETE /platform/applications/{id}	login-or-service-token	handler-owned
 DELETE /platform/triggers/{id}	login-or-service-token	handler-owned
-GET /action/creationAgent	login-or-service-token	handler-owned
 GET /action/export	login-or-service-token	handler-owned
 GET /action/sandboxCapability	login-or-service-token	handler-owned
 GET /admin/getAllClassNames	login-or-service-token	domain-operation:ontology-model.read
@@ -66,6 +65,7 @@ GET /ontology/model/relationships [countOnly=true && !className]	login-or-servic
 GET /ontology/query/outputs/{id}	login-or-service-token	handler-owned
 GET /ontology/query/overview	login-or-service-token	handler-owned
 GET /ontology/retrieval-callers/{id}	login-or-service-token	handler-owned
+GET /ontology/retrieval-callers/{id}/knowledge-scope	login-or-service-token	handler-owned
 GET /ontology/retrieval-callers/{id}/quality	login-or-service-token	handler-owned
 GET /ontology/retrievals/runtime-context	login-or-service-token	query-grant
 GET /ontology/retrievals/{id}	login-or-service-token	handler-owned
@@ -122,8 +122,6 @@ PATCH /ontology/ai/sessions/{id}	login-or-service-token	handler-owned
 POST /abcProgram/execute	login-or-service-token	domain-operation:programs.execute
 POST /action/definitionForm	login-or-service-token	handler-owned
 POST /action/delete	login-or-service-token	handler-owned
-POST /action/drafts	login-or-service-token	handler-owned
-POST /action/exampleRequests	login-or-service-token	handler-owned
 POST /action/execute	login-or-service-token	handler-owned
 POST /action/execute [application/json]	login-or-service-token	handler-owned
 POST /action/find	login-or-service-token	handler-owned
@@ -136,7 +134,6 @@ POST /action/queryById	login-or-service-token	handler-owned
 POST /action/queryList	login-or-service-token	handler-owned
 POST /action/re-explain	login-or-service-token	handler-owned
 POST /action/save	login-or-service-token	handler-owned
-POST /action/saveDraft	login-or-service-token	handler-owned
 POST /action/setStatus	login-or-service-token	handler-owned
 POST /action/trial [!multipart/form-data]	login-or-service-token	handler-owned
 POST /action/trial [multipart/form-data]	login-or-service-token	handler-owned
@@ -149,7 +146,6 @@ POST /admin/editBucketIndicatorDesc	login-or-service-token	domain-operation:onto
 POST /admin/editBucketIndicatorUnit	login-or-service-token	domain-operation:ontology-model.change
 POST /admin/editBussinessKnowledge	login-or-service-token	domain-operation:business-knowledge.change
 POST /admin/editClassAttrTimeFormat	login-or-service-token	domain-operation:ontology-model.change
-POST /admin/editClassInStarChart	login-or-service-token	domain-operation:ontology-model.change
 POST /admin/editdatasetdesc	login-or-service-token	domain-operation:ontology-model.change
 POST /admin/getBussinessKnowledge	login-or-service-token	domain-operation:business-knowledge.read
 POST /admin/getMetas	login-or-service-token	domain-operation:ontology-model.read
@@ -207,10 +203,12 @@ POST /dsl/getNodeIds	login-or-service-token	handler-owned
 POST /episteme/candidates	login-or-service-token	handler-owned
 POST /episteme/check-object	login-or-service-token	handler-owned
 POST /episteme/claim-current	login-or-service-token	handler-owned
+POST /episteme/document-deletion-preview	login-or-service-token	handler-owned
 POST /episteme/document-graph	login-or-service-token	handler-owned
 POST /episteme/document-links	login-or-service-token	handler-owned
 POST /episteme/egress	login-or-service-token	handler-owned
 POST /episteme/index/rebuild	login-or-service-token	domain-operation:episteme.install
+POST /episteme/index/status	login-or-service-token	handler-owned
 POST /episteme/index/update	login-or-service-token	handler-owned
 POST /episteme/install	login-or-service-token	domain-operation:episteme.install
 POST /episteme/object-backlinks	login-or-service-token	handler-owned
@@ -221,6 +219,7 @@ POST /episteme/object-options	login-or-service-token	handler-owned
 POST /episteme/object-types	login-or-service-token	handler-owned
 POST /episteme/query	login-or-service-token	handler-owned
 POST /episteme/read-capabilities	login-or-service-token	handler-owned
+POST /episteme/recycle-bin	login-or-service-token	handler-owned
 POST /episteme/reextraction-plan	login-or-service-token	handler-owned
 POST /episteme/refresh-model	login-or-service-token	domain-operation:episteme.install
 POST /episteme/revalidate	login-or-service-token	handler-owned
@@ -253,16 +252,20 @@ POST /internal/panel/vector-rebuild/impact	login-or-service-token	handler-owned
 POST /internal/platform/applications/panel-operation/{operation:save|addEntry|updateEntry|deleteEntry}/commit	login-or-service-token	service-token-and-user
 POST /internal/platform/applications/panel-operation/{operation:save|addEntry|updateEntry|deleteEntry}/prepare	login-or-service-token	service-token-and-user
 POST /internal/platform/applications/{id}/entry-resolution	login-or-service-token	service-token-and-user
+POST /internal/platform/applications/{id}/relocate	login-or-service-token	service-token-and-user
 POST /internal/platform/applications/{id}/source-publication	login-or-service-token	service-token-and-user
 POST /internal/praxis/caller-registration	login-or-service-token	praxis-service-token-and-user
 POST /internal/praxis/run-credential	login-or-service-token	praxis-service-token
 POST /internal/praxis/step-credential	login-or-service-token	praxis-service-token
 POST /internal/product-storage/batch-upsert	login-or-service-token	service-token-and-conditional-user
+POST /internal/product-storage/component-packages/asset	login-or-service-token	service-token-and-user
+POST /internal/product-storage/component-packages/delete	login-or-service-token	service-token-and-user
+POST /internal/product-storage/component-packages/prepare	login-or-service-token	service-token-and-user
+POST /internal/product-storage/component-packages/resolve	login-or-service-token	service-token-and-user
+POST /internal/product-storage/component-packages/save	login-or-service-token	service-token-and-user
 POST /internal/product-storage/delete	login-or-service-token	service-token-and-conditional-user
 POST /internal/product-storage/get	login-or-service-token	service-token
-POST /internal/product-storage/initialize-preset-agents	login-or-service-token	service-token
 POST /internal/product-storage/list	login-or-service-token	service-token
-POST /internal/product-storage/migrate	login-or-service-token	service-token
 POST /internal/product-storage/product-graph	login-or-service-token	service-token-and-user
 POST /internal/product-storage/references/used-by	login-or-service-token	service-token
 POST /internal/product-storage/revisions	login-or-service-token	service-token
@@ -294,7 +297,6 @@ POST /ontology/ai/generation/platform/{kind}/{operation}	login-or-service-token	
 POST /ontology/ai/generation/platform/{run}/close	login-or-service-token	service-token
 POST /ontology/ai/generation/{run}/authoring/{kind}/{operation}	login-or-service-token	handler-owned
 POST /ontology/ai/generation/{run}/close	login-or-service-token	handler-owned
-POST /ontology/ai/generation/{run}/explainDraft	login-or-service-token	handler-owned
 POST /ontology/ai/generation/{run}/prepare	login-or-service-token	handler-owned
 POST /ontology/ai/generation/{run}/query	login-or-service-token	handler-owned
 POST /ontology/ai/generation/{run}/reset	login-or-service-token	handler-owned
@@ -409,7 +411,6 @@ POST /platform/agent-channel/settle	login-or-service-token	service-token
 POST /platform/applications/catalogue/form	login-or-service-token	handler-owned
 POST /platform/applications/connected	login-or-service-token	handler-owned
 POST /platform/applications/panel-operation/{operation:addEntry|updateEntry|deleteEntry|delete}/label	login-or-service-token	handler-owned
-POST /platform/applications/service/affected-entry-roots	login-or-service-token	service-token
 POST /platform/applications/service/entry-dependencies	login-or-service-token	service-token
 POST /platform/governance/organization	login-or-service-token	domain-operation:organization.read
 POST /platform/governance/policies	login-or-service-token	domain-operation:authorization.policies.read

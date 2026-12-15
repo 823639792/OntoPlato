@@ -94,10 +94,14 @@ if (props.conversationEntry && props.applicationId) {
     defaultAgent: entry.defaultAgent,
     pageComposer: "none",
   };
+  const conversationChat: Pick<PanelChatHost, "feedback" | "panelOperations" | "pageLinks" | "artifactRenderers" | "artifactActions" | "showStarterPrompts"> = {
+    ...props.chat,
+    showStarterPrompts: () => props.display.target.value === null,
+  };
   placement.value = {
     use,
     port: platformPanelHost(props.applicationId, use, changed, undefined, undefined, pageCounter,
-      undefined, undefined, () => props.display, props.feed, null, props.chat, serveNativeComposer),
+      undefined, undefined, () => props.display, props.feed, null, conversationChat, serveNativeComposer),
   };
 }
 watch(() => props.conversationEntry ? null : routeOpenedEntry(route, platformRoutes.chat.path), () => {
@@ -114,7 +118,10 @@ watch(() => props.conversationEntry ? null : routeOpenedEntry(route, platformRou
   placement.value = {
     use,
     port: platformPanelHost(opened.applicationId, use, changed, undefined, undefined, pageCounter,
-      undefined, undefined, () => props.display, props.feed, opened.content, props.chat, serveNativeComposer),
+      undefined, undefined, () => props.display, props.feed, opened.content, {
+        ...props.chat,
+        showStarterPrompts: () => props.display.target.value === null,
+      }, serveNativeComposer),
   };
 }, { immediate: true });
 const labels = computed<PanelHostLabels>(() => ({

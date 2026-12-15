@@ -40,7 +40,7 @@ Boundaries with other skills (do not duplicate their procedures here):
 - **Business knowledge**: use `ontoplato-knowledge-governance` (governance read/write/review) or `ontoplato-knowledge-submit` (in-session submission).
 - **Querying and Q&A verification**: use `ontoplato-analyst` for natural-language data questions and `ontoplato-query` for direct DSL queries or class/attribute probing.
 - **Capability authoring**: use `ontoplato-capability-builder` for Action and MetricView function packages.
-- **App assembly / permissions / adapter development**: see `ontoplato-app-builder`, `ontoplato-permission`, and `ontoplato-adapter-builder`.
+- **App assembly / panel authoring / permissions / adapter development**: see `ontoplato-app-builder`, `ontoplato-panel-builder`, `ontoplato-permission`, and `ontoplato-adapter-builder`.
 
 ## Connection and prerequisites
 
@@ -238,7 +238,6 @@ Do not put locale-specific parameters such as `serverTimezone=Asia/Shanghai` in 
 | class `name` | SQL table name or Elasticsearch/OpenSearch index name. Matched as an exact string internally; an extra leading `/` is tolerated only when the stored name itself has no `/`. Relational adapters interpolate it verbatim and unquoted into `FROM`/`JOIN` without schema prefix or case folding (put schema in the JDBC URL, e.g., PostgreSQL `currentSchema`). Elasticsearch/OpenSearch derives the physical index by trimming whitespace, lowercasing, replacing every character outside `/` and `a-z0-9_-` with `_`, and prepending `i` if the result starts with `-`, `_`, `+`, or `.`; only existing indices matching that derived name are reachable. |
 | class `showName` | Display name used in UI and question-splitting subgraphs; not a SQL table name and not a substitute for class `desc`. |
 | class `desc` | Class description shown in prompts; explain meaning, units, and scope in business language. |
-| `inStarChart` | **Star Chart is retired**; no runtime path reads this field. `get-ontomap` still stores and echoes it; omitting it or setting `false`/`true` has no functional effect. |
 | attr `name` | SQL column name or search document field name. Relational adapters interpolate `alias.column` verbatim and unquoted with the same matching rules as class `name`. |
 | attr `showName` | Display name saved and returned with the ontomap; schema prompts and SQL use `name` and `desc`. |
 | attr `desc` | Field description read by models; document meaning, units, and enumerations in business language. |

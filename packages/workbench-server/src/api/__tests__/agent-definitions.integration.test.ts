@@ -60,6 +60,7 @@ vi.mock("../../services/skills/operations", () => ({
 vi.mock("../../services/assistant/model-panel-form", async original => ({
   ...await original<typeof import("../../services/assistant/model-panel-form")>(),
   readModelChoices: async () => ({ options: [] }),
+  readKnowledgeSpaceOptions: async () => [],
 }));
 
 import assistantRouter from "../routes/assistant";
@@ -152,7 +153,6 @@ describe("agent definitions on Java unified storage", () => {
         sortOrder: overrides.sortOrder ?? 0,
         applicationId: overrides.applicationId ?? "agents",
         executionUserId: overrides.executionUserId ?? null,
-        modelReferenceMigrated: true,
       },
     });
   };
@@ -174,7 +174,7 @@ describe("agent definitions on Java unified storage", () => {
     javaApp.post("/authorization/objects/read-ranges", (req, res) => {
       authCalls.push({ path: "read-ranges", body: req.body, tk: req.header("tk") });
       res.json({
-        ranges: { VIEW: { authorId: owner.userId, fixed: false, all: false, objectIds: viewedKeys } },
+        ranges: { VIEW: { authorId: owner.userId, all: false, objectIds: viewedKeys } },
       });
     });
     fakeStorage.mount(javaApp, {
@@ -387,8 +387,8 @@ describe("agent definitions on Java unified storage", () => {
     expect(await createAgentDefinition(id, input, scopedOwner, {})).toEqual(result);
     expect(stored(id, scopedOwner.domainId)?.kind).toBe(id);
     expect(authCalls.map(({ path, body }) => [path, body])).toEqual([
-      ["decide-batch", { requests: [{ create: "AGENT" }] }],
-      ["decide-batch", { requests: [{ create: "AGENT" }] }],
+      ["decide-batch", { requests: [{ save: "AGENT" }] }],
+      ["decide-batch", { requests: [{ save: "AGENT" }] }],
     ]);
   });
 

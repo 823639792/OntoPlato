@@ -191,7 +191,7 @@ function makeHost(domainId = "domain-a", locale = "en"): PanelOperationHost {
 
 it("validates the registered conversation panel and its application-provided diagnosis destination", async () => {
   const root = path.resolve(__dirname, "../../../../../..");
-  const { checkBuiltinPanelSource } = await import(path.resolve(root, "skills/en/ontoplato-app-builder/scripts/panel-check.mjs"));
+  const { checkBuiltinPanelSource } = await import(path.resolve(root, "skills/en/ontoplato-panel-builder/scripts/panel-check.mjs"));
   await checkBuiltinPanelSource(builtinPanelDir("agents-conversation"),
     { ...panelCheck, draftReadOperationIds: [] });
   const { readBuiltinApplication } = await import("../../applications/__tests__/fixtures");
@@ -337,7 +337,7 @@ it.each([
   } as NonNullable<Awaited<ReturnType<typeof assistantStore.opsDiagnosis>>> : undefined);
   const readable = vi.spyOn(assistantStore, "readableSessions").mockResolvedValue(new Set(scenario.readable ? ["source"] : []));
   try {
-    const visibility = { AGENT: { USE: { all: false, authorId: null, fixed: false, objectIds: scenario.use ? ["doctor"] : [] } } };
+    const visibility = { AGENT: { USE: { all: false, authorId: null, objectIds: scenario.use ? ["doctor"] : [] } } };
     const { refusals, reads } = await refusalsOf(objectWrite("agentSessions.diagnoseTurn"), [target], () =>
       ready([{ ...ops, ...ops.declaration, releaseId: null, entryPaths: scenario.entry ? [opsDiagnosisPath] : [] }], visibility),
       { context: { owner, credentials, locale: "en" } });
@@ -919,7 +919,7 @@ describe("Observe and Autotest panel owner reads and operations", () => {
 
   it("validates ops-dsl-console builtin panel source with real draftReadOperationIds and 8-locale parity", async () => {
     const repoRoot = path.resolve(__dirname, "../../../../../..");
-    const { checkBuiltinPanelSource } = await import(path.resolve(repoRoot, "skills/en/ontoplato-app-builder/scripts/panel-check.mjs"));
+    const { checkBuiltinPanelSource } = await import(path.resolve(repoRoot, "skills/en/ontoplato-panel-builder/scripts/panel-check.mjs"));
     const typeMap = platformTypeEntries();
     const draftReadOperationIds = [...typeMap.values()].flatMap(({ operations = [] }) =>
       operations.filter((op) => op.effect === "read" && op.target.source === "draft").map((op) => op.id),

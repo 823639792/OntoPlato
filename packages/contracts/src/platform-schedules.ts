@@ -449,12 +449,15 @@ export const platformTaskSchema = triggerDefinition({
   status: platformTaskStatusSchema,
   version: revision,
   reviewedBy: nonempty.nullable(),
+  /** Display labels supplied by owner panel reads; plain task endpoints may omit them. */
+  reviewedByName: nonempty.nullable().optional(),
   executorId: nonempty,
-  /** Display label supplied by owner panel reads; plain task endpoints may omit it. */
   executorName: nonempty.optional(),
   coauthorIds: z.array(nonempty),
+  coauthorNames: z.array(nonempty).optional(),
   lastFiredAt: runtimeTimestampSchema.nullable(),
   creatorId: nonempty,
+  creatorName: nonempty.optional(),
   summary,
   enabled: z.boolean(),
   pause: platformSchedulePauseSchema.nullable(),

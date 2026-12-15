@@ -240,11 +240,12 @@ export function normalizeErrorBody(input: unknown, options: NormalizeErrorOption
     const code = input.code?.trim() || defaultCodeForStatus(status, options.source);
     const demote = shouldDemoteToDetail(input.message, status, options.treatAsTechnical);
     const extraDetail =
-      typeof input.details === "string"
+      asNonEmptyString(input.technicalDetail) ??
+      (typeof input.details === "string"
         ? input.details
         : input.details && typeof input.details === "object" && "detail" in input.details
           ? asNonEmptyString((input.details as Record<string, unknown>).detail)
-          : undefined;
+          : undefined);
     const params =
       input.params ??
       (input.details && typeof input.details === "object" && "params" in input.details

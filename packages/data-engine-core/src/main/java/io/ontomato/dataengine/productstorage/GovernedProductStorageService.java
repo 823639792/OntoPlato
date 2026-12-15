@@ -1,10 +1,12 @@
 package io.ontomato.dataengine.productstorage;
 
+import io.ontomato.dataengine.service.authorization.ObjectSave;
 import static io.ontomato.dataengine.productstorage.ProductStorageTypes.*;
 
 import io.ontomato.dataengine.applications.ApplicationCatalog;
 import io.ontomato.dataengine.bean.AuditLog;
 import io.ontomato.dataengine.dao.AuditLogDao;
+import io.ontomato.dataengine.service.ComponentReferences;
 import io.ontomato.dataengine.service.authorization.AuthorizationPolicies;
 import io.ontomato.dataengine.service.authorization.AuthorizationService;
 import io.ontomato.dataengine.service.authorization.AuthorizationService.ObjectVisibilityRange;
@@ -96,6 +98,7 @@ public class GovernedProductStorageService {
     private UpsertResult write(String domain, UpsertInput input, boolean enforce, SubjectContext subject) {
         var key = new Key(domain, input.kind(), input.id());
         requireCustomId(key);
+        requireStandaloneComponentWrite(key, input.definition());
         var existing = store.find(key, false, false);
         var revision = input.expectedRevision();
         if (revision != null && revision > 0 && (existing == null || existing.revision() != revision))
@@ -109,10 +112,9 @@ public class GovernedProductStorageService {
         if (enforce) {
             if (key.kind() == Kind.OBJECT_DETAIL) {
                 requireAllowed(authorization.decide(subject, new AuthorizationService.Management(OBJECT_DETAILS_CHANGE)));
-            } else if (created) {
-                requireAllowed(authorization.decide(subject, new AuthorizationService.Create(authorizationKind(key.kind()))));
             } else {
-                requireAllowed(edit(subject, existing));
+                requireAllowed(authorization.decide(subject, ObjectSave.request(authorizationKind(key.kind()))));
+                if (!created) requireAllowed(edit(subject, existing));
             }
         }
         String owner = created || key.kind() == Kind.OBJECT_DETAIL ? input.ownerId() : existing.ownerId();
@@ -143,6 +145,7 @@ public class GovernedProductStorageService {
             var key = new Key(input.domainId(), input.kind(), input.id());
             store.lockDomain(key.domainId());
             requireCustomId(key);
+            requireStandaloneComponentWrite(key, null);
             var row = store.find(key, false, input.cascadeExclusiveProjections() && key.kind() == Kind.PANEL);
             if (row == null)
                 throw new Conflict(HttpStatus.NOT_FOUND, "OBJECT_NOT_FOUND", "Product does not exist: " + key.id(), null);
@@ -219,6 +222,19 @@ public class GovernedProductStorageService {
                 .filter(source -> !isSelfReference(lookup, source))
                 .toList();
         return usedBy(lookup, inbound, builtins.findReferencing(lookup.targetKind(), lookup.targetId()), subject);
+    }
+
+    /** Returns viewer-filtered references to any of the given domain component IDs, or {@code null} when unused. */
+    UsedBy componentReferences(String domainId, List<String> componentIds, SubjectContext subject) {
+        if (componentIds.isEmpty()) return null;
+        var inbound = store.referringAny(domainId, TargetKind.COMPONENT, componentIds);
+        var fixed = componentIds.stream()
+                .flatMap(id -> builtins.findReferencing(TargetKind.COMPONENT, id).stream())
+                .distinct()
+                .toList();
+        if (inbound.isEmpty() && fixed.isEmpty()) return null;
+        return usedBy(new UsedByInput(domainId, TargetKind.COMPONENT, componentIds.getFirst(), false),
+                inbound, fixed, subject);
     }
 
     static ObjectVisibilityRange useRange(AuthorizationService authorization, SubjectContext subject,
@@ -299,7 +315,7 @@ public class GovernedProductStorageService {
         int hiddenPanels = 0;
         for (var entry : panelEntries.values()) {
             var item = entry.getKey();
-            if (visibleTo(subject, ranges, AuthorizationTypes.Kind.PANEL, item.builtin(), item.id(), entry.getValue())) {
+            if (visibleTo(subject, ranges, AuthorizationTypes.Kind.PANEL, item.id(), entry.getValue())) {
                 panels.add(item);
             } else {
                 hiddenPanels++;
@@ -309,7 +325,7 @@ public class GovernedProductStorageService {
         int hiddenProjections = 0;
         for (var entry : projectionEntries.values()) {
             var item = entry.getKey();
-            if (visibleTo(subject, ranges, AuthorizationTypes.Kind.PROJECTION, item.builtin(), item.id(), entry.getValue())) {
+            if (visibleTo(subject, ranges, AuthorizationTypes.Kind.PROJECTION, item.id(), entry.getValue())) {
                 projections.add(item);
             } else {
                 hiddenProjections++;
@@ -319,7 +335,7 @@ public class GovernedProductStorageService {
         int hiddenComponents = 0;
         for (var entry : componentEntries.values()) {
             var item = entry.getKey();
-            if (visibleTo(subject, ranges, AuthorizationTypes.Kind.COMPONENT, false, item.id(), entry.getValue())) {
+            if (visibleTo(subject, ranges, AuthorizationTypes.Kind.COMPONENT, item.id(), entry.getValue())) {
                 components.add(item);
             } else {
                 hiddenComponents++;
@@ -329,7 +345,7 @@ public class GovernedProductStorageService {
         int hiddenAgents = 0;
         for (var entry : agentEntries.values()) {
             var item = entry.getKey();
-            if (visibleTo(subject, ranges, AuthorizationTypes.Kind.AGENT, false, item.id(), entry.getValue())) {
+            if (visibleTo(subject, ranges, AuthorizationTypes.Kind.AGENT, item.id(), entry.getValue())) {
                 agents.add(item);
             } else {
                 hiddenAgents++;
@@ -340,10 +356,10 @@ public class GovernedProductStorageService {
     }
 
     private boolean visibleTo(SubjectContext subject, Map<AuthorizationTypes.Kind, ObjectVisibilityRange> ranges,
-            AuthorizationTypes.Kind kind, boolean builtin, String id, String ownerId) {
+            AuthorizationTypes.Kind kind, String id, String ownerId) {
         if (subject == null) return true;
         var range = ranges.computeIfAbsent(kind, k -> useRange(authorization, subject, k));
-        return range != null && range.admits(builtin, id, ownerId.isEmpty() ? null : ownerId);
+        return range != null && range.admits(id, ownerId.isEmpty() ? null : ownerId);
     }
 
     private static boolean isSelfReference(UsedByInput input, StoredRecord source) {
@@ -352,43 +368,30 @@ public class GovernedProductStorageService {
                 && (!input.allDomains() || Objects.equals(source.domainId(), input.domainId()));
     }
 
-    public MigrationResult migrate(MigrationInput input) {
-        return transactions.execute(tx -> {
-            var domains = input.items().stream().map(MigrationItem::domainId).distinct().sorted().toList();
-            if (domains.isEmpty()) return new MigrationResult(0, 0, List.of());
-            var existing = store.existingDomains(domains);
-            domains.stream().filter(existing::contains).forEach(store::lockDomain);
-            int inserted = 0;
-            int skipped = 0;
-            var missing = new ArrayList<Key>();
-            for (var item : input.items()) {
-                var key = new Key(item.domainId(), item.kind(), item.id());
-                if (!existing.contains(key.domainId())) {
-                    missing.add(key);
-                    continue;
-                }
-                requireCustomId(key);
-                if (key.kind().sharedIdSpace() && store.sharedIdTaken(key) && !store.exists(key))
-                    throw idConflict(key);
-                int count = store.insert(key, item.ownerId(), item.name(), item.status() == null ? "ACTIVE" : item.status(), item.revision(),
-                        item.definition().toString(), item.createdAt(), item.updatedAt(), true);
-                if (count == 1) {
-                    store.insertReferences(key, item.references());
-                    inserted++;
-                } else {
-                    skipped++;
-                }
-            }
-            return new MigrationResult(inserted, skipped, missing);
-        });
-    }
-
     static boolean sharedPublication(FirstPublication publication) {
         return publication != null && !"private".equals(publication.access());
     }
 
     private static void requireCustomId(Key key) {
         if (key.kind().sharedIdSpace() && key.id().startsWith(BUILTIN_PREFIX)) throw idConflict(key);
+        if (key.kind().sharedIdSpace() && key.kind() != Kind.COMPONENT
+                && ComponentReferences.isDomainPackageComponentId(key.id())) {
+            throw idConflict(key);
+        }
+        if (key.kind() == Kind.COMPONENT && ComponentReferences.isPlatformComponent(key.id())) {
+            throw idConflict(key);
+        }
+    }
+
+    private void requireStandaloneComponentWrite(Key key, com.fasterxml.jackson.databind.JsonNode definition) {
+        if (key.kind() != Kind.COMPONENT) return;
+        boolean packageDefinition = definition != null && "domain-package".equals(definition.path("delivery").asText());
+        if (ComponentReferences.isDomainPackageComponentId(key.id())
+                || packageDefinition
+                || store.isDomainComponentPackageMember(key.domainId(), key.id())) {
+            throw new Conflict(HttpStatus.CONFLICT, "COMPONENT_PACKAGE_MANAGED",
+                    "Domain package component must be updated or deleted as a whole package: " + key.id(), null);
+        }
     }
 
     private static Conflict idConflict(Key key) {

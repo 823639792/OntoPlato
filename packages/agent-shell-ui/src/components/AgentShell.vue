@@ -399,6 +399,7 @@ onMounted(() => {
     </ShellColumn>
 
     <main v-show="!pageFull" class="shell-main">
+      <div data-application-identity-host="conversation" />
       <button
         v-if="closedPage && !display.target.value"
         type="button"

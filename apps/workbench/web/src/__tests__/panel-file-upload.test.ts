@@ -220,3 +220,116 @@ it("shows an unavailable upload operation's reason in a hover/focus tooltip with
     unmount();
   }
 });
+
+it("renders tier-3 upload refusal with localized generic headline, error code, and collapsible technical details", async () => {
+  const instance = createDirectPanelInstance(manifest, {
+    readComponentPackage: noOperations.readComponentPackage,
+    pageKey: "apps", url: () => "/apps", label: () => "Apps",
+    initial: {},
+    text: createPanelText({}, { value: "en" } as never, "en"),
+    operations: {
+      ...noOperations.operations,
+      upload: async (_operationId, file) => staged(file),
+      prepare: async (operationId) => ({
+        intentId: "5f0c1a2e-6a0b-4f8e-9a51-0c6f3e2b1d99",
+        operationId,
+        label: "Import",
+        confirmation: { kind: "none" },
+      }),
+    },
+    expandPageComposer: noOperations.expandPageComposer, navigate: noOperations.navigate, nested: noOperations.nested,
+    confirmOperation: async ({ intentId }) => ({
+      decision: "confirm",
+      response: {
+        kind: "dispatched",
+        intentId,
+        outcome: {
+          kind: "refusal",
+          code: "APPLICATION_PACKAGE_INVALID",
+          message: "Request failed. Please try again.",
+          error: {
+            code: "APPLICATION_PACKAGE_INVALID",
+            correlationId: "corr-upload-3",
+            detail: "Invalid or unsupported zip format",
+          },
+        },
+      },
+    }),
+    readProjection: async () => importer,
+    read: async (request) => ({
+      status: "ready",
+      value: (request.operations ? { import: importSkill } : null) as never,
+    }),
+  });
+  const element = document.createElement("div");
+  document.body.append(element);
+  const app = createApp({ render: () => h(PanelMember, { instance, member: "importer" }) });
+  app.use(createI18n({ legacy: false, locale: "en", messages: { en: publicEn } })).use(ElementPlus).mount(element);
+  try {
+    await pick(element, zip());
+    await vi.waitFor(() => expect(element.querySelector("[data-error-display]")).not.toBeNull());
+    const display = element.querySelector<HTMLElement>("[data-error-display]")!;
+    expect(display.dataset.errorCode).toBe("APPLICATION_PACKAGE_INVALID");
+    expect(display.dataset.errorTier).toBe("fallback");
+    expect(display.textContent).toContain("APPLICATION_PACKAGE_INVALID");
+    expect(display.textContent).toContain("corr-upload-3");
+    expect(display.textContent).not.toContain("Invalid or unsupported zip format");
+    display.querySelector<HTMLButtonElement>("[data-error-details-toggle]")!.click();
+    await vi.waitFor(() =>
+      expect(display.querySelector("[data-error-detail-body]")?.textContent).toContain("Invalid or unsupported zip format"),
+    );
+  } finally {
+    app.unmount();
+  }
+});
+
+it("preserves stable Tier-2 refusal codes in ErrorDisplay when outcome omits error body", async () => {
+  const instance = createDirectPanelInstance(manifest, {
+    readComponentPackage: noOperations.readComponentPackage,
+    pageKey: "apps", url: () => "/apps", label: () => "Apps",
+    initial: {},
+    text: createPanelText({}, { value: "en" } as never, "en"),
+    operations: {
+      ...noOperations.operations,
+      upload: async (_operationId, file) => staged(file),
+      prepare: async (operationId) => ({
+        intentId: "5f0c1a2e-6a0b-4f8e-9a51-0c6f3e2b1d98",
+        operationId,
+        label: "Import",
+        confirmation: { kind: "none" },
+      }),
+    },
+    expandPageComposer: noOperations.expandPageComposer, navigate: noOperations.navigate, nested: noOperations.nested,
+    confirmOperation: async ({ intentId }) => ({
+      decision: "confirm",
+      response: {
+        kind: "dispatched",
+        intentId,
+        outcome: {
+          kind: "refusal",
+          code: "APPLICATION_PACKAGE_CHECKSUM_MISMATCH",
+          message: "应用包文件校验失败：panels/p1/panel.html。",
+        },
+      },
+    }),
+    readProjection: async () => importer,
+    read: async (request) => ({
+      status: "ready",
+      value: (request.operations ? { import: importSkill } : null) as never,
+    }),
+  });
+  const element = document.createElement("div");
+  document.body.append(element);
+  const app = createApp({ render: () => h(PanelMember, { instance, member: "importer" }) });
+  app.use(createI18n({ legacy: false, locale: "en", messages: { en: publicEn } })).use(ElementPlus).mount(element);
+  try {
+    await pick(element, zip());
+    await vi.waitFor(() => expect(element.querySelector("[data-error-display]")).not.toBeNull());
+    const display = element.querySelector<HTMLElement>("[data-error-display]")!;
+    expect(display.dataset.errorCode).toBe("APPLICATION_PACKAGE_CHECKSUM_MISMATCH");
+    expect(display.dataset.errorTier).toBe("owner");
+    expect(display.textContent).toContain("应用包文件校验失败");
+  } finally {
+    app.unmount();
+  }
+});

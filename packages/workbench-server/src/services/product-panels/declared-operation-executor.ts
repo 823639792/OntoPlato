@@ -1,5 +1,5 @@
 import Ajv from "ajv";
-import { panelSecretDeliverySchema, type PanelOperationOutcome } from "@ontomato/contracts/panel-agent";
+import { panelSecretDeliverySchema, type PanelOperationOutcome, type PanelOperationReceiptTone } from "@ontomato/contracts/panel-agent";
 import { z } from "zod";
 import { runtimeIdSchema, runtimeJsonObjectSchema, runtimeTimestampSchema, type RuntimeJsonObject } from "@ontomato/contracts/agent-runtime-values";
 import { panelFormTargetSchema, panelObjectIdentitySchema } from "@ontomato/contracts/panel-manifest";
@@ -54,11 +54,6 @@ function normalizeInput(input: RuntimeJsonObject, fields: readonly string[]) {
   return values;
 }
 
-function managementPermissions(permission: DeclaredOperation["permission"]) {
-  const required = typeof permission === "string" ? [permission] : permission;
-  // Management IDs use the dotted vocabulary; object verbs and domain creation are checked by their own owners.
-  return required.filter(id => /^[a-z][a-z0-9-]*(?:\.[a-z0-9-]+)+$/u.test(id));
-}
 
 function declaredAvailability(operation: BoundOperation): PanelOperationAvailability | undefined {
   const { availability, objectType: type, id } = operation;
@@ -358,6 +353,7 @@ export async function executeDeclaredWrite(operation: BoundOperation, host: Pane
   input: Record<string, unknown>, resultSchema: z.ZodTypeAny, intentId?: string): Promise<{ outcome: DeclaredWriteOutcome; ownerStatus?: unknown }> {
   let data: RuntimeJsonObject;
   let message: string | undefined;
+  let tone: PanelOperationReceiptTone | undefined;
   try {
     const request = operation.request!;
     const body = bodyFor(operation, host.locale, target, { ...request.inputDefaults, ...input });
@@ -380,7 +376,7 @@ export async function executeDeclaredWrite(operation: BoundOperation, host: Pane
         return { outcome: receipt, ownerStatus: response.status };
       }
       if (!response.ok) throw new HttpError(response.status, "An unsuccessful owner response carried a success receipt", "OWNER_UNAVAILABLE");
-      ({ data, message } = receipt);
+      ({ data, message, tone } = receipt);
     } else {
       const transport = request.multipart ? multipartBody(body, request.multipart) : body;
       if (transport === undefined) {
@@ -415,7 +411,13 @@ export async function executeDeclaredWrite(operation: BoundOperation, host: Pane
   }
   const outcome = success(operation, host, { target, input, data });
   resultSchema.parse(outcome.data);
-  return { outcome: message === undefined ? outcome : { ...outcome, message } };
+  return {
+    outcome: {
+      ...outcome,
+      ...(message !== undefined ? { message } : {}),
+      ...(tone !== undefined ? { tone } : {}),
+    },
+  };
 }
 
 const ownerInputFormSchema = panelOwnerOperationDescriptorSchema.pick({ inputSchema: true, uploads: true }).strict();
@@ -482,7 +484,7 @@ export function declaredServerOperation(declaration: DeclaredOperation, owner: O
     binding: operation.kind === "form.save" && operation.formBinding !== "operation"
       ? { kind: "PlatformObjectType" as const, id: operation.objectType }
       : { kind: "PlatformOperation" as const, id: operation.id },
-    managementPermissions: managementPermissions(operation.permission),
+    managementPermissions: operation.requiredManagement,
     availability: declaredAvailability(operation),
     inputForm: operation.inputForm ? declaredInputForm(operation) : undefined,
     ...(operation.fields && { describeLocalInputSchema: (locale?: string) => fieldDescription(operation, locale) }),

@@ -37,6 +37,8 @@ public class EpistemeController {
             return List.of(new ManagementOperations.Operation("episteme.install", "Install Episteme knowledge package", ManagementOperations.Access.CHANGE));
         }
     }
+    @org.springframework.beans.factory.annotation.Autowired private EpistemeSpaceAccess spaceAccess;
+    @org.springframework.beans.factory.annotation.Autowired private EpistemeDocumentLifecycle documentLifecycle;
     private final EpistemeSchema schema;
     private final EpistemeActions actions;
     private final SaTokenIdentityService identity;
@@ -48,7 +50,6 @@ public class EpistemeController {
     private final JdbcTemplate jdbc;
     private final EpistemeAuthority authority;
     private final EpistemeGovernance governance;
-    @org.springframework.beans.factory.annotation.Autowired private EpistemeKnowledgeOperations knowledgeOperations;
     @org.springframework.beans.factory.annotation.Autowired private LangService langService;
 
     public EpistemeController(EpistemeSchema schema, EpistemeActions actions, SaTokenIdentityService identity,
@@ -94,8 +95,7 @@ public class EpistemeController {
         var user = identity.getCurrentUser();
         var subject = authorization.subject(user);
         var result = new LinkedHashMap<String, String>();
-        for (var operation : EpistemeActions.OPERATIONS) {
-            if (knowledgeOperations != null && !knowledgeOperations.available(operation)) continue;
+        for (var operation : actions.enabledOperations()) {
             var id = EpistemeActions.actionId(user.getDomainId(), operation);
             var action = actions.findAction(id);
             if (action != null && actions.supports(action) && authorization.standalone(subject, action, ExecutionTarget.LIVE).admitted())
@@ -126,6 +126,22 @@ public class EpistemeController {
         var body = JSONObject.from(input);
         String kind = body.getString("kind");
         var rows = reads.query(queryAccess.access(request), kind, body.getJSONObject("condition"), body.getIntValue("limit", 1000));
+        if ("space".equals(kind) && spaceAccess != null) {
+            var user = queryAccess.access(request).user();
+            for (Object value : rows) {
+                var row = (JSONObject) value;
+                int role = spaceAccess.role(user, row);
+                row.put("access_role", switch (role) { case 3 -> "manager"; case 2 -> "contributor"; default -> "reader"; });
+                row.put("can_delete", role == 3 && !EpistemeSpaceAccess.isDefaultPersonalSpace(user.getDomainId(), row));
+            }
+        }
+        if ("document".equals(kind) && documentLifecycle != null) {
+            var user = queryAccess.access(request).user();
+            for (Object value : rows) {
+                var row = (JSONObject) value;
+                row.put("can_delete", documentLifecycle.canManage(user, row));
+            }
+        }
         if ("version".equals(kind)) {
             String lang = request.getHeader(ControllerConst.LANG_HEADER_KEY);
             for (int index = 0; index < rows.size(); index++) {
@@ -136,6 +152,16 @@ public class EpistemeController {
             }
         }
         return rows;
+    }
+
+    @PostMapping("/episteme/recycle-bin")
+    public Object recycleBin(@RequestBody Map<String, Object> input, HttpServletRequest request) {
+        return reads.deletedDocuments(queryAccess.access(request), EpistemeReadService.eq("space_id", JSONObject.from(input).getString("space_id")), true);
+    }
+
+    @PostMapping("/episteme/document-deletion-preview")
+    public Object documentDeletionPreview(@RequestBody Map<String, Object> input, HttpServletRequest request) {
+        return documentLifecycle.preview(queryAccess.access(request), JSONObject.from(input).getString("document_id"), request.getHeader(ControllerConst.LANG_HEADER_KEY));
     }
 
     @PostMapping("/episteme/search")
@@ -251,6 +277,11 @@ public class EpistemeController {
                 properties.computeIfAbsent(property, key -> new java.util.ArrayList<>()).add(mention.getString("passage_id"));
         }
         return Map.of("passages", passages, "documentClaims", assertions, "propertyReferences", properties);
+    }
+
+    @PostMapping("/episteme/index/status")
+    public Object indexStatus(@RequestBody Map<String, Object> input, HttpServletRequest request) {
+        return reads.indexStatus(queryAccess.access(request), JSONObject.from(input).getString("space_id"));
     }
 
     @PostMapping("/episteme/index/rebuild")

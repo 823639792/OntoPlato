@@ -2,8 +2,10 @@
 export default {
   conversationResults: {
     "dashboard": "Créer un tableau de bord",
+    "ppt": "Créer un PPT",
     "pdf": "Télécharger le PDF",
     "dashboardName": "Tableau de bord analytique",
+    "pptRequest": "Relis la compétence actuelle ontoplato-report et régénère ce rapport en PowerPoint, même si un PPT existe déjà. Conserve les preuves et le périmètre et renvoie le lien du nouveau fichier .pptx. Rapport : {source}",
     "dashboardSaved": "Enregistré dans vos tableaux de bord.",
     "dashboardSavedWithoutSomeCharts": "Le tableau de bord a été enregistré. Les graphiques sans source de données ont été omis.",
     "openDashboardFailed": "Le tableau de bord est enregistré, mais ne peut pas être ouvert. Consultez la page des tableaux de bord.",
@@ -286,11 +288,11 @@ export default {
     "effectivePermissionsSharedData": "Données partagées",
     "effectivePermissionsSharedDataHint": "Périmètre de données partagé avec ce membre via les attributions d’organisation et de poste.",
     "effectivePermissionsEntryAndObject": "Autorisations d’accès et d’objet",
-    "effectivePermissionsManagementGroups": "Autorisations d'interface",
-    "effectivePermissionsGroupCount": "{count} groupes de fonctions",
+    "effectivePermissionsManagementOperations": "Autorisations d'interface",
+    "effectivePermissionsOperationCount": "{count} opérations d'interface",
     "effectivePermissionsExpand": "Déplier",
     "effectivePermissionsCollapse": "Replier",
-    "effectivePermissionsSearchGroups": "Rechercher des groupes de fonctions",
+    "effectivePermissionsSearchOperations": "Rechercher des opérations d'interface",
     "effectivePermissionsNone": "Aucun",
     "effectivePermissionsAll": "Tout",
     "effectivePermissionsAllRows": "Toutes les lignes",
@@ -606,6 +608,7 @@ export default {
           "skills": "Les références de compétences sélectionnées pour l'agent.",
           "classNames": "Les noms de classes d'ontologie inclus dans la portée de données de l'agent.",
           "enabledMcpServiceIds": "Les identifiants des services MCP activés pour l'agent.",
+          "starterPrompts": "Liste des suggestions de départ affichées dans une conversation vide en pleine page pour cet agent.",
           "executionUserId": "Identifiant de l'utilisateur d'exécution par défaut pour les exécutions automatisées sans surveillance, ou null. Les sessions interactives héritent toujours des droits de l'utilisateur connecté.",
           "sortOrder": "La position utilisée pour ordonner la définition dans les listes d'agents."
         }

@@ -16,9 +16,16 @@ class BuiltinProductCatalogTest {
         var catalog = new BuiltinProductCatalog(json);
         assertEquals(63, catalog.list(Kind.PANEL).size());
         assertFalse(catalog.list(Kind.PROJECTION).isEmpty());
+        assertFalse(catalog.list(Kind.COMPONENT).isEmpty());
+        assertTrue(catalog.exists(Kind.COMPONENT, "@ontomato/sdk:AgentChat"));
+        assertTrue(catalog.exists(Kind.COMPONENT, "@ontomato/sdk:ObjectList"));
         for (var kind : Kind.values()) {
-            for (var item : catalog.list(kind))
-                assertTrue(BuiltinProductIds.isValid(item.id()), item::id);
+            for (var item : catalog.list(kind)) {
+                if (kind == Kind.COMPONENT)
+                    assertTrue(item.id().startsWith("@ontomato/sdk:"), item::id);
+                else
+                    assertTrue(BuiltinProductIds.isValid(item.id()), item::id);
+            }
         }
 
         var declarations = new PathMatchingResourcePatternResolver().getResources("classpath*:applications/*.json");
@@ -61,5 +68,30 @@ class BuiltinProductCatalogTest {
         assertTrue(catalog.findReferencing(TargetKind.PANEL, "builtin-product-projection").isEmpty());
         assertThrows(IllegalArgumentException.class,
                 () -> new BuiltinProductCatalog(new BuiltinProductCatalog.Catalog(1, source.items())));
+    }
+
+    @Test
+    void rejectsBuiltinDefinitionsBindingDomainPrivateComponents() throws Exception {
+        var json = new ObjectMapper();
+        for (String domainId : List.of("domain-component:1", "domain-package:charts:Pie", "domain-package:@acme/charts:Pie")) {
+            var builtinComponent = new BuiltinProductCatalog.Catalog(2, List.of(
+                    new BuiltinProductCatalog.Item(Kind.COMPONENT, domainId, "Bad", null, List.of(), null)));
+            assertThrows(IllegalArgumentException.class, () -> new BuiltinProductCatalog(builtinComponent));
+
+            var builtinProjectionByDef = new BuiltinProductCatalog.Catalog(2, List.of(
+                    new BuiltinProductCatalog.Item(Kind.PROJECTION, "builtin-product-proj", "Proj", null, List.of(),
+                            json.readTree("{\"componentId\":\"" + domainId + "\"}"))));
+            assertThrows(IllegalArgumentException.class, () -> new BuiltinProductCatalog(builtinProjectionByDef));
+
+            var builtinProjectionByRef = new BuiltinProductCatalog.Catalog(2, List.of(
+                    new BuiltinProductCatalog.Item(Kind.PROJECTION, "builtin-product-proj", "Proj", null,
+                            List.of(new Reference(TargetKind.COMPONENT, domainId, "projection.component")), null)));
+            assertThrows(IllegalArgumentException.class, () -> new BuiltinProductCatalog(builtinProjectionByRef));
+
+            var builtinPanelBySlot = new BuiltinProductCatalog.Catalog(2, List.of(
+                    new BuiltinProductCatalog.Item(Kind.PANEL, "builtin-product-panel", "Panel", false, List.of(),
+                            json.readTree("{\"manifest\":{\"components\":{\"pill\":\"" + domainId + "\"}}}"))));
+            assertThrows(IllegalArgumentException.class, () -> new BuiltinProductCatalog(builtinPanelBySlot));
+        }
     }
 }

@@ -43,6 +43,7 @@ public class EpistemeParser {
         var input = JSONObject.of("bytes", Base64.getEncoder().encodeToString(bytes), "filename", version.getString("filename"),
             "id", version.getString("id"), "documentId", document.getString("id"), "spaceId", document.getString("space_id"),
             "domainId", user.getDomainId(), "fileHash", version.getString("file_hash"), "parseRevision", body.getIntValue("parse_revision"));
+        if (version.getString("chunking_json") != null) input.put("chunking", JSONObject.parseObject(version.getString("chunking_json")));
         var request = HttpRequest.newBuilder(URI.create(workbench.replaceAll("/$", "") + "/internal/episteme/parse"))
             .timeout(Duration.ofSeconds(240)).header("Content-Type", "application/json")
             .header("X-Episteme-Parser-Token", token).header("Accept-Language", lang)
@@ -94,7 +95,9 @@ public class EpistemeParser {
                 }
                 row.remove("image");
             }
-            body.put("parser_version", result.get("parser_version")); body.put("passages", passages);
+            body.put("parser_version", result.get("parser_version"));
+            body.put("quality", result.get("quality"));
+            body.put("passages", passages);
         } catch (InterruptedException error) {
             Thread.currentThread().interrupt(); throw new IllegalStateException("Document parsing interrupted", error);
         } catch (java.io.IOException error) { throw new IllegalStateException("Document parser unavailable", error); }

@@ -281,6 +281,7 @@ function statusText(task: ScheduledTaskSummaryItem): string {
   if (task.lastRunStatus === "failed") return translate("ontology.productHomeTaskFailed", isZh.value ? "执行失败" : "Failed");
   if (task.lastRunStatus === "skipped") return translate("ontology.productHomeTaskSkipped", isZh.value ? "已跳过" : "Skipped");
   if (task.lastRunStatus === "cancelled") return t("platformSchedules.runStatus.cancelled");
+  if (task.lastRunStatus === "queued") return t("platformSchedules.runStatus.queued");
   return translate("ontology.productHomeTaskPending", isZh.value ? "待运行" : "Pending");
 }
 
@@ -367,6 +368,7 @@ function runStatus(task: ScheduledTaskSummaryItem): string {
     return t("platformSchedules.runStatus.workflowStarted");
   }
   switch (status) {
+    case "queued":
     case "running":
     case "completed":
     case "failed":
@@ -483,7 +485,7 @@ async function dispatchCardOperation(task: ScheduledTaskSummaryItem, name: strin
     if (!outcome || outcome.kind === "batch") {
       operationErrors.value[key] = t("platform.operationUnknown", { message: "" });
     } else if (outcome.kind === "success") {
-      panel.notify({ kind: "success", text: formatOperationOutcome(outcome, t) });
+      panel.notify({ kind: outcome.tone ?? "success", text: formatOperationOutcome(outcome, t) });
     } else {
       operationErrors.value[key] = formatOperationOutcome(outcome, t);
     }

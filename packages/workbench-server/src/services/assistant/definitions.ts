@@ -1,3 +1,4 @@
+import { queryKnowledge } from "../episteme/service";
 import { tForLocale as agentDefinitionOperationText } from "../../i18n";
 import { z } from "zod";
 import type { AgentRef } from "@ontomato/contracts/agent-channel";
@@ -66,8 +67,10 @@ export const agentDefinitionFromRow = (a: AgentRow, locale?: string) =>
     modelSelection: a.model_selection,
     skills: a.skills,
     classNames: a.class_names,
+    knowledgeSpaceIds: a.knowledge_space_ids ?? [],
     enabledMcpServiceIds: a.enabled_mcp_service_ids,
     delegationTargets: a.delegation_targets ?? null,
+    starterPrompts: a.starter_prompts ?? [],
     sortOrder: a.sort_order,
     systemPrompt: effectiveSystemPrompt(a, locale),
   });
@@ -228,6 +231,11 @@ export async function checkedDefinition(
     if (!(error instanceof HttpError) || error.status !== 400 || error.code !== "INVALID_REQUEST") throw error;
     throw AgentDefinitionFieldError.fromOption(error, "/modelSelection", "target_unavailable");
   }
+  if (input.knowledgeSpaceIds?.length) {
+    const visible = await queryKnowledge({ ...owner, credentials }, "space");
+    if (input.knowledgeSpaceIds.some(id => !visible.some(space => space.id === id)))
+      throw new AgentDefinitionFieldError(403, "Knowledge scope is unavailable", "KNOWLEDGE_SCOPE_FORBIDDEN", [{ field: "/knowledgeSpaceIds", code: "target_unavailable", message: "Knowledge scope is unavailable" }]);
+  }
   await checkedDelegationTargets(input.delegationTargets, oldDelegationTargets, owner, credentials);
   return { executionUserId, ...await checkedAgentDefinitionSkills(input.skills, owner, credentials, oldSkills, selection) };
 }
@@ -262,8 +270,8 @@ export async function validateAgentDefinition(
   credentials: AssistantCredentials,
 ) {
   const old = "id" in draft.target ? await readAgentDefinitionRow(draft.target.id, owner) : null;
+  await requireAgentCreation(credentials);
   if (old) await requireAgent(old, "EDIT", credentials);
-  else await requireAgentCreation(credentials);
   await checkedDefinition(draft.form, owner, credentials, old?.execution_user_id ?? null, old?.skills ?? [], undefined, old?.delegation_targets ?? null);
 }
 export async function saveAgentDefinition(
@@ -304,6 +312,7 @@ export async function saveAgentDefinitionSnapshot(
   selection?: AgentDefinitionSkillSelection,
 ) {
   const locale = credentials.locale;
+  await requireAgentCreation(credentials);
   return withDomainSkills(owner.domainId, async () => {
     const access = selection ?? { credentials, view: await readAssistantSkillView(owner.domainId, credentials) };
     const agent = await readAgentDefinitionRow(id, owner);
@@ -352,15 +361,13 @@ export async function saveAgentDefinitionSnapshot(
     assign("enabled", "enabled", input.enabled);
     assign("systemPrompt", "systemPrompt", storedSystemPrompt(agent.kind, input.systemPrompt, locale));
     assign("engine", "engine", input.engine);
-    if (changed("modelSelection") && input.modelSelection !== undefined) {
-      nextDef.modelSelection = input.modelSelection;
-      nextDef.modelReferenceMigrated = true;
-      hasUpdates = true;
-    }
+    assign("modelSelection", "modelSelection", input.modelSelection);
     assign("icon", "icon", input.icon);
     assign("classNames", "classNames", input.classNames);
+    assign("knowledgeSpaceIds", "knowledgeSpaceIds", input.knowledgeSpaceIds);
     assign("enabledMcpServiceIds", "enabledMcpServiceIds", input.enabledMcpServiceIds);
     assign("delegationTargets", "delegationTargets", input.delegationTargets);
+    assign("starterPrompts", "starterPrompts", input.starterPrompts);
     assign("sortOrder", "sortOrder", input.sortOrder);
     assign("executionUserId", "executionUserId", executionUserId);
     assign("skills", "skills", skills);
@@ -431,12 +438,13 @@ export async function createAgentDefinitionSnapshot(
       modelSelection: input.modelSelection,
       skills,
       classNames: input.classNames,
+      knowledgeSpaceIds: input.knowledgeSpaceIds ?? [],
       enabledMcpServiceIds: input.enabledMcpServiceIds,
       delegationTargets: input.delegationTargets ?? null,
+      starterPrompts: input.starterPrompts ?? [],
       sortOrder: assistantAgentDefinitionSchema.shape.sortOrder.parse(input.sortOrder),
       applicationId: "agents",
       executionUserId,
-      modelReferenceMigrated: true,
     };
 
     try {

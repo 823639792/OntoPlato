@@ -1,5 +1,6 @@
 package io.ontomato.dataengine.schedules;
 
+import io.ontomato.dataengine.service.authorization.ObjectSave;
 import io.ontomato.dataengine.service.identity.ScheduleIdentity;
 
 import static io.ontomato.dataengine.schedules.ScheduleJson.*;
@@ -12,16 +13,18 @@ import io.ontomato.dataengine.core.bean.User;
 import io.ontomato.dataengine.service.identity.SaTokenIdentityService;
 import io.ontomato.dataengine.service.OntologyNeighborFacts.Name;
 import io.ontomato.dataengine.service.PreviewExecution;
-import io.ontomato.dataengine.service.authorization.AuthorizationService.Create;
+import io.ontomato.dataengine.service.authorization.AuthorizationPolicies;
 import io.ontomato.dataengine.service.authorization.AuthorizationService.Management;
 import io.ontomato.dataengine.service.authorization.AuthorizationService.SubjectContext;
 import io.ontomato.dataengine.service.authorization.AuthorizationTypes.Kind;
+import io.ontomato.dataengine.service.authorization.AuthorizationTypes.ObjectTarget;
 import io.ontomato.dataengine.service.authorization.AuthorizationTypes.Verb;
 import io.ontomato.dataengine.service.authorization.CapabilityDefinitions;
 import io.ontomato.dataengine.service.authorization.ManagementOperations;
 import io.ontomato.dataengine.service.identity.UserCredentials;
 import java.time.Instant;
 import java.time.ZoneId;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
@@ -42,6 +45,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 @RequiredArgsConstructor
 public class PlatformTasks {
   public static final String CHANGE = "trigger.lifecycle.change";
+  static final String AGENT_TARGET_KIND = "agent";
+  static final String AGENT_APP_ID = "agents";
 
   @org.springframework.stereotype.Component
   static final class Operations implements ManagementOperations.Contributor {
@@ -61,6 +66,9 @@ public class PlatformTasks {
 
   @Autowired(required = false)
   private TriggerSourceSecrets sourceSecrets;
+
+  @Autowired(required = false)
+  private AuthorizationPolicies authorizationPolicies;
 
   @Value("${SCHEDULE_TIMEZONE:}")
   private String configuredZone;
@@ -249,8 +257,15 @@ public class PlatformTasks {
     return panelRows(subject, tasks);
   }
 
+  static String panelTargetKind(TaskDefinition task) {
+    return task.application() && AGENT_APP_ID.equals(task.appId()) ? AGENT_TARGET_KIND : task.targetKind();
+  }
+
   private static boolean matchesScope(TaskDefinition task, String scope) {
-    return scope == null || scope.isEmpty() || scope.equals(task.targetKind()) || scope.equals(task.appId());
+    if (scope == null || scope.isEmpty()) return true;
+    if (AGENT_TARGET_KIND.equals(scope)) return AGENT_TARGET_KIND.equals(panelTargetKind(task));
+    if ("application".equals(scope)) return "application".equals(panelTargetKind(task));
+    return scope.equals(task.targetKind()) || scope.equals(task.appId());
   }
 
   private static boolean matchesWorkspace(Trigger task, String workspace, String selectedTask, String agentId) {
@@ -288,7 +303,7 @@ public class PlatformTasks {
             "count", groups.getOrDefault(key, 0L)));
       return result;
     }
-    var groups = tasks.stream().filter(task -> runs.containsKey(task.id())).map(task -> task.definition().targetKind())
+    var groups = tasks.stream().filter(task -> runs.containsKey(task.id())).map(task -> panelTargetKind(task.definition()))
         .collect(Collectors.groupingBy(Function.identity(), Collectors.counting()));
     result.add(object("key", "", "label", label.apply("platformSchedules.panelFields.allApplications"),
         "count", runs.size()));
@@ -298,10 +313,11 @@ public class PlatformTasks {
   }
 
   static List<TargetKindLabel> targetKindLabels(Function<String, String> label) {
-    return List.of(new TargetKindLabel("application", label.apply("platformSchedules.targetKind.application")),
+    return List.of(
+        new TargetKindLabel(AGENT_TARGET_KIND, label.apply("platformSchedules.targetKind.agent")),
+        new TargetKindLabel("application", label.apply("platformSchedules.targetKind.application")),
         new TargetKindLabel("action", label.apply("Trigger.effect.action")),
-        new TargetKindLabel("workflow", label.apply("platformSchedules.targetKind.workflow")),
-        new TargetKindLabel("agentMailbox", "Agent"));
+        new TargetKindLabel("workflow", label.apply("platformSchedules.targetKind.workflow")));
   }
 
   private List<Trigger> readable(SubjectContext subject, String app, String kind, String status) {
@@ -443,7 +459,7 @@ public class PlatformTasks {
   public Created create(UUID key, JsonNode input, String locale, boolean enabled) {
     var user = current();
     var subject = definitions.subject(user);
-    definitions.require(subject, new Create(Kind.TRIGGER));
+    definitions.require(subject, ObjectSave.request(Kind.TRIGGER));
     var definition = TaskDefinition.input(input, zone(), false);
     String id = key.toString();
     String executor = executorId(input, user.getId());
@@ -479,6 +495,7 @@ public class PlatformTasks {
 
   public JsonNode update(String id, JsonNode input, String locale) {
     var user = current();
+    definitions.require(definitions.subject(user), ObjectSave.request(Kind.TRIGGER));
     var old = accessible(id, user, Verb.EDIT, false);
     long expected = revision(input);
     checkRevision(old, expected);
@@ -552,6 +569,9 @@ public class PlatformTasks {
       checkRevision(task, expected);
       requireIdle(id);
       store.jdbc().update("DELETE FROM trigger_def WHERE id=?", id);
+      if (authorizationPolicies != null && task.domain() != null && !task.domain().isBlank()) {
+        authorizationPolicies.retireObject(new ObjectTarget(task.domain(), Kind.TRIGGER, id));
+      }
     });
   }
 
@@ -800,17 +820,19 @@ public class PlatformTasks {
     return new RunPage(selected, rows.size() > limit ? selected.getLast().id().toString() : null);
   }
 
-  Object panelRunRecords(SubjectContext subject, String id, String cursor, Function<String, String> labels) {
+  Object panelRunRecords(SubjectContext subject, String id, String cursor, Function<String, String> labels,
+      Function<Collection<String>, Map<String, String>> principalNames) {
     var task = accessible(id, subject, Verb.USE, false);
     var member = subject.identity().userId();
     var page = runPage(task, member, cursor, 20);
-    return new TriggerRunRecords(labels).page(page.runs(), page.nextCursor(), member);
+    return new TriggerRunRecords(labels, principalNames).page(page.runs(), page.nextCursor(), member);
   }
 
-  Object panelRunRecord(SubjectContext subject, String id, UUID runId, Function<String, String> labels) {
+  Object panelRunRecord(SubjectContext subject, String id, UUID runId, Function<String, String> labels,
+      Function<Collection<String>, Map<String, String>> principalNames) {
     var task = accessible(id, subject, Verb.USE, false);
     var member = subject.identity().userId();
-    var records = new TriggerRunRecords(labels);
+    var records = new TriggerRunRecords(labels, principalNames);
     if (runId != null) return records.detail(run(task, runId, member), member, null);
     var page = runPage(task, member, null, 1);
     var pause = pauseView(task, member);

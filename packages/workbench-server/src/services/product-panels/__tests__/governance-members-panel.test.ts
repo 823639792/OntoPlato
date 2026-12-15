@@ -55,7 +55,7 @@ describe("governance members built-in panels", () => {
       "../type-table"
     );
     const { checkBuiltinPanelSource } = await import(
-      path.resolve(REPO_ROOT, "skills/en/ontoplato-app-builder/scripts/panel-check.mjs")
+      path.resolve(REPO_ROOT, "skills/en/ontoplato-panel-builder/scripts/panel-check.mjs")
     );
     const typeMap = platformTypeEntries();
     const draftReadOperationIds = [...typeMap.values()].flatMap(({ operations = [] }) =>

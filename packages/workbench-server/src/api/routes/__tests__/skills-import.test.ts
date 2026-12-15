@@ -1,10 +1,14 @@
 import express from "express";
 import { createServer } from "node:http";
 import { expect, it, vi } from "vitest";
+import { InvalidSkillPackageError } from "../../../core/skills/manifest";
 import { HttpError } from "../../../utils/errors";
 import router from "../skills";
 
-vi.mock("../../../i18n", () => ({ t: (key: string) => key, tApp: (key: string) => key }));
+vi.mock("../../../i18n", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../../i18n")>();
+  return { ...actual, t: (key: string) => key, tApp: (key: string) => key };
+});
 
 vi.mock("../../../services/assistant/definitions", () => ({ filterReadableAgentDefinitions: vi.fn() }));
 const mocks = vi.hoisted(() => ({
@@ -18,9 +22,9 @@ vi.mock("../../../services/skills/skill-manager", () => ({
   skillManager: mocks,
 }));
 
-async function withSkillsRouter(run: (baseUrl: string) => Promise<void>) {
+async function withSkillsRouter(run: (baseUrl: string) => Promise<void>, locale = "en") {
   const app = express();
-  app.use((req, _res, next) => { Object.assign(req, { domainId: "test-domain" }); next(); });
+  app.use((req, _res, next) => { Object.assign(req, { domainId: "test-domain", locale }); next(); });
   app.use(router);
   const server = createServer(app);
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -40,6 +44,29 @@ it("returns the conflicting skill ID through the import HTTP boundary", async ()
     expect(response.status).toBe(409);
     expect(await response.json()).toMatchObject({ success: false, error: { code: "SKILL_EXISTS", params: { skillId: "example" } } });
   });
+});
+
+it("localizes InvalidSkillPackageError in the request locale through the import HTTP boundary", async () => {
+  mocks.importSkill.mockRejectedValueOnce(
+    new InvalidSkillPackageError('File "extra.txt" is outside the skill directory "demo"', {
+      key: "panels.skill.invalidReason.fileOutsideSkillDir",
+      params: { path: "extra.txt", directory: "demo" },
+    }),
+  );
+  await withSkillsRouter(async (baseUrl) => {
+    const body = new FormData();
+    body.append("file", new Blob(["fixture"]), "skill.zip");
+    const response = await fetch(`${baseUrl}/import`, { method: "POST", body });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({
+      success: false,
+      error: {
+        code: "INVALID_SKILL_PACKAGE",
+        message: "这个文件不是有效的技能包：文件「extra.txt」位于技能目录「demo」之外。",
+        params: { path: "extra.txt", directory: "demo" },
+      },
+    });
+  }, "zh-CN");
 });
 
 it("returns text and binary previews and downloads raw bytes on /:id/file", async () => {

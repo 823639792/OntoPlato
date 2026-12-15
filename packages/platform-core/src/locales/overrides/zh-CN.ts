@@ -2,8 +2,10 @@
 export default {
   conversationResults: {
     "dashboard": "生成看板",
+    "ppt": "制作 PPT",
     "pdf": "下载 PDF",
     "dashboardName": "分析看板",
+    "pptRequest": "请先重新读取当前 ontoplato-report 技能，按最新制作流程重新生成这份报告的 PowerPoint。即使已有 PPT 也请重新生成，保留原有证据和分析范围，返回新生成的 .pptx 文件链接。报告：{source}",
     "dashboardSaved": "已保存到仪表盘，可在仪表盘页面查看。",
     "dashboardSavedWithoutSomeCharts": "仪表盘已保存。未绑定数据源的图表未加入。",
     "openDashboardFailed": "仪表盘已保存，但打开失败，请前往仪表盘页面查看。",
@@ -286,11 +288,11 @@ export default {
     "effectivePermissionsSharedData": "共享数据",
     "effectivePermissionsSharedDataHint": "通过组织和岗位授权共享给该成员的数据范围。",
     "effectivePermissionsEntryAndObject": "入口和对象权限",
-    "effectivePermissionsManagementGroups": "接口权限",
-    "effectivePermissionsGroupCount": "{count} 个功能组",
+    "effectivePermissionsManagementOperations": "接口权限",
+    "effectivePermissionsOperationCount": "{count} 项接口操作",
     "effectivePermissionsExpand": "展开",
     "effectivePermissionsCollapse": "收起",
-    "effectivePermissionsSearchGroups": "搜索功能组",
+    "effectivePermissionsSearchOperations": "搜索接口操作",
     "effectivePermissionsNone": "无",
     "effectivePermissionsAll": "全部",
     "effectivePermissionsAllRows": "全部行",
@@ -606,6 +608,7 @@ export default {
           "skills": "为智能体选定的技能引用。",
           "classNames": "配置的数据范围包含的本体类名。",
           "enabledMcpServiceIds": "为智能体启用的 MCP 服务 ID。",
+          "starterPrompts": "在整页空对话中展示的起手建议列表。",
           "executionUserId": "自动化无人值守场景的默认执行用户 ID，为空时不指定；有登录用户在场时始终继承该登录用户的权限。",
           "sortOrder": "定义在智能体列表中的排序位置。"
         }

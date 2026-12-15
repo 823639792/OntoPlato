@@ -1,5 +1,25 @@
 [
   {
+    "key": "Episteme.errors.EPISTEME_DOCUMENT_DELETED",
+    "value": "The document was deleted. Restore it from the recycle bin first"
+  },
+  {
+    "key": "Episteme.errors.EPISTEME_DOCUMENT_PROCESSING",
+    "value": "Document processing is still running. Wait for completion or cancel the task before retrying"
+  },
+  {
+    "key": "Episteme.errors.EPISTEME_TASK_STATUS_UNAVAILABLE",
+    "value": "Cannot verify document task status. Deletion is blocked; try again later"
+  },
+  {
+    "key": "Episteme.errors.EPISTEME_DEFAULT_SPACE_PROTECTED",
+    "value": "La knowledge base personale predefinita non può essere eliminata"
+  },
+  {
+    "key": "Episteme.errors.EPISTEME_SPACE_REVISION_CHANGED",
+    "value": "Questo spazio è stato modificato. Aggiorna la pagina e riprova"
+  },
+  {
     "key": "panels.modelSettings.modelCount",
     "value": "{count} modelli"
   },
@@ -122,10 +142,6 @@
   {
     "key": "panels.modelSettings.fields.defaultRole",
     "value": "Ruolo predefinito"
-  },
-  {
-    "key": "panels.agentDefinition.actionCreationName",
-    "value": "Creazione di Action tramite conversazione"
   },
   {
     "key": "panels.agentDefinition.actionName",
@@ -1720,6 +1736,14 @@
     "value": "Array di ore"
   },
   {
+    "key": "PanelForm.parameter.type.object",
+    "value": "Oggetto"
+  },
+  {
+    "key": "PanelForm.parameter.type.objectArray",
+    "value": "Array di oggetti"
+  },
+  {
     "key": "PanelForm.parameter.type.file",
     "value": "File"
   },
@@ -1858,14 +1882,6 @@
   {
     "key": "OntologyAgent.governance.description",
     "value": "Esaminare le conoscenze aziendali e salvare i suggerimenti"
-  },
-  {
-    "key": "OntologyAgent.action.name",
-    "value": "Creazione di un’azione"
-  },
-  {
-    "key": "OntologyAgent.action.description",
-    "value": "Descrivi in una conversazione un’azione di scrittura. L’agente la prepara e la verifica."
   },
   {
     "key": "OntologyAgent.useDenied",
@@ -2226,6 +2242,10 @@
   {
     "key": "platformSchedules.panelFields.allApplications",
     "value": "Tutte"
+  },
+  {
+    "key": "platformSchedules.targetKind.agent",
+    "value": "Agente"
   },
   {
     "key": "platformSchedules.targetKind.application",
@@ -2894,6 +2914,50 @@
   {
     "key": "PanelForm.error.valueTooLong",
     "value": "Può contenere al massimo {max} caratteri."
+  },
+  {
+    "key": "PanelForm.error.parameterType.unsupported",
+    "value": "Tipo di parametro non supportato."
+  },
+  {
+    "key": "PanelForm.error.parameterValue.required",
+    "value": "È richiesto un valore per il parametro."
+  },
+  {
+    "key": "PanelForm.error.parameterValue.string",
+    "value": "Deve essere una stringa."
+  },
+  {
+    "key": "PanelForm.error.parameterValue.number",
+    "value": "Deve essere un numero."
+  },
+  {
+    "key": "PanelForm.error.parameterValue.time",
+    "value": "Deve essere una stringa di ora."
+  },
+  {
+    "key": "PanelForm.error.parameterValue.stringArray",
+    "value": "Deve essere un array di stringhe."
+  },
+  {
+    "key": "PanelForm.error.parameterValue.numberArray",
+    "value": "Deve essere un array di numeri."
+  },
+  {
+    "key": "PanelForm.error.parameterValue.timeArray",
+    "value": "Deve essere un array di ore."
+  },
+  {
+    "key": "PanelForm.error.parameterValue.object",
+    "value": "Deve essere un oggetto JSON."
+  },
+  {
+    "key": "PanelForm.error.parameterValue.objectArray",
+    "value": "Deve essere un array JSON di oggetti."
+  },
+  {
+    "key": "PanelForm.error.parameterValue.file",
+    "value": "Deve essere un oggetto file."
   },
   {
     "key": "Action.trialMissingSampleData",

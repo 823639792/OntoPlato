@@ -7,6 +7,7 @@ import { panelFileInputSchema } from "@ontomato/contracts/panel-upload";
 import { AGENT_DEFINITION, DELETE_SKILL, DOWNLOAD_SKILL_FILE, EXPORT_SKILL, IMPORT_SKILL, SKILL } from "@ontomato/contracts/platform-object-types";
 import type { SkillWriteRestriction } from "@ontomato/contracts/skills";
 import { workbenchManagement } from "@ontomato/contracts/workbench-management";
+import { formatInvalidSkillPackageMessage } from "../../core/skills/error-message";
 import { InvalidSkillPackageError } from "../../core/skills/manifest";
 import { skillWriteRestriction } from "../../core/skills/types";
 import { HttpError } from "../../utils/errors";
@@ -134,10 +135,11 @@ function writeRefusal(error: HttpError, locale: string | undefined, defaultCode:
   };
 }
 
-function importRefusal(error: HttpError, { executor: { credentials: { locale } } }: PanelOperationHost) {
+function importRefusal(error: HttpError, host: PanelOperationHost) {
+  const locale = host.locale ?? host.executor.credentials.locale;
   if (error.code === "INVALID_SKILL_PACKAGE") return {
     kind: "refusal" as const, code: error.code,
-    message: text(locale, "panels.skill.invalidPackage", { reason: error.message }),
+    message: error.message,
   };
   if (error.code === "SKILL_EXISTS") {
     const { skillId } = error.details as { skillId: string };
@@ -146,6 +148,14 @@ function importRefusal(error: HttpError, { executor: { credentials: { locale } }
       message: text(locale, "panels.skill.importExists", { skill: skillId }),
     };
   }
+  if (error.code === "SKILL_NAME_UNAVAILABLE") return {
+    kind: "refusal" as const, code: error.code,
+    message: text(locale, "panels.skill.nameUnavailable"),
+  };
+  if (error.code === "SKILL_CONFLICT") return {
+    kind: "refusal" as const, code: error.code,
+    message: text(locale, "panels.skill.importConflict"),
+  };
   return writeRefusal(error, locale, "SKILL_IMPORT_REFUSED");
 }
 
@@ -168,16 +178,18 @@ export const skillOperations: readonly PanelServerOperation[] = [
       return runWithHttpRefusal(async () => {
         const { owner, credentials } = host.executor;
         const { file, overwrite } = input as ImportedSkillInput;
+        const locale = host.locale ?? credentials.locale;
         const manager = await loadSkillManager();
         let data: z.infer<typeof importResult>;
         try {
           const { id, title } = await manager.importSkill(owner.domainId, file.bytes, credentials, overwrite === true, owner.userId);
           data = importResult.parse({ id, title });
         } catch (error) {
-          if (error instanceof InvalidSkillPackageError) throw new HttpError(error.status, error.message, error.code);
+          if (error instanceof InvalidSkillPackageError) {
+            throw new HttpError(error.status, formatInvalidSkillPackageMessage(error, locale), error.code);
+          }
           throw error;
         }
-        const locale = host.locale ?? credentials.locale;
         return {
           kind: "success",
           data,

@@ -40,7 +40,7 @@ OntoPlato 是本体平台：它描述一个业务领域，并用这套共同语�
 - **业务知识维护**：新增、编辑、审核、删除或提交业务知识，请使用 `ontoplato-knowledge-governance`（治理读写）或 `ontoplato-knowledge-submit`（平台会话内提交）。
 - **问数与查询核对**：用自然语言问数验证模型，请使用 `ontoplato-analyst`；直接执行本体 DSL 或探查类/字段取值，请使用 `ontoplato-query`。
 - **动作与指标开发**：开发 Action、MetricView 函数包，请使用 `ontoplato-capability-builder`。
-- **应用装配 / 权限 / 适配器开发**：分别见 `ontoplato-app-builder`、`ontoplato-permission`、`ontoplato-adapter-builder`。
+- **应用装配 / 面板编写 / 权限 / 适配器开发**：分别见 `ontoplato-app-builder`、`ontoplato-panel-builder`、`ontoplato-permission`、`ontoplato-adapter-builder`。
 
 ## 连接方式与前置条件
 
@@ -238,7 +238,6 @@ JDBC URL 不要带 `serverTimezone=Asia/Shanghai` 这类地区化参数。
 | 类的 `name` | SQL 表名或 Elasticsearch/OpenSearch 索引名。ontomap 内部按完整字符串匹配类名；仅当保存的名字本身不含 `/` 时才接受多写一个前导 `/`。关系型适配器将其原样、不加引号地拼进 `FROM`/`JOIN`，不补 schema 前缀也不改大小写（schema 写在 JDBC URL 中，如 PostgreSQL 的 `currentSchema`）。Elasticsearch/OpenSearch 由它推导物理索引：去首尾空白、转小写、`/` 与 `a-z0-9_-` 以外的每个字符改为 `_`，若以 `-`、`_`、`+` 或 `.` 开头则加前缀 `i`；仅名字等于该推导结果的现有索引可被访问。 |
 | 类的 `showName` | 显示名，供界面和问题拆分子图展示；不是 SQL 表名，也不替代类描述。 |
 | 类的 `desc` | 提示词中的类描述，用业务语言写清含义、单位与口径。 |
-| `inStarChart` | **星图已退役**，现无任何运行时路径读取该字段；`get-ontomap` 仍会原样保存并返回，省略或填 `false`/`true` 均不影响功能。 |
 | 属性的 `name` | SQL 列名或搜索文档字段名。关系型适配器按 `alias.column` 原样不加引号拼接，匹配规则与类名一致。 |
 | 属性的 `showName` | 属性显示名，随 ontomap 保存和返回；schema 文本与 SQL 使用 `name` 和 `desc`。 |
 | 属性的 `desc` | 模型读取的字段说明，用业务语言写清含义、单位和枚举取值。 |

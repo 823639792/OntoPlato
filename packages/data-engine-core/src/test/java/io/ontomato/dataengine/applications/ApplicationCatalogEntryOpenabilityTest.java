@@ -11,16 +11,24 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.when;
 
+import com.alibaba.fastjson2.JSON;
 import com.alibaba.fastjson2.JSONObject;
 import io.ontomato.dataengine.productstorage.PanelLookup;
 import io.ontomato.dataengine.productstorage.PanelLookup.PanelFacts;
+import io.ontomato.dataengine.service.BuiltinProductIds;
 import io.ontomato.dataengine.service.QueryAccessService;
 import io.ontomato.dataengine.service.authorization.AuthorizationService;
 import io.ontomato.dataengine.service.authorization.AuthorizationService.ObjectVisibilityRange;
 import io.ontomato.dataengine.service.authorization.AuthorizationService.SubjectContext;
 import io.ontomato.dataengine.service.authorization.AuthorizationService.VerifiedIdentity;
+import io.ontomato.dataengine.service.authorization.AuthorizationSubjects;
 import io.ontomato.dataengine.service.authorization.AuthorizationTypes.Kind;
+import io.ontomato.dataengine.service.authorization.AuthorizationTypes.RoleResolution;
 import io.ontomato.dataengine.service.authorization.AuthorizationTypes.Verb;
+import io.ontomato.dataengine.service.authorization.JdbcAuthorizationStore;
+import io.ontomato.dataengine.service.authorization.ManagementOperations;
+import io.ontomato.dataengine.service.sys.UserPermissionSvc;
+import io.ontomato.dataengine.service.sys.impl.MemberCapabilityGrantLookup;
 import io.ontomato.dataengine.service.identity.SaTokenIdentityService;
 import io.ontomato.dataengine.service.sys.impl.MemberPrincipalDirectory;
 import java.util.HashMap;
@@ -38,6 +46,36 @@ class ApplicationCatalogEntryOpenabilityTest {
     private static final String READER = "reader";
 
     @Test
+    void diagnosisEntryOpensWithItsDependencyRootsAndRequiresTheDefaultFrame() throws Exception {
+        ApplicationCatalog.Builtin operations;
+        try (var source = getClass().getResourceAsStream("/applications/operations.json")) {
+            operations = JSON.parseObject(source, ApplicationCatalog.Builtin.class);
+        }
+        var uses = operations.declaration().panelUses();
+        var app = JSONObject.of("id", operations.id(), "kind", operations.kind(), "entry", operations.entry(),
+                "names", operations.declaration().names(), "groups", operations.declaration().groups(),
+                "panelUses", uses, "panelSettings", new JSONObject());
+        var frame = ApplicationCatalog.DEFAULT_FRAME_PANEL_ID;
+        var conversation = BuiltinProductIds.PLATFORM_CONVERSATION_PANEL_ID;
+        var available = Map.of(frame, new PanelFacts(frame, null, null),
+                conversation, new PanelFacts(conversation, null, null));
+        var entryId = "operations/ops-diagnosis";
+        var roots = ApplicationEntryEvents.roots(app, uses).get(entryId);
+        assertEquals(List.of(frame, conversation), roots.panelIds());
+
+        var catalog = catalogWithEntries(List.of(app), available,
+                new ObjectVisibilityRange(READER, Set.copyOf(roots.panelIds()), false), Set.of(entryId));
+        var open = catalog.admitOpenableEntry("operations", "ops-diagnosis", subjectOf(READER));
+        assertTrue(open.allowed());
+
+        var withoutFrame = catalogWithEntries(List.of(app), available,
+                new ObjectVisibilityRange(READER, Set.of(conversation), false), Set.of(entryId));
+        var refused = withoutFrame.admitOpenableEntry("operations", "ops-diagnosis", subjectOf(READER));
+        assertFalse(refused.allowed());
+        assertEquals("OBJECT_FORBIDDEN", refused.code());
+    }
+
+    @Test
     void framePanelForbiddenExcludesAppFromNavigationViewMenuAndOpen() {
         var list = panelUse("list", "panel-list", "/applications/app-demo/list", "main");
         var app = domainApp("app-demo", "frame-custom", List.of(list),
@@ -48,7 +86,7 @@ class ApplicationCatalogEntryOpenabilityTest {
                 "frame-custom", new PanelFacts("frame-custom", DOMAIN, "author"),
                 "panel-list", new PanelFacts("panel-list", DOMAIN, "author")
             ),
-            new ObjectVisibilityRange(true, READER, Set.of("panel-list"), false)
+            new ObjectVisibilityRange(READER, Set.of("panel-list"), false)
         );
         var user = new QueryAccessService.GrantUser(READER, DOMAIN);
         var subject = subjectOf(READER);
@@ -73,7 +111,7 @@ class ApplicationCatalogEntryOpenabilityTest {
         var catalog = catalogWith(
             List.of(app),
             Map.of("panel-list", new PanelFacts("panel-list", DOMAIN, "author")),
-            new ObjectVisibilityRange(true, READER, Set.of("frame-deleted", "panel-list"), false)
+            new ObjectVisibilityRange(READER, Set.of("frame-deleted", "panel-list"), false)
         );
         var user = new QueryAccessService.GrantUser(READER, DOMAIN);
         var subject = subjectOf(READER);
@@ -103,7 +141,7 @@ class ApplicationCatalogEntryOpenabilityTest {
                 "panel-open", new PanelFacts("panel-open", DOMAIN, READER),
                 "panel-secret", new PanelFacts("panel-secret", DOMAIN, "author")
             ),
-            new ObjectVisibilityRange(true, READER, Set.of("frame-ok"), false)
+            new ObjectVisibilityRange(READER, Set.of("frame-ok"), false)
         );
         var user = new QueryAccessService.GrantUser(READER, DOMAIN);
         var subject = subjectOf(READER);
@@ -144,7 +182,7 @@ class ApplicationCatalogEntryOpenabilityTest {
         var catalog = catalogWith(
             List.of(linkApp),
             Map.of(),
-            new ObjectVisibilityRange(false, null, Set.of(), false)
+            new ObjectVisibilityRange(null, Set.of(), false)
         );
         var user = new QueryAccessService.GrantUser(READER, DOMAIN);
         var nav = catalog.visible(user);
@@ -163,7 +201,7 @@ class ApplicationCatalogEntryOpenabilityTest {
             "frame-ok", new PanelFacts("frame-ok", DOMAIN, "author"),
             "panel-list", new PanelFacts("panel-list", DOMAIN, "author"),
             "panel-detail", new PanelFacts("panel-detail", DOMAIN, "author"));
-        var panelRange = new ObjectVisibilityRange(true, READER, Set.of("frame-ok", "panel-list", "panel-detail"), false);
+        var panelRange = new ObjectVisibilityRange(READER, Set.of("frame-ok", "panel-list", "panel-detail"), false);
         var user = new QueryAccessService.GrantUser(READER, DOMAIN);
         var subject = subjectOf(READER);
 
@@ -215,7 +253,7 @@ class ApplicationCatalogEntryOpenabilityTest {
                 "panel-custom-ok", new PanelFacts("panel-custom-ok", DOMAIN, "author"),
                 "panel-custom-forbidden", new PanelFacts("panel-custom-forbidden", DOMAIN, "author")
             ),
-            new ObjectVisibilityRange(true, READER, Set.of("frame-ok", "panel-default-home", "panel-custom-ok"), false)
+            new ObjectVisibilityRange(READER, Set.of("frame-ok", "panel-default-home", "panel-custom-ok"), false)
         );
         var subject = subjectOf(READER);
 
@@ -228,6 +266,106 @@ class ApplicationCatalogEntryOpenabilityTest {
         assertFalse(missing.allowed());
         assertTrue(missing.unavailable());
         assertEquals("PRODUCT_UNAVAILABLE", missing.code());
+    }
+
+    @Test
+    void authorsAndCoauthorsEnterAllEntriesOfTheirPrivateAppWhileOtherMembersAreDenied() {
+        var main = panelUse("main", "panel-shared", "/applications/app-private/main", "main");
+        var detail = new ApplicationPanelUse("detail", "detail", "panel-author-only", "/applications/app-private/detail",
+                null, Map.of("en", "Detail"), null, null, null, null, null, null, false);
+        var group = new ApplicationCatalog.Group("main", Map.of("en", "Main"), 1);
+        var app = domainApp("app-private", ApplicationCatalog.DEFAULT_FRAME_PANEL_ID, List.of(main, detail), List.of(group));
+        app.put("ownerUserId", "author-a");
+        app.put("coauthorIds", List.of("coauthor-b"));
+
+        var panels = Map.of(
+                ApplicationCatalog.DEFAULT_FRAME_PANEL_ID, new PanelFacts(ApplicationCatalog.DEFAULT_FRAME_PANEL_ID, null, null),
+                "panel-shared", new PanelFacts("panel-shared", DOMAIN, "author-a"),
+                "panel-author-only", new PanelFacts("panel-author-only", DOMAIN, "author-a"));
+
+        var subjects = mock(AuthorizationSubjects.class);
+        var store = mock(JdbcAuthorizationStore.class);
+        var memberPolicy = "domain-member-policy";
+        for (String userId : List.of("author-a", "coauthor-b", "member-c")) {
+            when(subjects.resolveRoles(DOMAIN, userId)).thenReturn(
+                    new RoleResolution(Set.of("domain_member"), Set.of("domain_member"), List.of(), Set.of(), Map.of(), false));
+        }
+        when(store.policies(DOMAIN, Set.of("domain_member"))).thenReturn(List.of(
+                new io.ontomato.dataengine.service.authorization.AuthorizationTypes.PolicyRef(
+                        "domain_member", memberPolicy,
+                        io.ontomato.dataengine.service.authorization.AuthorizationTypes.PolicyKind.OBJECT)));
+        // No ENTRY grants exist at all (application published with initialOpenEntryIds = []).
+        when(store.objectGrants(any(), eq(Verb.ENTER), any())).thenReturn(List.of());
+        // Domain members can use the default frame and the shared panel, but NOT panel-author-only.
+        when(store.objectKeysByVerb(DOMAIN, Kind.PANEL, Set.of(Verb.USE, Verb.EDIT), Set.of(memberPolicy)))
+                .thenReturn(Map.of(Verb.USE, Set.of(ApplicationCatalog.DEFAULT_FRAME_PANEL_ID, "panel-shared")));
+
+        var realAuthorization = new AuthorizationService(subjects, store, new ManagementOperations(List.of()),
+                mock(MemberCapabilityGrantLookup.class), mock(UserPermissionSvc.class));
+        PanelLookup lookup = (domainId, ids) -> {
+            var found = new HashMap<String, PanelFacts>();
+            for (var id : ids) {
+                var panel = panels.get(id);
+                if (panel != null && (panel.builtin() || domainId.equals(panel.domainId()))) {
+                    found.put(id, panel);
+                }
+            }
+            return found;
+        };
+        var catalog = spy(new ApplicationCatalog(
+                mock(JdbcTemplate.class), mock(TransactionTemplate.class), mock(ApplicationAccess.class),
+                "{}", mock(ApplicationIconCatalog.class), mock(SaTokenIdentityService.class),
+                mock(MemberPrincipalDirectory.class), realAuthorization, lookup));
+        doReturn(List.of(app)).when(catalog).all();
+
+        // 1. Author enters all entries (menu + non-menu detail) and uses both panels with zero policy grants.
+        var authorUser = new QueryAccessService.GrantUser("author-a", DOMAIN);
+        var authorSubject = realAuthorization.resolveSubject(
+                new VerifiedIdentity(DOMAIN, "author-a", AuthorizationService.CredentialLimit.UNRESTRICTED));
+        var authorNav = catalog.visible(authorUser);
+        assertEquals(1, authorNav.size());
+        assertEquals(List.of(main.path(), detail.path()), authorNav.getFirst().getList("entryPaths", String.class));
+        assertTrue(catalog.canEnter("app-private", authorUser));
+        assertTrue(catalog.admitOpenableEntry("app-private", "main", authorSubject).allowed());
+        assertTrue(catalog.admitOpenableEntry("app-private", "detail", authorSubject).allowed());
+        assertEquals(main, catalog.openPanelEntry(main.path(), null, null, authorSubject).getObject("use", ApplicationPanelUse.class));
+        assertEquals(detail, catalog.openPanelEntry(detail.path(), null, null, authorSubject).getObject("use", ApplicationPanelUse.class));
+        assertTrue(catalog.panelPlacementAdmissions(authorSubject).apply("app-private", "detail").decision().allowed());
+
+        // 2. Ordinary member cannot see or enter any entry.
+        var memberUser = new QueryAccessService.GrantUser("member-c", DOMAIN);
+        var memberSubject = realAuthorization.resolveSubject(
+                new VerifiedIdentity(DOMAIN, "member-c", AuthorizationService.CredentialLimit.UNRESTRICTED));
+        assertTrue(catalog.visible(memberUser).isEmpty());
+        assertFalse(catalog.canEnter("app-private", memberUser));
+        var memberDenied = catalog.admitOpenableEntry("app-private", "main", memberSubject);
+        assertFalse(memberDenied.allowed());
+        assertEquals("ENTRY_FORBIDDEN", memberDenied.code());
+        assertEquals(HttpStatus.FORBIDDEN, assertThrows(ResponseStatusException.class,
+                () -> catalog.openPanelEntry(main.path(), null, null, memberSubject)).getStatusCode());
+
+        // 3. Coauthor enters entries without any entry policy grant, while panel USE stays independently enforced.
+        var coauthorUser = new QueryAccessService.GrantUser("coauthor-b", DOMAIN);
+        var coauthorSubject = realAuthorization.resolveSubject(
+                new VerifiedIdentity(DOMAIN, "coauthor-b", AuthorizationService.CredentialLimit.UNRESTRICTED));
+        var coauthorNav = catalog.visible(coauthorUser);
+        assertEquals(1, coauthorNav.size());
+        assertEquals(List.of(main.path()), coauthorNav.getFirst().getList("entryPaths", String.class));
+        assertTrue(catalog.admitOpenableEntry("app-private", "main", coauthorSubject).allowed());
+        var coauthorPrivatePanel = catalog.admitOpenableEntry("app-private", "detail", coauthorSubject);
+        assertFalse(coauthorPrivatePanel.allowed());
+        assertEquals("OBJECT_FORBIDDEN", coauthorPrivatePanel.code());
+
+        // 4. Removing the coauthor denies entry access immediately without changing policies.
+        app.put("coauthorIds", List.of());
+        assertTrue(catalog.visible(coauthorUser).isEmpty());
+        assertEquals("ENTRY_FORBIDDEN", catalog.admitOpenableEntry("app-private", "main", coauthorSubject).code());
+
+        // 5. entryOwnerFacts returns ownership only for currently registered entries in the same domain.
+        assertEquals("author-a", catalog.entryOwnerFacts(DOMAIN, "app-private/main").ownerId());
+        assertEquals("author-a", catalog.entryOwnerFacts(DOMAIN, "app-private/detail").ownerId());
+        assertEquals(null, catalog.entryOwnerFacts(DOMAIN, "app-private/deleted"));
+        assertEquals(null, catalog.entryOwnerFacts("other-domain", "app-private/main"));
     }
 
     private static ApplicationCatalog catalogWith(

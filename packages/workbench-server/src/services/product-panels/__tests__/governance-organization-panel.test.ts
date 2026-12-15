@@ -28,7 +28,7 @@ const REQUIRED_LOCALES = ["en", "zh-CN", "zh-TW", "ja", "ar", "fr", "de", "it"] 
 describe("governance-organization built-in panel contract & packaging", () => {
   it("passes checkBuiltinPanelSource, projection expansion, reference checks, multi-locale parity, and avoids usePanelData", async () => {
     const { checkBuiltinPanelSource } = await import(
-      resolve(repoRoot, "skills/en/ontoplato-app-builder/scripts/panel-check.mjs")
+      resolve(repoRoot, "skills/en/ontoplato-panel-builder/scripts/panel-check.mjs")
     );
     const { components } = await import(resolve(repoRoot, "packages/apps-sdk/src/catalogue.ts"));
     const { platformTypeEntries } = await import(

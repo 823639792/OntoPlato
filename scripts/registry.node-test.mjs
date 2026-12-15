@@ -102,21 +102,22 @@ printf '%s\\n' "$*" >> "${logFile}"
       expectStatus,
       `expected exit ${expectStatus}, got ${result.status}\nstdout:\n${result.stdout}\nstderr:\n${result.stderr}`,
     );
-    const createdTags = (rmSafeRead(logFile))
+    const invocations = (rmSafeRead(logFile))
       .split(/\r?\n/)
       .filter(Boolean)
       .map((line) => {
-        const match = line.match(/^buildx imagetools create -t (\S+) /);
+        const match = line.match(/^buildx imagetools create -t (\S+) (.+)$/);
         assert.ok(match, `unexpected docker invocation: ${line}`);
-        return match[1];
+        return { target: match[1], sources: match[2].trim().split(/\s+/) };
       });
+    const createdTags = invocations.map((entry) => entry.target);
     const outputs = Object.fromEntries(
       rmSafeRead(outputFile)
         .split(/\r?\n/)
         .filter(Boolean)
         .map((line) => line.split("=", 2)),
     );
-    return { stdout: result.stdout, stderr: result.stderr, createdTags, outputs };
+    return { stdout: result.stdout, stderr: result.stderr, createdTags, invocations, outputs };
   }
 
   return { repo, baseSha, releaseSha, developSha, runScript };
@@ -130,7 +131,7 @@ function rmSafeRead(path) {
   }
 }
 
-test("develop pushes publish dev (never edge) and ci/** rehearsals publish only the build tag", (t) => {
+test("develop pushes publish amd64-only dev (never edge) and ci/** rehearsals publish dual-arch build tags", (t) => {
   const { developSha, runScript } = createFixtureRepo(t);
   const build = "5.0.0-dev-ci100.1-gabcdef123456";
 
@@ -140,9 +141,15 @@ test("develop pushes publish dev (never edge) and ci/** rehearsals publish only 
     checkout: developSha,
     builds: [`ontoplato-workbench=${build}`],
   });
-  assert.deepEqual(dev.createdTags, [
-    `ghcr.io/ontomato-ai/ontoplato-workbench:${build}`,
-    "ghcr.io/ontomato-ai/ontoplato-workbench:dev",
+  assert.deepEqual(dev.invocations, [
+    {
+      target: `ghcr.io/ontomato-ai/ontoplato-workbench:${build}`,
+      sources: [`ghcr.io/ontomato-ai/ontoplato-workbench:${build}-amd64`],
+    },
+    {
+      target: "ghcr.io/ontomato-ai/ontoplato-workbench:dev",
+      sources: [`ghcr.io/ontomato-ai/ontoplato-workbench:${build}`],
+    },
   ]);
   assert.ok(!dev.createdTags.some((tag) => tag.endsWith(":edge")), "develop must not publish :edge");
   assert.match(dev.stdout, new RegExp(`CI_PUBLISH_RESULT=published image=ontoplato-workbench tags=dev,${build}`));
@@ -153,7 +160,15 @@ test("develop pushes publish dev (never edge) and ci/** rehearsals publish only 
     checkout: developSha,
     builds: [`ontoplato-workbench=${build}`],
   });
-  assert.deepEqual(rehearsal.createdTags, [`ghcr.io/ontomato-ai/ontoplato-workbench:${build}`]);
+  assert.deepEqual(rehearsal.invocations, [
+    {
+      target: `ghcr.io/ontomato-ai/ontoplato-workbench:${build}`,
+      sources: [
+        `ghcr.io/ontomato-ai/ontoplato-workbench:${build}-amd64`,
+        `ghcr.io/ontomato-ai/ontoplato-workbench:${build}-arm64`,
+      ],
+    },
+  ]);
   assert.match(rehearsal.stdout, new RegExp(`CI_PUBLISH_RESULT=rehearsed image=ontoplato-workbench tags=${build}`));
 });
 
@@ -174,10 +189,22 @@ test("vX.Y.Z-rc.N tags on release/* pass guard and publish <version> + rc withou
     checkout: releaseSha,
     builds: [`ontoplato-workbench=${build}`],
   });
-  assert.deepEqual(published.createdTags, [
-    `ghcr.io/ontomato-ai/ontoplato-workbench:${build}`,
-    "ghcr.io/ontomato-ai/ontoplato-workbench:5.0.0-rc.1",
-    "ghcr.io/ontomato-ai/ontoplato-workbench:rc",
+  assert.deepEqual(published.invocations, [
+    {
+      target: `ghcr.io/ontomato-ai/ontoplato-workbench:${build}`,
+      sources: [
+        `ghcr.io/ontomato-ai/ontoplato-workbench:${build}-amd64`,
+        `ghcr.io/ontomato-ai/ontoplato-workbench:${build}-arm64`,
+      ],
+    },
+    {
+      target: "ghcr.io/ontomato-ai/ontoplato-workbench:5.0.0-rc.1",
+      sources: [`ghcr.io/ontomato-ai/ontoplato-workbench:${build}`],
+    },
+    {
+      target: "ghcr.io/ontomato-ai/ontoplato-workbench:rc",
+      sources: [`ghcr.io/ontomato-ai/ontoplato-workbench:${build}`],
+    },
   ]);
   assert.ok(!published.createdTags.some((tag) => tag.endsWith(":latest")), "rc tag must not update :latest");
   assert.ok(!published.createdTags.some((tag) => tag.endsWith(":5.0.0-rc")), "rc tag must not publish unnumbered alias");
@@ -204,10 +231,22 @@ test("vX.Y.Z release tags on main pass guard and publish <version> + latest with
     checkout: baseSha,
     builds: [`ontoplato-workbench=${build}`],
   });
-  assert.deepEqual(published.createdTags, [
-    `ghcr.io/ontomato-ai/ontoplato-workbench:${build}`,
-    "ghcr.io/ontomato-ai/ontoplato-workbench:5.0.0",
-    "ghcr.io/ontomato-ai/ontoplato-workbench:latest",
+  assert.deepEqual(published.invocations, [
+    {
+      target: `ghcr.io/ontomato-ai/ontoplato-workbench:${build}`,
+      sources: [
+        `ghcr.io/ontomato-ai/ontoplato-workbench:${build}-amd64`,
+        `ghcr.io/ontomato-ai/ontoplato-workbench:${build}-arm64`,
+      ],
+    },
+    {
+      target: "ghcr.io/ontomato-ai/ontoplato-workbench:5.0.0",
+      sources: [`ghcr.io/ontomato-ai/ontoplato-workbench:${build}`],
+    },
+    {
+      target: "ghcr.io/ontomato-ai/ontoplato-workbench:latest",
+      sources: [`ghcr.io/ontomato-ai/ontoplato-workbench:${build}`],
+    },
   ]);
   assert.ok(!published.createdTags.some((tag) => tag.endsWith(":5.0")), "formal release must not publish minor rolling tag");
   assert.match(

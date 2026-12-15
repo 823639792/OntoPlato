@@ -175,7 +175,10 @@ const pilotOwnerRead: PanelFixtureRead = async (call, owner, viewer) => {
     });
     const formFacts = {
       targetKindLabels: [
-        { key: "application", label: "应用" }, { key: "action", label: "动作" }, { key: "workflow", label: "流程" },
+        { key: "agent", label: "智能体" },
+        { key: "application", label: "应用" },
+        { key: "action", label: "动作" },
+        { key: "workflow", label: "流程" },
       ],
       frequencyValueSchema: { anyOf: [] }, draftErrors: [],
     };
@@ -226,14 +229,15 @@ const pilotOwnerRead: PanelFixtureRead = async (call, owner, viewer) => {
     if (name === "form" && key === RETRIEVAL_AGENT_ID)
       return { retriever: ownerData(await owner.get(`/ontology/ai/agent-models/${RETRIEVAL_AGENT_ID}`)), modelChoices: await modelChoices() };
     if (name === "createForm") {
-      const { decisions: [create] } = await owner.post("/authorization/objects/decide-batch", { requests: [{ create: "AGENT" }] });
-      if (!create.allowed) throw new HttpError(403, create.reason, create.code);
+      const { decisions: [save] } = await owner.post("/authorization/objects/decide-batch", { requests: [{ save: "AGENT" }] });
+      if (!save.allowed) throw new HttpError(403, save.reason, save.code);
       expect(parameters.validation).toBeUndefined();
       expect(parameters.modelSelection).toEqual({ modelId: null });
       const { canSetExecutionUser } = await owner.get("/platform/agent-execution/options");
       return {
         canSetExecutionUser,
         modelChoices: await modelChoices(),
+        knowledgeSpaceOptions: [],
         firstPublicationOptions: {
           defaultKind: "self",
           fieldLabel: "首次发布可见范围",
@@ -260,7 +264,7 @@ const pilotOwnerRead: PanelFixtureRead = async (call, owner, viewer) => {
       if (name === "form") {
         expect(parameters.validation).toBeUndefined();
         const { canSetExecutionUser } = await owner.get("/platform/agent-execution/options");
-        return { editable: edit.allowed, canSetExecutionUser, modelChoices: await modelChoices() };
+        return { editable: edit.allowed, canSetExecutionUser, modelChoices: await modelChoices(), knowledgeSpaceOptions: [] };
       }
       expect(parameters.applicationId).toBe("agents");
       return { editable: edit.allowed, ...(edit.allowed && { shared: false }), applicationName: pilotAgentApplicationName };
@@ -383,7 +387,6 @@ beforeAll(async () => {
       sortOrder: 0,
       applicationId: "agents",
       executionUserId: null,
-      modelReferenceMigrated: true,
     },
   });
   contentRoot = await mkdtemp(path.join(os.tmpdir(), "panel-pilot-"));
@@ -441,7 +444,7 @@ beforeAll(async () => {
   app.post("/authorization/objects/decide-batch", (req, res) => {
     expect(req.header("tk")).toBe("pilot-reader");
     res.json(agentObjectDecisions(req.body, request =>
-      "create" in request ? state.allowAgentCreation : request.target.domainId === "pilot" &&
+      "save" in request ? state.allowAgentCreation : request.target.domainId === "pilot" &&
         request.target.id === agentId && allowsAgentVerb(request.verb)));
   });
   app.post("/authorization/objects/read-ranges", (req, res) => {
@@ -450,13 +453,14 @@ beforeAll(async () => {
     const { kind, verbs } = req.body as { kind: string; verbs: string[] };
     if (kind === "COMPONENT") {
       expect(verbs).toEqual(["USE"]);
-      res.json({ ranges: { USE: { fixed: true, authorId: null, objectIds: [], all: false } } });
+      const objectIds = ["@ontomato/sdk:ObjectSummary", "@ontomato/sdk:MarkdownView"];
+      res.json({ ranges: { USE: { authorId: null, objectIds, all: false } } });
       return;
     }
     expect(kind).toBe("AGENT");
     res.json({ ranges: Object.fromEntries(verbs.map(verb => {
       expect(["VIEW", "EDIT", "USE"]).toContain(verb);
-      return [verb, { fixed: false, authorId: null, objectIds: allowsAgentVerb(verb) ? [agentId] : [], all: false }];
+      return [verb, { authorId: null, objectIds: allowsAgentVerb(verb) ? [agentId] : [], all: false }];
     })) });
   });
   app.post("/product-governance/service-authentication", (_req, res) => res.json({ grants: [] }));
@@ -1003,16 +1007,19 @@ it("reads back stable member keys and named data, and leaves the record intact a
     status: "ready", value: { revision: task.revision, values: { task: { title: task.title, frequency: task.frequency } } },
   });
   expect(await (await read("create", "createForm", {})).json()).toMatchObject({
-    status: "ready", value: { values: { task: { appId: "", timeZone: task.timeZone } } },
+    status: "ready", value: { values: { task: { targetKind: "agent", appId: task.appId, timeZone: task.timeZone } } },
   });
   expect(await (await read("create", "createForm", { defaultAppId: task.appId })).json()).toMatchObject({
     status: "ready", value: {
-      values: { task: { appId: task.appId } },
-      fields: expect.arrayContaining([expect.objectContaining({
-        path: "/task/appId", readOnly: false, control: {
-          kind: "select", options: expect.arrayContaining([expect.objectContaining({ value: task.appId, label: "应用名称" })]),
-        },
-      })]),
+      values: { task: { targetKind: "agent", appId: task.appId } },
+      fields: expect.arrayContaining([
+        expect.objectContaining({
+          path: "/task/targetKind", readOnly: false, control: {
+            kind: "select", options: expect.arrayContaining([expect.objectContaining({ value: "agent", label: "智能体" })]),
+          },
+        }),
+        expect.objectContaining({ path: "/agentId", readOnly: false }),
+      ]),
     },
   });
   expect(await (await read("history", "runs", { task: taskRef })).json()).toEqual({
@@ -1758,31 +1765,21 @@ it("describes the function delete with the owner's reason it is unavailable, in 
   expect(free.value.remove).not.toHaveProperty("unavailable");
 });
 
-/** Reads a MetricView result through a registered projection whose SDK component this fixture declares as its consumer. */
+/** Reads a MetricView result through a registered MetricTable projection. */
 async function withMetricProjection(
   family: string, projection: { inputs: object; params: object },
   check: (read: (inputs: object) => Promise<ReturnType<typeof productPanelReadResponseSchema.parse>>) => Promise<void>,
 ) {
-  const installed = await readFile(cataloguePath, "utf8");
-  const catalogue = appsSdkComponentCatalogSchema.parse(JSON.parse(installed));
-  await writeFile(cataloguePath, JSON.stringify({
-    ...catalogue, components: catalogue.components.map(component => component.componentId === "MetricViewData"
-      ? { ...component, data: { result: { results: ["platform:MetricView/Output"], required: true } } } : component),
-  }));
-  try {
-    const read = await ownerReadPanel(family, {
-      metric: {
-        componentId: "@ontomato/sdk:MetricViewData", inputs: projection.inputs,
-        data: { result: {
-          source: { object: { literal: { className: "platform:MetricView", primaryKey: "metric-pilot" } } },
-          read: "result", params: projection.params,
-        } },
-      },
-    });
-    await check(inputs => read("metric", "result", inputs));
-  } finally {
-    await writeFile(cataloguePath, installed);
-  }
+  const read = await ownerReadPanel(family, {
+    metric: {
+      componentId: "@ontomato/sdk:MetricTable", inputs: projection.inputs,
+      data: { result: {
+        source: { object: { literal: { className: "platform:MetricView", primaryKey: "metric-pilot" } } },
+        read: "result", params: projection.params,
+      } },
+    },
+  });
+  await check(inputs => read("metric", "result", inputs));
 }
 
 it("passes named metric parameters to the owner and reports untruncated zero rows as empty", async () => {
