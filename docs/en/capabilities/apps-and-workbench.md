@@ -32,7 +32,7 @@ Application development details and the component catalog are maintained by the 
 | Choose a base component, check supported property configs, or author panels, projections, and custom components | Follow `ontoplato-panel-builder` (`skills/en/ontoplato-panel-builder/SKILL.md`) to read the installed SDK component reference and run `panel check` |
 | Bind a query, metric, or business action to a projection on a panel | Use `ontoplato-panel-builder` (`panel type`) to discover permitted reads/operations, and `ontoplato-capability-builder` to author missing metrics or Actions |
 | Have an agent interpret or operate the live page beside a conversation | Built-in platform skill `ontoplato-page-operator` (works automatically from the current page description) |
-| Manage dashboard card layouts via CLI without a live page | `skills/en/ontoplato-dashboard/SKILL.md` in this repository |
+| Inspect dashboards, add groups or update saved card layouts and chart styles | `skills/en/ontoplato-dashboard/SKILL.md` in this repository |
 
 If `panel check` reports an unknown tag, use the file and line number to check the tag against the installed SDK catalogue and the panel's local component declarations. The legacy tag that read a MetricView directly by ID has been removed. Bind the MetricView's `result` in a projection and place that member with `<projection slot="…">`.
 
