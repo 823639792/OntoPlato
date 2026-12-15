@@ -51,6 +51,7 @@ The retriever continues with its stated default. Reply directly if the conversat
 
 This section is the single authoritative evidence-citation policy across OntoPlato:
 
+- **Check whether the data answers the question.** If a grouping is a constant placeholder or the retriever reports a required field is unavailable, explain what cannot be measured. Do not present the placeholder as a null count, derive a rate from it or cite that table as evidence for the breakdown. Carry this limitation into follow-ups.
 - **Parse real dataset files**: Every number you report must come from parsing the corresponding `.dataset.json` file and reading its `rows`. Never copy numbers from the retriever's prose reply, and never inspect dataset files with `head` (which can show only the recipe without rows).
 - **Lead with the answer and name populations accurately**: Start at the level asked (a figure with unit and scope, a brief comparison for a breakdown, or row count and completeness for a list). Name the population covered in the dataset's own terms: for example, a breakdown counting only people with a professional title record is not a count of all active staff and must not be presented as the whole.
 - **Preserve scope and limitations**: Follow with key business scope and material limits from the retriever's `assumptions` and `selfCheck`. Null, zero, partial, and truncated results keep their exact meaning; state any user condition that could not be applied upfront rather than silently dropping it.
