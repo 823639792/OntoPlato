@@ -12,12 +12,21 @@ import type { ConformanceAdapter } from "./conformance/adapter";
 import { input, platformPrompt, providerKey, providerModel, sessionFixture, startTurn, text, tool } from "./conformance/session";
 import { startUpstream } from "./conformance/upstream";
 
-const adapters = await readdir(new URL("../adapters/", import.meta.url), { withFileTypes: true });
-const descriptions = await Promise.all(adapters.filter(entry => entry.isDirectory()).map(async entry => {
+const adapters = (await readdir(new URL("../adapters/", import.meta.url), { withFileTypes: true }))
+  .filter(entry => entry.isDirectory())
+  .sort((a, b) => a.name.localeCompare(b.name));
+const descriptions = await Promise.all(adapters.map(async entry => {
   const dir = new URL(`../adapters/${entry.name}/`, import.meta.url);
-  if (!(await readdir(dir)).includes("conformance.ts")) return;
-  const { default: adapter } = await import(`../adapters/${entry.name}/conformance.ts`) as { default: ConformanceAdapter };
-  return adapter;
+  const files = await readdir(dir);
+  if (!files.includes("index.ts")) return;
+  if (!files.includes("conformance.ts")) {
+    throw new Error(`Adapter "${entry.name}" declares index.ts without conformance.ts`);
+  }
+  const mod = await import(`../adapters/${entry.name}/conformance.ts`) as { default?: ConformanceAdapter };
+  if (!mod.default) {
+    throw new Error(`Adapter ${entry.name}/conformance.ts must default-export a ConformanceAdapter`);
+  }
+  return mod.default;
 }));
 
 const answer = { kind: "answer", text: "The fixture answer" } as const;
@@ -51,8 +60,24 @@ function heldTool() {
   return { running, release, invokeTool };
 }
 
-for (const adapter of descriptions.filter(adapter => adapter !== undefined)) {
+const requireAllAdapters = Boolean(process.env.CI && process.env.CI !== "false" && process.env.CI !== "0");
+const activeDescriptions = descriptions.filter(adapter => adapter !== undefined);
+if (activeDescriptions.length === 0) {
+  throw new Error("No engine conformance adapters were discovered under packages/agent-runtime/src/adapters");
+}
+
+for (const adapter of activeDescriptions) {
   const plugin = adapter.create();
+  if (!plugin && requireAllAdapters) {
+    describe(`${adapter.name} engine conformance`, () => {
+      it("provides a runnable engine binary in CI", () => {
+        throw new Error(
+          `Conformance adapter "${adapter.name}" did not provide an engine plugin in CI; install its binary via assembly.json and set its test environment variable`,
+        );
+      });
+    });
+    continue;
+  }
   describe.skipIf(!plugin)(`${adapter.name} engine conformance`, () => {
     const limits = adapter.limitations ?? {};
     const wireName = adapter.platformToolName?.(tool.name) ?? tool.name;

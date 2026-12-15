@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { AssistantAgentDefinition } from "@ontomato/contracts/assistant-chat";
 import { AGENT_DEFINITION } from "@ontomato/contracts/panel-client-requests";
 import { RETRIEVAL_AGENT_ID } from "@ontomato/contracts/product-governance";
@@ -7,6 +7,18 @@ import { presetAgentDefinitions } from "../preset-definitions";
 import { defaultSystemPrompt } from "../prompts";
 import { panelFormDescriptionSchema } from "@ontomato/contracts/panel-projection";
 import { assistantDescription, assistantName, storedAssistantDescription, storedAssistantName } from "../labels";
+
+const engineCatalogMock = vi.hoisted(() => ({
+  readEngineCatalog: vi.fn(),
+}));
+
+vi.mock("../../../platform/agent-runtime/engine-selection", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../../platform/agent-runtime/engine-selection")>();
+  return {
+    ...actual,
+    readEngineCatalog: engineCatalogMock.readEngineCatalog,
+  };
+});
 
 vi.mock("../skills", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../skills")>();
@@ -69,6 +81,16 @@ function storedDefinition(overrides: Partial<AssistantAgentDefinition> = {}): As
 }
 
 describe("agent definition form defaultValue rules", () => {
+  beforeEach(() => {
+    engineCatalogMock.readEngineCatalog.mockResolvedValue({
+      defaultEngine: "pi",
+      engines: [
+        { id: "pi", displayName: "PI" },
+        { id: "codex", displayName: "Codex" },
+      ],
+    });
+  });
+
   it("declares only defaults the form contract admits on the create form", async () => {
     const prepared = prepareAgentDefinitionFormFromFacts(
       { target: { kind: "draft" }, changedField: null },
@@ -176,6 +198,134 @@ describe("agent definition form defaultValue rules", () => {
         .not.toBe(byPath.get("/description"));
     },
   );
+
+  it("preserves null engine while showing the runtime default display name, and flags unavailable held engines", async () => {
+    engineCatalogMock.readEngineCatalog.mockResolvedValue({
+      defaultEngine: "pi",
+      engines: [
+        { id: "pi", displayName: "PI" },
+        { id: "dsh", displayName: "DSH" },
+      ],
+    });
+    const created = await prepareAgentDefinitionFormFromFacts(
+      { target: { kind: "draft" }, changedField: null },
+      undefined,
+      owner,
+      credentials,
+    ).present(facts);
+    expect(created.values.engine).toBeNull();
+    expect(created.fields.find((field) => field.path === "/engine")).toMatchObject({
+      control: {
+        kind: "select",
+        clearable: true,
+        placeholder: "跟随运行时默认（当前：PI）",
+        options: [
+          { value: "pi", label: "PI", disabled: false },
+          { value: "dsh", label: "DSH", disabled: false },
+        ],
+      },
+    });
+
+    const storedFollowDefault = storedDefinition({ engine: null });
+    const openedFollowDefault = await prepareAgentDefinitionFormFromFacts(
+      { target: { kind: "object", objectType: AGENT_DEFINITION, primaryKey: storedFollowDefault.id }, changedField: null },
+      storedFollowDefault,
+      owner,
+      { ...credentials, locale: "en" },
+      "regular",
+    ).present(facts);
+    expect(openedFollowDefault.values.engine).toBeNull();
+    expect(openedFollowDefault.fields.find((field) => field.path === "/engine")).toMatchObject({
+      control: {
+        kind: "select",
+        clearable: true,
+        placeholder: "Follow runtime default (current: PI)",
+      },
+    });
+    const editedPromptOnly = await prepareAgentDefinitionFormFromFacts(
+      {
+        target: { kind: "object", objectType: AGENT_DEFINITION, primaryKey: storedFollowDefault.id },
+        changedField: null,
+        values: { systemPrompt: "Updated prompt" },
+      },
+      storedFollowDefault,
+      owner,
+      credentials,
+      "regular",
+    ).present(facts);
+    expect(editedPromptOnly.errors).toEqual([]);
+    expect(editedPromptOnly.values.engine).toBeNull();
+
+    engineCatalogMock.readEngineCatalog.mockResolvedValueOnce({
+      defaultEngine: "pi",
+      engines: [{ id: "dsh", displayName: "DSH" }],
+    });
+    const openedWithoutDefaultInstalled = await prepareAgentDefinitionFormFromFacts(
+      { target: { kind: "object", objectType: AGENT_DEFINITION, primaryKey: storedFollowDefault.id }, changedField: null },
+      storedFollowDefault,
+      owner,
+      credentials,
+      "regular",
+    ).present(facts);
+    expect(openedWithoutDefaultInstalled.fields.find((field) => field.path === "/engine")).toMatchObject({
+      control: {
+        kind: "select",
+        clearable: true,
+        placeholder: "跟随运行时默认",
+      },
+    });
+
+    const heldUnavailable = storedDefinition({ engine: "codex" });
+    const opened = await prepareAgentDefinitionFormFromFacts(
+      { target: { kind: "object", objectType: AGENT_DEFINITION, primaryKey: heldUnavailable.id }, changedField: null },
+      heldUnavailable,
+      owner,
+      credentials,
+      "custom",
+    ).present(facts);
+    const engineField = opened.fields.find((field) => field.path === "/engine");
+    expect(engineField?.warning).toBeTruthy();
+    expect(engineField?.control).toMatchObject({
+      kind: "select",
+      clearable: true,
+      placeholder: "跟随运行时默认（当前：PI）",
+      options: [
+        { value: "pi", label: "PI", disabled: false },
+        { value: "dsh", label: "DSH", disabled: false },
+        { value: "codex", label: "codex", disabled: true },
+      ],
+    });
+
+    const unchangedEdit = await prepareAgentDefinitionFormFromFacts(
+      {
+        target: { kind: "object", objectType: AGENT_DEFINITION, primaryKey: heldUnavailable.id },
+        changedField: null,
+        values: { name: "Renamed", engine: "codex" },
+      },
+      heldUnavailable,
+      owner,
+      credentials,
+      "custom",
+    ).present(facts);
+    expect(unchangedEdit.errors).toEqual([]);
+
+    engineCatalogMock.readEngineCatalog.mockClear();
+    const changedToUninstalled = await prepareAgentDefinitionFormFromFacts(
+      {
+        target: { kind: "object", objectType: AGENT_DEFINITION, primaryKey: heldUnavailable.id },
+        changedField: null,
+        values: { name: "Renamed", engine: "missing-engine" },
+      },
+      heldUnavailable,
+      owner,
+      credentials,
+      "custom",
+    ).present(facts);
+    expect(engineCatalogMock.readEngineCatalog).toHaveBeenCalledTimes(1);
+    expect(changedToUninstalled.errors).toEqual([
+      expect.objectContaining({ field: "/engine", code: "target_unavailable" }),
+    ]);
+  });
 
   it("keeps a reader's own text and an unchanged name as they are stored", () => {
     expect(storedAssistantName({ kind: "regular", name: "我的助手" }, "另一个名字", "zh-CN")).toBe("另一个名字");

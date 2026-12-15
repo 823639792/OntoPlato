@@ -1,4 +1,5 @@
-import { installedHarnesses } from "@ontomato/agent-runtime/adapters/installed";
+import { discoverInstalledHarnesses } from "@ontomato/agent-runtime/adapters/installed";
+import type { HarnessRegistry } from "@ontomato/agent-runtime/adapters/registry";
 import type { SessionEngineSandboxFactory } from "@ontomato/agent-runtime/session-engines";
 import { runtimeLogger } from "@ontomato/agent-runtime/logging";
 import "dotenv/config";
@@ -37,9 +38,13 @@ const hostSchema = z
     }),
   )
   .min(1);
-export async function startAgentRuntime(sandboxFactory: (store: RuntimeStore, root: string) => SessionEngineSandboxFactory) {
+export async function startAgentRuntime(
+  sandboxFactory: (store: RuntimeStore, root: string) => SessionEngineSandboxFactory,
+  engineRegistry?: HarnessRegistry,
+) {
   const hosts = hostSchema.parse(jsonSetting("AGENT_RUNTIME_HOSTS"));
   const egressPolicy = parseDeploymentEgressPolicy(process.env.SANDBOX_EGRESS_POLICY);
+  const resolvedEngines = engineRegistry ?? (await discoverInstalledHarnesses());
   const store = new RuntimeStore(
     databaseUrl(process.env),
     process.env.AGENT_RUNTIME_SCHEMA || "agent_runtime",
@@ -60,7 +65,7 @@ export async function startAgentRuntime(sandboxFactory: (store: RuntimeStore, ro
     store,
     hosts,
     root,
-    engineRegistry: installedHarnesses,
+    engineRegistry: resolvedEngines,
     openEngineSandbox: sandboxFactory(store, root),
     egressPolicy,
     modelRuntimeToken: process.env.ONTOMATO_MODEL_RUNTIME_TOKEN,
