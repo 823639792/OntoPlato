@@ -10,7 +10,7 @@ Identify the question, business change and requested stage. Look for a reusable 
 
 ## Choose the tool by task
 
-`<this-skill>` is this skill’s directory. Follow the host task and actual tool receipts. A callback URL in the sandbox does not establish access for this run.
+`<this-skill>` is this skill’s directory. Follow the host task and actual tool receipts. A callback URL in the sandbox does not establish access for this run. In hosted sessions, use Node.js to process command output as JSON and `$TMPDIR` for temporary files.
 
 - **Application building, ordinary configuration or standalone development**. Run `node <this-skill>/scripts/capability.mjs <command>`. For an exact published name, use `action get --name "Action name"` or `metric-view get --name "Metric name"` without guessing a class. Use `get <id>` for known IDs or duplicate names. Use `find <class> [question]` to discover candidates by class. Check `action context` for current helper signatures before writing an Action. See [Action commands and example](references/actions.md) or [MetricView commands and example](references/metrics.md). Stop at the draft for a draft-only request.
 - **Generation, explanation, quality review or dataset settlement explicitly assigned by the host**. Use the relevant `generation.mjs` commands and delivery format below. The host handles the result. Generation tests do not replace the formal trial of a saved Action.
@@ -21,7 +21,7 @@ Identify the question, business change and requested stage. Look for a reusable 
 
 ## Check the requested outcome
 
-Verify a draft from its save receipt. Before publishing an Action, check the current trial result and write scope using the service’s `trialStatus`, `publishBlockedReason` and `effectiveWriteClasses`. Rerun the trial when required after a change. Publication freezes the write scope. Verify requested audience access separately with `ontoplato-permission`.
+For definition lookups, answer from the fields returned by `get`. Treat explanation notes as advisory unless checked against the current schema. Before changing Action code, distinguish drafts from published definitions and choose the trial target using [Action commands](references/actions.md). For publication, use the service’s `trialStatus`, `publishBlockedReason` and `effectiveWriteClasses` for trial status and write scope. Verify audience access separately with `ontoplato-permission`.
 
 ## Authoring function packages
 
