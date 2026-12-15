@@ -25,7 +25,8 @@ export type RailEntry =
 
 /**
  * The rail, top to bottom: the platform's navigation, then the applications and the agents (the domain's defaults
- * first, the reader's own favorites after them), the builders, ontology and operations, and the settings at the foot.
+ * first, the reader's own favorites after them), the tools (the builders, then ontology and operations), and the
+ * settings at the foot.
  *
  * Applications with a fixed place come from the catalog's rail position; every other application and every agent is
  * shown only because the domain's defaults or the reader's favorites name it. A reference the reader cannot open (not in
@@ -59,7 +60,7 @@ export function railEntries(input: {
     ...fixed('top', 'top'),
     ...applications,
     ...agentRows,
-    ...fixed('builders', 'builders'),
+    ...fixed('builders', 'apps'),
     ...fixed('apps', 'apps'),
     ...fixed('bottom', 'bottom'),
   ];

@@ -27,11 +27,12 @@ it('lists the domain defaults before the reader\'s favorites, skipping what is f
     defaults: [application('schedules'), agentRef('a-2'), application('ontology'), application('gone')],
     favorites: [application('app-x'), application('schedules'), agentRef('a-1'), agentRef('a-2'), agentRef('a-disabled'), application('home')],
   });
-  expect([...new Set(entries.map(entry => entry.section))]).toEqual(['top', 'applications', 'agents', 'builders', 'apps', 'bottom']);
+  expect([...new Set(entries.map(entry => entry.section))]).toEqual(['top', 'applications', 'agents', 'apps', 'bottom']);
   // `dashboards` is named by neither, so it is not in the rail; `ontology` and `home` keep only their fixed place.
   expect(ids(entries, 'applications')).toEqual(['schedules', 'app-x']);
   expect(ids(entries, 'agents')).toEqual(['a-2', 'a-1']);
-  expect(ids(entries, 'apps')).toEqual(['ontology']);
+  // The builders and ontology and operations share one tools section, the builders first.
+  expect(ids(entries, 'apps')).toEqual(['agent-builder', 'app-builder', 'ontology']);
   expect(ids(entries, 'top')).toEqual(['home']);
   expect(entries.filter(entry => entry.personal).map(entry => entry.kind === 'application' ? entry.app.id : entry.agent.id))
     .toEqual(['app-x', 'a-1']);

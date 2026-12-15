@@ -631,8 +631,6 @@ export default {
     "featureSchedule": "مشغّلات المهام",
     "featureOntologyService": "خدمة الأنطولوجيا",
     "opensInNewTab": "يفتح في علامة تبويب جديدة",
-    "toolRead": "قراءة",
-    "toolWrite": "كتابة",
     "toolEdit": "تحرير",
     "toolBash": "تشغيل",
     "toolSkill": "مهارة",
@@ -1217,6 +1215,7 @@ export default {
     "personalLayoutReadFailed": "تعذّرت قراءة التخطيط الشخصي",
     "retry": "إعادة المحاولة",
     "customHomeUnavailable": "لوحة الصفحة الرئيسية المخصصة لم تعد متوفرة أو ليس لديك صلاحية الوصول إليها.",
+    "customHomeMountFailed": "تعذّر تحميل لوحة الصفحة الرئيسية. يمكنك استعادة مساحة العمل الافتراضية.",
     "restoreDefaultWorkspace": "استعادة مساحة العمل الافتراضية",
     "restoreDefaultWorkspaceFailed": "تعذّرت استعادة مساحة العمل الافتراضية: {reason}",
     "dashboardPicker": {

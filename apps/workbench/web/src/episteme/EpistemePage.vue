@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { KnowledgeEmptyState } from "./knowledge";
+import { PagePane } from "@ontomato/agent-shell-ui";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { useI18n } from "vue-i18n";
@@ -11,7 +12,7 @@ import { ElMessage, ElMessageBox } from "element-plus";
 import { Search, Upload, RefreshCw, Download, Pencil, Plus, X, FileText, ArrowUpRight, ChevronRight, PanelLeft, ListChecks, Trash2, RotateCcw, Database, Network, FolderInput, Scissors, Sparkles, FilePlus2, CircleMinus } from "lucide-vue-next";
 import { ObjectKnowledge, ObjectBacklinks, KnowledgeEvidence } from "./knowledge";
 import type { BusinessDefinition } from "@ontomato/contracts/business-definitions";
-import { knowledgeAnswerSchema, knowledgeChunkingSchema, knowledgeRetrievalSchema, type KnowledgeCitation, type KnowledgeBacklink } from "@ontomato/contracts/episteme";
+import { KNOWLEDGE_FILE_MAX_BYTES, KNOWLEDGE_UPLOAD_MAX_BYTES, knowledgeAnswerSchema, knowledgeChunkingSchema, knowledgeRetrievalSchema, type KnowledgeCitation, type KnowledgeBacklink } from "@ontomato/contracts/episteme";
 import KnowledgeSpaceFields, { type KnowledgeSpaceDraft } from "./KnowledgeSpaceFields.vue";
 import DocumentLinks from "./DocumentLinks.vue";
 import DocumentReviewList from "./DocumentReviewList.vue";
@@ -23,6 +24,7 @@ import KnowledgeWorkspaceNav from "./KnowledgeWorkspaceNav.vue";
 import { useKnowledgeLabels } from "./knowledge-links";
 import GovernancePanel from "./GovernancePanel.vue";
 import StructuredTable from "./StructuredTable.vue";
+import SpreadsheetSource from "./SpreadsheetSource.vue";
 import CitationExcerpt from "./CitationExcerpt.vue";
 import { MarkdownView } from "@ontomato/foundation-ui/markdown";
 import "./surface.css";
@@ -92,16 +94,18 @@ async function deleteDocument() {
   });
 }
 const selected = ref<Row | null>(null), version = ref(""), selectedPassage = ref("");
+const dialogError = ref("");
 const busy = ref(false), error = ref(""), ready = ref(false);
 const view = computed<View>(() => ["documents", "graph", "search", "terms", "objects", "governance"].includes(String(route.value.query.view)) ? route.value.query.view as View : "assistant");
 const graphRevision = ref(0);
 const isReader = computed(() => !!route.value.query.documentId && !!selected.value);
 const navOpen = ref(false), inlineCitation = ref(false);
+const citationView = ref<"side" | "full">("side");
 const conversation = ref<InstanceType<typeof KnowledgeConversation>>();
 const inquiryHistory = ref<(Row & { id: string; question: string })[]>([]), historyError = ref(""), selectedInquiry = ref("");
 const currentSpace = computed(() => spaces.value.find(item => item.id === space.value));
 const spaceTitle = computed(() => spaces.value.find(item => item.id === space.value)?.title ?? t("space"));
-const panelVisible = computed(() => isReader.value || view.value !== "assistant" || inlineCitation.value && citationOpen.value);
+const panelVisible = computed(() => !inlineCitation.value && (isReader.value || view.value !== "assistant"));
 const activeDocumentCount = computed(() => documents.value.filter(item => item.state === "active").length);
 watch([space, documents], async (_, __, onCleanup) => {
   const controller = new AbortController(); onCleanup(() => controller.abort());
@@ -145,13 +149,14 @@ async function selectInquiry(id: string) {
   conversation.value?.showRecord({ id, question: row.question, ...(result.success ? { answer: result.data } : { error: text("此历史记录缺少完整的来源信息，请重新提问获取当前依据。", "This record has no complete source context. Ask again for current evidence.") }) });
 }
 async function newInquiry() { if (!await navigate("assistant")) return; selectedInquiry.value = ""; conversation.value?.reset(); }
-async function openConversationCitation(source: KnowledgeCitation) { if (source.availability === "deleted") { ElMessage.info(text("来源文档已删除，可在回收站恢复后查看。", "The source document was deleted. Restore it from the recycle bin to view it.")); return; } inlineCitation.value = true; conversation.value?.collapse(); await showAnswerCitation(source); }
+async function openConversationCitation(source: KnowledgeCitation) { if (source.availability === "deleted") { ElMessage.info(text("来源文档已删除，可在回收站恢复后查看。", "The source document was deleted. Restore it from the recycle bin to view it.")); return; } inlineCitation.value = true; citationView.value = "side"; await showAnswerCitation(source); }
 async function closeWorkspace() { if (await navigate("assistant")) { await nextTick(); conversation.value?.focus(); } }
 const pageTitle = computed(() => isReader.value ? selected.value!.document.title : view.value === "assistant" ? t("answerMode") : t(view.value));
 const pageDescription = computed(() => isReader.value ? `${typeLabel(selected.value!.document.document_type)} · ${stateLabel(selected.value!.document.state)}` : t(({ assistant: "answerEmpty", documents: "description", graph: "graphDescription", search: "searchDescription", terms: "termsDescription", objects: "objectsDescription", governance: "governanceDescription" } as const)[view.value]));
 const currentVersion = computed(() => selected.value?.versions.find((row: Row) => row.id === version.value));
 const versions = computed<Row[]>(() => [...(selected.value?.versions ?? [])].sort((a, b) => b.version_no - a.version_no));
 const visiblePassages = computed<(Row & { id: string; text: string })[]>(() => (selected.value?.passages ?? []).filter((row: Row) => row.version_id === version.value && row.parse_revision === currentVersion.value?.parse_revision).sort((a: Row, b: Row) => a.ordinal - b.ordinal));
+const isSpreadsheetSource = computed(() => /\.xlsx?$/i.test(currentVersion.value?.filename ?? ""));
 const originalPassages = computed(() => sourcePassages(visiblePassages.value.filter(row => row.kind !== "parent")));
 const activePassage = computed(() => visiblePassages.value.find(row => row.id === selectedPassage.value));
 const passageImage = ref("");
@@ -188,6 +193,9 @@ const termQuery = ref("");
 const visibleTerms = computed(() => terms.value.filter(row => `${row.text} ${row.target_class} ${row.target_id}`.toLocaleLowerCase().includes(termQuery.value.toLocaleLowerCase())));
 const reviewedAnswers = ref<Row[]>([]);
 const query = ref(""), results = ref<Row[]>([]), searched = ref(false), advanced = ref(false);
+let searchGeneration = 0;
+let searchController: AbortController | undefined;
+function resetSearch() { searchGeneration++; searchController?.abort(); results.value = []; reviewedAnswers.value = []; searched.value = false; }
 const answerCitation = shallowRef<KnowledgeCitation>(), citationOpen = ref(false), factLoading = ref(false), factError = ref("");
 const factData = ref<{ columns: { key: string; label?: string }[]; rows: Row[] }>();
 function showPassageCitation(documentId: string, passageId: string, title?: string, versionId?: string) {
@@ -342,7 +350,12 @@ function selectAgentScope(id: string) {
 async function openAgentScope() {
   await run(async () => {
     agentOptions.value = await request("/agent-options");
-    agentScopeId.value = ""; agentScopeIds.value = space.value ? [space.value] : [];
+    const assigned = agentOptions.value.filter(agent => agent.spaceIds.includes(space.value));
+    const selectedId = agentOptions.value.some(agent => agent.id === agentScopeId.value) ? agentScopeId.value
+      : assigned.length === 1 ? assigned[0].id : agentOptions.value.length === 1 ? agentOptions.value[0].id : "";
+    agentScopeId.value = selectedId;
+    if (selectedId) selectAgentScope(selectedId);
+    else agentScopeIds.value = space.value ? [space.value] : [];
     agentScopeOpen.value = true;
   });
 }
@@ -435,6 +448,13 @@ function openReprocess() {
   const corrections = chunking.value.corrections;
   void nextTick(() => { chunking.value.corrections = corrections; baseline.value = formSnapshot(); });
 }
+async function retryProcessing() {
+  await request(`/documents/${encodeURIComponent(selected.value!.document.id)}/retry-processing`, { version_id: version.value });
+  await loadDocument(selected.value!.document.id);
+  openTaskPanel();
+  if (taskTimer) clearTimeout(taskTimer);
+  await pollTasks();
+}
 async function retryEnhancement() {
   const documentId = String(selected.value?.document.id), versionId = version.value;
   await request(`/versions/${encodeURIComponent(versionId)}/retry-enhancement`, {});
@@ -476,7 +496,7 @@ async function discardDialog() {
 }
 useUnsavedChanges({ dirty, paths: () => [route.value.path], guardSamePath: async () => !dialog.value && !linkReview.value || await discardDialog() });
 function beforeDialogClose(done: () => void) { void discardDialog().then(ok => { if (ok) done(); }); }
-function showDialog(kind: "upload" | "metadata" | "term" | "space") { dialog.value = kind; baseline.value = formSnapshot(); }
+function showDialog(kind: "upload" | "metadata" | "term" | "space") { dialogError.value = ""; dialog.value = kind; baseline.value = formSnapshot(); }
 function openSpace(row?: Row) {
   editingSpace.value = row;
   const list = (value: unknown) => typeof value === "string" ? JSON.parse(value) : value ?? [];
@@ -504,6 +524,7 @@ async function deleteSpace() {
   });
 }
 function openUpload(target = "") {
+  if (target && selected.value?.document.state === "offline") return;
   if (!canUpload.value) { ElMessage.info(text("请在可维护的来源知识空间中上传文档。", "Upload documents in a source knowledge space where you can contribute.")); return; }
   chunking.value = knowledgeChunkingSchema.parse({});
   chunkPreset.value = "";
@@ -531,8 +552,9 @@ const currentVersionError = computed(() =>
 const canPublishCurrentVersion = computed(() =>
   !!selected.value
   && !!currentVersion.value
+  && selected.value!.document.state !== "offline"
   && currentVersionState.value === "indexed"
-  && !(version.value === selected.value.document.current_version_id && selected.value.document.state === "active"),
+  && !(version.value === selected.value.document.current_version_id && selected.value!.document.state === "active"),
 );
 function headers(): Record<string, string> {
   const token = getToken(), key = getApiKey();
@@ -547,7 +569,7 @@ async function request(path: string, body?: unknown, signal?: AbortSignal) {
   if (!response.ok || data.success === false) throw new Error(data.error?.message ?? data.message ?? t("requestFailed"));
   return data;
 }
-async function run(operation: () => Promise<unknown>) { if (busy.value) return; busy.value = true; error.value = ""; try { await operation(); } catch (reason) { error.value = reason instanceof Error ? reason.message : String(reason); } finally { busy.value = false; } }
+async function run(operation: () => Promise<unknown>) { if (busy.value) return; busy.value = true; error.value = ""; if (dialog.value) dialogError.value = ""; try { await operation(); } catch (reason) { const message = reason instanceof Error ? reason.message : String(reason); if (dialog.value) dialogError.value = message; else error.value = message; } finally { busy.value = false; } }
 async function refresh() {
   graphRevision.value++;
   spaces.value = await request("/spaces");
@@ -562,8 +584,8 @@ async function refresh() {
   if (space.value) [documents.value, terms.value] = await Promise.all([request(`/documents?space_id=${encodeURIComponent(space.value)}`), request(`/terms?space_id=${encodeURIComponent(space.value)}`)]);
   else { documents.value = []; terms.value = []; }
 }
-async function changeSpace(id: string) { if (governancePanel.value && !await governancePanel.value.beforeLeave()) return; space.value = id; results.value = []; reviewedAnswers.value = []; searched.value = false; objectTarget.value = null; await router.replace({ query: { ...route.value.query, documentId: undefined, passageId: undefined, versionId: undefined, spaceId: id } }); selectedInquiry.value = ""; inquiryHistory.value = []; inlineCitation.value = false; citationOpen.value = false; await run(refresh); void loadInquiryHistory(); }
-async function navigate(id: string) { if ((dialog.value || linkReview.value) && !await discardDialog()) return false; if (governancePanel.value && !await governancePanel.value.beforeLeave()) return false; await router.push({ path: route.value.path, query: { ...(id === "assistant" ? {} : { view: id }), ...(space.value ? { spaceId: space.value } : {}) } }); inlineCitation.value = false; citationOpen.value = false; navOpen.value = false; conversation.value?.collapse(); return true; }
+async function changeSpace(id: string) { if (governancePanel.value && !await governancePanel.value.beforeLeave()) return; space.value = id; resetSearch(); objectTarget.value = null; await router.replace({ query: { ...route.value.query, documentId: undefined, passageId: undefined, versionId: undefined, spaceId: id } }); selectedInquiry.value = ""; inquiryHistory.value = []; inlineCitation.value = false; citationOpen.value = false; await run(refresh); void loadInquiryHistory(); }
+async function navigate(id: string) { if ((dialog.value || linkReview.value) && !await discardDialog()) return false; if (governancePanel.value && !await governancePanel.value.beforeLeave()) return false; error.value = ""; if (id !== "search") resetSearch(); await router.push({ path: route.value.path, query: { ...(id === "assistant" ? {} : { view: id }), ...(space.value ? { spaceId: space.value } : {}) } }); inlineCitation.value = false; citationOpen.value = false; navOpen.value = false; conversation.value?.collapse(); return true; }
 function setSelected(data: Row) {
   selected.value = data;
   pending.value = [...data.mentions.map((row: Row) => ({ ...row, kind: "mention" })), ...data.assertions.map((row: Row) => ({ ...row, kind: "assertion" }))].filter(row => ["proposed", "needs_recheck", "evidence_lost", "conflict"].includes(row.state));
@@ -593,7 +615,7 @@ watch(version, () => { if (!visiblePassages.value.some(row => row.id === selecte
 async function install() { await request("/install", {}); await refresh(); if (!spaces.value.length) { const initial = await request("/actions/save-space", { title: t("space") }); space.value = initial.id; await refresh(); } }
 function addFiles(incoming: File[]) {
   const next = [...files.value, ...incoming].filter((file, index, all) => all.findIndex(other => other.name === file.name && other.size === file.size && other.lastModified === file.lastModified) === index);
-  if (next.length > (uploadTarget.value ? 1 : 10) || next.some(file => file.size > 48 * 1024 * 1024 || !/\.(pdf|docx?|pptx?|xlsx?|md|markdown|txt|html?|png|jpe?g|tiff?|bmp|webp)$/i.test(file.name)) || next.reduce((sum, file) => sum + file.size, 0) > 64 * 1024 * 1024) { ElMessage.warning(t("invalidFiles")); return; }
+  if (next.length > (uploadTarget.value ? 1 : 10) || next.some(file => file.size > KNOWLEDGE_FILE_MAX_BYTES || !/\.(pdf|docx?|pptx?|xlsx?|md|markdown|txt|html?|png|jpe?g|tiff?|bmp|webp)$/i.test(file.name)) || next.reduce((sum, file) => sum + file.size, 0) > KNOWLEDGE_UPLOAD_MAX_BYTES) { ElMessage.warning(t("invalidFiles")); return; }
   files.value = next;
 }
 function pick(event: Event) { const input = event.target as HTMLInputElement; addFiles(Array.from(input.files ?? [])); input.value = ""; }
@@ -637,11 +659,17 @@ async function saveDialog() {
 function dates(data: DocumentFieldsValue) { return Object.fromEntries(["effective_from", "effective_to", "review_at"].filter(key => data[key as keyof DocumentFieldsValue]).map(key => [key, new Date(String(data[key as keyof DocumentFieldsValue])).toISOString()])); }
 async function search() {
   if (!query.value.trim() || !validDefinitionParameters.value) return;
-  const searchRequest = request("/search", { query: query.value.trim(), space_id: space.value, mode: retrieval.value.mode, limit: retrieval.value.topK, candidate_limit: retrieval.value.candidateLimit, rerank: retrieval.value.rerank, min_relevance: retrieval.value.minRelevance, version_scope: searchVersionScope.value, neighborhood: !!searchObjectId.value && !!searchType.value && searchNeighborhood.value, state: searchState.value, ...(searchObjectId.value ? { object_ids: [searchObjectId.value] } : {}), ...(searchDocumentType.value ? { document_type: searchDocumentType.value } : {}), ...(searchFrom.value ? { from: new Date(searchFrom.value).toISOString() } : {}), ...(searchTo.value ? { to: new Date(searchTo.value).toISOString() } : {}), ...(searchType.value ? { object_type: searchType.value } : {}), ...(searchPredicate.value ? { predicate: searchPredicate.value } : {}), ...(definition.value ? { definitionId: definition.value, parameters: definitionParameters.value } : {}) });
+  resetSearch();
+  const generation = searchGeneration;
+  const controller = new AbortController(); searchController = controller;
+  const searchRequest = request("/search", { query: query.value.trim(), space_id: space.value, mode: retrieval.value.mode, limit: retrieval.value.topK, candidate_limit: retrieval.value.candidateLimit, rerank: retrieval.value.rerank, min_relevance: retrieval.value.minRelevance, version_scope: searchVersionScope.value, neighborhood: !!searchObjectId.value && !!searchType.value && searchNeighborhood.value, state: searchState.value, ...(searchObjectId.value ? { object_ids: [searchObjectId.value] } : {}), ...(searchDocumentType.value ? { document_type: searchDocumentType.value } : {}), ...(searchFrom.value ? { from: new Date(searchFrom.value).toISOString() } : {}), ...(searchTo.value ? { to: new Date(searchTo.value).toISOString() } : {}), ...(searchType.value ? { object_type: searchType.value } : {}), ...(searchPredicate.value ? { predicate: searchPredicate.value } : {}), ...(definition.value ? { definitionId: definition.value, parameters: definitionParameters.value } : {}) }, controller.signal);
   const reviewedRequest = !searchObjectId.value && !searchType.value && !searchPredicate.value && !definition.value && !searchDocumentType.value && !searchFrom.value && !searchTo.value && searchVersionScope.value === "current" && searchState.value === "active"
-    ? request("/reviewed-answers", { space_id: space.value, query: query.value.trim() }) : [];
-  [results.value, reviewedAnswers.value] = await Promise.all([searchRequest, reviewedRequest]);
-  searched.value = true;
+    ? request("/reviewed-answers", { space_id: space.value, query: query.value.trim() }, controller.signal) : [];
+  try {
+    const [hits, answers] = await Promise.all([searchRequest, reviewedRequest]);
+    if (generation !== searchGeneration) return;
+    results.value = hits; reviewedAnswers.value = answers; searched.value = true;
+  } catch (error) { if (generation === searchGeneration) throw error; }
 }
 function reviewedCitations(row: Row): KnowledgeCitation[] {
   try {
@@ -669,8 +697,9 @@ async function feedbackResult(result: Row, helpful: boolean) {
 }
 async function review(row: Row, state: string) { await request("/actions/review", { kind: row.kind, id: row.id, document_id: selected.value!.document.id, state, ...(row.kind === "mention" ? { target_class: row.target_class, target_id: row.target_id, property_name: row.property_name || undefined } : {}) }); setSelected(await request(`/documents/${selected.value!.document.id}`)); }
 async function lifecycle(operation: string) {
+  if (operation === "reactivate" && !await confirmDanger(text("确认重新上线此文档？重新上线后，当前版本将恢复用于知识检索。", "Put this document online again? Its selected version will become available to knowledge retrieval."), text("重新上线文档", "Put document online"), { confirmButtonText: text("重新上线", "Put online"), cancelButtonText: t("cancel") })) return;
   if (operation === "offline" && !await confirmDanger(t("offlineHint"), t("offlineTitle"), { confirmButtonText: t("takeOffline"), cancelButtonText: t("cancel") })) return;
-  await request(`/actions/${operation}`, { document_id: selected.value!.document.id, version_id: version.value, revision: selected.value!.document.revision }); await refresh(); await loadDocument(selected.value!.document.id);
+  await request(`/actions/${operation === "reactivate" ? "publish" : operation}`, { document_id: selected.value!.document.id, version_id: version.value, revision: selected.value!.document.revision, ...(operation === "reactivate" ? { reactivate: true } : {}) }); await refresh(); await loadDocument(selected.value!.document.id);
 }
 async function compareVersions() { differences.value = await request(`/documents/${selected.value!.document.id}/diff?from=${encodeURIComponent(diffFrom.value)}&to=${encodeURIComponent(version.value)}`); compared.value = true; }
 async function downloadSource() { const response = await fetch(`${api}/episteme/versions/${encodeURIComponent(version.value)}/source`, { headers: headers() }); if (!response.ok) throw new Error(t("requestFailed")); const url = URL.createObjectURL(await response.blob()), link = document.createElement("a"); link.href = url; link.download = currentVersion.value?.filename ?? "document"; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000); }
@@ -679,15 +708,15 @@ let previewGeneration = 0;
 function sourceLocation(value: unknown): Row { if (typeof value === "object" && value) return value as Row; try { return JSON.parse(String(value)); } catch { return {}; } }
 const location = computed(() => sourceLocation(activePassage.value?.location));
 const sourceStyle = computed(() => { if (!Array.isArray(location.value.bbox)) return {}; const [x1, y1, x2, y2] = location.value.bbox, scale = location.value.unit === "point" ? 150 / 72 : 1; return { left: `${100 * x1 * scale / sourceWidth.value}%`, top: `${100 * y1 * scale / sourceHeight.value}%`, width: `${100 * (x2 - x1) * scale / sourceWidth.value}%`, height: `${100 * (y2 - y1) * scale / sourceHeight.value}%` }; });
-watch([version, () => location.value.page, () => !props.embedded || citationTab.value === "source"], async () => {
+watch([version, isSpreadsheetSource, () => location.value.page, () => !props.embedded || citationTab.value === "source"], async () => {
   const generation = ++previewGeneration; if (sourceUrl.value) URL.revokeObjectURL(sourceUrl.value); sourceUrl.value = ""; sourceError.value = ""; sourceLoading.value = false;
-  if (props.embedded && citationTab.value !== "source" || !version.value || !/\.(pdf|docx?|pptx?|xlsx?|png|jpe?g|tiff?|bmp|webp)$/i.test(currentVersion.value?.filename ?? "")) return;
+  if (isSpreadsheetSource.value || props.embedded && citationTab.value !== "source" || !version.value || !/\.(pdf|docx?|pptx?|xlsx?|png|jpe?g|tiff?|bmp|webp)$/i.test(currentVersion.value?.filename ?? "")) return;
   sourceLoading.value = true;
   try { const response = await fetch(`${api}/episteme/versions/${encodeURIComponent(version.value)}/source?page=${location.value.page ?? 1}`, { headers: headers() }); if (!response.ok) throw new Error(t("requestFailed")); const blob = await response.blob(); if (generation === previewGeneration) sourceUrl.value = URL.createObjectURL(blob); }
   catch (reason) { if (generation === previewGeneration) sourceError.value = String(reason); }
   finally { if (generation === previewGeneration) sourceLoading.value = false; }
 });
-onBeforeUnmount(() => { historyController?.abort(); stopped = true; if (taskTimer) clearTimeout(taskTimer); previewGeneration++; if (sourceUrl.value) URL.revokeObjectURL(sourceUrl.value); });
+onBeforeUnmount(() => { searchController?.abort(); historyController?.abort(); stopped = true; if (taskTimer) clearTimeout(taskTimer); previewGeneration++; if (sourceUrl.value) URL.revokeObjectURL(sourceUrl.value); });
 function typeLabel(value: string) { if (!value) return "—"; return ["manual", "policy", "report", "contract", "other"].includes(value) ? t(value as EpistemeTextKey) : value; }
 function stateLabel(value: string) { return ["active", "draft", "offline", "superseded"].includes(value) ? t(value as EpistemeTextKey) : value; }
 function owner(row: Row) {
@@ -713,9 +742,12 @@ const actions = computed<PlatformPageAction[]>(() => isReader.value ? [
   ...(space.value && view.value === "terms" ? [{ id: "term", label: t("addTerm"), icon: Plus, primary: true, onClick: () => openTerm() }] : []),
 ]);
 const more = computed<PlatformPageAction[]>(() => isReader.value ? [
-  { id: "version", icon: FilePlus2, label: t("newVersion"), onClick: () => openUpload(selected.value!.document.id) },
-  ...(canUpload.value ? [{ id: "reprocess", icon: Scissors, label: text("重新分段", "Reprocess chunks"), onClick: openReprocess }] : []),
-  ...(canUpload.value && ["failed", "restricted"].includes(currentVersion.value?.enhancement_state) && currentVersionState.value === "indexed"
+  ...(selected.value!.document.state === "offline" ? [{ id: "reactivate", icon: RotateCcw, label: text("重新上线", "Put online"), disabled: busy.value || currentVersionState.value !== "indexed", onClick: () => run(() => lifecycle("reactivate")) }] : []),
+  ...(canUpload.value && selected.value!.document.state !== "offline" && currentVersionState.value === "failed" ? [{ id: "retry-processing", icon: RefreshCw, label: text("重新处理", "Retry processing"), onClick: () => run(retryProcessing) }] : []),
+  { id: "version", icon: FilePlus2, label: t("newVersion"), disabled: selected.value!.document.state === "offline", onClick: () => openUpload(selected.value!.document.id) },
+  ...(canUpload.value && selected.value!.document.state !== "offline" ? [{ id: "reprocess", icon: Scissors, label: text("重新分段", "Reprocess chunks"), onClick: openReprocess }] : []),
+  ...(canUpload.value && ["failed", "restricted"].includes(currentVersion.value?.enhancement_state) && selected.value!.document.state !== "offline"
+  && currentVersionState.value === "indexed"
     ? [{ id: "retry-enhancement", icon: Sparkles, label: text("重试本体增强", "Retry ontology enrichment"), onClick: () => run(retryEnhancement) }] : []),
   { id: "move", icon: FolderInput, label: text("移动到知识空间", "Move to knowledge space"), onClick: () => { moveTarget.value = ""; moveOpen.value = true; } },
   { id: "offline", icon: CircleMinus, label: t("takeOffline"), danger: true, disabled: busy.value || selected.value!.document.state !== "active", onClick: () => run(() => lifecycle("offline")) },
@@ -764,11 +796,11 @@ watch(citationTab, async () => { await nextTick(); scrollToPassage(); });
 <template>
   <main class="episteme-frame" :class="{ 'citation-reader': embedded }"><div class="episteme">
     <button v-if="!embedded && navOpen" class="knowledge-nav-scrim" :aria-label="text('收起导航', 'Close navigation')" @click="navOpen = false" />
-    <KnowledgeWorkspaceNav v-if="!embedded" :class="{ 'nav-open': navOpen }" :spaces="spaces" :space-id="space" :active="inlineCitation ? '' : isReader && view !== 'graph' ? 'documents' : view" :history="inquiryHistory" :history-error="historyError" :selected-record="selectedInquiry" :busy="busy" @new="newInquiry" @navigate="navigate" @space="changeSpace" @create-space="openSpace()" @manage-space="openSpace(currentSpace)" @configure-agent="openAgentScope" @history="selectInquiry" @retry="loadInquiryHistory" @close="navOpen = false" />
+    <KnowledgeWorkspaceNav v-if="!embedded" :class="{ 'nav-open': navOpen }" :spaces="spaces" :space-id="space" :active="inlineCitation ? 'assistant' : isReader && view !== 'graph' ? 'documents' : view" :history="inquiryHistory" :history-error="historyError" :selected-record="selectedInquiry" :busy="busy" @new="newInquiry" @navigate="navigate" @space="changeSpace" @create-space="openSpace()" @manage-space="openSpace(currentSpace)" @configure-agent="openAgentScope" @history="selectInquiry" @retry="loadInquiryHistory" @close="navOpen = false" />
     <div class="knowledge-stage" :class="{ 'has-workspace': !embedded && panelVisible, 'is-embedded': embedded }">
     <button v-if="!embedded" class="knowledge-nav-toggle" :aria-label="text('展开导航', 'Open navigation')" @click="navOpen = !navOpen"><PanelLeft :size="18" /></button>
     <el-alert v-if="!embedded && error && !panelVisible && space" class="knowledge-home-error" :title="error" type="error" show-icon @close="error = ''" />
-    <KnowledgeConversation v-if="!embedded && space" ref="conversation" :floating="panelVisible" :space-id="space" :space-title="spaceTitle" :document-count="activeDocumentCount" :can-upload="canUpload" :request="request" @navigate="navigate" @upload="openUpload()" @cite="openConversationCitation" @completed="inquiryCompleted" @selected="selectedInquiry = $event" />
+    <KnowledgeConversation v-if="!embedded && space" v-show="!inlineCitation || !citationOpen || citationView === 'side'" ref="conversation" :floating="panelVisible" :space-id="space" :space-title="spaceTitle" :document-count="activeDocumentCount" :can-upload="canUpload" :request="request" @navigate="navigate" @upload="openUpload()" @cite="openConversationCitation" @completed="inquiryCompleted" @selected="selectedInquiry = $event" />
     <section v-show="embedded || !space || panelVisible && !inlineCitation" v-loading="busy && !dialog" class="workspace" :aria-label="pageTitle">
       <div v-if="!embedded && panelVisible" class="knowledge-workspace-heading"><PlatformPageHeader :title="pageTitle" :description="pageDescription" :actions="actions" :more="more" :more-label="t('more')" :back-label="isReader ? (view === 'graph' ? t('backToGraph') : t('back')) : undefined" @back="navigate(view === 'graph' ? 'graph' : 'documents')" /><div class="workspace-window-controls"><button :title="text('返回问答', 'Return to inquiry')" :aria-label="text('返回问答', 'Return to inquiry')" @click="closeWorkspace"><X :size="17" /></button></div></div>
       <div v-if="error" class="error-banner platform-page-gutter"><el-alert :title="error" type="error" show-icon @close="error = ''" /></div>
@@ -824,7 +856,7 @@ watch(citationTab, async () => { await nextTick(); scrollToPassage(); });
           </el-popover><span v-if="embedded && activePassage" class="citation-location">{{ locationLabel(activePassage.location) }}</span></div>
           <div v-if="currentVersionState === 'failed' && currentVersionError" class="error-banner platform-page-gutter"><el-alert :title="currentVersionError" type="error" show-icon :closable="false" /></div>
           <div class="reader-columns" :class="{ 'connections-view': !embedded && readerTab === 'links' }">
-            <section v-show="embedded ? citationTab === 'source' : readerTab !== 'links'" class="original-pane" :aria-label="t('source')"><div class="pane-heading"><h2>{{ t('source') }}</h2><span v-if="location.page" class="muted">{{ locationLabel(activePassage?.location) }}</span></div><div v-loading="sourceLoading" class="original-scroll"><el-alert v-if="sourceError" :title="sourceError" type="warning" :closable="false" /><div v-if="sourceUrl" class="source-preview"><img :src="sourceUrl" :alt="t('source')" @load="event => { sourceWidth = (event.target as HTMLImageElement).naturalWidth; sourceHeight = (event.target as HTMLImageElement).naturalHeight; }" /><div v-if="location.bbox" class="source-highlight" :style="sourceStyle" /></div><div v-else-if="!sourceLoading" class="text-document"><div v-if="!embedded" class="text-document-title"><FileText :size="20" /><h2>{{ currentVersion?.filename }}</h2></div><article v-for="passage in originalPassages" :id="`source-${passage.id}`" :key="passage.id" class="text-source-passage" :class="{ selected: passage.id === selectedPassage, 'section-heading': isMarkdownSource && /^#{1,6}\s/.test(passage.text) }"><MarkdownView v-if="isMarkdownSource" :content="passage.text" /><p v-else class="reading-text">{{ passage.text }}</p></article><KnowledgeEmptyState v-if="!visiblePassages.length" :description="currentVersionState === 'failed' ? t('processingFailed') : currentVersionState !== 'indexed' ? t('processing') : t('noPassages')" /></div></div></section>
+            <section v-show="embedded ? citationTab === 'source' : readerTab !== 'links'" class="original-pane" :aria-label="t('source')"><div class="pane-heading"><h2>{{ t('source') }}</h2><span v-if="location.page" class="muted">{{ locationLabel(activePassage?.location) }}</span></div><div v-loading="sourceLoading" class="original-scroll"><el-alert v-if="sourceError" :title="sourceError" type="warning" :closable="false" /><SpreadsheetSource v-if="isSpreadsheetSource" :passages="visiblePassages" :active-id="selectedPassage" /><div v-else-if="sourceUrl" class="source-preview"><img :src="sourceUrl" :alt="t('source')" @load="event => { sourceWidth = (event.target as HTMLImageElement).naturalWidth; sourceHeight = (event.target as HTMLImageElement).naturalHeight; }" /><div v-if="location.bbox" class="source-highlight" :style="sourceStyle" /></div><div v-else-if="!sourceLoading" class="text-document"><div v-if="!embedded" class="text-document-title"><FileText :size="20" /><h2>{{ currentVersion?.filename }}</h2></div><article v-for="passage in originalPassages" :id="`source-${passage.id}`" :key="passage.id" class="text-source-passage" :class="{ selected: passage.id === selectedPassage, 'section-heading': isMarkdownSource && /^#{1,6}\s/.test(passage.text) }"><MarkdownView v-if="isMarkdownSource" :content="passage.text" /><p v-else class="reading-text">{{ passage.text }}</p></article><KnowledgeEmptyState v-if="!visiblePassages.length" :description="currentVersionState === 'failed' ? t('processingFailed') : currentVersionState !== 'indexed' ? t('processing') : t('noPassages')" /></div></div></section>
             <section v-show="!embedded || citationTab === 'passages'" class="evidence-pane"><el-tabs v-if="!embedded" v-model="readerTab" class="reader-tabs"><el-tab-pane :label="`${t('passages')} (${visiblePassages.length})`" name="passages" /><el-tab-pane :label="`${t('review')} (${visibleReview.length})`" name="review" /><el-tab-pane :label="t('compare')" name="compare" /><el-tab-pane :label="t('localGraph')" name="links" /></el-tabs>
               <div class="evidence-scroll" :aria-label="embedded ? t('citedPassages') : undefined">
                 <CitationExcerpt v-if="embedded" :passages="visiblePassages" :selected-id="selectedPassage" :markdown="isMarkdownSource" :image="passageImage" @source="citationTab = 'source'" /><DocumentLinks v-else-if="readerTab === 'links'" :document-id="selected!.document.id" :document-title="selected!.document.title" :version-id="version" :space-id="space" :request="request" @open-document="openDocument" @open="value => showPassageCitation(value.documentId, value.passageId, undefined, value.versionId)" /><template v-else-if="readerTab === 'passages'"><KnowledgeEmptyState v-if="!visiblePassages.length" :description="currentVersionState === 'failed' ? t('processingFailed') : currentVersionState !== 'indexed' ? t('processing') : t('noPassages')" /><article v-for="(passage, index) in visiblePassages.filter(row => row.kind !== 'parent' || row.id === selectedPassage)" :id="`passage-${passage.id}`" :key="passage.id" class="passage" :class="{ highlighted: passage.id === selectedPassage }" :data-selected="passage.id === selectedPassage"><button type="button" class="text-link passage-heading" :aria-pressed="passage.id === selectedPassage" @click="selectPassage(passage.id)"><span class="passage-number">{{ String(index + 1).padStart(2, '0') }}</span>{{ heading(passage.heading_path) || t('passages') }}</button><img v-if="passage.id === selectedPassage && passageImage" class="passage-image" :src="passageImage" :alt="t('source')" /><el-tag v-if="passage.description_state === 'generated'" size="small" effect="light">{{ t('visualDescription') }}</el-tag><StructuredTable v-if="passage.kind === 'table' && passage.structure_json && passage.structure_json !== 'null'" :value="passage.structure_json" /><span v-else class="reading-text">{{ passage.text }}</span><span class="source-caption">{{ locationLabel(passage.location) }}</span></article></template>
@@ -839,11 +871,10 @@ watch(citationTab, async () => { await nextTick(); scrollToPassage(); });
         <section v-else-if="!embedded && view === 'objects'" class="page-body platform-page-gutter"><el-form label-position="top" class="object-form" @submit.prevent="objectTarget = selectedObject"><ObjectPicker v-model:class-name="objectClass" v-model:object-id="objectId" @error="error = $event" /><el-button type="primary" native-type="submit" :disabled="!selectedObject">{{ t('lookup') }}</el-button></el-form><div class="scroll-content"><ObjectKnowledge v-if="objectTarget" hide-passages show-facts :space-id="space" :class-name="objectTarget.className" :object-id="objectTarget.objectId" @open="value => showPassageCitation(value.documentId, value.passageId, undefined, value.versionId)" /><ObjectBacklinks v-if="objectTarget" ref="backlinksPanel" editable :space-id="space" :class-name="objectTarget.className" :object-id="objectTarget.objectId" @open="value => showPassageCitation(value.documentId, value.passageId, undefined, value.versionId)" @review="openLinkReview" @alias="addLinkAlias" /><KnowledgeEmptyState v-else :description="t('chooseObject')" :hint="t('chooseObjectHint')"></KnowledgeEmptyState></div></section>
       </template>
     </section>
-    <section v-if="!embedded && inlineCitation && citationOpen" class="workspace knowledge-evidence-workspace" :aria-label="t('evidenceDetail')">
-      <div class="knowledge-evidence-heading"><span>{{ t('evidenceDetail') }}</span><div class="workspace-window-controls"><button :aria-label="text('返回问答', 'Return to inquiry')" @click="inlineCitation = false; citationOpen = false"><X :size="17" /></button></div></div>
+    <PagePane v-if="!embedded && inlineCitation && citationOpen" class="knowledge-evidence-pane" :title="t('evidenceDetail')" :view="citationView" paired scrolls-itself :labels="{ close: text('关闭预览', 'Close preview'), expand: text('展开预览', 'Expand preview'), collapse: text('在右侧预览', 'Preview beside conversation'), menu: text('展开导航', 'Open navigation') }" @expand="citationView = 'full'" @collapse="citationView = 'side'" @close="inlineCitation = false; citationOpen = false; answerCitation = undefined" @menu="navOpen = !navOpen">
       <EpistemePage v-if="answerCitation?.kind === 'passage'" :address="answerCitation.href.replace(/^#/, '')" embedded />
       <div v-else v-loading="factLoading" class="knowledge-fact-preview"><el-alert v-if="factError" :title="factError" type="error" show-icon /><el-table v-if="factData" :data="factData.rows" max-height="70vh"><el-table-column v-for="column in factData.columns" :key="column.key" :prop="column.key" :label="column.label || column.key" min-width="140" /></el-table></div>
-    </section>
+    </PagePane>
     </div>
     <el-dialog v-if="!embedded" v-model="indexOpen" class="episteme-dialog" align-center :title="text('索引状态', 'Index status')" width="min(460px, 94vw)">
       <div v-loading="indexBusy" class="index-status-body">
@@ -923,7 +954,7 @@ watch(citationTab, async () => { await nextTick(); scrollToPassage(); });
         <el-table v-loading="recycleLoading" :data="recycleRows" :empty-text="text('回收站为空', 'The recycle bin is empty')">
           <el-table-column prop="title" :label="t('title')" min-width="180" />
           <el-table-column :label="text('删除时间', 'Deleted at')" min-width="150"><template #default="{ row }">{{ row.deleted_at ? new Date(row.deleted_at).toLocaleString() : '—' }}</template></el-table-column>
-          <el-table-column width="90"><template #default="{ row }"><el-button text type="primary" :icon="RotateCcw" :disabled="busy" @click="restoreDocument(row)">{{ text('恢复', 'Restore') }}</el-button></template></el-table-column>
+          <el-table-column width="116" fixed="right"><template #default="{ row }"><el-button text type="primary" :icon="RotateCcw" :disabled="busy" @click="restoreDocument(row)">{{ text('恢复', 'Restore') }}</el-button></template></el-table-column>
         </el-table>
       </div>
       <template #footer><el-button :disabled="recycleLoading || busy" @click="loadRecycleBin">{{ t('refresh') }}</el-button><el-button @click="recycleOpen = false">{{ text('关闭', 'Close') }}</el-button></template>
@@ -942,7 +973,7 @@ watch(citationTab, async () => { await nextTick(); scrollToPassage(); });
       <template #footer><el-button :disabled="busy" autofocus @click="deletionTarget = undefined">{{ t('cancel') }}</el-button><el-button type="danger" :icon="Trash2" :loading="busy" :disabled="deletionLoading || !deletionPreview || !!deletionPreview.pending_tasks" @click="deleteDocument">{{ text('移入回收站', 'Move to recycle bin') }}</el-button></template>
     </el-dialog>
     <el-dialog v-if="!embedded" :model-value="!!dialog" :title="dialog === 'space' ? (editingSpace ? text('知识空间权限与范围', 'Knowledge space access and scope') : text('新建知识空间', 'New knowledge space')) : dialog === 'upload' ? reprocessVersion ? text('重新分段', 'Reprocess chunks') : t(uploadTarget ? 'newVersion' : 'upload') : dialog === 'metadata' ? t('edit') : t(editingTermId ? 'editTerm' : 'addTerm')" width="640px" align-center class="episteme-dialog episteme-overlay" :close-on-click-modal="false" :close-on-press-escape="!busy" :show-close="!busy" :before-close="beforeDialogClose" destroy-on-close>
-      <el-alert v-if="error" :title="error" type="error" :closable="false" class="dialog-error" />
+      <el-alert v-if="dialogError" :title="dialogError" type="error" :closable="false" class="dialog-error" />
       <el-form label-position="top" :disabled="busy" class="dialog-stack" @submit.prevent="run(saveDialog)">
         <KnowledgeSpaceFields v-if="dialog === 'space'" v-model="spaceDraft" :request="request" :existing="!!editingSpace" />
         <template v-else-if="dialog === 'upload'"><el-form-item v-if="!reprocessVersion" :label="t('files')" required><label class="file-drop" :class="{ dragging }" @dragover.prevent="dragging = true" @dragleave.prevent="dragging = false" @drop.prevent="drop"><input type="file" :multiple="!uploadTarget" accept=".pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.md,.markdown,.txt,.htm,.html,.png,.jpg,.jpeg,.tif,.tiff,.bmp,.webp" :disabled="busy" @change="pick" /><Upload :size="24" /><strong>{{ t('dropFiles') }}</strong><span>{{ t('formats') }}</span><small>{{ t('fileLimits') }}</small></label><ul v-if="files.length" class="file-list"><li v-for="(file, index) in files" :key="`${file.name}-${file.size}`"><FileText :size="16" /><span>{{ file.name }}</span><small>{{ (file.size / 1024).toFixed(1) }} KB</small><el-button text :aria-label="`${t('removeFile')} ${file.name}`" @click="files.splice(index, 1)"><X :size="14" /></el-button></li></ul></el-form-item><DocumentFields v-if="!reprocessVersion" v-model="metadata" upload /><KnowledgeDisclosure :title="text('切片设置', 'Chunk settings')"><ChunkSettings v-model="chunking" /></KnowledgeDisclosure>
@@ -985,8 +1016,7 @@ v-if="uploadQuality" :quality="uploadQuality.quality" :passages="uploadQuality.p
 .workspace-window-controls > button, .knowledge-nav-toggle { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border: 0; border-radius: var(--radius-sm); color: var(--el-text-color-secondary); background: transparent; cursor: pointer; }
 .workspace-window-controls > button:hover, .knowledge-nav-toggle:hover { background: var(--el-fill-color-light); color: var(--el-text-color-primary); }
 .workspace-window-controls > button:focus-visible, .knowledge-nav-toggle:focus-visible { outline: 2px solid var(--el-color-primary); outline-offset: -2px; }
-.knowledge-evidence-heading { display: flex; align-items: center; justify-content: space-between; gap: var(--spacing-md); padding: var(--spacing-md) var(--spacing-lg); border-bottom: 1px solid var(--el-border-color-lighter); font-size: var(--text-sm); min-height: 32px; }
-.knowledge-evidence-workspace > .episteme-frame { flex: 1; }
+.knowledge-evidence-pane :deep(.pane-body > .episteme-frame) { flex: 1; min-height: 0; }
 .knowledge-fact-preview { padding: var(--spacing-lg); overflow: auto; }
 .knowledge-nav-toggle, .knowledge-nav-scrim { display: none; }
 @container (max-width: 760px) {

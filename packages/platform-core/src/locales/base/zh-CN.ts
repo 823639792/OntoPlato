@@ -631,8 +631,6 @@ export default {
     "featureSchedule": "任务触发",
     "featureOntologyService": "本体服务",
     "opensInNewTab": "在新标签页打开",
-    "toolRead": "读取",
-    "toolWrite": "写入",
     "toolEdit": "编辑",
     "toolBash": "运行",
     "toolSkill": "调用技能",
@@ -1217,6 +1215,7 @@ export default {
     "personalLayoutReadFailed": "个人布局读取失败",
     "retry": "重试",
     "customHomeUnavailable": "你设置的自定义工作台面板已不可用，或你暂无访问权限。",
+    "customHomeMountFailed": "个人工作台面板加载失败。你可以恢复默认工作台。",
     "restoreDefaultWorkspace": "恢复默认工作台",
     "restoreDefaultWorkspaceFailed": "恢复默认工作台失败：{reason}",
     "dashboardPicker": {

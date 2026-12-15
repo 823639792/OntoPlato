@@ -631,8 +631,6 @@ export default {
     "featureSchedule": "タスクトリガー",
     "featureOntologyService": "オントロジーサービス",
     "opensInNewTab": "新しいタブで開きます",
-    "toolRead": "読み取り",
-    "toolWrite": "書き込み",
     "toolEdit": "編集",
     "toolBash": "実行",
     "toolSkill": "スキル",
@@ -1217,6 +1215,7 @@ export default {
     "personalLayoutReadFailed": "個人用レイアウトを読み込めませんでした",
     "retry": "再試行",
     "customHomeUnavailable": "設定されたカスタムホームパネルは利用できないか、アクセス権限がありません。",
+    "customHomeMountFailed": "パーソナルワークスペースのパネルを読み込めませんでした。デフォルトのワークスペースに戻せます。",
     "restoreDefaultWorkspace": "デフォルトのワークスペースに戻す",
     "restoreDefaultWorkspaceFailed": "デフォルトのワークスペースに戻せませんでした：{reason}",
     "dashboardPicker": {

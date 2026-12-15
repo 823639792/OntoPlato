@@ -631,8 +631,6 @@ export default {
     "featureSchedule": "Trigger delle attività",
     "featureOntologyService": "Servizio ontologico",
     "opensInNewTab": "Si apre in una nuova scheda",
-    "toolRead": "Lettura",
-    "toolWrite": "Scrittura",
     "toolEdit": "Modifica",
     "toolBash": "Esecuzione",
     "toolSkill": "Competenza",
@@ -1217,6 +1215,7 @@ export default {
     "personalLayoutReadFailed": "Impossibile leggere il layout personale",
     "retry": "Riprova",
     "customHomeUnavailable": "Il pannello home personalizzato non è più disponibile o non disponi dei permessi di accesso.",
+    "customHomeMountFailed": "Impossibile caricare il pannello home. Puoi ripristinare l’area predefinita.",
     "restoreDefaultWorkspace": "Ripristina area predefinita",
     "restoreDefaultWorkspaceFailed": "Impossibile ripristinare l’area predefinita: {reason}",
     "dashboardPicker": {
