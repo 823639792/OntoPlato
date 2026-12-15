@@ -2831,7 +2831,7 @@
   },
   {
     "key": "Episteme.errors.EPISTEME_FILE_TOO_LARGE",
-    "value": "File exceeds the 48 MiB limit"
+    "value": "File exceeds the 256 MiB limit"
   },
   {
     "key": "Episteme.errors.EPISTEME_INVALID_DATE_RANGE",
@@ -2984,5 +2984,6 @@
   {
     "key": "panels.action.trial.technicalDetailToggle",
     "value": "View raw details"
-  }
+  },
+  {"key": "Episteme.errors.EPISTEME_DOCUMENT_OFFLINE", "value": "This document is offline. Explicitly put it online before publishing or uploading a new version."}
 ]
