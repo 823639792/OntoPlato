@@ -692,4 +692,49 @@ describe("ontology-graph builtin panel (OG-08 / OG-10 / OG-11)", () => {
       app.unmount();
     }
   });
+
+  it("OG-15: shows localized no-permission state instead of load failure when ontology model read is forbidden", async () => {
+    const ownerReason = "You do not have permission for this management operation.";
+    const harness = mountOntologyGraph({
+      onRead: (body) => {
+        if (body.memberPath[0]?.member === "graph" && body.dataName === "nodes") {
+          return Response.json({ status: "forbidden", reason: ownerReason });
+        }
+        return Response.json({ status: "forbidden", reason: ownerReason });
+      },
+    });
+    const { app, element } = await harness.open();
+    try {
+      await waitFor(() => {
+        const banner = element.querySelector("[data-graph-forbidden]");
+        expect(banner).not.toBeNull();
+        expect(banner!.textContent).toContain("No permission to view ontology graph");
+        expect(banner!.textContent).toContain(ownerReason);
+      });
+      expect(element.querySelector("[data-graph-read-error]")).toBeNull();
+      expect(element.textContent).not.toContain("Failed to load ontology graph");
+      expect(element.querySelector<HTMLElement>(".og-grid")?.style.display).toBe("none");
+    } finally {
+      app.unmount();
+    }
+  });
+
+  it("OG-16: falls back to localized no-permission description when forbidden response omits owner reason", async () => {
+    const harness = mountOntologyGraph({
+      onRead: () => Response.json({ status: "forbidden" }),
+    });
+    const { app, element } = await harness.open();
+    try {
+      await waitFor(() => {
+        const banner = element.querySelector("[data-graph-forbidden]");
+        expect(banner).not.toBeNull();
+        expect(banner!.textContent).toContain("No permission to view ontology graph");
+        expect(banner!.textContent).toContain("Your account does not have permission to read the ontology model.");
+      });
+      expect(element.querySelector("[data-graph-read-error]")).toBeNull();
+      expect(element.querySelector<HTMLElement>(".og-grid")?.style.display).toBe("none");
+    } finally {
+      app.unmount();
+    }
+  });
 });

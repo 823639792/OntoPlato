@@ -6,6 +6,7 @@ import { ElSkeleton } from "element-plus/es/components/skeleton/index";
 import type { PageHighlight } from "@ontomato/contracts/page-context";
 import { directReadRowType } from "@ontomato/contracts/panel-projection";
 import type { RuntimeJsonValue } from "@ontomato/contracts/agent-runtime-values";
+import { DataState, type DataStateResult } from "@ontomato/foundation-ui/data-state";
 import {
   G6GraphCanvas,
   graphCategorySlot,
@@ -22,6 +23,7 @@ import {
   type LayoutRoom,
 } from "@ontomato/foundation-ui/graph/g6";
 import { usePanelContext } from "@ontomato/panel-runtime/core/context";
+import { useDataStateLabels } from "@ontomato/panel-runtime/core/data-state-labels";
 import { useMember, useMemberOutput, useMemberParam } from "@ontomato/panel-runtime/core/member";
 import type { PanelFieldValue } from "@ontomato/panel-runtime/core/state";
 import { savePanelFile } from "@ontomato/panel-runtime/core/save-file";
@@ -104,6 +106,7 @@ const emit = defineEmits<{
 const previewMarkerId = `sdk-graph-connect-arrow-${useId().replace(/:/g, "")}`;
 
 const { t, te } = useI18n();
+const dataStateLabels = useDataStateLabels();
 const panel = usePanelContext();
 const { instance } = panel;
 const member = useMember();
@@ -246,7 +249,7 @@ const searchHighlighted = computed(() => ({
   edges: keysOf(highlightedEdges.value.value, edgeType),
 }));
 const pathResult = computed(() =>
-  resolved.value.loading || resolved.value.error
+  resolved.value.loading || resolved.value.forbidden || resolved.value.error
     ? { status: "idle" as const }
     : findDirectedGraphPath(
         resolved.value.nodes,
@@ -390,10 +393,15 @@ const searchBannerTitle = computed(() => {
     items: items.map((item) => item.label).join(", "),
   });
 });
-const showGraph = computed(() => !resolved.value.loading && !resolved.value.error && resolved.value.nodes.length > 0 && room.value !== null);
+const showGraph = computed(() => !resolved.value.loading && !resolved.value.forbidden && !resolved.value.error && resolved.value.nodes.length > 0 && room.value !== null);
+const forbiddenDataState = computed<DataStateResult<never>>(() =>
+  resolved.value.forbiddenReason
+    ? { status: "forbidden", reason: resolved.value.forbiddenReason }
+    : { status: "forbidden" },
+);
 
 const reportedHighlight = computed<PageHighlight | null>(() => {
-  if (resolved.value.loading || resolved.value.error) return null;
+  if (resolved.value.loading || resolved.value.forbidden || resolved.value.error) return null;
   const partialNotices = [resolved.value.edgesNotice, resolved.value.coverageNotice].filter(
     (item): item is string => Boolean(item),
   );
@@ -428,13 +436,16 @@ onBeforeUnmount(stopReportingHighlight);
 useMemberOutput("status", () =>
   resolved.value.loading
     ? "loading"
-    : resolved.value.error
-      ? "error"
-      : resolved.value.nodes.length > 0
-        ? "ready"
-        : "empty",
+    : resolved.value.forbidden
+      ? "forbidden"
+      : resolved.value.error
+        ? "error"
+        : resolved.value.nodes.length > 0
+          ? "ready"
+          : "empty",
 );
 useMemberOutput("error", () => resolved.value.error ?? null);
+useMemberOutput("forbiddenReason", () => resolved.value.forbiddenReason ?? null);
 useMemberOutput("pathStatus", () => pathResult.value.status);
 useMemberOutput("pathMessage", () => pathBannerText.value || null);
 useMemberOutput("pathHops", () =>
@@ -920,6 +931,7 @@ async function download() {
     </div>
     <div ref="element" class="sdk-object-graph-canvas-stage">
       <el-skeleton v-if="resolved.loading" :rows="4" animated></el-skeleton>
+      <DataState v-else-if="resolved.forbidden" :result="forbiddenDataState" :labels="dataStateLabels" fill data-graph-state="forbidden" />
       <p v-else-if="resolved.error" class="sdk-object-graph-canvas-error" role="alert">{{ resolved.error }}</p>
       <el-empty v-else-if="!resolved.nodes.length" :description="t('platform.graphEmpty')" :image-size="48"></el-empty>
       <template v-else-if="room">
@@ -1115,7 +1127,7 @@ async function download() {
   background-image: radial-gradient(var(--el-border-color) 1px, transparent 1px);
   background-size: 20px 20px;
 }
-.sdk-object-graph-canvas-stage > :is(.el-empty, .el-skeleton, .sdk-object-graph-canvas-error) {
+.sdk-object-graph-canvas-stage > :is(.el-empty, .el-skeleton, .sdk-object-graph-canvas-error, .fui-data-state) {
   display: flex;
   flex-direction: column;
   align-items: center;

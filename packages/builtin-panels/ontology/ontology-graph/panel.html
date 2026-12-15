@@ -619,7 +619,15 @@
     </div>
 
 
-    <div v-if="readError" class="og-errors" data-graph-read-error>
+    <div v-if="graphForbidden" class="og-errors" data-graph-forbidden>
+      <info-banner
+        tone="warning"
+        :title="t('ontologyGraph.graphForbiddenTitle')"
+        :text="graphForbiddenMessage"
+      ></info-banner>
+    </div>
+
+    <div v-else-if="readError" class="og-errors" data-graph-read-error>
       <info-banner
         :compact="graphEverReady"
         tone="danger"

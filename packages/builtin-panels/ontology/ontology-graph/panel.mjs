@@ -150,6 +150,7 @@ await mountPanel({
 
     // Read-only outputs published by official projections (no raw record reads).
     const graphStatus = usePanelOutput("graph", "status");
+    const graphForbiddenReason = usePanelOutput("graph", "forbiddenReason");
     const graphPathStatus = usePanelOutput("graph", "pathStatus");
     const graphPathMessage = usePanelOutput("graph", "pathMessage");
     const graphPathHops = usePanelOutput("graph", "pathHops");
@@ -248,10 +249,15 @@ await mountPanel({
       },
       { immediate: true },
     );
+    const graphForbidden = computed(() => graphStatus.value === "forbidden");
+    const graphForbiddenMessage = computed(() =>
+      (typeof graphForbiddenReason.value === "string" && graphForbiddenReason.value.trim()) ||
+      t("ontologyGraph.graphForbiddenDesc"),
+    );
     const readError = computed(() =>
       graphStatus.value === "error" ? t("ontologyGraph.graphReadFailedDesc") : "",
     );
-    const showGraphWorkspace = computed(() => !readError.value || graphEverReady.value);
+    const showGraphWorkspace = computed(() => !graphForbidden.value && (!readError.value || graphEverReady.value));
     const safeObjectHeaderError = computed(() => t("ontologyGraph.readFailedFallback"));
     const safeRelationHeaderError = computed(() => t("ontologyGraph.readFailedFallback"));
 
@@ -663,6 +669,8 @@ await mountPanel({
       refreshing,
       graphEmpty,
       graphEverReady,
+      graphForbidden,
+      graphForbiddenMessage,
       graphHint,
       readError,
       showGraphWorkspace,
