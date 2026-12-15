@@ -113,6 +113,20 @@ class EpistemeReadSecurityTest {
         verify(embedding, never()).embedWith(any(), anyString(), anyString());
     }
 
+    @Test void highlyAmbiguousNamesRequireCuratedTermsButExplicitCodesStillMatch() {
+        var ontology = mock(OntologyQueryService.class);
+        var access = mock(QueryAccessService.Access.class);
+        when(ontology.rule(access)).thenReturn(Map.of("classDef", List.of(JSONObject.of(
+            "className", "Role", "attrs", JSONArray.of(JSONObject.of("name", "id", "primaryKey", true), JSONObject.of("name", "name"))))));
+        var rows = java.util.stream.IntStream.range(0, 20).mapToObj(index -> JSONObject.of("id", "role-" + index, "name", "代表")).toList();
+        when(ontology.execute(any(), eq(access))).thenReturn(Map.of("data", List.of(Map.of("answer", rows))));
+        var reads = new EpistemeReadService(ontology, null, null, false, "public");
+        assertTrue(reads.candidates(access, "本单不代表项目立项").isEmpty());
+        var candidates = reads.candidates(access, "明确引用 role-12");
+        assertTrue(candidates.stream().anyMatch(candidate -> "role-12".equals(candidate.getString("target_id"))));
+        assertTrue(candidates.stream().noneMatch(candidate -> "role-1".equals(candidate.getString("target_id"))));
+    }
+
     @Test void feedbackCannotExposeAHiddenSourcePassage() {
         var ontology = mock(OntologyQueryService.class);
         var access = mock(QueryAccessService.Access.class);

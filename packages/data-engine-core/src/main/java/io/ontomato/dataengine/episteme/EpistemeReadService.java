@@ -342,6 +342,7 @@ public class EpistemeReadService {
     public List<JSONObject> candidates(QueryAccessService.Access access, String text) {
         if (text == null || text.length() > 4_000_000) throw new IllegalArgumentException("Invalid candidate text");
         var result = new ArrayList<JSONObject>();
+        var identifiers = new HashSet<String>();
         for (Object item : (List<?>) ontology.rule(access).get("classDef")) {
             var definition = JSONObject.from(item);
             String type = definition.getString("className");
@@ -367,12 +368,24 @@ public class EpistemeReadService {
                     // Bare numeric identifiers in financial tables are not evidence of an ontology object.
                     // Explicit space terms remain available for intentionally numeric aliases.
                     if (alias != null && alias.length() >= 2 && !alias.matches("[\\p{N}\\s.,+%/-]+")
-                        && !genericObjectLabel(alias) && EpistemeExtraction.mentionOffset(text, alias, 0) >= 0)
-                        result.add(JSONObject.of("text", alias, "target_kind", "object", "target_class", type, "target_id", row.getString("id")));
+                        && !genericObjectLabel(alias) && EpistemeExtraction.mentionOffset(text, alias, 0) >= 0) {
+                        var candidate = JSONObject.of("text", alias, "target_kind", "object", "target_class", type, "target_id", row.getString("id"));
+                        result.add(candidate);
+                        if (List.of("id", "account", "code").contains(field)) identifiers.add(candidateIdentity(candidate));
+                    }
                 }
             }
         }
+        var targets = new HashMap<String, Set<String>>();
+        for (var candidate : result) targets.computeIfAbsent(candidate.getString("text"), ignored -> new HashSet<>())
+            .add(candidate.getString("target_class") + "\0" + candidate.getString("target_id"));
+        // Highly ambiguous names require an explicit curated term; IDs and codes remain usable.
+        result.removeIf(candidate -> targets.get(candidate.getString("text")).size() > 8 && !identifiers.contains(candidateIdentity(candidate)));
         return result;
+    }
+
+    private static String candidateIdentity(JSONObject candidate) {
+        return candidate.getString("text") + "\0" + candidate.getString("target_class") + "\0" + candidate.getString("target_id");
     }
 
     private static boolean genericObjectLabel(String alias) {
