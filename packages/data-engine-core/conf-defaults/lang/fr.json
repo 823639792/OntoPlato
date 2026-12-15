@@ -1,5 +1,25 @@
 [
   {
+    "key": "Episteme.errors.EPISTEME_DOCUMENT_DELETED",
+    "value": "The document was deleted. Restore it from the recycle bin first"
+  },
+  {
+    "key": "Episteme.errors.EPISTEME_DOCUMENT_PROCESSING",
+    "value": "Document processing is still running. Wait for completion or cancel the task before retrying"
+  },
+  {
+    "key": "Episteme.errors.EPISTEME_TASK_STATUS_UNAVAILABLE",
+    "value": "Cannot verify document task status. Deletion is blocked; try again later"
+  },
+  {
+    "key": "Episteme.errors.EPISTEME_DEFAULT_SPACE_PROTECTED",
+    "value": "La base de connaissances personnelle par défaut ne peut pas être supprimée"
+  },
+  {
+    "key": "Episteme.errors.EPISTEME_SPACE_REVISION_CHANGED",
+    "value": "Cet espace a été modifié. Actualisez la page et réessayez"
+  },
+  {
     "key": "panels.modelSettings.modelCount",
     "value": "{count} modèles"
   },

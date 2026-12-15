@@ -131,6 +131,7 @@ public class EpistemeReadService {
                 var sources = "feedback".equals(kind) ? JSONArray.of(JSONObject.of("passage_id", row.get("passage_id"), "document_id", row.get("document_id")))
                     : row.getString("sources_json") == null ? new JSONArray() : JSONArray.parseArray(row.getString("sources_json"));
                 boolean allowed = true;
+                var deletedSources = new HashSet<String>();
                 for (Object source : sources) {
                     var evidence = JSONObject.from(source);
                     try {
@@ -142,14 +143,60 @@ public class EpistemeReadService {
                         }
                     } catch (ResponseStatusException denied) {
                         if (denied.getStatusCode().value() != 403 && denied.getStatusCode().value() != 404) throw denied;
-                        allowed = false; break;
+                        if (readableDeletedSource(access, evidence)) deletedSources.add(evidence.getString("document_id"));
+                        else { allowed = false; break; }
                     }
                 }
-                if (allowed) visible.add(row);
+                if (allowed) {
+                    if (!deletedSources.isEmpty()) row.put("deleted_source_ids", deletedSources);
+                    visible.add(row);
+                }
             }
             return visible;
         }
         return rows;
+    }
+
+    private boolean readableDeletedSource(QueryAccessService.Access access, JSONObject evidence) {
+        String document = evidence.getString("document_id"), passage = evidence.getString("passage_id");
+        if (spaceAccess == null || access.grant() != null || document == null || passage == null) return false;
+        try {
+            var deleted = deletedDocuments(access, eq("id", document), false);
+            if (deleted.stream().map(JSONObject::from).noneMatch(row -> document.equals(row.getString("id")))) return false;
+            return readableDeletedPassageIds(access, Set.of(document), Set.of(passage)).contains(passage);
+        } catch (ResponseStatusException denied) {
+            if (denied.getStatusCode().value() != 403 && denied.getStatusCode().value() != 404) throw denied;
+            return false;
+        }
+    }
+
+    /** Validate original passage field/row access without making deleted evidence available to retrieval. */
+    Set<String> readableDeletedPassageIds(QueryAccessService.Access access, Set<String> documentIds, Set<String> passageIds) {
+        var scoped = spaceAccess.deletedMetadataAccess(access, false);
+        var permission = scoped.permission();
+        permission.getRequiredRowPermissions().put("episteme_passage", in("document_id", new ArrayList<>(documentIds)));
+        var sourceAccess = new QueryAccessService.Access(scoped.user(), permission, scoped.grant(), scoped.credential(), scoped.expiresAt(),
+            scoped.classNames(), scoped.target(), scoped.executionUserId(), scoped.initiatorUserId());
+        return readableRecordSourceIds(sourceAccess, "passage", passageIds);
+    }
+
+    private Set<String> readableRecordSourceIds(QueryAccessService.Access access, String kind, Set<String> ids) {
+        var readable = new HashSet<String>();
+        var distinct = new ArrayList<>(ids);
+        for (int offset = 0; offset < distinct.size(); offset += 250) {
+            try {
+                for (Object value : query(access, kind, in("id", distinct.subList(offset, Math.min(offset + 250, distinct.size()))), 250))
+                    readable.add(JSONObject.from(value).getString("id"));
+            } catch (ResponseStatusException denied) {
+                if (denied.getStatusCode().value() != 403 && denied.getStatusCode().value() != 404) throw denied;
+            }
+        }
+        return readable;
+    }
+
+    /** Reads only document metadata; deleted source files and passages remain inaccessible. */
+    public JSONArray deletedDocuments(QueryAccessService.Access access, JSONObject condition, boolean managersOnly) {
+        return query(spaceAccess.deletedMetadataAccess(access, managersOnly), "document", condition, 10000);
     }
 
     public JSONObject one(QueryAccessService.Access access, String kind, String id) {

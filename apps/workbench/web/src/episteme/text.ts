@@ -60,7 +60,7 @@ const messages = {
   showContext: ["展开上下文", "Show context"], hideContext: ["收起上下文", "Hide context"],
   context: ["上下文", "Context"], precedingContext: ["前文", "Before"], followingContext: ["后文", "After"],
   openSource: ["查看原文", "View source"], citationUnavailable: ["此引用段落在所选版本中不可用，请查看原文或核对访问权限。", "This passage is unavailable in the selected version. View the source or check your access."],
-  readingView: ["阅读视图", "Reading view"], citedPassages: ["证据段落", "Evidence passages"], openLibrary: ["在知识库中打开", "Open in knowledge base"],
+  readingView: ["阅读视图", "Reading view"], citedPassages: ["证据段落", "Evidence passages"], openLibrary: ["在知识空间中打开", "Open in knowledge space"],
   chooseProperty: ["请选择属性", "Choose a property"],
   processingCancelled: ["已取消", "Cancelled"], processingHint: ["文档会在后台完成解析和入库，你可以继续使用其他页面。", "Documents are processed in the background. You can continue working on other pages."],
   syncModel: ["同步本体模型", "Sync ontology model"], modelSynced: ["已同步中文模型与业务对象关联", "Chinese labels and business relationships synced"],
