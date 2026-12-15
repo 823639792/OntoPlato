@@ -214,3 +214,6 @@ Source: `packages/data-engine-core/src/main/resources/applications/ontology.json
 | 导出应用包 | Export application package | `builtin-panels/workspace/app-builder/panel.json` | Application source transfer action. |
 | 导入应用包 | Import application package | `builtin-panels/workspace/app-builder/panel.json` | Create an independent application draft from a package. |
 | 选择应用包 | Choose application package | `builtin-panels/workspace/app-builder/panel.json` | Application package file picker. |
+| 任一等价来源即可 | Accept any equivalent source | `apps/workbench/web/src/episteme/KnowledgeRecordsPanel.vue` | Curator-confirmed alternative evidence. |
+| 失败环节 | Failure stage | `apps/workbench/web/src/episteme/KnowledgeRecordsPanel.vue` | Retrieval, citation, or answer-status failure. |
+| 受策略限制的片段 | Policy-restricted chunks | `apps/workbench/web/src/episteme/EpistemePage.vue` | Chunks blocked from embedding by label policy. |

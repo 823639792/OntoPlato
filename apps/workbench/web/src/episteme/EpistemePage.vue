@@ -851,14 +851,16 @@ watch(citationTab, async () => { await nextTick(); scrollToPassage(); });
         <template v-if="indexStatus">
           <dl class="index-status-data">
             <dt>{{ text('向量模型', 'Embedding model') }}</dt><dd>{{ indexStatus.model }}</dd>
-            <dt>{{ text('已索引片段', 'Indexed chunks') }}</dt><dd class="index-status-count">{{ indexStatus.indexed }} / {{ indexStatus.passages }}</dd>
+            <dt>{{ text('已索引 / 可向量化片段', 'Indexed / eligible chunks') }}</dt><dd class="index-status-count">{{ indexStatus.indexed }} / {{ indexStatus.eligible ?? indexStatus.passages }}</dd>
+            <template v-if="indexStatus.blockedByPolicy"><dt>{{ text('受策略限制的片段', 'Policy-restricted chunks') }}</dt><dd>{{ indexStatus.blockedByPolicy }}</dd></template>
           </dl>
+          <el-alert v-if="indexStatus.blockedByPolicy" type="info" :closable="false" show-icon :title="text('部分片段因标签策略不允许发送给当前模型，仍可使用关键词检索。重建索引不会解除此限制。', 'Label policies prevent sending some chunks to the current model. Keyword search remains available; rebuilding does not change this policy.')" />
           <p v-if="indexStatus.needsRebuild">{{ text('部分段落缺少当前模型的向量索引，检索可能使用关键词。', 'Some passages lack vectors for the current model. Retrieval may use keywords.') }}</p>
         </template>
       </div>
       <template #footer>
         <el-button :disabled="indexBusy" @click="loadIndexStatus()">{{ t('refresh') }}</el-button>
-        <el-button v-if="currentSpace?.access_role === 'manager'" :loading="indexBusy" type="primary" @click="loadIndexStatus(true)">{{ text('重建索引', 'Rebuild index') }}</el-button>
+        <el-button v-if="currentSpace?.access_role === 'manager'" :disabled="indexStatus?.eligible === 0" :loading="indexBusy" type="primary" @click="loadIndexStatus(true)">{{ text('重建索引', 'Rebuild index') }}</el-button>
       </template>
     </el-dialog>
     <el-drawer v-if="!embedded" v-model="taskPanelOpen" :title="t('processingTasks')" size="min(440px, 100vw)" class="episteme-tasks" append-to-body>

@@ -76,6 +76,43 @@ class EpistemeReadSecurityTest {
         assertTrue(candidates.stream().noneMatch(row -> "10".equals(row.getString("text"))));
     }
 
+    @Test void statusWordsAndPartialIdentifiersDoNotCreateObjectCandidates() {
+        var ontology = mock(OntologyQueryService.class);
+        var access = mock(QueryAccessService.Access.class);
+        when(ontology.rule(access)).thenReturn(Map.of("classDef", List.of(JSONObject.of(
+            "className", "Duty", "attrs", JSONArray.of(JSONObject.of("name", "id", "primaryKey", true), JSONObject.of("name", "name"))))));
+        when(ontology.execute(any(), eq(access))).thenReturn(Map.of("data", List.of(Map.of("answer", List.of(
+            JSONObject.of("id", "duty-1", "name", "在职"), JSONObject.of("id", "A-1", "name", "Patrol Team"))))));
+        var reads = new EpistemeReadService(ontology, null, null, false, "public");
+        assertTrue(reads.candidates(access, "在职人数由 A-10 小组复核").isEmpty());
+        assertTrue(reads.candidates(access, "岗位编码 duty-1；由 Patrol Team 复核").stream()
+            .anyMatch(row -> "duty-1".equals(row.getString("text"))));
+    }
+
+    @Test void policyRestrictedPassagesAreNotReportedAsMissingVectors() {
+        var access = mock(QueryAccessService.Access.class);
+        when(access.user()).thenReturn(new QueryAccessService.GrantUser("reader", "domain"));
+        var embedding = mock(EmbeddingService.class);
+        when(embedding.selection("domain")).thenReturn(new io.ontomato.dataengine.service.ai.EmbeddingSelection("test-model", 3));
+        var jdbc = mock(JdbcTemplate.class);
+        when(jdbc.queryForObject(anyString(), eq(Boolean.class), any())).thenReturn(true);
+        when(jdbc.queryForObject(anyString(), eq(Long.class), any(), eq("test-model"))).thenReturn(1L);
+        var reads = spy(new EpistemeReadService(null, embedding, jdbc, false, "public"));
+        doReturn(new JSONObject()).when(reads).one(eq(access), eq("space"), eq("space"));
+        doReturn(List.of(JSONObject.of("id", "p1", "document_id", "public-doc"), JSONObject.of("id", "p2", "document_id", "internal-doc")))
+            .when(reads).filteredPassages(eq(access), any());
+        doReturn(JSONArray.of(JSONObject.of("id", "public-doc", "current_version_id", "v1", "labels", "[\"public\"]"),
+            JSONObject.of("id", "internal-doc", "current_version_id", "v2", "labels", "[\"internal\"]")))
+            .when(reads).query(eq(access), eq("document"), any(), eq(10000));
+        var result = reads.indexStatus(access, "space");
+        assertEquals(1, result.get("eligible"));
+        assertEquals(1, result.get("blockedByPolicy"));
+        assertEquals(false, result.get("needsRebuild"));
+        when(jdbc.queryForObject(anyString(), eq(Long.class), any(), eq("test-model"))).thenReturn(0L);
+        assertEquals(true, reads.indexStatus(access, "space").get("needsRebuild"));
+        verify(embedding, never()).embedWith(any(), anyString(), anyString());
+    }
+
     @Test void feedbackCannotExposeAHiddenSourcePassage() {
         var ontology = mock(OntologyQueryService.class);
         var access = mock(QueryAccessService.Access.class);
