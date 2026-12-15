@@ -143,7 +143,8 @@ public class EpistemeReadService {
                         }
                     } catch (ResponseStatusException denied) {
                         if (denied.getStatusCode().value() != 403 && denied.getStatusCode().value() != 404) throw denied;
-                        if (readableDeletedSource(access, evidence)) deletedSources.add(evidence.getString("document_id"));
+                        if (!("feedback".equals(kind) && row.getString("qa_id") != null) && readableDeletedSource(access, evidence))
+                            deletedSources.add(evidence.getString("document_id"));
                         else { allowed = false; break; }
                     }
                 }

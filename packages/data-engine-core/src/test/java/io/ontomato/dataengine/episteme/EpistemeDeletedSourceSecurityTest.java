@@ -40,6 +40,25 @@ class EpistemeDeletedSourceSecurityTest {
         assertTrue(reads.query(access, "qa", null, 100).isEmpty());
     }
 
+    @Test void feedbackOnAHiddenAnswerCannotUseDeletedDocumentAccessInstead() {
+        var ontology = mock(OntologyQueryService.class);
+        var permission = new UserDataPermission(); permission.setFullData(true);
+        var access = new QueryAccessService.Access(new QueryAccessService.GrantUser("owner", "domain"), permission, null, null, null);
+        when(ontology.execute(any(), any())).thenAnswer(call -> {
+            JSONObject input = call.getArgument(0);
+            String type = input.getJSONObject("answer").getJSONArray("steps").getJSONObject(0).getJSONObject("graph")
+                .getJSONArray("patterns").getJSONObject(0).getJSONArray("objects").getJSONObject(0).getString("class");
+            var rows = "episteme_feedback".equals(type) ? JSONArray.of(JSONObject.of("id", "feedback", "qa_id", "hidden",
+                "document_id", "deleted", "passage_id", "p1")) : new JSONArray();
+            return Map.of("data", List.of(Map.of("answer", rows)));
+        });
+        var reads = spy(new EpistemeReadService(ontology, null, null, false, "public"));
+        ReflectionTestUtils.setField(reads, "spaceAccess", mock(EpistemeSpaceAccess.class));
+        doReturn(JSONArray.of(JSONObject.of("id", "deleted"))).when(reads).deletedDocuments(any(), any(), eq(false));
+        doReturn(java.util.Set.of("p1")).when(reads).readableDeletedPassageIds(any(), any(), any());
+        assertTrue(reads.query(access, "feedback", null, 100).isEmpty());
+    }
+
     @Test void recoveryMetadataKeepsOriginalRowPoliciesAndCannotBeUsedByDelegatedRuns() {
         var jdbc = mock(JdbcTemplate.class);
         when(jdbc.queryForObject(anyString(), eq(Boolean.class), any())).thenReturn(true);
