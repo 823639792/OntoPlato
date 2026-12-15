@@ -463,6 +463,8 @@ export default {
       "publishedMcpService": "对外 MCP 服务",
       "auditLog": "审计日志",
       "generalSettings": "通用设置",
+      "sandboxEgressPolicy": "沙箱出网策略",
+      "sandboxEgressRecord": "沙箱出网记录",
       "dataAdapterConfig": "数据适配器配置",
       "scheduledTask": "任务触发",
       "externalMcpService": "外部 MCP 服务",

@@ -463,6 +463,8 @@ export default {
       "publishedMcpService": "Servizio MCP pubblicato",
       "auditLog": "Registro di audit",
       "generalSettings": "Impostazioni generali",
+      "sandboxEgressPolicy": "Politica di uscita sandbox",
+      "sandboxEgressRecord": "Registro di uscita sandbox",
       "dataAdapterConfig": "Configurazione adattatore dati",
       "scheduledTask": "Trigger delle attività",
       "externalMcpService": "Servizio MCP esterno",

@@ -463,6 +463,8 @@ export default {
       "publishedMcpService": "公開 MCP サービス",
       "auditLog": "監査ログ",
       "generalSettings": "一般設定",
+      "sandboxEgressPolicy": "サンドボックス外部通信ポリシー",
+      "sandboxEgressRecord": "サンドボックス外部通信記録",
       "dataAdapterConfig": "データアダプター設定",
       "scheduledTask": "タスクトリガー",
       "externalMcpService": "外部 MCP サービス",

@@ -463,6 +463,8 @@ export default {
       "publishedMcpService": "خدمة MCP منشورة",
       "auditLog": "سجل التدقيق",
       "generalSettings": "الإعدادات العامة",
+      "sandboxEgressPolicy": "سياسة خروج البيئة المعزولة",
+      "sandboxEgressRecord": "سجل خروج البيئة المعزولة",
       "dataAdapterConfig": "إعدادات محول البيانات",
       "scheduledTask": "مشغّل المهام",
       "externalMcpService": "خدمة MCP خارجية",
