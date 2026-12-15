@@ -8,6 +8,8 @@ compatibility: Requires Node.js 24+ and an authorized OntoPlato ontology service
 
 When a new dataset is needed, use the question, agreed definitions and business knowledge to establish the population and what each row represents. Raise only business ambiguities that affect the conclusion. Use `ontoplato-query` for schema and DSL. The `ontoplato-analyst` skill handles metric matching and interpretation for the user.
 
+Check that the fields needed for grouping and calculation are available. If a required field has no accessible equivalent, explain to the caller which calculation is unavailable and deliver only supported results. For example, an unavailable gender field cannot justify assigning everyone a constant “unfilled” label or reporting total headcount as a null count.
+
 Prepare the query logic and table description, then call `deliver` once per table. The server runs it as the current user and records column lineage and a receipt. Run `node <this-skill>/scripts/dataset.mjs <command>` from the workspace root. `<this-skill>` is the directory containing this `SKILL.md`. Resolve `@file` from the workspace root.
 
 ## Connection and Commands
