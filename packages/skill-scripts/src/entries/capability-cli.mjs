@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // Standalone CLI for ontoplato-capability-builder: Action, MetricView, and Function maintenance.
+import { executeStandaloneAction } from "../shared/action-execution.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -183,19 +184,9 @@ async function assetCommand(api, prefix, argv) {
     // A MetricView or Action without parameters is called with an empty parameter object.
     const param = rest[1] == null ? {} : JSON.parse(readInput(rest[1]));
     if (prefix === "action") {
-      // Action execution is a form: `param` travels as a JSON string and each --file is one `file` part,
-      // which a vector parameter refers to by its position ("uploadFile": "0").
-      const form = new FormData();
-      form.append("id", rest[0]);
-      form.append("param", JSON.stringify(param));
-      for (const f of files)
-        form.append("file", new Blob([fs.readFileSync(f)]), path.basename(f));
-      const res = await fetch(`${api.ontologyUrl}/action/execute`, {
-        method: "POST",
-        headers: ontologyHeaders(api),
-        body: form,
-      });
-      printData(await readJson(res));
+      const out = await executeStandaloneAction(api.ontologyUrl, ontologyHeaders(api), rest[0], param, files);
+      if (!out.ok) die(out.message);
+      printData(out);
       return;
     }
     printData(
