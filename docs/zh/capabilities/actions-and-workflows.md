@@ -33,6 +33,20 @@
   - Workflow 和 Trigger 维护页用于理解定义与运行，不是定义写入入口。Trigger 页面只保留查看、运行记录和启用/停用；创建、修改、删除由 `process_admin` Skill/API 完成。
   - 需要无人值守执行时，Praxis 按域和主体向平台换取内部凭据，不保存平台用户密码。单个后台 worker 的下游暂时不可用不会使整个执行面退出。
 
+### 恢复执行中断的人工决定
+
+人工 WorkItem 的执行进程停止后，工作项可能仍为 `running`。普通 tick 不会自动重放 Action，因为下游业务写入可能已经成功。应先核对业务结果，并确认 Action 使用相同 Run 和 WorkItem 标识重复执行时不会产生重复写入。
+
+原办理人可以用自己当前有效的域凭据，向 `POST /runs/:runId/work-items/:workItemId/decide` 提交已保存的决定，并增加 `retryInterrupted: true`：
+
+```json
+{"decider":"alice","verdict":"approve","comment":"accept original work","retryInterrupted":true}
+```
+
+重试必须保持原决定的办理人、结论和备注完全一致。接口等待 Run 执行锁，并重新核对当前承办人与办理资格。中断的人工工作项在仍有效的节点中从 `running` 回到 `submitted`，保留原标识、输入和决定，并通过 `work-item.retry-requested` 记录之前的执行次数。下一次执行正常递增次数，继续使用原调用方注册和 Case 授权路径。已处于 `submitted` 的决定继续执行，不重复记录决定事件；已完成或已拒绝的工作项原样返回，不再执行。已失败、已取消的工作项和已关闭的节点不会重新打开。不带该标记时保持原有提交行为。
+
+这是针对可安全重复执行 Action 的显式恢复操作，不保证任意 Action 恰好执行一次。不要通过修改账本或脱离工作流执行 Action 来修复工作项。
+
 <a name="schedule-work"></a>
 
 ## 安排任务触发
