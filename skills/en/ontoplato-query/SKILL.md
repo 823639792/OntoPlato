@@ -46,6 +46,8 @@ Argument and output conventions:
 - Downstream scripts must check the exit status first and parse stdout only after success. Never merge stderr into a file you parse (no `2>&1`), or an error string will be parsed as JSON and hide the real failure.
 - Parse JSON output with `node` or `python3` (`jq` is not installed).
 
+**Field visibility.** You can distinguish populated and null values only for readable attributes. If the schema omits a field and there is no equivalent source, its distribution, null count and completion rate are unavailable.
+
 ## Ontology DSL Specification
 
 Send a single JSON object to `execute-dsl` containing `problem` (the question) and `answer.steps` (an ordered array of query steps; a one-step query still uses a `steps` array). Use exact class names, field names, field types, and relationship names returned by `schema`, without adding a leading slash.
