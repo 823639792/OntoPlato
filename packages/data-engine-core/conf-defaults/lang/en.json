@@ -1,5 +1,25 @@
 [
   {
+    "key": "Episteme.errors.EPISTEME_DOCUMENT_DELETED",
+    "value": "The document was deleted. Restore it from the recycle bin first"
+  },
+  {
+    "key": "Episteme.errors.EPISTEME_DOCUMENT_PROCESSING",
+    "value": "Document processing is still running. Wait for completion or cancel the task before retrying"
+  },
+  {
+    "key": "Episteme.errors.EPISTEME_TASK_STATUS_UNAVAILABLE",
+    "value": "Cannot verify document task status. Deletion is blocked; try again later"
+  },
+  {
+    "key": "Episteme.errors.EPISTEME_DEFAULT_SPACE_PROTECTED",
+    "value": "The default personal knowledge space cannot be deleted"
+  },
+  {
+    "key": "Episteme.errors.EPISTEME_SPACE_REVISION_CHANGED",
+    "value": "This knowledge space was updated elsewhere. Refresh and try again"
+  },
+  {
     "key": "panels.modelSettings.modelCount",
     "value": "{count} models"
   },
@@ -126,10 +146,6 @@
   {
     "key": "panels.agentDefinition.retrievalName",
     "value": "Data retrieval"
-  },
-  {
-    "key": "panels.agentDefinition.actionCreationName",
-    "value": "Action creation conversation"
   },
   {
     "key": "panels.agentDefinition.actionName",
@@ -1872,6 +1888,14 @@
     "value": "Time array"
   },
   {
+    "key": "PanelForm.parameter.type.object",
+    "value": "Object"
+  },
+  {
+    "key": "PanelForm.parameter.type.objectArray",
+    "value": "Object array"
+  },
+  {
     "key": "PanelForm.parameter.type.file",
     "value": "File"
   },
@@ -2010,14 +2034,6 @@
   {
     "key": "OntologyAgent.governance.description",
     "value": "Review business knowledge and save recommendations"
-  },
-  {
-    "key": "OntologyAgent.action.name",
-    "value": "Action creation"
-  },
-  {
-    "key": "OntologyAgent.action.description",
-    "value": "Describe a write action in conversation; the agent drafts and tests it"
   },
   {
     "key": "OntologyAgent.useDenied",
@@ -2890,6 +2906,50 @@
   {
     "key": "PanelForm.error.valueTooLong",
     "value": "Must be at most {max} characters."
+  },
+  {
+    "key": "PanelForm.error.parameterType.unsupported",
+    "value": "Unsupported parameter type."
+  },
+  {
+    "key": "PanelForm.error.parameterValue.required",
+    "value": "A parameter value is required."
+  },
+  {
+    "key": "PanelForm.error.parameterValue.string",
+    "value": "Must be a string."
+  },
+  {
+    "key": "PanelForm.error.parameterValue.number",
+    "value": "Must be a number."
+  },
+  {
+    "key": "PanelForm.error.parameterValue.time",
+    "value": "Must be a time string."
+  },
+  {
+    "key": "PanelForm.error.parameterValue.stringArray",
+    "value": "Must be an array of strings."
+  },
+  {
+    "key": "PanelForm.error.parameterValue.numberArray",
+    "value": "Must be an array of numbers."
+  },
+  {
+    "key": "PanelForm.error.parameterValue.timeArray",
+    "value": "Must be an array of time strings."
+  },
+  {
+    "key": "PanelForm.error.parameterValue.object",
+    "value": "Must be a JSON object."
+  },
+  {
+    "key": "PanelForm.error.parameterValue.objectArray",
+    "value": "Must be a JSON array of objects."
+  },
+  {
+    "key": "PanelForm.error.parameterValue.file",
+    "value": "Must be a file object."
   },
   {
     "key": "Action.trialMissingSampleData",

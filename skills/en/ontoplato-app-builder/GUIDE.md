@@ -59,7 +59,13 @@ assets/
 
 File contracts and authoring rules for `panels/` and `projections/` live in `ontoplato-panel-builder`. Application definition and entries live in `application.json`:
 
-- `application.json` holds the full application definition: `declaration` has multilingual `names` and `descriptions`, `icon` (chosen from `sdk icons`, e.g., `"app-window"`; `"chat"` and `"settings"` are reserved for built-in platform apps), and `groups`; `entry` contains only `path` and `renderer: "panels"` (**never write `entry.home` or `entryKey`**—the platform derives them); preserve `panelUses` and any present `allowStandalone`, `framePanelId`, `theme`, and `delivery`. `delivery.packages` is a string array of package references returned by the catalogue (for example `"charts"` for a platform package and `"domain-package:charts"` for a domain package).
+- `application.json` holds the full application definition: `declaration` has multilingual `names` and `descriptions`, `icon` (chosen from `sdk icons`, e.g., `"app-window"`; `"chat"` and `"settings"` are reserved for built-in platform apps), and `groups`; `entry` contains only `path` and `renderer: "panels"` (**never write `entry.home` or `entryKey`**—the platform derives them); preserve `panelUses` and any present `allowStandalone`, `framePanelId`, `theme`, and `delivery`.
+- Omit `delivery` when there are no extra resources to deliver. Preserve existing declarations on edits. If specified, include all five arrays and use `[]` for unused ones. Copy package references from the catalog, including the `domain-package:` prefix for domain packages. This example includes only the platform chart package.
+
+```json
+{"delivery":{"panels":[],"projections":[],"packages":["charts"],"agents":[],"skills":[]}}
+```
+
 - Drafts imported from cross-domain application packages keep domain-relative component and domain-package references as unbound `unconfirmed:<originalRef>` placeholders (even when a same-named, wiring-compatible entry exists in the target domain), while `IMPORT.md` lists usage locations, sources, target-domain candidates, and action hints. **Deleting `IMPORT.md` does not skip confirmation**; select target-domain entries via `ontoplato-panel-builder` `component list` and replace every `unconfirmed:` reference before preview or publish verification can pass.
 - Each entry (`panelUse`) has a stable `id`, domain-unique `pageKey`, `panelId`, `path`, and multilingual `names` (required—used in menus, page catalogs, and permission policies); optionally configure `inputs` (wiring a panel's `external: true` state, including paths to sibling entries) and `defaultAgent` (overriding the default assistant with `{"kind":"id","id":"<agentId>"}` or `{"kind":"preset","agentKind":"<kind>"}`).
 - **Menu visibility and entry admission are separate.** `inMenu: false` only hides an entry from the application menu—used for detail pages reached by navigating with an object; it still opens by path and checks admission as usual. Authors and co-authors can always enter every entry of their own application; for everyone else, entry admission is decided solely by permission-policy grants on that entry—being in the menu or being a domain admin does not grant access.
@@ -73,7 +79,7 @@ Place images or videos owned by this application directly under `assets/` in the
 
 Before publishing, run `panel check <app-root>` via `ontoplato-panel-builder` until there are zero errors.
 
-Preview the candidate in Application Builder and, with user consent, publish through the page's registered **Publish** operation (confirmed in chat by default, or without confirmation in autonomous sessions). If the platform reports drift, run **Sync** and resolve conflicts in source before publishing. After publishing, open the declared entries to verify the live pages.
+For a requested in-platform publication, use Application Builder's registered Publish operation. The platform handles confirmation in default mode and execution in full-auto mode. Do not ask again. If the platform reports drift, sync and resolve source conflicts first. Check the deployed entry after publication.
 
 - **Inside the platform**: publishing includes only committed content—uncommitted edits are not published; leaving commit blank publishes the latest commit.
 - **Outside the platform**: once `panel check` passes with zero errors, run `panel register <app-dir>` to submit the directory as a new commit on the application's Application Builder project and publish it under the same rules; see [Check, preview, and publish](references/register-and-open.md).

@@ -33,6 +33,20 @@ Before starting a write, confirm the target domain and the specific object to op
   - Workflow and Trigger maintenance pages explain definitions and runs; they are not definition-writing surfaces. The Trigger page keeps read-only definitions, run history, and enable/disable. Creation, modification, and deletion use the `process_admin` Skill/API.
   - Unattended execution exchanges a domain and subject for an internal credential and never stores a platform user password. A temporarily unavailable downstream dependency does not terminate the whole Praxis service.
 
+### Recover an interrupted human decision
+
+If a human WorkItem remains `running` after its handler stops, an ordinary tick does not replay its Action: the downstream write may already have committed. First reconcile the business result and confirm that the Action can safely repeat with the same Run and WorkItem identifiers.
+
+The original actor can then call `POST /runs/:runId/work-items/:workItemId/decide` with their own current domain credential and the saved decision, adding `retryInterrupted: true`:
+
+```json
+{"decider":"alice","verdict":"approve","comment":"accept original work","retryInterrupted":true}
+```
+
+The retry must preserve the saved decider, verdict, and comment exactly. Admission waits for the Run execution lock and rechecks the current actor and eligibility. An interrupted `running` human item returns to `submitted` in its active node, retaining its ID, input, and decision; `work-item.retry-requested` records the previous attempt. The next execution increments the attempt normally and uses the original caller-registration and Case authorization path. An already `submitted` decision resumes without another decision event; an already completed or rejected item returns unchanged without executing again. Failed or cancelled items and closed nodes cannot be reopened. No flag means the existing decision behavior is unchanged.
+
+This is an explicit recovery operation for a repeat-safe Action, not a guarantee that arbitrary Actions execute exactly once. Do not repair a WorkItem by editing the ledger or executing its Action outside the workflow.
+
 <a name="schedule-work"></a>
 
 ## Schedule task triggers

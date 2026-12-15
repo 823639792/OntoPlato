@@ -59,7 +59,13 @@ assets/
 
 其中 `panels/` 与 `projections/` 的文件契约及编写方法见 `ontoplato-panel-builder`。应用定义与入口由 `application.json` 管理：
 
-- `application.json` 存放完整应用定义：`declaration` 含多语言 `names`/`descriptions`、`icon`（从 `sdk icons` 选取，如 `"app-window"`；`"chat"` 与 `"settings"` 仅限平台内置）与 `groups`；`entry` 仅含 `path` 与 `renderer: "panels"`（**严禁写 `entry.home` 或 `entryKey`**，由平台派生）；保留 `panelUses` 及存在的 `allowStandalone`、`framePanelId`、`theme`、`delivery`。其中 `delivery.packages` 为字符串数组，记录目录返回的包引用（平台共享包如 `"charts"`，本域组件包如 `"domain-package:charts"`）。
+- `application.json` 存放完整应用定义：`declaration` 含多语言 `names`/`descriptions`、`icon`（从 `sdk icons` 选取，如 `"app-window"`；`"chat"` 与 `"settings"` 仅限平台内置）与 `groups`；`entry` 仅含 `path` 与 `renderer: "panels"`（**严禁写 `entry.home` 或 `entryKey`**，由平台派生）；保留 `panelUses` 及存在的 `allowStandalone`、`framePanelId`、`theme`、`delivery`。
+- 没有要随应用交付的额外资源时省略 `delivery`。已有应用保留原声明。要显式声明时，五个数组都要提供，空项写 `[]`。组件包引用从目录原样复制，保留本域包的 `domain-package:` 前缀。以下示例只附带平台图表包。
+
+```json
+{"delivery":{"panels":[],"projections":[],"packages":["charts"],"agents":[],"skills":[]}}
+```
+
 - 跨域导入的应用包草稿会把域内相对组件与域包引用保留为未绑定占位符 `unconfirmed:<原引用>`（即使目标域存在同名且接线相同的条目也不会自动绑定），`IMPORT.md` 列出使用位置、来源、目标域候选与操作提示。**删除 `IMPORT.md` 不会跳过确认**；需在目标域通过 `ontoplato-panel-builder` 的 `component list` 选定实际条目并替换草稿中的 `unconfirmed:` 引用后，预览与发布服务端复核才会放行。
 - 每个入口（`panelUse`）含稳定 `id`、域内唯一 `pageKey`、`panelId`、`path` 与多语言 `names`（必填，菜单、页面目录和权限策略都用它显示）；可按需配 `inputs`（给面板 `external: true` 状态接线，含跳往同级入口的地址）与 `defaultAgent`（覆盖默认智能助手，写 `{"kind":"id","id":"<agentId>"}` 或 `{"kind":"preset","agentKind":"<kind>"}`）。
 - **进不进菜单和谁能进是两回事。** `inMenu: false` 只让入口不出现在应用菜单，用于详情页这类要带对象、从别的页面跳进来的入口；它照常按地址打开、照常判准入。作者和共同作者总能进自己应用的全部入口；对其他人，谁能进只看权限策略里对该入口的授权，进菜单或域管理员都不会因此放行。
@@ -73,7 +79,7 @@ assets/
 
 发布前先通过 `ontoplato-panel-builder` 运行 `panel check <应用根目录>` 做到零报错。
 
-在应用构建器中预览候选版本，经用户同意后通过页面已登记的**发布（Publish）**操作上线（默认在对话里确认，全自动会话免确认）；若平台报告存在漂移（drift），先执行**同步（Sync）**并在源码中解决冲突后再发布。发布后打开已声明入口验收实际页面。
+平台内收到发布要求后，使用应用构建器已登记的发布操作。默认会话在对话中确认，全自动会话按平台设置执行，不另问一次。若平台报告版本漂移，先同步并解决源码冲突。发布后核对实际入口。
 
 - **平台内运行**：发布只包含已提交的内容，未提交的改动不会被发布；发布表单不选提交即发布最新一次提交。
 - **平台外运行**：`panel check` 零报错后运行 `panel register <应用目录>`，源码作为该应用的应用构建器项目的新提交按同一规则发布，见[检查、预览与发布](references/register-and-open.md)。

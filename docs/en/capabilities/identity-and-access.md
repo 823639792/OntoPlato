@@ -21,15 +21,15 @@ The standalone Members, Roles, and Permission policies lists share one table wor
 
 ## Identify the required grant
 
-Permission policies are divided along three clear boundaries: **Interface permissions** (granted by owner-declared function group at View or Change level; granting Change on a mixed group also satisfies View), **Entries and objects** (application entries, panels, projections, components, agents, actions, metrics, triggers, etc.), and **Business data** (row conditions and column permissions per ontology class). When access is denied or a field is missing, ask a domain administrator to check the matching grant for the operation type:
+There are three types of policy. **Interface permissions** grant individual operations. Groups help you find them. Change does not automatically include View. **Entries and objects** control admission and access to particular objects. **Business data** controls rows and columns. Check the relevant grants when access is denied or fields are missing.
 
 | Operation | Ask the domain administrator to check |
 | --- | --- |
-| Open an application or call an interface | Membership in the target domain, and the matching application entry or object grant in **Entries and objects** policies |
+| Open an application | Membership in the target domain and the entry and dependency grants in **Entries and objects** |
 | Read business objects | Access permission for the corresponding object type in **Business data** policies, plus the required row conditions and field (column) permissions |
 | Search or run a published metric (MetricView) | `USE` permission on that MetricView (`MetricView/USE`) in **Entries and objects** policies, plus **Business data** row/column permissions on the underlying object types (without `MetricView/USE`, even full access to all source data will not allow searching or executing that metric) |
 | Run a business action | Execution grant on the target action and its target objects |
-| Modify members, roles, or system configuration | View or change grants for the corresponding function groups in **Interface permissions** policies |
+| Modify members, roles or system settings | The individual operation in **Interface permissions**. For an existing object also check edit access to it |
 
 Keep the following authorization evaluation rules in mind when diagnosing data differences:
 
@@ -47,7 +47,7 @@ To troubleshoot a permission error, or to have an Agent manage members, organiza
 
 Follow three ground rules:
 
-1. Prepare administrative credentials for the target domain in advance, and always identify accounts by login name (`loginCode`) or stable `userId`—never guess from display names. Follow the API reference bundled with the skill for read/write endpoints.
+1. Use an authorized identity in the current domain. Identify accounts by login name (`loginCode`) or stable `userId`. Use the bundled `scripts/permission.mjs` to inspect audiences and adjust Action and interface grants individually. Callers who can read permission policies can find published Actions via `GET /api/data-query/platform/governance/policy-configuration/action-catalog`. The catalog returns only IDs, names and target classes without exposing Action source code.
 2. When controlling visible row scope by user attribute (`{{account.<field>}}` or domain custom array attribute `{{principal.<attribute>}}`), read the user-attribute row-permission reference bundled with `ontoplato-permission` first; a custom attribute is either stored per member or derived from an ontology class (for example, an employee number read from an employee class by login name), and derived values are read when permissions are checked without import or synchronization; note that if the current user lacks the referenced attribute value, that parameterized rule evaluates to always-false rather than opening full access, while a derived attribute whose source class cannot be read makes the query fail.
 3. After changing permissions, do not stop at a successful write response—read back the final effective grants and verify them per the skill's verification and delivery steps.
 
