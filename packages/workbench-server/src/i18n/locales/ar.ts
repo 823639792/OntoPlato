@@ -1318,6 +1318,7 @@ export const ar = {
   "episteme.errors.PARSER_EMPTY_DOCUMENT": "لم يتم العثور على نص قابل للقراءة في المستند",
   "episteme.errors.PARSER_DEPENDENCY_MISSING": "توجد تبعيات مفقودة في خدمة تحليل المستندات",
   "episteme.errors.PARSER_FAILED": "فشل تحليل المستند",
+  "episteme.errors.PARSER_TIMEOUT": "انتهت مهلة تحليل المستند. قد تحتاج المستندات الكبيرة إلى موارد معالجة إضافية. أعد المحاولة أو اتصل بالمسؤول.",
   "episteme.errors.RERANK_INVALID": "Failed model ranking. Retry or check the configured reranker.",
   "episteme.errors.KNOWLEDGE_RETRY_UNAVAILABLE": "This document cannot be retried in its current state.",
   "episteme.errors.KNOWLEDGE_ACCESS_UNAVAILABLE": "The current account cannot access the knowledge base. Ask an administrator to check its initialization and access permissions.",

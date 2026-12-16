@@ -1431,6 +1431,7 @@ export const zhTW = {
   "episteme.errors.PARSER_EMPTY_DOCUMENT": "未在文件中擷取到可讀文字內容",
   "episteme.errors.PARSER_DEPENDENCY_MISSING": "文件解析相依元件未就緒，請聯絡管理員檢查執行環境",
   "episteme.errors.PARSER_FAILED": "文件解析失敗，請檢查檔案內容或格式後重試",
+  "episteme.errors.PARSER_TIMEOUT": "文件解析逾時，大型文件可能需要更多處理資源，請重試或聯絡管理員。",
   "episteme.errors.RERANK_INVALID": "重排序結果無效，請重試或檢查重排序模型設定。",
   "episteme.errors.KNOWLEDGE_RETRY_UNAVAILABLE": "此文件目前無法重新處理，請檢查文件和版本狀態。",
   "episteme.errors.KNOWLEDGE_ACCESS_UNAVAILABLE": "目前帳號無法存取本體知識庫，請聯絡管理員檢查知識庫初始化與存取權限。",
