@@ -12,8 +12,8 @@ BEGIN;
 
 UPDATE sys_application
 SET kind = 'product', domain_id = NULL,
-    names = '{"zh-CN":"格物","en":"Metron"}'::json,
-    descriptions = '{"zh-CN":"本体数据治理智能体：把数据源、证据、本体工作稿与发布收进一个智能体工作台。","en":"Metron — ontology data governance agent: data sources, evidence, ontology drafts and releases in one agent workbench."}'::json,
+    names = '{"zh-CN":"\u683c\u7269","en":"Metron"}'::json,
+    descriptions = '{"zh-CN":"\u672c\u4f53\u6570\u636e\u6cbb\u7406\u667a\u80fd\u4f53\uff1a\u628a\u6570\u636e\u6e90\u3001\u8bc1\u636e\u3001\u672c\u4f53\u5de5\u4f5c\u7a3f\u4e0e\u53d1\u5e03\u6536\u8fdb\u4e00\u4e2a\u667a\u80fd\u4f53\u5de5\u4f5c\u53f0\u3002","en":"Metron \u2014 ontology data governance agent: data sources, evidence, ontology drafts and releases in one agent workbench."}'::json,
     entry_path = '/applications/app-datagov-workbench',
     entry = jsonb_set(entry::jsonb, '{path}', '"/applications/app-datagov-workbench"'::jsonb)::json,
     panel_uses = jsonb_set(
@@ -22,7 +22,7 @@ SET kind = 'product', domain_id = NULL,
                 jsonb_set(panel_uses::jsonb, '{0,path}', '"/applications/app-datagov-workbench"'::jsonb),
                 '{0,id}', '"datagov-workbench-main"'::jsonb),
             '{0,pageKey}', '"datagov-workbench-main"'::jsonb),
-        '{0,names}', '{"zh-CN":"格物工作台","en":"Metron workbench"}'::jsonb)::json
+        '{0,names}', '{"zh-CN":"\u683c\u7269\u5de5\u4f5c\u53f0","en":"Metron workbench"}'::jsonb)::json
 WHERE id = 'app-datagov-workbench';
 
 -- The panel use id and pageKey must be <panelId>-main for the entry to resolve.

@@ -369,7 +369,7 @@ describe("本体服务的一条侧栏", () => {
     document.querySelector<HTMLButtonElement>(".menu-submenu-trigger")!.click();
     await settle();
     const zhOption = [...document.querySelectorAll<HTMLButtonElement>(".account-submenu button[role='menuitemradio']")]
-      .find((btn) => btn.textContent?.includes("简体中文"))!;
+      .find((btn) => btn.textContent?.includes("简体"))!;
     expect(zhOption).toBeDefined();
     zhOption.click();
     await settle();
