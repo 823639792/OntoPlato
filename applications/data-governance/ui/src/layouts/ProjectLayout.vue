@@ -251,11 +251,11 @@ const pluginNavResolved = ref(true)
 // that plugin is unhealthy or stopped.
 const LOCAL_DATA_SYNC_ITEM = Object.freeze({
   key: 'project-data-sync',
-  label: '数据同步',
+  label: t('数据同步'),
   pluginName: 'remote.data_sync_service',
   route: '/project/:projectId/plugins/project-data-sync',
   entry: Object.freeze({
-    type: 'project_menu', key: 'project-data-sync', label: '数据同步',
+    type: 'project_menu', key: 'project-data-sync', label: t('数据同步'),
     route: '/project/:projectId/plugins/project-data-sync',
   }),
 })
