@@ -28,7 +28,9 @@ RUN --mount=type=cache,id=datagov-ui-npm,target=/root/.npm \
 COPY ui/ .
 # Normalize SheetJS MHTML fallback metadata bundled by @vue-office/excel so release
 # assets contain no Windows file URL literal.
-RUN VITE_DATAGOV_BASE_PATH=/apps/app-datagov-workbench/ npm run build \
+RUN VITE_DATAGOV_BASE_PATH=/apps/app-datagov-workbench/ \
+    VITE_API_BASE_URL=/apps/app-datagov-workbench/api \
+    npm run build \
     && find dist -type f -name '*.js' -exec sed -i 's#file:///C:/SheetJS/#/SheetJS/#g' {} + \
     && ! grep -Rqs 'file:///C:/SheetJS/' dist \
     && test -f dist/index.html
@@ -39,7 +41,9 @@ RUN --mount=type=cache,id=datagov-sync-ui-npm,target=/root/.npm \
     if [ -n "$NPM_REGISTRY" ]; then npm config set registry "$NPM_REGISTRY"; fi \
     && npm ci --legacy-peer-deps --no-audit --no-fund
 COPY sync-ui/ .
-RUN VITE_BASE_PATH=/apps/app-datagov-workbench/sync/ npm run build \
+RUN VITE_BASE_PATH=/apps/app-datagov-workbench/sync/ \
+    VITE_API_BASE_URL=/apps/app-datagov-workbench/api \
+    npm run build \
     && test -f dist/index.html
 
 # Stage 2: Python 3.11 runtime.
@@ -111,4 +115,4 @@ EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=10s --retries=3 \
     CMD curl -f "http://localhost:${APP_HEALTH_PORT:-8080}/health" || exit 1
 
-CMD ["sh", "-c", "uvicorn app.main:app --host 0.0.0.0 --port 8080 --workers ${BACKEND_WORKERS:-4}"]
+CMD ["sh", "-c", "python -c 'from app.database_schema import prepare_database_schema; prepare_database_schema()' && exec uvicorn app.main:app --host 0.0.0.0 --port 8080 --workers ${BACKEND_WORKERS:-4}"]

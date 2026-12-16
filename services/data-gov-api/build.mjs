@@ -32,7 +32,14 @@ function copyTree(source, destination) {
     recursive: true,
     filter(src) {
       const name = src.split(/[\\/]/).pop();
-      return !EXCLUDED_DIRS.has(name) && !name.endsWith(".pyc");
+      if (EXCLUDED_DIRS.has(name)) return false;
+      if (name === ".DS_Store" || name === ".env" || (name.startsWith(".env.") && name !== ".env.example")) {
+        return false;
+      }
+      if (name.endsWith(".pyc") || name.endsWith(".log") || name.endsWith(".sqlite") || name.endsWith(".sqlite3")) {
+        return false;
+      }
+      return true;
     },
   });
 }

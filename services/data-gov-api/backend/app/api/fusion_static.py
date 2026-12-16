@@ -91,6 +91,8 @@ def _serve_bundle(bundle_dir: Path, relative_path: str, request: Request) -> Res
         candidate = (base / cleaned).resolve()
         if not candidate.is_relative_to(base):
             raise HTTPException(status_code=404, detail="Not Found")
+        if candidate == base / "index.html":
+            return _render_spa_html(candidate, request)
         if candidate.is_file():
             rel_posix = candidate.relative_to(base).as_posix()
             cache_control = (
