@@ -57,7 +57,8 @@ export async function knowledgeAction(caller: EpistemeCaller, operation: string,
   const response = await fetch(config.dataQuery.baseUrl + "/action/execute", { method: "POST",
     headers: { ...callerHeaders(caller), "Content-Type": "application/json" }, body: JSON.stringify({ id: actions[operation], param }) });
   const result = await readKnowledgeResponse(response, locale);
-  if (result.success === false || result.data?.error) throw new HttpError(422, result.message ?? result.data?.error ?? "Knowledge Action failed", refusalCode(result));
+  if (result.success === false || result.data?.error)
+    throw localizedKnowledgeError(new HttpError(422, result.message ?? result.data?.error ?? "Knowledge Action failed", refusalCode(result)), locale);
   const output = typeof result.data?.result === "string" ? JSON.parse(result.data.result) : result.data?.result;
   return output?.answer ?? output;
 }
