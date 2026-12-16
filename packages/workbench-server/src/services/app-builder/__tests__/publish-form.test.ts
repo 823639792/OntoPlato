@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { builtinPanelFile } from "@ontomato/builtin-panels";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
 import { APPLICATION, APPLICATION_IMPORT_PACKAGE, APPLICATION_PUBLISH_BUILDER_SOURCE } from "@ontomato/contracts/platform-object-types";
 import { supportedLocales } from "../../../i18n";
 import { BackendResponseError } from "../../../utils/backend-client";
@@ -226,6 +227,30 @@ describe("app-builder publish create form", () => {
     expect(refreshed.values).not.toHaveProperty("commit");
   });
 
+  it("keeps a downstream ZodError a system failure while returning form field errors for invalid input", async () => {
+    const downstreamError = new z.ZodError([{
+      code: z.ZodIssueCode.custom,
+      path: ["releaseId"],
+      message: "release id must be a UUID",
+    }]);
+    mocks.publishApplicationBuilderSource.mockRejectedValueOnce(downstreamError);
+
+    await expect(publishOperation().execute(host as never, { kind: "draft" }, {
+      values: { appId: "app-demo", name: "Demo App", icon: "box", commit: commitB },
+      submittedFields: [],
+    }, "test-intent")).rejects.toBe(downstreamError);
+
+    const invalidInput = await publishOperation().execute(host as never, { kind: "draft" }, {
+      values: { appId: "app-demo", name: "", icon: "box", commit: commitB },
+      submittedFields: [],
+    }, "test-intent");
+    expect(invalidInput).toMatchObject({
+      kind: "refusal",
+      code: "INVALID_REQUEST",
+      errors: [{ field: "/name", code: "required" }],
+    });
+  });
+
   it("leaves the form open while conversations run, keeps a chosen commit, and publishes without run ownership", async () => {
     const adapter = new ApplicationBuilderReadAdapter(owner, credentials);
     const commits = [{ id: commitB, parentIds: [commitA], message: "Build main panel", createdAt: "2026-12-03T00:01:00Z" }];
@@ -288,32 +313,8 @@ describe("app-builder publish create form", () => {
     }
   });
 
-  it("localizes application package import validation refusals at inspectImpact and execute boundaries", async () => {
-    const importOp = panelServerOperation(APPLICATION_IMPORT_PACKAGE);
-    if (importOp.kind !== "action" || importOp.effect !== "write" || importOp.targetInput !== undefined || !importOp.inspectImpact) {
-      throw new Error("Missing importPackage operation");
-    }
-    const invalidFile = { uploadId: "11111111-1111-4111-8111-111111111111", name: "broken.zip", size: 8, mime: "application/zip", bytes: Buffer.from("not-a-zip") };
-    await expect(
-      importOp.inspectImpact.inspect(host as never, [{ target: null, input: { file: invalidFile } } as never]),
-    ).rejects.toMatchObject({
-      status: 400,
-      code: "APPLICATION_PACKAGE_INVALID",
-      problem: expect.objectContaining({
-        code: "APPLICATION_PACKAGE_INVALID",
-        message: expect.stringContaining("无法解析该应用包"),
-        detail: expect.any(String),
-      }),
-    });
-
-    const outcome = await importOp.execute(host as never, null, { file: invalidFile }, "test-import-intent");
-    expect(outcome.kind).toBe("refusal");
-    if (outcome.kind === "refusal") {
-      expect(outcome.code).toBe("APPLICATION_PACKAGE_INVALID");
-      expect(outcome.message).toContain("无法解析该应用包");
-      expect(outcome.error?.code).toBe("APPLICATION_PACKAGE_INVALID");
-      expect(outcome.error?.detail).toBeTruthy();
-    }
+  it("no longer exposes the retired builder package import handler", () => {
+    expect(() => panelServerOperation(APPLICATION_IMPORT_PACKAGE)).toThrow();
   });
 
   it("declares publishForm in app-builder panel.json as a create form with localized Publish labels across all locales", () => {

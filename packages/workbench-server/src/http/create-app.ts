@@ -18,6 +18,9 @@ import { COMPONENT_CATALOGUE_PATH } from "@ontomato/contracts/component-catalogu
 import { DOMAIN_COMPONENT_PACKAGES_PATH } from "@ontomato/contracts/domain-component-packages";
 import { componentCatalogue, createComponentPackagesRouter, createDomainComponentPackagesRouter, mountComponentPackageAssets, requireDeploymentMaintenance } from "../api/routes/component-packages";
 import { checkComponentPackageUpgrade } from "../services/component-packages/upgrade";
+import { MARKET_PATH } from "@ontomato/contracts/market";
+import { createMarketRouter } from "../api/routes/market";
+import { marketApplicationsRouter } from "../api/routes/market-applications";
 import { workspaceRouter } from "../api/routes/workspaces";
 import { mountAppsSdkStatic } from "../api/routes/apps-sdk";
 import { browserEventsPath } from "@ontomato/contracts/browser-events";
@@ -97,7 +100,6 @@ import { requestLogger as accessLogger, errorHandler } from "../api/middleware";
 import { getDefaultLocale, tApp } from "../i18n/index";
 import { echartDir } from "../content/layout";
 import { mountWebDist } from "./web-dist";
-import { mountGovernanceUi } from "./apps-static";
 import { authenticate, resolveSkillResourceDomain } from "../identity";
 import { MODEL_RUNTIME_TOKEN_ENV, modelKeySealKey } from "@ontomato/contracts/model-key-seal";
 
@@ -249,6 +251,7 @@ export function createWorkbenchApp(): Express {
   app.get(COMPONENT_CATALOGUE_PATH, componentCatalogue);
   app.use(DOMAIN_COMPONENT_PACKAGES_PATH, createDomainComponentPackagesRouter());
   app.use(COMPONENT_PACKAGES_PATH, createComponentPackagesRouter(requireDeploymentMaintenance, checkComponentPackageUpgrade));
+  app.use(MARKET_PATH, marketApplicationsRouter, createMarketRouter());
   app.use("/api/workspaces", workspaceRouter);
   app.use("/api/analysis-tasks", analysisTasksRouter);
   app.use(assistantExecutionMountPath, assistantExecutionRouter);
@@ -287,8 +290,6 @@ export function createWorkbenchApp(): Express {
   app.use("/api/workbench-appearance", workbenchAppearanceRouter);
   app.use(errorHandler);
 
-  // The governance SPA is served from this image when the fused bundle is present.
-  mountGovernanceUi(app);
   if (!isDev) mountWebDist(app);
 
   return app;
