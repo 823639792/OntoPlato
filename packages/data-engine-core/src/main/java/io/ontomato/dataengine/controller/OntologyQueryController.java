@@ -117,6 +117,8 @@ public class OntologyQueryController {
 
   @PostMapping("/ontology/query/vector-attachment")
   public ResponseEntity<Resource> vectorAttachment(@RequestBody JSONObject body, HttpServletRequest request) {
+    if (request.getAttribute(QueryGrantService.ATTRIBUTE) == null)
+      throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "A Python execution grant is required");
     var file = ontology.vectorAttachment(body, access(request));
     // The relay strips transport Content-Length when forwarding decoded responses.
     return ResponseEntity.ok().contentType(MediaType.APPLICATION_OCTET_STREAM)

@@ -100,7 +100,7 @@ public class QueryGrantFilter extends OncePerRequestFilter {
       response
           .getWriter()
           .write(
-              "{\"error\":{\"code\":\"QUERY_GRANT_REQUIRED\",\"message\":\"A scoped execution grant is"
+              "{\"error\":{\"code\":\"QUERY_GRANT_REQUIRED\",\"message\":\"A scoped write grant is"
                   + " required\"}}");
       return;
     }

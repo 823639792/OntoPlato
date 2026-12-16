@@ -90,7 +90,7 @@ public enum QueryGrantOperation {
     }
 
     public boolean requiresGrant() {
-      return operation == DATA_VECTOR_READ || WRITE.contains(operation);
+      return WRITE.contains(operation);
     }
   }
 

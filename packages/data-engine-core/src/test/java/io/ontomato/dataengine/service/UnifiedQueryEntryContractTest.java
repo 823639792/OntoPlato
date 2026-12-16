@@ -359,8 +359,11 @@ class UnifiedQueryEntryContractTest {
     Files.writeString(scratch.resolve("attachment.py"), """
         import resource
         import query_runtime as helper
-        from unittest.mock import MagicMock
-        resource.getrlimit = lambda k: (4, 4)
+        from unittest.mock import MagicMock, patch
+        with patch("sys.platform", "linux"), patch.object(resource, "getrlimit", return_value=(8196, 8196)), \
+                patch("pathlib.Path.read_text", return_value="2 1 0"), patch("os.sysconf", return_value=4096):
+            assert helper._remaining_address_space() == 4
+        helper._remaining_address_space = lambda: 4
         response = MagicMock(status_code=200, headers={"X-Ontomato-File-Bytes": "5"})
         response.__enter__.return_value = response
         helper.requests.post = MagicMock(return_value=response)

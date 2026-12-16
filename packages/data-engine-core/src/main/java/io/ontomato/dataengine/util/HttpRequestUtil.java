@@ -312,7 +312,8 @@ public class HttpRequestUtil {
     }
 
     public static String vectorResourceUrl(DataRagConfig config, String path) {
-        return config.getCardBaseUrl() + "/vectorResource/resource/" + path;
+        String prefix = config.getCardBaseUrl() + "/vectorResource/resource/";
+        return path.startsWith(prefix) ? path : prefix + path;
     }
 
     private static JSONObject formatVectorEntry(JSONObject row, DataRagConfig dataRagConfig, Map<String, String> vectorPathNames) {

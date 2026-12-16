@@ -489,6 +489,19 @@ class VectorFileTooLarge(RuntimeError):
     """The selected attachment cannot fit in the current execution."""
 
 
+def _remaining_address_space():
+    import sys
+
+    # The Linux worker sets RLIMIT_AS. Its page count includes previously returned attachments.
+    if sys.platform == "linux":
+        import resource
+        limit = resource.getrlimit(resource.RLIMIT_AS)[0]
+        if limit != resource.RLIM_INFINITY:
+            pages = int(Path("/proc/self/statm").read_text().split()[0])
+            return limit - pages * os.sysconf("SC_PAGE_SIZE")
+    return None
+
+
 def readVectorFile(className, attrName, objectId, fileId) -> bytes:
     """Read one attached original as bytes under this execution's row and detail permissions.
 
@@ -499,13 +512,11 @@ def readVectorFile(className, attrName, objectId, fileId) -> bytes:
         fileId: Last segment of the selected attachment path, including its stored suffix.
             Do not pass a URL or directory. Select the attachment explicitly even for a single file.
     """
-    import resource
-
     body = dict(className=className, attrName=attrName, objectId=objectId, fileId=fileId)
     with _request("/ontology/query/vector-attachment", body, stream=True) as response:
         size = int(response.headers["X-Ontomato-File-Bytes"])
-        limit = resource.getrlimit(resource.RLIMIT_AS)[0]
-        if limit != resource.RLIM_INFINITY and size > limit:
+        remaining = _remaining_address_space()
+        if remaining is not None and size > remaining:
             raise VectorFileTooLarge("This attachment exceeds the memory available for this execution.")
         try:
             data = response.raw.read(size, decode_content=True)
