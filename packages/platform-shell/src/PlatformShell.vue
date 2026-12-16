@@ -34,6 +34,8 @@ const emit = defineEmits<{
   selectApp: [id: string];
   "update:collapsed": [value: boolean];
   reorderPersonal: [ids: string[]];
+  pin: [id: string];
+  unpin: [id: string];
 }>();
 
 const RAIL_KEY = "ontomato.platform.railCollapsed";
@@ -92,6 +94,8 @@ const collapsed = computed({
         @select-app="emit('selectApp', $event)"
         @update:collapsed="collapsed = $event"
         @reorder-personal="emit('reorderPersonal', $event)"
+        @pin="emit('pin', $event)"
+        @unpin="emit('unpin', $event)"
       />
     </div>
     <!-- The application: one surface on the rail's ground, filling the rest of the page. -->

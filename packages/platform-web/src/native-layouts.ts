@@ -1,6 +1,6 @@
 import { platformRoutes } from "@ontomato/platform-shell/routes";
 import { panelUsePath } from "@ontomato/contracts/panel-host";
-import { applicationRootPath, isPanelApplication, isPlatformCatalogApplication, opensAtApplicationRoot, type CatalogApplication } from "@ontomato/contracts/platform-identity";
+import { applicationOpenAddress, applicationRootPath, isPanelApplication, isPlatformCatalogApplication, opensAtApplicationRoot, type CatalogApplication } from "@ontomato/contracts/platform-identity";
 import { localizedApplicationText } from "@ontomato/contracts/application-metadata";
 import type { AppPartition } from "./partition";
 
@@ -89,6 +89,7 @@ export function catalogPartition(applications: import("@ontomato/contracts/platf
       ...(app.singleEntry !== undefined ? { singleEntry: app.singleEntry } : {}),
       built: app.kind === "product" && panels,
       prefix: applicationRoute ? applicationRootPath(app.id) : app.entry.path,
-      home: applicationRoute ? applicationRootPath(app.id) : admittedHome ?? firstPanelPath ?? app.entry.path };
+      home: applicationRoute ? applicationRootPath(app.id) : admittedHome ?? firstPanelPath ?? app.entry.path,
+      openAddress: applicationOpenAddress(app) };
   });
 }

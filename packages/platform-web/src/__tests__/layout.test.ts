@@ -332,7 +332,7 @@ describe("the platform layout", () => {
 
     await locked.wrapper.setProps({
       loading: false,
-      apps: [{ id: "app-locked", label: "Locked", icon: "pages", category: "business", prefix: "/applications/app-locked", home: "/applications/app-locked", allowStandalone: false }],
+      apps: [{ id: "app-locked", label: "Locked", icon: "pages", category: "business", prefix: "/applications/app-locked", openAddress: "/applications/app-locked", home: "/applications/app-locked", allowStandalone: false }],
     });
     await flushPromises();
     expect(locked.wrapper.find(".platform-rail").exists()).toBe(true);
@@ -347,7 +347,7 @@ describe("the platform layout", () => {
 
     await open.wrapper.setProps({
       loading: false,
-      apps: [{ id: "app-open", label: "Open", icon: "pages", category: "business", prefix: "/applications/app-open", home: "/applications/app-open", allowStandalone: true }],
+      apps: [{ id: "app-open", label: "Open", icon: "pages", category: "business", prefix: "/applications/app-open", openAddress: "/applications/app-open", home: "/applications/app-open", allowStandalone: true }],
     });
     await flushPromises();
     expect(open.wrapper.find(".platform-rail").exists()).toBe(false);

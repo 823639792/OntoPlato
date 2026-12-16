@@ -112,6 +112,7 @@ export function appDeclarations(
       rail: app.rail ?? "apps",
       category: app.category,
       prefix: app.prefix,
+      openAddress: app.openAddress,
       framePanelId: app.framePanelId,
       ...(singleEntry !== undefined ? { singleEntry } : {}),
       href: app.href,

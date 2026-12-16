@@ -70,6 +70,8 @@ export default {
     "discard": "破棄",
     "unsavedChanges": "未保存の変更があります",
     "formChangedCount": "{count} 件の変更",
+    "pinToRail": "左バーに固定",
+    "unpinFromRail": "固定を解除（お気に入りも解除）",
     "openInNewTab": "新しいタブで開く",
     "pages": "ページ",
     "agentPlatform": "エージェントプラットフォーム",

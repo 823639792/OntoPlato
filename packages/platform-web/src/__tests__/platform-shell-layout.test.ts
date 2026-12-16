@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { flushPromises, mount } from "@vue/test-utils";
-import { computed, h, ref } from "vue";
+import { computed, defineComponent, h, inject, onUnmounted, ref, type Component } from "vue";
 import { createI18n } from "vue-i18n";
 import { createMemoryHistory, createRouter } from "vue-router";
 import en from "element-plus/es/locale/lang/en";
@@ -10,6 +10,7 @@ import { installWorkbenchI18n } from "@ontomato/platform-core/i18n";
 import publicEn from "@ontomato/platform-core/locales/en";
 import PlatformShellLayout from "../PlatformShellLayout.vue";
 import { FAVORITES_CHANGED, HOME_PREFERENCES_CHANGED } from "../features/home/api";
+import { conversationAgentKey } from "../conversation-agent";
 
 
 installWorkbenchI18n();
@@ -56,11 +57,11 @@ const agent = (n: number, name: string, enabled = true) => ({
   attachments: { files: true, images: false },
 });
 
-async function mountShell(canEnter: (path: string) => boolean = () => true) {
+async function mountShell(canEnter: (path: string) => boolean = () => true, agentPage?: Component) {
   const router = createRouter({
     history: createMemoryHistory(),
-    routes: ["/home", "/agents/chat", "/ontology/objects", "/settings/general", "/applications"].map((path) => ({
-      path, component: { render: () => h("div", { "data-page": path }) },
+    routes: ["/home", "/agents/chat", "/ontology/objects", "/settings/general", "/applications", "/applications/app-a", "/applications/app-b"].map((path) => ({
+      path, component: path === "/agents/chat" && agentPage ? agentPage : { render: () => h("div", { "data-page": path }) },
     })),
   });
   await router.push("/home");
@@ -97,6 +98,7 @@ describe("PlatformShellLayout home shortcuts refresh", () => {
 
   beforeEach(() => {
     localStorage.clear();
+    sessionStorage.clear();
     homeRequests = [];
     favorites = [{ kind: "application", id: "app-a" }];
     railDefaults = [];
@@ -231,6 +233,117 @@ describe("PlatformShellLayout home shortcuts refresh", () => {
       await wrapper.get(`${agentsSection} button[title="Writer"]`).trigger("click");
       await flushPromises();
       expect(router.currentRoute.value.fullPath).toBe(`/agents/chat?agentId=${agentId(3)}`);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it("shows the open off-rail application as one replaceable temporary row and pins it into favorites", async () => {
+    favorites = [];
+    localStorage.setItem("ontomato.platform.railCollapsed", "false");
+    const { wrapper, router } = await mountShell();
+    try {
+      await router.push("/applications/app-a");
+      await flushPromises();
+      expect(wrapper.find('li[data-app-id="app-a"] .rail-pin').exists()).toBe(true);
+      expect(wrapper.find('li[data-app-id="app-a"] .rail-item').classes()).toContain("temporary");
+
+      await router.push("/applications/app-b");
+      await flushPromises();
+      expect(wrapper.find('li[data-app-id="app-a"]').exists()).toBe(false);
+      const temporary = wrapper.get('li[data-app-id="app-b"] .rail-item');
+      expect(temporary.classes()).toContain("temporary");
+      expect(temporary.find(".rail-pin").exists()).toBe(true);
+
+      await router.push("/home");
+      await flushPromises();
+      expect(wrapper.find('li[data-app-id="app-b"]').exists()).toBe(true);
+
+      await wrapper.get('li[data-app-id="app-b"] .rail-pin').trigger("click");
+      await flushPromises();
+      expect(putRequests.at(-1)).toEqual({
+        path: "/api/platform/home/favorites",
+        body: { items: [{ kind: "application", id: "app-b" }] },
+      });
+      const pinned = wrapper.get('li[data-app-id="app-b"] .rail-item');
+      expect(pinned.classes()).not.toContain("temporary");
+      expect(pinned.find(".rail-unpin").exists()).toBe(true);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it("does not carry a temporary row into a fresh login in the same tab", async () => {
+    favorites = [];
+    localStorage.setItem("data_agent_token", "login-a");
+    const first = await mountShell();
+    try {
+      await first.router.push("/applications/app-a");
+      await flushPromises();
+      expect(first.wrapper.find('li[data-app-id="app-a"] .rail-item.temporary').exists()).toBe(true);
+    } finally {
+      first.wrapper.unmount();
+    }
+
+    localStorage.setItem("data_agent_token", "login-b");
+    const second = await mountShell();
+    try {
+      expect(second.wrapper.find('li[data-app-id="app-a"]').exists()).toBe(false);
+    } finally {
+      second.wrapper.unmount();
+    }
+  });
+
+  it("shows the agent the current conversation reports as the agents section's temporary row", async () => {
+    favorites = [];
+    localStorage.setItem("ontomato.platform.railCollapsed", "false");
+    const probe = defineComponent({
+      setup() {
+        const report = inject(conversationAgentKey)?.claim("agents");
+        report?.update(agentId(3));
+        onUnmounted(() => report?.release());
+        return () => h("div", { "data-page": "/agents/chat" });
+      },
+    });
+    const { wrapper, router } = await mountShell(() => true, probe);
+    try {
+      await router.push("/agents/chat");
+      await flushPromises();
+      const temporary = wrapper.get(`li[data-app-id="agent:${agentId(3)}"] .rail-item`);
+      expect(temporary.classes()).toContain("temporary");
+      expect(temporary.classes()).toContain("active");
+
+      await router.push("/home");
+      await flushPromises();
+      expect(wrapper.find(`li[data-app-id="agent:${agentId(3)}"]`).exists()).toBe(true);
+
+      await wrapper.get(`li[data-app-id="agent:${agentId(3)}"] .rail-pin`).trigger("click");
+      await flushPromises();
+      expect(putRequests.at(-1)).toEqual({
+        path: "/api/platform/home/favorites",
+        body: { items: [{ kind: "agent", id: agentId(3) }] },
+      });
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it("writes an unpin back as the whole favorites list and turns the still-open row back into the temporary one", async () => {
+    localStorage.setItem("ontomato.platform.railCollapsed", "false");
+    const { wrapper, router } = await mountShell();
+    try {
+      await router.push("/applications/app-a");
+      await flushPromises();
+      const personal = wrapper.get('li[data-app-id="app-a"] .rail-item');
+      expect(personal.classes()).not.toContain("temporary");
+      expect(personal.find(".rail-unpin").exists()).toBe(true);
+
+      await wrapper.get('li[data-app-id="app-a"] .rail-unpin').trigger("click");
+      await flushPromises();
+      expect(putRequests.at(-1)).toEqual({ path: "/api/platform/home/favorites", body: { items: [] } });
+      const temporary = wrapper.get('li[data-app-id="app-a"] .rail-item');
+      expect(temporary.classes()).toContain("temporary");
+      expect(temporary.find(".rail-pin").exists()).toBe(true);
     } finally {
       wrapper.unmount();
     }

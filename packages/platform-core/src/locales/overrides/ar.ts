@@ -70,6 +70,8 @@ export default {
     "discard": "تجاهل",
     "unsavedChanges": "تغييرات غير محفوظة",
     "formChangedCount": "{count} تغيير | {count} تغييرات",
+    "pinToRail": "تثبيت في الشريط الجانبي",
+    "unpinFromRail": "إلغاء التثبيت (يزيل أيضًا من المفضلة)",
     "openInNewTab": "يفتح في علامة تبويب جديدة",
     "pages": "الصفحات",
     "agentPlatform": "منصة الوكلاء",

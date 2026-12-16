@@ -35,6 +35,7 @@ export function partitionOf(): readonly AppPartition[] {
       icon: "objects",
       category: "business",
       prefix: "/browser",
+      openAddress: "/browser",
       sections: [
         { key: "browser:pages", titleKey: "platform.objectBrowser", paths: ["/ontology/playground", "/browser/data"] },
       ],
@@ -45,6 +46,7 @@ export function partitionOf(): readonly AppPartition[] {
       icon: "ontology",
       category: "build",
       prefix: "/ontology",
+      openAddress: "/ontology",
       sections: [
         { key: "ontology:model", titleKey: "nav.groupOntology", paths: ["/ontology/objects"] },
         { key: "ontology:knowledge", titleKey: "nav.groupKnowledge", paths: ["/ontology/knowledge"] },
