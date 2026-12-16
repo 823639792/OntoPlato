@@ -1482,6 +1482,7 @@ export const zhCN = {
   "episteme.errors.PARSER_EMPTY_DOCUMENT": "未在文档中提取到可读文本内容",
   "episteme.errors.PARSER_DEPENDENCY_MISSING": "文档解析依赖未就绪，请联系管理员检查运行环境",
   "episteme.errors.PARSER_FAILED": "文档解析失败，请检查文件内容或格式后重试",
+  "episteme.errors.PARSER_TIMEOUT": "文档解析超时，大型文档可能需要更多处理资源，请重试或联系管理员。",
   "episteme.errors.RERANK_INVALID": "重排序结果无效，请重试或检查重排序模型配置。",
   "episteme.errors.KNOWLEDGE_RETRY_UNAVAILABLE": "此文档当前不能重新处理，请检查文档和版本状态。",
   "episteme.errors.KNOWLEDGE_ACCESS_UNAVAILABLE": "当前账号无法访问本体知识库，请联系管理员检查知识库初始化与访问权限。",

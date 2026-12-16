@@ -1230,6 +1230,7 @@ export const en = {
   "episteme.errors.PARSER_EMPTY_DOCUMENT": "No readable text was found in the document",
   "episteme.errors.PARSER_DEPENDENCY_MISSING": "Document parser dependency is missing",
   "episteme.errors.PARSER_FAILED": "Document parsing failed",
+  "episteme.errors.PARSER_TIMEOUT": "Document parsing timed out. Large documents may need more processing resources; retry or contact an administrator.",
   "episteme.errors.RERANK_INVALID": "Failed model ranking. Retry or check the configured reranker.",
   "episteme.errors.KNOWLEDGE_RETRY_UNAVAILABLE": "This document cannot be retried in its current state.",
   "episteme.errors.KNOWLEDGE_ACCESS_UNAVAILABLE": "The current account cannot access the knowledge base. Ask an administrator to check its initialization and access permissions.",

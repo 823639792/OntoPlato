@@ -1317,6 +1317,7 @@ export const ja = {
   "episteme.errors.PARSER_EMPTY_DOCUMENT": "ドキュメントから読み取り可能なテキストが見つかりませんでした",
   "episteme.errors.PARSER_DEPENDENCY_MISSING": "ドキュメント解析の依存コンポーネントが不足しています",
   "episteme.errors.PARSER_FAILED": "ドキュメントの解析に失敗しました",
+  "episteme.errors.PARSER_TIMEOUT": "ドキュメントの解析がタイムアウトしました。大きなドキュメントには追加の処理リソースが必要な場合があります。再試行するか、管理者にお問い合わせください。",
   "episteme.errors.RERANK_INVALID": "Failed model ranking. Retry or check the configured reranker.",
   "episteme.errors.KNOWLEDGE_RETRY_UNAVAILABLE": "This document cannot be retried in its current state.",
   "episteme.errors.KNOWLEDGE_ACCESS_UNAVAILABLE": "The current account cannot access the knowledge base. Ask an administrator to check its initialization and access permissions.",
