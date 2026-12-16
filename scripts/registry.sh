@@ -30,6 +30,8 @@ IMAGES=(
   "agent-runtime ontomato-agent-runtime ontoplato-agent-runtime"
   "gateway ontomato-gateway ontoplato-gateway"
   "praxis ontomato-praxis ontoplato-praxis"
+  "data-gov-api ontoplato-data-gov-api ontoplato-data-gov-api"
+  "sync-engine ontoplato-sync-engine ontoplato-sync-engine"
 )
 
 cd "$(dirname "$0")/.."
@@ -258,6 +260,14 @@ EOF
       sleep 3
     done
   done
+  # Smoke-verify the two optional Data Governance images can import and serve their entrypoints
+  # without pulling up the full governance database/worker stack in CI.
+  docker run --rm --platform "linux/$arch" --entrypoint python \
+    "ontoplato-data-gov-api:deploy-$arch" -c \
+    "import os; from pathlib import Path; import app.main, services.execution_supervisor; root = Path(os.environ['DATAGOV_UI_DIST']); assert (root / 'index.html').is_file() and (root / 'sync' / 'index.html').is_file()"
+  docker run --rm --platform "linux/$arch" \
+    "ontoplato-sync-engine:deploy-$arch" python -c \
+    "from pathlib import Path; import app.main, app.worker; assert Path('/app/plugin_templates').is_dir()"
   echo "CI_SMOKE_RESULT=passed arch=$arch"
 }
 
