@@ -23,7 +23,7 @@ import { ApiRequestError } from "@ontomato/platform-core";
 import { attachmentLabels } from "@ontomato/platform-core/composables/useShellLabels";
 import type { PageContext } from "@ontomato/contracts/page-context";
 import type { PageSkillContext } from "@ontomato/contracts/page-context";
-import { APPLICATION, FAVORITE, PRODUCT_PANEL } from "@ontomato/contracts/platform-object-types";
+import { AGENT_DEFINITION, APPLICATION, FAVORITE, PRODUCT_PANEL } from "@ontomato/contracts/platform-object-types";
 import { FAVORITES_CHANGED, HOME_PREFERENCES_CHANGED, readHomePanel, saveHomePanel } from "../features/home/api";
 import { panelHasInlineConversationEntry, platformPanelHost, resolveApplicationEntry, type PanelObjectChange } from "@ontomato/panel-runtime";
 import { registerKeptPageAddressResolver } from "../kept-page-address";
@@ -558,9 +558,9 @@ function onHomePreferencesChanged() {
   }
 }
 window.addEventListener(HOME_PREFERENCES_CHANGED, onHomePreferencesChanged);
-/** Favorites reordered outside the page (in the rail): what the page shows of them is read again. */
+/** Favorites changed outside the page (in the rail): what the page shows of them or their targets is read again. */
 function onFavoritesChanged() {
-  refreshContent({ target: null, affected: { objects: [], objectTypes: [FAVORITE] } });
+  refreshContent({ target: null, affected: { objects: [], objectTypes: [FAVORITE, APPLICATION, AGENT_DEFINITION] } });
 }
 window.addEventListener(FAVORITES_CHANGED, onFavoritesChanged);
 onBeforeUnmount(() => {

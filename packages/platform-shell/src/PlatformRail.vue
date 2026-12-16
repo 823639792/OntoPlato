@@ -43,6 +43,10 @@ const emit = defineEmits<{
   "update:collapsed": [value: boolean];
   /** The reader dragged the personal rows of one section into this order (their ids). */
   reorderPersonal: [ids: string[]];
+  /** The reader pinned a temporary row into their favorites. */
+  pin: [id: string];
+  /** The reader unpinned a personal row, removing its favorite. */
+  unpin: [id: string];
 }>();
 
 /** Personal rows beyond this many fold under "More" in their section. */
@@ -92,6 +96,25 @@ const appLabel = (app: PlatformApp) => app.built ? `${app.label} · ${builtLabel
 const newTabLabel = (app: PlatformApp) => [appLabel(app), props.labels.opensInNewTab].filter(Boolean).join(" · ");
 const standaloneActionText = computed(() => props.labels.openStandalone || props.labels.opensInNewTab || "Open standalone");
 const standaloneAriaLabel = (app: PlatformApp) => `${app.label} · ${standaloneActionText.value}`;
+const pinToRailText = computed(() => props.labels.pinToRail || "Pin to sidebar");
+const unpinFromRailText = computed(() => props.labels.unpinFromRail || "Unpin (also removes from favorites)");
+type RailPinAction = "pin" | "unpin";
+const railPinAction = (app: PlatformApp): RailPinAction | null =>
+  app.temporary ? "pin" : app.personal ? "unpin" : null;
+const railPinText = (action: RailPinAction) => action === "pin" ? pinToRailText.value : unpinFromRailText.value;
+const pinAriaLabel = (app: PlatformApp) => {
+  const action = railPinAction(app);
+  return action ? `${app.label} · ${railPinText(action)}` : app.label;
+};
+const railActionCount = (app: PlatformApp) => (railPinAction(app) ? 1 : 0) + (app.standaloneHref ? 1 : 0);
+function activatePin(app: PlatformApp) {
+  const action = railPinAction(app);
+  if (action === "pin") emit("pin", app.id);
+  else if (action === "unpin") emit("unpin", app.id);
+}
+function openExternal(app: PlatformApp) {
+  app.open?.();
+}
 const moreToggleAriaLabel = (section: RailSectionView) =>
   section.expanded ? collapseLabel.value : (section.hiddenCount > 0 ? `${moreLabel.value} (${section.hiddenCount})` : moreLabel.value);
 
@@ -206,7 +229,7 @@ const acceptsDrop = (section: PlatformRailSection, app: PlatformApp) =>
 function onDragStart(section: PlatformRailSection, app: PlatformApp, event: DragEvent) {
   if (!isDraggable(section, app)) return;
   const origin = event.target as HTMLElement | null;
-  if (origin?.closest(".rail-standalone")) {
+  if (origin?.closest(".rail-actions")) {
     event.preventDefault();
     return;
   }
@@ -276,6 +299,7 @@ const railRoot = ref<HTMLElement | null>(null);
 const hovered = ref(false);
 const menuOpen = ref(false);
 const menuRoot = ref<HTMLElement | null>(null);
+const accountTrigger = ref<HTMLButtonElement | null>(null);
 
 const visuallyExpanded = computed(() => !props.collapsed || hovered.value || menuOpen.value || draggingAppId.value !== null);
 const floating = computed(() => props.collapsed && visuallyExpanded.value);
@@ -312,7 +336,13 @@ function closeMenu() {
   document.removeEventListener("pointerdown", onDocumentPointer);
 }
 function onMenuClose() {
+  const restoreFocus = Boolean(menuRoot.value?.contains(document.activeElement));
   closeMenu();
+  if (restoreFocus) {
+    void nextTick(() => {
+      accountTrigger.value?.focus();
+    });
+  }
   if (!props.collapsed) return;
   void nextTick(() => {
     try {
@@ -323,6 +353,15 @@ function onMenuClose() {
   });
 }
 const initial = computed(() => props.account?.userName.trim().charAt(0).toUpperCase() ?? "");
+const failureTooltipPlacement = computed(() => {
+  void props.preferences.locale;
+  const el = railRoot.value;
+  const explicitDir = el?.closest("[dir]")?.getAttribute("dir")?.toLowerCase();
+  if (explicitDir === "rtl") return "left";
+  if (explicitDir === "ltr") return "right";
+  if (el && getComputedStyle(el).direction === "rtl") return "left";
+  return typeof document !== "undefined" && document.documentElement.dir.toLowerCase() === "rtl" ? "left" : "right";
+});
 
 // Unpinning while the account menu is open closes the menu together with the rail.
 watch(
@@ -395,48 +434,80 @@ onBeforeUnmount(() => document.removeEventListener("pointerdown", onDocumentPoin
             @drop="onDrop(section.key, app, $event)"
             @dragend="clearDragState"
           >
-            <a
-              v-if="app.href"
-              class="rail-row external"
-              :class="{ active: app.built && app.id === activeAppId }"
-              :aria-current="app.built && app.id === activeAppId ? 'page' : undefined"
-              :href="app.href"
-              target="_blank"
-              rel="noopener noreferrer"
-              :title="app.built ? newTabLabel(app) : app.label"
-              :aria-label="app.built ? newTabLabel(app) : !visuallyExpanded ? app.label : undefined"
+            <div
+              v-if="app.href || app.open"
+              class="rail-item external-item"
+              :class="{
+                active: app.built && app.id === activeAppId,
+                'has-actions': visuallyExpanded && railActionCount(app) > 0,
+                'action-count-1': visuallyExpanded && railActionCount(app) === 1,
+              }"
             >
-              <component :is="resolveIcon(app.icon)" class="rail-icon" :size="16" aria-hidden="true" />
-              <span class="rail-label" :aria-hidden="!visuallyExpanded ? 'true' : undefined">{{ app.label }}</span>
-              <ExternalLink v-if="app.built" :size="12" class="rail-built-icon" aria-hidden="true" />
-              <ExternalLink
+              <a
+                v-if="app.href"
+                class="rail-row external"
+                :class="{ active: app.built && app.id === activeAppId }"
+                :aria-current="app.built && app.id === activeAppId ? 'page' : undefined"
+                :href="app.href"
+                target="_blank"
+                rel="noopener noreferrer"
+                :title="app.built ? newTabLabel(app) : app.label"
+                :aria-label="app.built ? newTabLabel(app) : !visuallyExpanded ? app.label : undefined"
+              >
+                <component :is="resolveIcon(app.icon)" class="rail-icon" :size="16" aria-hidden="true" />
+                <span class="rail-label" :aria-hidden="!visuallyExpanded ? 'true' : undefined">{{ app.label }}</span>
+                <ExternalLink v-if="app.built" :size="12" class="rail-built-icon" aria-hidden="true" />
+                <ExternalLink
+                  v-else
+                  class="rail-external"
+                  :size="10"
+                  :role="visuallyExpanded && labels.opensInNewTab ? 'img' : undefined"
+                  :aria-label="visuallyExpanded ? labels.opensInNewTab : undefined"
+                  :aria-hidden="visuallyExpanded && labels.opensInNewTab ? undefined : 'true'"
+                />
+              </a>
+              <!-- An external application whose address the host must resolve first (a signed jump). -->
+              <button
                 v-else
-                class="rail-external"
-                :size="10"
-                :role="visuallyExpanded && labels.opensInNewTab ? 'img' : undefined"
-                :aria-label="visuallyExpanded ? labels.opensInNewTab : undefined"
-                :aria-hidden="visuallyExpanded && labels.opensInNewTab ? undefined : 'true'"
-              />
-            </a>
-            <!-- An external application whose address the host must resolve first (a signed jump). -->
-            <button
-              v-else-if="app.open"
-              type="button"
-              class="rail-row external"
-              :title="app.label"
-              :aria-label="!visuallyExpanded ? app.label : undefined"
-              @click="app.open()"
-            >
-              <component :is="resolveIcon(app.icon)" class="rail-icon" :size="16" aria-hidden="true" />
-              <span class="rail-label" :aria-hidden="!visuallyExpanded ? 'true' : undefined">{{ app.label }}</span>
-              <ExternalLink
-                class="rail-external"
-                :size="10"
-                :role="visuallyExpanded && labels.opensInNewTab ? 'img' : undefined"
-                :aria-label="visuallyExpanded ? labels.opensInNewTab : undefined"
-                :aria-hidden="visuallyExpanded && labels.opensInNewTab ? undefined : 'true'"
-              />
-            </button>
+                type="button"
+                class="rail-row external"
+                :title="app.label"
+                :aria-label="!visuallyExpanded ? app.label : undefined"
+                @click="openExternal(app)"
+              >
+                <component :is="resolveIcon(app.icon)" class="rail-icon" :size="16" aria-hidden="true" />
+                <span class="rail-label" :aria-hidden="!visuallyExpanded ? 'true' : undefined">{{ app.label }}</span>
+                <ExternalLink
+                  class="rail-external"
+                  :size="10"
+                  :role="visuallyExpanded && labels.opensInNewTab ? 'img' : undefined"
+                  :aria-label="visuallyExpanded ? labels.opensInNewTab : undefined"
+                  :aria-hidden="visuallyExpanded && labels.opensInNewTab ? undefined : 'true'"
+                />
+              </button>
+              <span v-if="visuallyExpanded && railPinAction(app)" class="rail-actions">
+                <ElTooltip v-if="app.temporary" v-bind="actionTooltipProps" :content="pinToRailText">
+                  <button
+                    type="button"
+                    class="rail-action rail-pin"
+                    :aria-label="pinAriaLabel(app)"
+                    @click.stop="activatePin(app)"
+                  >
+                    <Pin :size="13" aria-hidden="true" />
+                  </button>
+                </ElTooltip>
+                <ElTooltip v-else-if="app.personal" v-bind="actionTooltipProps" :content="unpinFromRailText">
+                  <button
+                    type="button"
+                    class="rail-action rail-pin rail-unpin"
+                    :aria-label="pinAriaLabel(app)"
+                    @click.stop="activatePin(app)"
+                  >
+                    <Pin :size="13" fill="currentColor" aria-hidden="true" />
+                  </button>
+                </ElTooltip>
+              </span>
+            </div>
             <span
               v-else-if="app.unavailableHint"
               class="rail-row unavailable"
@@ -450,7 +521,13 @@ onBeforeUnmount(() => document.removeEventListener("pointerdown", onDocumentPoin
             <div
               v-else
               class="rail-item"
-              :class="{ active: app.id === activeAppId, 'has-standalone': visuallyExpanded && Boolean(app.standaloneHref) }"
+              :class="{
+                active: app.id === activeAppId,
+                temporary: app.temporary,
+                'has-actions': visuallyExpanded && railActionCount(app) > 0,
+                'action-count-1': visuallyExpanded && railActionCount(app) === 1,
+                'action-count-2': visuallyExpanded && railActionCount(app) === 2,
+              }"
             >
               <button
                 type="button"
@@ -463,23 +540,46 @@ onBeforeUnmount(() => document.removeEventListener("pointerdown", onDocumentPoin
               >
                 <component :is="resolveIcon(app.icon)" class="rail-icon" :size="16" aria-hidden="true" />
                 <span class="rail-label" :aria-hidden="!visuallyExpanded ? 'true' : undefined">{{ app.label }}</span>
+                <span v-if="app.temporary" class="rail-temporary-dot" aria-hidden="true" />
               </button>
-              <ElTooltip v-if="visuallyExpanded && app.standaloneHref" v-bind="actionTooltipProps" :content="standaloneActionText">
-                <a
-                  class="rail-standalone"
-                  :href="app.standaloneHref"
-                  draggable="false"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  :aria-label="standaloneAriaLabel(app)"
-                >
-                  <ExternalLink :size="13" aria-hidden="true" />
-                </a>
-              </ElTooltip>
+              <span v-if="visuallyExpanded && railActionCount(app) > 0" class="rail-actions">
+                <ElTooltip v-if="app.temporary" v-bind="actionTooltipProps" :content="pinToRailText">
+                  <button
+                    type="button"
+                    class="rail-action rail-pin"
+                    :aria-label="pinAriaLabel(app)"
+                    @click.stop="activatePin(app)"
+                  >
+                    <Pin :size="13" aria-hidden="true" />
+                  </button>
+                </ElTooltip>
+                <ElTooltip v-else-if="app.personal" v-bind="actionTooltipProps" :content="unpinFromRailText">
+                  <button
+                    type="button"
+                    class="rail-action rail-pin rail-unpin"
+                    :aria-label="pinAriaLabel(app)"
+                    @click.stop="activatePin(app)"
+                  >
+                    <Pin :size="13" fill="currentColor" aria-hidden="true" />
+                  </button>
+                </ElTooltip>
+                <ElTooltip v-if="app.standaloneHref" v-bind="actionTooltipProps" :content="standaloneActionText">
+                  <a
+                    class="rail-action rail-standalone"
+                    :href="app.standaloneHref"
+                    draggable="false"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    :aria-label="standaloneAriaLabel(app)"
+                  >
+                    <ExternalLink :size="13" aria-hidden="true" />
+                  </a>
+                </ElTooltip>
+              </span>
             </div>
           </li>
           <li v-if="section.key === 'top' && shortcutReadFailure">
-            <ElTooltip v-bind="actionTooltipProps" placement="right" :content="shortcutReadFailure.reason">
+            <ElTooltip v-bind="actionTooltipProps" :placement="failureTooltipPlacement" :content="shortcutReadFailure.reason">
               <button
                 type="button"
                 class="rail-row"
@@ -563,7 +663,13 @@ onBeforeUnmount(() => document.removeEventListener("pointerdown", onDocumentPoin
         <div
           v-else
           class="rail-item"
-          :class="{ active: app.id === activeAppId, 'has-standalone': visuallyExpanded && Boolean(app.standaloneHref) }"
+          :class="{
+            active: app.id === activeAppId,
+            temporary: app.temporary,
+            'has-actions': visuallyExpanded && railActionCount(app) > 0,
+            'action-count-1': visuallyExpanded && railActionCount(app) === 1,
+            'action-count-2': visuallyExpanded && railActionCount(app) === 2,
+          }"
         >
           <button
             type="button"
@@ -576,18 +682,41 @@ onBeforeUnmount(() => document.removeEventListener("pointerdown", onDocumentPoin
           >
             <component :is="resolveIcon(app.icon)" class="rail-icon" :size="16" aria-hidden="true" />
             <span class="rail-label" :aria-hidden="!visuallyExpanded ? 'true' : undefined">{{ app.label }}</span>
+            <span v-if="app.temporary" class="rail-temporary-dot" aria-hidden="true" />
           </button>
-          <ElTooltip v-if="visuallyExpanded && app.standaloneHref" v-bind="actionTooltipProps" :content="standaloneActionText">
-            <a
-              class="rail-standalone"
-              :href="app.standaloneHref"
-              target="_blank"
-              rel="noopener noreferrer"
-              :aria-label="standaloneAriaLabel(app)"
-            >
-              <ExternalLink :size="13" aria-hidden="true" />
-            </a>
-          </ElTooltip>
+          <span v-if="visuallyExpanded && railActionCount(app) > 0" class="rail-actions">
+            <ElTooltip v-if="app.temporary" v-bind="actionTooltipProps" :content="pinToRailText">
+              <button
+                type="button"
+                class="rail-action rail-pin"
+                :aria-label="pinAriaLabel(app)"
+                @click.stop="activatePin(app)"
+              >
+                <Pin :size="13" aria-hidden="true" />
+              </button>
+            </ElTooltip>
+            <ElTooltip v-else-if="app.personal" v-bind="actionTooltipProps" :content="unpinFromRailText">
+              <button
+                type="button"
+                class="rail-action rail-pin rail-unpin"
+                :aria-label="pinAriaLabel(app)"
+                @click.stop="activatePin(app)"
+              >
+                <Pin :size="13" fill="currentColor" aria-hidden="true" />
+              </button>
+            </ElTooltip>
+            <ElTooltip v-if="app.standaloneHref" v-bind="actionTooltipProps" :content="standaloneActionText">
+              <a
+                class="rail-action rail-standalone"
+                :href="app.standaloneHref"
+                target="_blank"
+                rel="noopener noreferrer"
+                :aria-label="standaloneAriaLabel(app)"
+              >
+                <ExternalLink :size="13" aria-hidden="true" />
+              </a>
+            </ElTooltip>
+          </span>
         </div>
       </li>
     </ul>
@@ -599,6 +728,7 @@ onBeforeUnmount(() => document.removeEventListener("pointerdown", onDocumentPoin
     <div ref="menuRoot" class="rail-account">
       <div class="rail-divider" aria-hidden="true" />
       <button
+        ref="accountTrigger"
         type="button"
         class="account-trigger"
         aria-haspopup="menu"
@@ -678,9 +808,8 @@ onBeforeUnmount(() => document.removeEventListener("pointerdown", onDocumentPoin
 /* Unpinned rail stays positioned over the collapsed slot so widening and narrowing slide smoothly with no layout snap. */
 .platform-rail.unpinned {
   position: absolute;
-  top: 0;
-  left: 0;
-  bottom: 0;
+  inset-block: 0;
+  inset-inline-start: 0;
   z-index: 40;
 }
 .platform-rail.collapsed {
@@ -689,8 +818,11 @@ onBeforeUnmount(() => document.removeEventListener("pointerdown", onDocumentPoin
 /* Hover-expanded while unpinned: floats over the application surface without shifting or narrowing page content. */
 .platform-rail.floating {
   width: var(--shell-platform-rail);
-  border-radius: 0 var(--radius-lg) var(--radius-lg) 0;
-  box-shadow: inset -1px 0 0 var(--shell-app-edge), var(--elevation-overlay);
+  border-radius: 0;
+  border-start-end-radius: var(--radius-lg);
+  border-end-end-radius: var(--radius-lg);
+  border-inline-end: 1px solid var(--shell-app-edge);
+  box-shadow: var(--elevation-overlay);
 }
 .rail-brand {
   display: flex;
@@ -726,8 +858,8 @@ onBeforeUnmount(() => document.removeEventListener("pointerdown", onDocumentPoin
   width: 28px;
   height: 28px;
   flex-shrink: 0;
-  margin-left: auto;
-  margin-right: 4px;
+  margin-inline-start: auto;
+  margin-inline-end: 4px;
   border: 0;
   border-radius: var(--radius-sm);
   background: transparent;
@@ -780,8 +912,7 @@ onBeforeUnmount(() => document.removeEventListener("pointerdown", onDocumentPoin
 .rail-draggable.drop-after::after {
   content: "";
   position: absolute;
-  left: 6px;
-  right: 6px;
+  inset-inline: 6px;
   height: 2px;
   border-radius: var(--radius-full);
   background: var(--brand-link);
@@ -816,56 +947,98 @@ onBeforeUnmount(() => document.removeEventListener("pointerdown", onDocumentPoin
   overflow: hidden;
   transition: background-color var(--transition-fast);
 }
-.rail-item.has-standalone:hover {
+.rail-item.has-actions:hover {
   background: var(--shell-rail-hover);
 }
-.rail-item.has-standalone.active {
+.rail-item.has-actions.active {
   background: var(--shell-rail-selected);
 }
-.rail-item.has-standalone.active:hover {
+.rail-item.has-actions.active:hover {
   background: var(--shell-rail-selected-hover);
 }
-.rail-item.has-standalone > .rail-row {
+.rail-item.has-actions > .rail-row {
   flex: 1;
   min-width: 0;
-  padding-right: 32px;
   background: transparent;
 }
-.rail-item.has-standalone > .rail-row:hover,
-.rail-item.has-standalone > .rail-row.active,
-.rail-item.has-standalone > .rail-row.active:hover {
+.rail-item.action-count-1 > .rail-row {
+  padding-inline-end: 32px;
+}
+.rail-item.action-count-2 > .rail-row {
+  padding-inline-end: 60px;
+}
+.rail-item.has-actions > .rail-row:hover,
+.rail-item.has-actions > .rail-row.active,
+.rail-item.has-actions > .rail-row.active:hover {
   background: transparent;
 }
-.rail-standalone {
+.rail-actions {
   position: absolute;
   top: 50%;
-  left: calc(var(--shell-platform-rail) - var(--rail-pad-x) * 2 - 28px);
+  inset-inline-end: 4px;
   transform: translateY(-50%);
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  z-index: 1;
+}
+.rail-action {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   width: 24px;
   height: 24px;
+  flex: 0 0 24px;
+  padding: 0;
+  box-sizing: border-box;
+  border: 0;
   border-radius: var(--radius-sm);
+  background: transparent;
   color: var(--el-text-color-tertiary);
-  opacity: 0.65;
+  font: inherit;
   text-decoration: none;
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
   transition: background-color var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast);
 }
-.rail-item:hover .rail-standalone,
-.rail-item:focus-within .rail-standalone {
+.rail-item:hover .rail-action,
+.rail-item:focus-within .rail-action {
   opacity: 1;
+  pointer-events: auto;
   color: var(--el-text-color-secondary);
 }
-.rail-standalone:hover,
-.rail-standalone:focus-visible {
+.rail-action:hover,
+.rail-action:focus-visible {
   background: var(--shell-rail-hover);
   color: var(--el-text-color-primary);
   opacity: 1;
 }
-.rail-standalone:focus-visible {
+.rail-action:focus-visible {
   outline: 2px solid var(--el-color-primary);
   outline-offset: -2px;
+}
+.rail-item.temporary > .rail-row,
+.rail-item.temporary > .rail-row.active {
+  color: var(--el-text-color-secondary);
+}
+.rail-temporary-dot {
+  position: absolute;
+  inset-block-start: 7px;
+  inset-inline-start: calc(var(--rail-icon-inset) + 11px);
+  width: 5px;
+  height: 5px;
+  border-radius: var(--radius-full);
+  background: var(--el-text-color-tertiary);
+  box-shadow: 0 0 0 1px var(--shell-rail-bg);
+  opacity: 0;
+  pointer-events: none;
+}
+.rail-row.active .rail-temporary-dot {
+  background: var(--brand-link);
+}
+.platform-rail.collapsed .rail-temporary-dot {
+  opacity: 1;
 }
 .rail-row {
   position: relative;
@@ -874,7 +1047,8 @@ onBeforeUnmount(() => document.removeEventListener("pointerdown", onDocumentPoin
   gap: var(--rail-icon-inset);
   width: 100%;
   height: var(--shell-rail-button);
-  padding: 0 10px 0 var(--rail-icon-inset);
+  padding-block: 0;
+  padding-inline: var(--rail-icon-inset) 10px;
   box-sizing: border-box;
   border: 0;
   border-radius: var(--radius-md);
@@ -884,7 +1058,7 @@ onBeforeUnmount(() => document.removeEventListener("pointerdown", onDocumentPoin
   font-size: var(--text-sm);
   line-height: var(--leading-sm);
   font-weight: var(--font-normal);
-  text-align: left;
+  text-align: start;
   text-decoration: none;
   white-space: nowrap;
   overflow: hidden;
@@ -966,14 +1140,15 @@ onBeforeUnmount(() => document.removeEventListener("pointerdown", onDocumentPoin
   gap: 6px;
   width: 100%;
   height: var(--shell-rail-button);
-  padding: 0 10px 0 0;
+  padding-block: 0;
+  padding-inline: 0 10px;
   box-sizing: border-box;
   border: 0;
   border-radius: var(--radius-md);
   background: transparent;
   color: var(--el-text-color-regular);
   font: inherit;
-  text-align: left;
+  text-align: start;
   white-space: nowrap;
   overflow: hidden;
   cursor: pointer;
@@ -1028,12 +1203,12 @@ onBeforeUnmount(() => document.removeEventListener("pointerdown", onDocumentPoin
 .account-menu-anchor {
   position: absolute;
   z-index: 30;
-  bottom: calc(100% + 4px);
-  left: 0;
+  inset-block-end: calc(100% + 4px);
+  inset-inline-start: 0;
 }
 .platform-rail.collapsed .account-menu-anchor {
-  left: calc(100% + 4px);
-  bottom: 0;
+  inset-inline-start: calc(100% + 4px);
+  inset-block-end: 0;
 }
 .rail-toggle:focus-visible,
 .rail-row:focus-visible,

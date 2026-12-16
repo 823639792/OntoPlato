@@ -1,11 +1,10 @@
 <script setup lang="ts">
 import { computed, provide, ref, shallowRef, watch } from "vue";
-import { clearExternalLinkTab, externalLinkTab, rememberExternalLinkTab } from "./external-link";
+import { clearExternalLinkTab, externalLinkOf, externalLinkTab, rememberExternalLinkTab } from "./external-link";
 import { allowsStandalone } from "@ontomato/contracts/platform-identity";
 import type { PanelCurrentUser } from "@ontomato/contracts/panel-host";
 import type { ApplicationOpenResponse } from "@ontomato/contracts/product-panels";
 import { useRoute, useRouter, RouterView, RouterLink } from "vue-router";
-import { platformRoutes } from "@ontomato/platform-shell/routes";
 import type { PanelThemeOverrides } from "@ontomato/contracts/panel-manifest";
 import { workbenchAuth } from "@ontomato/platform-core/utils/auth";
 import { PlatformPageHeader, PlatformShell, useAppTheme, type AppMenuGroup, type PlatformAccount, type PlatformBrand, type PlatformPageActions, type PlatformPreferences, type PlatformShellLabels, type PlatformShortcutReadFailure } from "@ontomato/platform-shell";
@@ -15,7 +14,19 @@ import type { HomeItemRef } from "@ontomato/contracts/platform-home";
 import { agentAvatar, avatarIcon } from "@ontomato/agent-shell-ui";
 import type { PlatformAppDeclaration } from "./apps";
 import { railApp } from "./apps";
-import { railEntries, type RailAgent } from "./application-shortcuts";
+import {
+  canUseAsTemporaryRailItem,
+  nextRailEntryOrigin,
+  railCurrentAgent,
+  railEntries,
+  railTemporaryOwner,
+  readRailEntryOrigin,
+  readTemporaryRailItems,
+  rememberRailEntryOrigin,
+  rememberTemporaryRailItem,
+  type RailAgent,
+  type RailEntryOrigin,
+} from "./application-shortcuts";
 import type { ConversationAgent } from "./conversation-agent";
 import { routeEntryPath, routeOpenedEntry } from "./panel-entries";
 
@@ -81,6 +92,8 @@ const emit = defineEmits<{
   selectApp: [id: string];
   railVisible: [visible: boolean];
   reorderFavorites: [kind: HomeItemRef["kind"], ids: string[]];
+  pinFavorite: [item: HomeItemRef];
+  unpinFavorite: [item: HomeItemRef];
 }>();
 
 /** The application whose prefix holds an address, the longest match winning: the rail's current row follows the address. */
@@ -98,38 +111,114 @@ const route = useRoute();
 const router = useRouter();
 /** An agent's rail row is keyed apart from the applications'. */
 const AGENT_ROW = "agent:";
-const entries = computed(() => railEntries({
+const activeAppId = computed(() => appFor(route.path)?.id ?? null);
+const activeApp = computed(() => props.apps.find((app) => app.id === activeAppId.value) ?? null);
+/** The agent the current conversation reports, only while the address still belongs to its application. */
+const reportedAgentId = computed(() => {
+  const agent = props.conversationAgent;
+  return agent && agent.applicationId === activeAppId.value ? agent.agentId : null;
+});
+
+function credentialForTemporaryOwner() {
+  try {
+    return workbenchAuth.getToken() ?? workbenchAuth.getApiKey();
+  } catch {
+    return null;
+  }
+}
+const temporaryOwner = railTemporaryOwner(credentialForTemporaryOwner());
+/** How the reader came into the current application; the rail marks what they clicked (see `RailEntryOrigin`). */
+const entryOrigin = ref<RailEntryOrigin | null>(readRailEntryOrigin(temporaryOwner));
+function setEntryOrigin(origin: RailEntryOrigin | null) {
+  if (origin?.applicationId === entryOrigin.value?.applicationId && origin?.via === entryOrigin.value?.via) return;
+  entryOrigin.value = origin ? rememberRailEntryOrigin(temporaryOwner, origin) : null;
+}
+watch(
+  () => [activeAppId.value, route.query.agentId] as const,
+  ([applicationId, agentId]) => {
+    setEntryOrigin(nextRailEntryOrigin(entryOrigin.value, applicationId, typeof agentId === "string" && agentId ? agentId : null));
+  },
+  { immediate: true },
+);
+/** The agent the rail treats as current: only one the reader came in through, or switched to after coming in that way. */
+const currentAgentId = computed(() => railCurrentAgent(entryOrigin.value, activeAppId.value, reportedAgentId.value));
+const temporaryItems = ref(readTemporaryRailItems(temporaryOwner));
+const railFacts = () => ({
   apps: props.apps ?? [],
   agents: props.agents ?? [],
   defaults: props.railDefaults ?? [],
   favorites: props.favorites ?? [],
+});
+function rememberOpenedTemporary(kind: HomeItemRef["kind"], id: string | null) {
+  if (!id || !props.favorites || temporaryItems.value[kind] === id) return;
+  if (!canUseAsTemporaryRailItem(railFacts(), { kind, id } as HomeItemRef)) return;
+  temporaryItems.value = rememberTemporaryRailItem(temporaryOwner, kind, id);
+}
+watch(
+  () => [activeAppId.value, currentAgentId.value, props.apps, props.agents, props.railDefaults, props.favorites] as const,
+  () => {
+    rememberOpenedTemporary("application", activeAppId.value);
+    rememberOpenedTemporary("agent", currentAgentId.value);
+  },
+  { immediate: true },
+);
+
+const entries = computed(() => railEntries({
+  ...railFacts(),
+  ...(props.favorites
+    ? {
+        temporary: temporaryItems.value,
+        current: { applicationId: activeAppId.value, agentId: currentAgentId.value },
+      }
+    : {}),
 }));
 const railApps = computed(() =>
-  entries.value.map(entry => entry.kind === "application"
-    // An application the reader opens from the rail opens in the platform; its external link is copied from its header.
-    ? railApp(entry.app, entry.section, entry.personal, () => emit("selectApp", entry.app.id))
-    : {
+  entries.value.map(entry => {
+    if (entry.kind === "application") {
+      // An application the reader opens from the rail opens in the platform; its external link is copied from its header.
+      return {
+        ...railApp(entry.app, entry.section, entry.personal, () => emit("selectApp", entry.app.id)),
+        ...(entry.temporary ? { temporary: true } : {}),
+      };
+    }
+    return {
       id: AGENT_ROW + entry.agent.id,
       label: entry.agent.name,
       icon: avatarIcon(agentAvatar(entry.agent.icon).key),
       rail: entry.section,
       personal: entry.personal,
-    }),
+      ...(entry.agent.standaloneAddress ? { standaloneHref: externalLinkOf(entry.agent.standaloneAddress) } : {}),
+      ...(entry.temporary ? { temporary: true } : {}),
+    };
+  }),
 );
 function reorderRows(ids: string[]) {
   const agents = ids.filter(id => id.startsWith(AGENT_ROW));
   if (agents.length) emit("reorderFavorites", "agent", agents.map(id => id.slice(AGENT_ROW.length)));
   else emit("reorderFavorites", "application", ids);
 }
-const activeAppId = computed(() => appFor(route.path)?.id ?? null);
-const activeApp = computed(() => props.apps.find((app) => app.id === activeAppId.value) ?? null);
+function favoriteOfRow(id: string): HomeItemRef {
+  return id.startsWith(AGENT_ROW)
+    ? { kind: "agent", id: id.slice(AGENT_ROW.length) }
+    : { kind: "application", id };
+}
+/** A click on an application's own row says the reader came in through the application, even from one of its agents. */
+function selectRailRow(id: string) {
+  if (!id.startsWith(AGENT_ROW)) setEntryOrigin({ applicationId: id, via: "application" });
+  emit("selectApp", id);
+}
+function pinRow(id: string) {
+  emit("pinFavorite", favoriteOfRow(id));
+}
+function unpinRow(id: string) {
+  emit("unpinFavorite", favoriteOfRow(id));
+}
 /**
- * The row the rail marks: the agent a conversation of the current application reports, when the rail shows it;
- * otherwise the current application.
+ * The row the rail marks: the agent the reader came in through (or switched to after coming in that way), when the rail
+ * shows it; otherwise the current application, which stays marked while its own agent picker switches agents.
  */
 const activeRowId = computed(() => {
-  const agent = props.conversationAgent;
-  const row = agent && agent.applicationId === activeAppId.value ? AGENT_ROW + agent.agentId : null;
+  const row = currentAgentId.value ? AGENT_ROW + currentAgentId.value : null;
   return row && railApps.value.some(app => app.id === row) ? row : activeAppId.value;
 });
 /**
@@ -239,8 +328,10 @@ const headerLabels = computed(() => ({
     :locale-names="localeNames"
     :labels="labels"
     :brand="brand"
-    @select-app="emit('selectApp', $event)"
+    @select-app="selectRailRow"
     @reorder-personal="reorderRows"
+    @pin="pinRow"
+    @unpin="unpinRow"
   >
     <!--
       One page area for every application, so the page is mounted once even when the catalog arrives after initial

@@ -241,10 +241,10 @@ describe("the platform layout", () => {
 
   it("marks the current application by the address, keeping it marked on a detail address", async () => {
     const { wrapper, router } = await mountLayout("/ontology/objects/Order", ["ontology-modeling"]);
-    expect(rowName(wrapper.find(".rail-row.active"))).toBe("platform.ontologyManager");
+    expect(rowName(wrapper.find(".rail-row.active"))).toBe("Ontology manager");
     await router.push("/browser/data");
     await flushPromises();
-    expect(rowName(wrapper.find(".rail-row.active"))).toBe("platform.objectBrowser");
+    expect(rowName(wrapper.find(".rail-row.active"))).toBe("Object browser");
   });
 
   it("shows standalone open buttons in the expanded rail only for apps that allow it, and blocks ?standalone=1 when disabled", async () => {
@@ -332,7 +332,7 @@ describe("the platform layout", () => {
 
     await locked.wrapper.setProps({
       loading: false,
-      apps: [{ id: "app-locked", label: "Locked", icon: "pages", category: "business", prefix: "/applications/app-locked", home: "/applications/app-locked", allowStandalone: false }],
+      apps: [{ id: "app-locked", label: "Locked", icon: "pages", category: "business", prefix: "/applications/app-locked", openAddress: "/applications/app-locked", home: "/applications/app-locked", allowStandalone: false }],
     });
     await flushPromises();
     expect(locked.wrapper.find(".platform-rail").exists()).toBe(true);
@@ -347,7 +347,7 @@ describe("the platform layout", () => {
 
     await open.wrapper.setProps({
       loading: false,
-      apps: [{ id: "app-open", label: "Open", icon: "pages", category: "business", prefix: "/applications/app-open", home: "/applications/app-open", allowStandalone: true }],
+      apps: [{ id: "app-open", label: "Open", icon: "pages", category: "business", prefix: "/applications/app-open", openAddress: "/applications/app-open", home: "/applications/app-open", allowStandalone: true }],
     });
     await flushPromises();
     expect(open.wrapper.find(".platform-rail").exists()).toBe(false);
