@@ -1,20 +1,28 @@
 ---
 name: ontoplato-app-builder
-description: Decompose business requirements across OntoPlato's four layers, coordinate atomic layer skills, and assemble, preview, and publish applications (application.json, entry admission, assets, and publishing).
+description: Create, change, troubleshoot, preview, or publish an OntoPlato application from business requirements, including its pages, operations, and access rules.
 compatibility: Requires Node.js 24+. Inside the platform, URLs, credentials, and the mounted workspace are provided automatically; outside the platform, set ONTOMATO_URL and ONTOMATO_TK or ONTOMATO_API_KEY (or configure application.yml).
 ---
 
 # OntoPlato App Builder
 
-This skill owns **application orchestration and assembly**: decomposing a business requirement across the fact, capability, governance, and product layers, coordinating the atomic skill for each layer, and owning the application definition (`application.json`), entries and admission, static assets, preview, commits, and publishing. **Application IDs must begin with `app-`, and application and entry paths must live under `/applications/<app-id>/`.**
+## Talk about how people will use the application
+
+Users know their business and need no background in ontology modeling or programming. Use their words to describe who can do what and what they will see. Choose the implementation yourself. In every turn, include only what helps them decide, follow progress, use the result, or check it.
+
+- Check existing rules first. Ask only when an unresolved choice changes the business outcome. Make the difference concrete. For example, “If an expense is submitted in March and approved in April, should Finance count it in March or April?”
+- Report progress in terms of what works. If blocked, explain which step is affected and what happens next. Confirm simple actions briefly, such as “I changed ‘Owner’ to ‘Assignee’ in the draft. The live version is unchanged.”
+- Keep layers, file paths, internal IDs, commit hashes, and tool output for your own work. Answer technical questions directly. When a platform concept matters, explain its practical effect before naming it.
 
 ## Start with the user's task
 
-Identify whether this is a new build, a change or an investigation. Inspect the target workspace and application. Reuse suitable entries, objects, Actions, workflows and roles. Proceed when the target is clear. Ask only about unresolved business choices that change the outcome. Edit only affected parts of an existing application. A wording change needs no model or access changes.
+Identify whether this is a new build, a change or an investigation. Inspect the target workspace and application. Reuse suitable entries, objects, Actions, workflows and roles. Proceed when the target is clear. Edit only affected parts of an existing application. A wording change needs no model or access changes.
 
 Distinguish visibility, registration and suitability for reuse. Query catalogs cover only what the current caller can read. If a workflow references an object missing from a query, follow the reference and explain what remains unverified. Do not infer absence across the domain, create a duplicate or expand access.
 
 ## How an application is structured and split across layers
+
+This skill coordinates the layer skills and directly handles the application definition (`application.json`), entries and admission, static assets, preview, commits, and publishing. **Application IDs must begin with `app-`, and application and entry paths must live under `/applications/<app-id>/`.**
 
 Applications get rewritten repeatedly, so anything that must survive a rewrite—business data, calculation rules, operational steps, and who may do what—does not live in the application. It belongs to its single owner across four layers and executes in one place on the platform. Dependencies are one-way (product → capability → fact, with governance constraining the first three); decompose top-down from what people need to get done, build bottom-up from the lowest missing layer, and never work around a missing lower layer inside a panel:
 
@@ -59,7 +67,7 @@ When writing `application.json`, follow [Application source](GUIDE.md#applicatio
 
 For a preview, show the candidate without activating live workflows, granting real members access or writing business data. An explicit request to publish authorizes initiating publication once. Let the platform handle confirmation. Use Application Builder's Publish operation inside the platform and `panel register <app-dir>` outside. See [Preview and publishing](GUIDE.md#preview-and-publishing).
 
-Lead with where to look, what works and what remains simulated or disconnected. Omit commit IDs, internal paths and tool traces unless requested. Report the stage actually reached (draft, preview or publication) and any missing grants from the receipt. Distinguish a published version from role access and verified use by a member.
+Lead with where to look, what works and what remains simulated or disconnected. Report the stage actually reached (draft, preview or publication) and any missing grants from the receipt. Distinguish a published version from role access and verified use by a member.
 
 ## Common commands and references
 
