@@ -237,6 +237,7 @@ POST /function/save	login-or-service-token	handler-owned
 POST /internal/agent-execution/prepare-setting	login-or-service-token	service-token
 POST /internal/agent-execution/resolve	login-or-service-token	service-token
 POST /internal/agent-execution/validate-setting	login-or-service-token	service-token
+POST /internal/ontology/query/vector-attachment	login-or-service-token	python-execution-grant:read/write/trial+DETAIL+row+current-scope-attachment
 POST /internal/panel/business-knowledge/approve	login-or-service-token	domain-operation:business-knowledge.change
 POST /internal/panel/business-knowledge/inspect-delete	login-or-service-token	domain-operation:business-knowledge.read
 POST /internal/panel/business-knowledge/record	login-or-service-token	domain-operation:business-knowledge.read
@@ -363,7 +364,6 @@ POST /ontology/query/metrics/search	login-or-service-token	handler-owned
 POST /ontology/query/outputs	login-or-service-token	handler-owned
 POST /ontology/query/outputs/{id}/cancel	login-or-service-token	handler-owned
 POST /ontology/query/schema	login-or-service-token	handler-owned
-POST /ontology/query/vector-attachment	login-or-service-token	python-execution-grant:read/write/trial+DETAIL+row+current-scope-attachment
 POST /ontology/retrieval-callers	login-or-service-token	service-token
 POST /ontology/retrieval-callers/{id}/close-scope	login-or-service-token	service-token
 POST /ontology/retrievals/skill-runs	login-or-service-token	handler-owned

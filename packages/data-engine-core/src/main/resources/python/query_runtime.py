@@ -513,7 +513,7 @@ def readVectorFile(className, attrName, objectId, fileId) -> bytes:
             Do not pass a URL or directory. Select the attachment explicitly even for a single file.
     """
     body = dict(className=className, attrName=attrName, objectId=objectId, fileId=fileId)
-    with _request("/ontology/query/vector-attachment", body, stream=True) as response:
+    with _request("/internal/ontology/query/vector-attachment", body, stream=True) as response:
         size = int(response.headers["X-Ontomato-File-Bytes"])
         remaining = _remaining_address_space()
         if remaining is not None and size > remaining:

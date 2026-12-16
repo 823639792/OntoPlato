@@ -89,10 +89,13 @@ image proof and native developer proof must be reported separately.
 single ontology HTTP helper. Java injects it as a private execution file; ordinary
 agent workspaces and external skills do not include it. It reads
 `ONTOMATO_ONTOLOGY_URL`, `ONTOMATO_TK`, `ONTOMATO_RUN_ID`, correlation and language.
-Java issues a new execution-bound credential even for nested work; the parent
-grant only bounds lifetime and cancellation. No query-token override is exposed.
-The helper retains parameters.json and query-status.json. The Java API authorizes
-every request; possession of helper source is not authority.
+Java issues an execution-bound credential for each run, including nested work.
+The runtime retains the ontology grant outside the worker and replaces
+`ONTOMATO_TK` in its environment with a local token scoped to the run.
+The ontology relay requires this token, strips caller identity headers and
+forwards the host's grant and run ID. Without a grant there is no ontology
+callback. Java authorizes every request. The helper retains parameters.json
+and query-status.json.
 
 ```python
 # ontomato-python:2
@@ -110,7 +113,7 @@ the rows from the single result table. It queries `POST /ontology/query/execute-
 using the current execution credential. Read Functions receive query,
 distinct-value and attachment read permissions with delegation disabled.
 
-`readVectorFile` uses `POST /ontology/query/vector-attachment` through that
+`readVectorFile` uses `POST /internal/ontology/query/vector-attachment` through that
 relay. It requires a Python read or write execution grant, including Action
 trials. The body contains `className`, `attrName`, `objectId` and `fileId`.
 Java checks row visibility, detail access and current attachment ownership.

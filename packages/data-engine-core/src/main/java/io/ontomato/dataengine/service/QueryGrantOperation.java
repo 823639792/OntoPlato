@@ -13,7 +13,7 @@ public enum QueryGrantOperation {
   DATA_OVERVIEW("GET", "/ontology/query/overview"),
   DATA_SCHEMA("/ontology/query/schema"),
   DATA_QUERY("/ontology/query/execute-dsl"),
-  DATA_VECTOR_READ("/ontology/query/vector-attachment"),
+  DATA_VECTOR_READ("/internal/ontology/query/vector-attachment"),
   DATA_DISTINCT("/ontology/query/distinct-values"),
   METRIC_RECALL("/ontology/query/metrics/recall"),
   METRIC_SEARCH("/ontology/query/metrics/search"),

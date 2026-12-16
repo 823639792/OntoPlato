@@ -32,7 +32,7 @@ class ActionRuntimeGrantBoundaryTest {
     private static final String QUERY = "/ontology/query/execute-dsl";
     private static final String WRITE = "/writeFunctionOperation/update";
     private static final ActionRuntimeGrant.Row ROW = new ActionRuntimeGrant.Row("Order", "order-7");
-    private static final String READ_FILE = "/ontology/query/vector-attachment";
+    private static final String READ_FILE = "/internal/ontology/query/vector-attachment";
     private static final User ACTOR = new QueryAccessService.GrantUser("operator", "domain");
 
     private final UUID run = UUID.randomUUID();
@@ -145,6 +145,10 @@ class ActionRuntimeGrantBoundaryTest {
         var emptySandbox = ExecutionTarget.actionTrial("empty-sample", List.of(), deadline);
         when(contexts.requireActionTrial("empty-sample", "operator", "domain")).thenReturn(emptySandbox);
         var emptyTrialToken = start(computation, emptySandbox, List.of());
+        var download = new MockHttpServletRequest("GET", "/vectorResource/resource/vector-Order-files-domain/item.pdf");
+        download.addHeader("tk", token);
+        download.addHeader("X-Ontomato-Run-Id", run.toString());
+        reject(download, 403);
         var attachment = grants.verifyRequest(token, run.toString(), "POST", READ_FILE);
         assertEquals(sandbox, QueryGrantService.target(attachment));
         reject(request(READ_FILE, emptyTrialToken), 403);

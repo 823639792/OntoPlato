@@ -312,10 +312,12 @@ class UnifiedQueryEntryContractTest {
 
   @Test
   void vectorAttachmentUsesOnlyExecutionAuthorityAndRequiresVisibleRowAndDetail() throws Exception {
-    var endpoint = "/ontology/query/vector-attachment";
+    var endpoint = "/internal/ontology/query/vector-attachment";
     var body = JSONObject.of("className", EMPLOYEE, "attrName", "files", "objectId", "E1", "fileId", "b.xls");
     long expires = System.currentTimeMillis() + 60000;
     http.perform(post(endpoint).contentType("application/json").content(body.toJSONString()))
+        .andExpect(status().isUnauthorized());
+    http.perform(post(endpoint).header("tk", "browser-login").contentType("application/json").content(body.toJSONString()))
         .andExpect(status().isUnauthorized());
     String exploration = grants.issueExecution(PythonAuthority.exploration(USER, DOMAIN), "explore", expires);
     http.perform(post(endpoint).header("tk", exploration).header("X-Ontomato-Run-Id", "explore")
@@ -377,7 +379,7 @@ class UnifiedQueryEntryContractTest {
         response.raw.read.return_value = bytes([0, 255, 10, 33])
         assert helper.readVectorFile(*args) == bytes([0, 255, 10, 33])
         req = helper.requests.post.call_args
-        assert req.args[0] == "http://ontology/ontology/query/vector-attachment"
+        assert req.args[0] == "http://ontology/internal/ontology/query/vector-attachment"
         assert req.kwargs["stream"] and not req.kwargs["allow_redirects"]
         assert req.kwargs["headers"]["tk"] == "execution"
         assert req.kwargs["json"]["fileId"] == "b.xls"

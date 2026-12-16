@@ -115,7 +115,7 @@ public class OntologyQueryController {
     return result;
   }
 
-  @PostMapping("/ontology/query/vector-attachment")
+  @PostMapping("/internal/ontology/query/vector-attachment")
   public ResponseEntity<Resource> vectorAttachment(@RequestBody JSONObject body, HttpServletRequest request) {
     if (request.getAttribute(QueryGrantService.ATTRIBUTE) == null)
       throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "A Python execution grant is required");
