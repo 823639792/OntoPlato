@@ -285,20 +285,20 @@ index() {
 
   # Resolve every index before publishing any version or channel tag.
   if [ "${candidate:-}" ]; then
-    local rev
+    local rev first second other_build
     rev=$(git rev-parse HEAD)
     for entry in "${IMAGES[@]}"; do
       read -r _ _ image <<< "$entry"
-      metadata=$(docker buildx imagetools inspect --format '{{json .Manifest}} {{json .Image}}' "$REGISTRY/$image:$candidate" |
-        jq -ers '
-          select(.[1] | keys == ["linux/amd64", "linux/arm64"]) |
-          (.[1] | map(.config.Labels["io.ontomato.build"]) | unique) as $builds |
-          select(($builds | length) == 1 and .[0].digest) |
-          [.[0].digest, $builds[0]] | @tsv') || {
+      # Go templates iterate string keys in order. Read the digest and both
+      # platform build IDs in one registry inspection.
+      metadata=$(docker buildx imagetools inspect --format \
+        '{{.Manifest.Digest}} {{range $arch, $cfg := .Image}}{{$arch}} {{index $cfg.Config.Labels "io.ontomato.build"}} {{end}}' \
+        "$REGISTRY/$image:$candidate")
+      read -r digest first build second other_build <<< "$metadata"
+      if [[ "$digest" != sha256:* || "$first $second" != "linux/amd64 linux/arm64" || "$build" != "$other_build" ]]; then
         echo "Missing or inconsistent dual-architecture index for $image:$candidate" >&2
         return 1
-      }
-      read -r digest build <<< "$metadata"
+      fi
       if [[ "$build" != "$version-ci"*"-g${rev:0:12}" || "$build" != "${stamp:-$build}" ]]; then
         echo "Unexpected build $build for $image:$candidate at $rev" >&2
         return 1

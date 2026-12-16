@@ -49,7 +49,7 @@ set -euo pipefail
 if [[ "$3" == inspect ]]; then
   [[ "$6" == *:5.0.0-rc.10 && "$6" != *"$MISSING_IMAGE:"* ]] || exit 1
   build="5.0.0-ci101.1-g$(git rev-parse HEAD | cut -c1-12)"
-  printf '{"digest":"sha256:${"a".repeat(64)}"} {"linux/amd64":{"config":{"Labels":{"io.ontomato.build":"%s"}}},"linux/arm64":{"config":{"Labels":{"io.ontomato.build":"%s"}}}}\\n' "$build" "$build"
+  echo "sha256:${"a".repeat(64)} linux/amd64 $build linux/arm64 $build"
   exit
 fi
 printf '%s\\n' "$*" >> "${logFile}"
