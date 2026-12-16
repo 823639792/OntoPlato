@@ -37,7 +37,6 @@ This glossary is the canonical Chinese ↔ English terminology reference for `do
 | 权限管理 | Permissions | `applications/permissions.json` | Domain identity, roles, policies, and organization. |
 | 系统设置 | System settings | `applications/settings.json`, `platform-core` (`base/en.ts`) | Domain models, connections, general settings, logs. |
 | 超管控制台 | Super Admin Console | `platform-admin` (`en.ts`: `superAdmin.title`) | Platform-level console for `superAdmin` (`#/super-admin`). |
-| 数据治理平台 | Data Governance | `applications/data-governance.json` | External/integrated governance entry when enabled. |
 
 ## 2. Ontology Manager Layers and Sections
 
