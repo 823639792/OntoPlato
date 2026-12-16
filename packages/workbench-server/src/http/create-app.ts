@@ -1,6 +1,8 @@
 import { epistemeParserRouter } from "../api/routes/episteme-parser";
 import { APPLICATION_ASSETS_API_PATH } from "@ontomato/contracts/application-assets";
 import { applicationAssetsRouter } from "../api/routes/application-assets";
+import { applicationFilesRouter, applicationFileResourcesRouter } from "../api/routes/application-files";
+import { APPLICATION_FILES_PATH, APPLICATION_FILE_RESOURCES_PATH } from "@ontomato/contracts/application-files";
 import { DOMAIN_COMPONENTS_PATH } from "@ontomato/contracts/domain-components";
 import { domainComponentsRouter } from "../api/routes/domain-components";
 import { governanceStatusRouter, governanceWindowsRouter } from "../api/routes/governance";
@@ -95,7 +97,6 @@ import { requestLogger as accessLogger, errorHandler } from "../api/middleware";
 import { getDefaultLocale, tApp } from "../i18n/index";
 import { echartDir } from "../content/layout";
 import { mountWebDist } from "./web-dist";
-import { mountGovernanceUi } from "./apps-static";
 import { authenticate, resolveSkillResourceDomain } from "../identity";
 import { MODEL_RUNTIME_TOKEN_ENV, modelKeySealKey } from "@ontomato/contracts/model-key-seal";
 
@@ -222,6 +223,7 @@ export function createWorkbenchApp(): Express {
   app.post("/internal/schedule-applications/:appId/runs/status", scheduleExecutionStatus);
   app.use("/api/product-panels", productPanelOpeningRouter);
   app.use("/api", createProductPanelReadRouter(authenticate));
+  app.use(APPLICATION_FILE_RESOURCES_PATH, applicationFileResourcesRouter);
   app.use("/api", authenticate);
   app.use("/api", (req, _res, next) => {
     const r = req as AuthenticatedRequest;
@@ -265,6 +267,7 @@ export function createWorkbenchApp(): Express {
   app.use("/api", panelOperationsRouter);
   app.use(DOMAIN_COMPONENTS_PATH, domainComponentsRouter);
   app.use(APPLICATION_ASSETS_API_PATH, applicationAssetsRouter);
+  app.use(APPLICATION_FILES_PATH, applicationFilesRouter);
   app.use("/api/product-panels", productPanelsRouter);
   app.use("/api/product-projections", createChartProjectionsRouter(createChartProjectionService(dashboardChartSources)));
   app.use("/api/product-projections", productProjectionsRouter);
@@ -283,8 +286,6 @@ export function createWorkbenchApp(): Express {
   app.use("/api/workbench-appearance", workbenchAppearanceRouter);
   app.use(errorHandler);
 
-  // The governance SPA is served from this image when the fused bundle is present.
-  mountGovernanceUi(app);
   if (!isDev) mountWebDist(app);
 
   return app;

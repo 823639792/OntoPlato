@@ -30,6 +30,8 @@ IMAGES=(
   "agent-runtime ontomato-agent-runtime ontoplato-agent-runtime"
   "gateway ontomato-gateway ontoplato-gateway"
   "praxis ontomato-praxis ontoplato-praxis"
+  "data-gov-api ontoplato-data-gov-api ontoplato-data-gov-api"
+  "sync-engine ontoplato-sync-engine ontoplato-sync-engine"
 )
 
 cd "$(dirname "$0")/.."
@@ -195,7 +197,7 @@ smoke_cleanup() {
   (cd "$SMOKE_DIR" && docker compose down -v --remove-orphans) || true
   # Containers write the mounted data directories as root.
   docker run --rm --entrypoint sh -v "$PWD/$SMOKE_DIR:/w" "workbench:deploy-$1" \
-    -c 'rm -rf /w/backend_data /w/frontend_data /w/agent_runtime_data' || true
+    -c 'rm -rf /w/backend_data /w/frontend_data /w/agent_runtime_data /w/agent_runtime_engines' || true
   rm -rf "$SMOKE_DIR"
 }
 
@@ -219,6 +221,7 @@ DATA_ENGINE_IMAGE=data-engine:deploy-$arch
 AGENT_RUNTIME_IMAGE=ontomato-agent-runtime:deploy-$arch
 GATEWAY_IMAGE=ontomato-gateway:deploy-$arch
 PRAXIS_IMAGE=ontomato-praxis:deploy-$arch
+COMPOSE_FILE=docker-compose.yml:docker-compose.site-engines.yml
 COMPOSE_PROFILES=praxis
 PRAXIS_DOMAIN_ID=registry-smoke
 COMPOSE_PROJECT_NAME=ontoplato-registry-smoke
@@ -226,13 +229,24 @@ PORT=$SMOKE_PORT
 POSTGRES_PORT=5990
 PRAXIS_PORT=18690
 EOF
+  cat > "$SMOKE_DIR/docker-compose.site-engines.yml" <<'EOF'
+services:
+  agent-runtime:
+    volumes:
+      - ./agent_runtime_engines:/usr/local/lib/ontoplato-engines:ro,z
+EOF
   (cd "$SMOKE_DIR" && python3 prepare-env.py .env)
+  mkdir -p "$SMOKE_DIR/agent_runtime_engines"
+  chmod 0755 "$SMOKE_DIR/agent_runtime_engines"
+  printf 'site-engine' > "$SMOKE_DIR/agent_runtime_engines/probe"
+  chmod 0444 "$SMOKE_DIR/agent_runtime_engines/probe"
   (cd "$SMOKE_DIR" && docker compose pull postgres)
   (cd "$SMOKE_DIR" && python3 -B prepare-env.py .env --sandbox-preflight)
   if ! (cd "$SMOKE_DIR" && docker compose up -d --wait --wait-timeout 600); then
     (cd "$SMOKE_DIR" && docker compose ps -a && docker compose logs --tail 200) || true
     exit 1
   fi
+  (cd "$SMOKE_DIR" && docker compose exec -T -e PREFLIGHT_SITE_ENGINE_FILE=/usr/local/lib/ontoplato-engines/probe agent-runtime node --import tsx /usr/local/lib/ontomato-sandbox/preflight.mjs)
   (cd "$SMOKE_DIR" && docker compose exec -T praxis node -e "Promise.all([fetch('http://127.0.0.1:18600/health').then(async r=>{const body=await r.json();if(!r.ok||!body.ok||!Array.isArray(body.domains)||!body.domains.includes('registry-smoke'))throw new Error(JSON.stringify(body));return body;}),fetch('http://127.0.0.1:18600/runs').then(async r=>{if(r.status!==401)throw new Error('expected 401 on unauthenticated /runs, got '+r.status+': '+await r.text());return r.status;})]).then(([health,runsStatus])=>console.log(JSON.stringify({health,unauthenticatedRunsStatus:runsStatus})))")
   for path in / /api/health /ontology-manager/ /api/data-query/health; do
     url="http://127.0.0.1:$SMOKE_PORT$path"
@@ -246,6 +260,14 @@ EOF
       sleep 3
     done
   done
+  # Smoke-verify the two optional Data Governance images can import and serve their entrypoints
+  # without pulling up the full governance database/worker stack in CI.
+  docker run --rm --platform "linux/$arch" --entrypoint python \
+    "ontoplato-data-gov-api:deploy-$arch" -c \
+    "import asyncio, os; from pathlib import Path; from types import SimpleNamespace; import app.main, services.execution_supervisor; from app.api.fusion_static import serve_governance_ui, serve_sync_ui; root = Path(os.environ['DATAGOV_UI_DIST']); assert (root / 'index.html').is_file() and (root / 'sync' / 'index.html').is_file(); assert any('/apps/app-datagov-workbench/api' in p.read_text(errors='ignore') for p in (root / 'assets').glob('*.js')); assert any('/apps/app-datagov-workbench/api' in p.read_text(errors='ignore') for p in (root / 'sync' / 'assets').glob('*.js')); resp = asyncio.run(serve_governance_ui(SimpleNamespace(query_params={'datagovSession': 'smoke_token_1234567890'}), 'index.html')); assert b'smoke_token_1234567890' in resp.body; sync_resp = asyncio.run(serve_sync_ui(SimpleNamespace(query_params={}), 'start')); assert sync_resp.status_code == 200"
+  docker run --rm --platform "linux/$arch" \
+    "ontoplato-sync-engine:deploy-$arch" python -c \
+    "from pathlib import Path; import app.main, app.worker; assert Path('/app/plugin_templates').is_dir()"
   echo "CI_SMOKE_RESULT=passed arch=$arch"
 }
 

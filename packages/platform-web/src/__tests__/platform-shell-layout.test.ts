@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { flushPromises, mount } from "@vue/test-utils";
-import { computed, h, ref } from "vue";
+import { computed, defineComponent, h, inject, onUnmounted, ref, type Component } from "vue";
 import { createI18n } from "vue-i18n";
 import { createMemoryHistory, createRouter } from "vue-router";
 import en from "element-plus/es/locale/lang/en";
@@ -10,6 +10,7 @@ import { installWorkbenchI18n } from "@ontomato/platform-core/i18n";
 import publicEn from "@ontomato/platform-core/locales/en";
 import PlatformShellLayout from "../PlatformShellLayout.vue";
 import { FAVORITES_CHANGED, HOME_PREFERENCES_CHANGED } from "../features/home/api";
+import { conversationAgentKey } from "../conversation-agent";
 
 
 installWorkbenchI18n();
@@ -56,20 +57,29 @@ const agent = (n: number, name: string, enabled = true) => ({
   attachments: { files: true, images: false },
 });
 
-async function mountShell(canEnter: (path: string) => boolean = () => true) {
+async function mountShell(canEnter: (path: string) => boolean = () => true, agentPage?: Component) {
   const router = createRouter({
     history: createMemoryHistory(),
-    routes: ["/home", "/agents/chat", "/ontology/objects", "/settings/general", "/applications"].map((path) => ({
-      path, component: { render: () => h("div", { "data-page": path }) },
+    routes: ["/home", "/agents/chat", "/ontology/objects", "/settings/general", "/applications", "/applications/app-a", "/applications/app-b"].map((path) => ({
+      path, component: path === "/agents/chat" && agentPage ? agentPage : { render: () => h("div", { "data-page": path }) },
     })),
   });
   await router.push("/home");
+  const locale = ref("en");
+  const i18n = createI18n({ legacy: false, locale: "en", messages: { en: publicEn, "zh-TW": publicEn, ar: publicEn } });
   const host = {
     access: { ready: true, error: null, canEnter, verifyEntry: async () => "allowed", load: async () => {} },
     navigation: computed(() => ({ groups: [], pages: [] })),
     account: null,
     preferences: {
-      locales: ["en"], locale: ref("en"), setLocale: () => {}, theme: ref<"light" | "dark">("light"), setTheme: () => {},
+      locales: ["en", "zh-TW", "ar"],
+      locale,
+      setLocale: (next: string) => {
+        locale.value = next;
+        i18n.global.locale.value = next as "en" | "zh-TW" | "ar";
+      },
+      theme: ref<"light" | "dark">("light"),
+      setTheme: () => {},
     },
     blocked: computed(() => null),
   };
@@ -77,12 +87,12 @@ async function mountShell(canEnter: (path: string) => boolean = () => true) {
     attachTo: document.body,
     props: { renderers: { "application-gallery": { sections: [] } } },
     global: {
-      plugins: [router, createI18n({ legacy: false, locale: "en", messages: { en: publicEn } })],
+      plugins: [router, i18n],
       provide: providePlatformHost(host as never),
     },
   });
   await flushPromises();
-  return { wrapper, router };
+  return { wrapper, router, host };
 }
 
 describe("PlatformShellLayout home shortcuts refresh", () => {
@@ -97,6 +107,7 @@ describe("PlatformShellLayout home shortcuts refresh", () => {
 
   beforeEach(() => {
     localStorage.clear();
+    sessionStorage.clear();
     homeRequests = [];
     favorites = [{ kind: "application", id: "app-a" }];
     railDefaults = [];
@@ -236,6 +247,143 @@ describe("PlatformShellLayout home shortcuts refresh", () => {
     }
   });
 
+  it("shows the open off-rail application as one replaceable temporary row and pins it into favorites", async () => {
+    favorites = [];
+    localStorage.setItem("ontomato.platform.railCollapsed", "false");
+    const { wrapper, router } = await mountShell();
+    try {
+      await router.push("/applications/app-a");
+      await flushPromises();
+      expect(wrapper.find('li[data-app-id="app-a"] .rail-pin').exists()).toBe(true);
+      expect(wrapper.find('li[data-app-id="app-a"] .rail-item').classes()).toContain("temporary");
+
+      await router.push("/applications/app-b");
+      await flushPromises();
+      expect(wrapper.find('li[data-app-id="app-a"]').exists()).toBe(false);
+      const temporary = wrapper.get('li[data-app-id="app-b"] .rail-item');
+      expect(temporary.classes()).toContain("temporary");
+      expect(temporary.find(".rail-pin").exists()).toBe(true);
+
+      await router.push("/home");
+      await flushPromises();
+      expect(wrapper.find('li[data-app-id="app-b"]').exists()).toBe(true);
+
+      await wrapper.get('li[data-app-id="app-b"] .rail-pin').trigger("click");
+      await flushPromises();
+      expect(putRequests.at(-1)).toEqual({
+        path: "/api/platform/home/favorites",
+        body: { items: [{ kind: "application", id: "app-b" }] },
+      });
+      const pinned = wrapper.get('li[data-app-id="app-b"] .rail-item');
+      expect(pinned.classes()).not.toContain("temporary");
+      expect(pinned.find(".rail-unpin").exists()).toBe(true);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it("does not carry a temporary row into a fresh login in the same tab", async () => {
+    favorites = [];
+    localStorage.setItem("data_agent_token", "login-a");
+    const first = await mountShell();
+    try {
+      await first.router.push("/applications/app-a");
+      await flushPromises();
+      expect(first.wrapper.find('li[data-app-id="app-a"] .rail-item.temporary').exists()).toBe(true);
+    } finally {
+      first.wrapper.unmount();
+    }
+
+    localStorage.setItem("data_agent_token", "login-b");
+    const second = await mountShell();
+    try {
+      expect(second.wrapper.find('li[data-app-id="app-a"]').exists()).toBe(false);
+    } finally {
+      second.wrapper.unmount();
+    }
+  });
+
+  it("keeps the agent platform marked when it was opened itself, whichever agent its conversation reports", async () => {
+    favorites = [];
+    localStorage.setItem("ontomato.platform.railCollapsed", "false");
+    const probe = defineComponent({
+      setup() {
+        const report = inject(conversationAgentKey)?.claim("agents");
+        report?.update(agentId(3));
+        onUnmounted(() => report?.release());
+        return () => h("div", { "data-page": "/agents/chat" });
+      },
+    });
+    const { wrapper, router } = await mountShell(() => true, probe);
+    try {
+      await router.push("/home");
+      await flushPromises();
+      await router.push("/agents/chat");
+      await flushPromises();
+      expect(wrapper.find(`li[data-app-id="agent:${agentId(3)}"]`).exists()).toBe(false);
+      expect(wrapper.get('li[data-app-id="agents"] .rail-row').classes()).toContain("active");
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it("shows an agent opened by its address as the agents section's temporary row", async () => {
+    favorites = [];
+    localStorage.setItem("ontomato.platform.railCollapsed", "false");
+    const probe = defineComponent({
+      setup() {
+        const report = inject(conversationAgentKey)?.claim("agents");
+        report?.update(agentId(3));
+        onUnmounted(() => report?.release());
+        return () => h("div", { "data-page": "/agents/chat" });
+      },
+    });
+    const { wrapper, router } = await mountShell(() => true, probe);
+    try {
+      await router.push(`/agents/chat?agentId=${agentId(3)}`);
+      await flushPromises();
+      const temporary = wrapper.get(`li[data-app-id="agent:${agentId(3)}"] .rail-item`);
+      expect(temporary.classes()).toContain("temporary");
+      expect(temporary.classes()).toContain("active");
+      // Like an application's row, an agent's row opens on its own where the agent opens (its conversation).
+      expect(wrapper.get(`li[data-app-id="agent:${agentId(3)}"] .rail-standalone`).attributes("href")).toContain(`agentId=${agentId(3)}`);
+
+      await router.push("/home");
+      await flushPromises();
+      expect(wrapper.find(`li[data-app-id="agent:${agentId(3)}"]`).exists()).toBe(true);
+
+      await wrapper.get(`li[data-app-id="agent:${agentId(3)}"] .rail-pin`).trigger("click");
+      await flushPromises();
+      expect(putRequests.at(-1)).toEqual({
+        path: "/api/platform/home/favorites",
+        body: { items: [{ kind: "agent", id: agentId(3) }] },
+      });
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it("writes an unpin back as the whole favorites list and turns the still-open row back into the temporary one", async () => {
+    localStorage.setItem("ontomato.platform.railCollapsed", "false");
+    const { wrapper, router } = await mountShell();
+    try {
+      await router.push("/applications/app-a");
+      await flushPromises();
+      const personal = wrapper.get('li[data-app-id="app-a"] .rail-item');
+      expect(personal.classes()).not.toContain("temporary");
+      expect(personal.find(".rail-unpin").exists()).toBe(true);
+
+      await wrapper.get('li[data-app-id="app-a"] .rail-unpin').trigger("click");
+      await flushPromises();
+      expect(putRequests.at(-1)).toEqual({ path: "/api/platform/home/favorites", body: { items: [] } });
+      const temporary = wrapper.get('li[data-app-id="app-a"] .rail-item');
+      expect(temporary.classes()).toContain("temporary");
+      expect(temporary.find(".rail-pin").exists()).toBe(true);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
   it("writes a drag back as the whole favorites list, keeping the favorites it did not show, and rolls back on failure", async () => {
     activeCatalog = [...catalogApps, ...builtCatalogApps];
     railDefaults = [{ kind: "application", id: "built-2" }];
@@ -342,6 +490,73 @@ describe("PlatformShellLayout home shortcuts refresh", () => {
           { kind: "agent", id: agentId(3) }, { kind: "agent", id: agentId(1) },
         ] },
       });
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it("reloads navigation catalog and rail agents without re-reading shortcuts or blocking on transient refresh failure when the UI locale changes", async () => {
+    activeCatalog = catalogApps.map((app) => ({
+      ...app,
+      names: {
+        en: app.names.en,
+        "zh-TW": app.id === "app-a" ? "銷售" : app.id === "agents" ? "智慧體平台" : app.names.en,
+        ar: app.id === "app-a" ? "المبيعات" : app.id === "agents" ? "منصة الوكلاء" : app.names.en,
+      },
+    }));
+    railDefaults = [{ kind: "agent", id: agentId(1) }];
+    favorites = [{ kind: "application", id: "app-a" }];
+    let currentAgentName = "Analyst";
+    let catalogFetches = 0;
+    let agentFetches = 0;
+    let failCatalog = false;
+    const baseFetch = globalThis.fetch;
+    vi.stubGlobal("fetch", async (input: string | URL, init?: RequestInit) => {
+      const url = new URL(String(input), "http://localhost");
+      if (url.pathname === "/api/data-query/platform/applications") {
+        catalogFetches += 1;
+        if (failCatalog) return Response.json({ success: false, message: "Temporary outage" }, { status: 503 });
+        return Response.json({ success: true, data: activeCatalog });
+      }
+      if (url.pathname === "/api/assistant/agents" && url.searchParams.get("applicationId") === "agents") {
+        agentFetches += 1;
+        return Response.json({ agents: [agent(1, currentAgentName)] });
+      }
+      return baseFetch(input, init);
+    });
+
+    const { wrapper, host } = await mountShell();
+    try {
+      expect(wrapper.get(`${applicationsSection} .rail-row`).attributes("title")).toBe("Sales");
+      expect(wrapper.get(`${agentsSection} .rail-row`).attributes("title")).toBe("Analyst");
+      const initialCatalogFetches = catalogFetches;
+      const initialAgentFetches = agentFetches;
+      const initialHomeFetches = homeRequests.length;
+
+      currentAgentName = "分析助手";
+      host.preferences.setLocale("zh-TW");
+      await flushPromises();
+
+      expect(catalogFetches).toBe(initialCatalogFetches + 1);
+      expect(agentFetches).toBe(initialAgentFetches + 1);
+      // Home shortcuts carry ID references only, so switching locale must not race with in-flight favorite saves.
+      expect(homeRequests.length).toBe(initialHomeFetches);
+      expect(wrapper.get(`${applicationsSection} .rail-row`).attributes("title")).toBe("銷售");
+      expect(wrapper.get(`${agentsSection} .rail-row`).attributes("title")).toBe("分析助手");
+
+      // A transient catalog failure during locale refresh keeps the active page mounted instead of blocking the shell.
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      failCatalog = true;
+      currentAgentName = "مساعد التحليل";
+      host.preferences.setLocale("ar");
+      await flushPromises();
+
+      expect(catalogFetches).toBe(initialCatalogFetches + 2);
+      expect(agentFetches).toBe(initialAgentFetches + 2);
+      expect(homeRequests.length).toBe(initialHomeFetches);
+      expect(wrapper.find(".platform-blocked").exists()).toBe(false);
+      expect(wrapper.get(`${applicationsSection} .rail-row`).attributes("title")).toBe("المبيعات");
+      expect(wrapper.get(`${agentsSection} .rail-row`).attributes("title")).toBe("مساعد التحليل");
     } finally {
       wrapper.unmount();
     }

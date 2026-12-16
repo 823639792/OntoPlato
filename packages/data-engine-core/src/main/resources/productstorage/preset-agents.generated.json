@@ -10,10 +10,10 @@
         "kind": "regular",
         "name": "Assistant",
         "description": "Ask questions about your data",
-        "icon": null,
+        "icon": "{\"key\":\"MessageSquare\",\"color\":\"#EEF7FF\"}",
         "enabled": true,
         "systemPrompt": null,
-        "engine": "pi",
+        "engine": null,
         "modelSelection": {
           "modelId": null
         },
@@ -46,6 +46,13 @@
               "provider": "platform"
             },
             "name": "ontoplato-report"
+          },
+          {
+            "namespace": {
+              "kind": "provider",
+              "provider": "platform"
+            },
+            "name": "ontoplato-feedback"
           },
           {
             "namespace": {
@@ -93,10 +100,10 @@
         "kind": "analysis",
         "name": "Analyst",
         "description": "Investigate questions and produce reports",
-        "icon": null,
+        "icon": "{\"key\":\"BarChart3\",\"color\":\"#F1EFFF\"}",
         "enabled": true,
         "systemPrompt": null,
-        "engine": "pi",
+        "engine": null,
         "modelSelection": {
           "modelId": null
         },
@@ -135,6 +142,13 @@
               "kind": "provider",
               "provider": "platform"
             },
+            "name": "ontoplato-feedback"
+          },
+          {
+            "namespace": {
+              "kind": "provider",
+              "provider": "platform"
+            },
             "name": "ontoplato-chart"
           }
         ],
@@ -162,10 +176,10 @@
         "kind": "knowledge-governance",
         "name": "Knowledge governance",
         "description": "Review business knowledge with traceable evidence",
-        "icon": null,
+        "icon": "{\"key\":\"BookOpenCheck\",\"color\":\"#EFFFF8\"}",
         "enabled": true,
         "systemPrompt": null,
-        "engine": "pi",
+        "engine": null,
         "modelSelection": {
           "modelId": null
         },
@@ -221,7 +235,7 @@
         "icon": null,
         "enabled": true,
         "systemPrompt": null,
-        "engine": "pi",
+        "engine": null,
         "modelSelection": {
           "modelId": null
         },
@@ -271,7 +285,7 @@
         "icon": "wrench",
         "enabled": true,
         "systemPrompt": null,
-        "engine": "pi",
+        "engine": null,
         "modelSelection": {
           "modelId": null
         },
@@ -321,7 +335,7 @@
         "icon": null,
         "enabled": true,
         "systemPrompt": null,
-        "engine": "pi",
+        "engine": null,
         "modelSelection": {
           "modelId": null
         },

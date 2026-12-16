@@ -51,6 +51,7 @@ export const presetAgentDefinitions = {
     description: "Ask questions about your data",
     skills: withWorkflowOperator(defaultAssistantSkills),
     delegationTargets: [RETRIEVER_AGENT_REF] as readonly AgentRef[],
+    icon: JSON.stringify({ key: "MessageSquare", color: "#EEF7FF" }),
   },
   analysis: {
     kind: "analysis",
@@ -59,6 +60,7 @@ export const presetAgentDefinitions = {
     description: "Investigate questions and produce reports",
     skills: defaultAssistantSkills.filter(skill => skill.name !== DEFAULT_PAGE_OPERATOR_SKILL.name),
     delegationTargets: [RETRIEVER_AGENT_REF] as readonly AgentRef[],
+    icon: JSON.stringify({ key: "BarChart3", color: "#F1EFFF" }),
   },
   [GOVERNANCE_KIND]: {
     kind: GOVERNANCE_KIND,
@@ -67,6 +69,7 @@ export const presetAgentDefinitions = {
     description: "Review business knowledge with traceable evidence",
     skills: withPageOperator(GOVERNANCE_SKILLS),
     delegationTargets: [] as readonly AgentRef[],
+    icon: JSON.stringify({ key: "BookOpenCheck", color: "#EFFFF8" }),
   },
 } as const;
 

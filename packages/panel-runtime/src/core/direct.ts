@@ -20,6 +20,7 @@ import type { ComponentPackageReader } from "./component-packages";
 import { stateChildObject, stateObject, stateObjects, type PanelFieldValue, type PanelObjectRef } from "./state";
 import type { PanelText } from "./text";
 import type { PanelContext } from "./context";
+import type { ApplicationFilesClient } from "@ontomato/contracts/application-files";
 import type { PanelLocalDraftStore } from "./local-drafts";
 import { admittedOperations, watchMemberOperations, type MemberOperationsState } from "./member-operations";
 import type { PanelMemberContext } from "./member";
@@ -70,6 +71,7 @@ export interface DirectProjectionReadOptions {
 }
 
 export interface DirectPanelInstanceOptions extends Omit<PanelInstanceOptions, "readProjection"> {
+  applicationFiles?: ApplicationFilesClient;
   overlayRoot?: DirectPanelRun["overlayRoot"];
   windowOverlayRoot?: DirectPanelRun["windowOverlayRoot"];
   shown?: DirectPanelRun["shown"];
@@ -226,6 +228,7 @@ export interface MemberData {
 }
 
 export interface DirectPanelInstance extends PanelInstance {
+  readonly applicationFiles?: ApplicationFilesClient;
   readonly overlayRoot?: PanelContext["overlayRoot"];
   readonly windowOverlayRoot?: PanelContext["windowOverlayRoot"];
   readonly overlayShown?: PanelContext["overlayShown"];
@@ -719,6 +722,7 @@ export function createDirectPanelInstance(direct: PanelManifest, options: Direct
 
   const notifyOperationCompleted = instance.operationCompleted;
   const directInstance: DirectPanelInstance = Object.assign(instance, {
+    applicationFiles: options.applicationFiles,
     overlayRoot: options.overlayRoot,
     windowOverlayRoot: options.windowOverlayRoot,
     overlayShown: computed(() => options.shown?.() ?? true),
@@ -1375,6 +1379,7 @@ export function createDirectPanelInstance(direct: PanelManifest, options: Direct
 export function directPanelContext(instance: DirectPanelInstance): PanelContext {
   const frameOnly = (what: string) => () => { throw new Error(`${what} is unavailable in a directly rendered panel`); };
   return {
+    applicationFiles: instance.applicationFiles,
     overlayRoot: instance.overlayRoot,
     windowOverlayRoot: instance.windowOverlayRoot,
     overlayShown: instance.overlayShown,

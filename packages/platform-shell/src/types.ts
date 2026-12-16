@@ -16,6 +16,8 @@ export interface PlatformApp {
    * other personal rows of its section, and those beyond the first five fold under "More".
    */
   personal?: boolean;
+  /** The row is this tab's temporary row for something open that is not on the rail. */
+  temporary?: boolean;
   /**
    * An external application's fixed address; it opens in a new tab and is never the current application.
    */
@@ -35,10 +37,10 @@ export interface PlatformApp {
 }
 
 /**
- * The rail's sections, top to bottom: the platform's navigation, the applications and the agents (named when the rail
- * is expanded), the builders, ontology and operations, and settings at the foot. A divider separates them.
+ * The rail's sections, top to bottom: the platform's navigation, the applications, the agents, the tools (builders,
+ * ontology and operations), and settings at the foot. Only a divider separates them; none carries a name.
  */
-export type PlatformRailSection = "top" | "applications" | "agents" | "builders" | "apps" | "bottom";
+export type PlatformRailSection = "top" | "applications" | "agents" | "apps" | "bottom";
 
 export interface PlatformShortcutReadFailure {
   reason: string;
@@ -96,8 +98,6 @@ export interface PlatformShellLabels {
   collapseRail: string;
   /** Accessible name of the rail's navigation landmark. */
   applications: string;
-  /** The names of the rail's applications and agents sections, shown when the rail is expanded. */
-  railSections?: { applications: string; agents: string };
   home?: string;
   builtApplication?: string;
   /**
@@ -116,6 +116,10 @@ export interface PlatformShellLabels {
   opensInNewTab?: string;
   /** Accessible name and tooltip of the expanded-rail button that opens an application in a standalone tab. */
   openStandalone?: string;
+  /** Accessible name and tooltip of the button that pins a temporary row into the reader's favorites. */
+  pinToRail?: string;
+  /** Accessible name and tooltip of the button that unpins a personal row and removes its favorite. */
+  unpinFromRail?: string;
   /** The application panel's navigation landmark. */
   pages: string;
   /** The page header's own actions: shown only for a page that hands over a draft. */

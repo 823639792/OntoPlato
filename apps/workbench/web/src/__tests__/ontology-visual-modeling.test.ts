@@ -618,6 +618,16 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+async function chooseModelLayer(element: HTMLElement, label: string) {
+  element.querySelector<HTMLElement>(".model-layer-control .el-select__wrapper")!.click();
+  const option = await vi.waitFor(() => {
+    const found = Array.from(document.querySelectorAll<HTMLElement>(".el-select-dropdown__item")).find(item => item.textContent?.trim() === label);
+    expect(found).toBeTruthy();
+    return found!;
+  });
+  option.click();
+}
+
 describe("ontology-visual-modeling builtin panel", () => {
   it("fits the full model after changing layers without resetting the view when a node moves", async () => {
     const documents = [
@@ -629,10 +639,10 @@ describe("ontology-visual-modeling builtin panel", () => {
       return Response.json({ status: "ready", value: body.dataName === "edges" ? []
         : body.inputs.modelLayer === "knowledge" ? documents : sampleNodes });
     } });
-    const { app } = await harness.open();
+    const { app, element } = await harness.open();
     try {
       await vi.waitFor(() => expect(canvasState.fitCalls.some(call => call.nodes.includes("Order"))).toBe(true));
-      harness.controller()!.applyState({ modelLayer: "knowledge" });
+      await chooseModelLayer(element, "Knowledge model");
       await vi.waitFor(() => expect(canvasState.fitCalls.some(call =>
         call.nodes.includes("episteme_document") && call.options.keepNames !== true,
       )).toBe(true));
@@ -645,6 +655,22 @@ describe("ontology-visual-modeling builtin panel", () => {
     } finally {
       app.unmount();
     }
+  });
+
+  it("keeps the header scope switch available when a model has no nodes", async () => {
+    const harness = mountVisualModeling({ onRead(body) {
+      if (body.memberPath[0]?.member !== "graph") return;
+      return Response.json({ status: "ready", value: body.dataName === "edges" || body.inputs.modelLayer === "knowledge" ? [] : sampleNodes });
+    } });
+    const { app, element } = await harness.open();
+    try {
+      await vi.waitFor(() => expect(canvasState.nodes.some(node => node.id === "Order")).toBe(true));
+      await chooseModelLayer(element, "Knowledge model");
+      await vi.waitFor(() => expect(element.querySelector(".sdk-object-graph-canvas-stage .el-empty")).not.toBeNull());
+      await chooseModelLayer(element, "Business model");
+      await vi.waitFor(() => expect(harness.router.currentRoute.value.query.modelLayer).toBe("business"));
+      await vi.waitFor(() => expect(element.querySelector(".sdk-object-graph-canvas-stage .el-empty")).toBeNull());
+    } finally { app.unmount(); }
   });
 
   it("composes exclusively from official projections with zero PanelData or DOM fit hacks", () => {

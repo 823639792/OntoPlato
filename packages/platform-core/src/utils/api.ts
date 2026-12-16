@@ -339,7 +339,7 @@ export async function nodeApiBlobPost(path: string, body?: any, opts?: any): Pro
  */
 export async function nodeApiRequest(path: string, init: any = {}): Promise<Response> {
   const relative = path.replace(/^\/api(?=\/)/, "");
-  const body = init.body instanceof FormData ? init.body : init.body ? JSON.parse(String(init.body)) : undefined;
+  const body = init.body instanceof FormData || init.body instanceof Blob ? init.body : init.body ? JSON.parse(String(init.body)) : undefined;
   return nodeApiFetch(relative, init.method ?? "GET", body, {
     headers: init.headers,
     signal: init.signal,

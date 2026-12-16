@@ -119,6 +119,13 @@ afterAll(() => {
 beforeEach(async () => {
   const { RuntimeClient } = await import("../../../infrastructure/agent-runtime/client");
   vi.spyOn(RuntimeClient.prototype, "modelOptions").mockResolvedValue({ models: [], defaultModel: null, embeddingModel: null });
+  vi.spyOn(RuntimeClient.prototype, "engines").mockResolvedValue({
+    defaultEngine: "pi",
+    engines: [
+      { id: "pi", displayName: "PI" },
+      { id: "codex", displayName: "Codex" },
+    ],
+  });
 });
 
 afterEach(() => {
@@ -1378,7 +1385,7 @@ it("reads registered gallery sources by category and preserves favorites orderin
   try {
     const results = await run([
       { params: {}, reply: { status: "ready", payload: catalog, visibility: agentFacts } },
-      { params: { category: "agents", search: "analyst" }, reply: { status: "ready", visibility: agentFacts } },
+      { params: { category: "agents", search: "analyst" }, reply: { status: "ready", payload: catalog, visibility: agentFacts } },
       { params: { favoritesOnly: true }, reply: { status: "ready", payload: catalog, visibility: agentFacts } },
       { params: { category: "admin", search: "metric" }, reply: { status: "ready", payload: catalog } },
       { params: {}, reply: { status: "forbidden", error: "Placement denied" } },
@@ -1400,7 +1407,7 @@ it("reads registered gallery sources by category and preserves favorites orderin
     const scope = [{ kind: "AGENT", verbs: ["USE"] }];
     expect(mocks.read.mock.lastCall![1].map(({ call, visibleKinds }: { call?: unknown; visibleKinds?: unknown }) =>
       [call, visibleKinds])).toEqual([
-      [navigation, scope], [undefined, scope], [navigation, scope], [navigation, undefined], [navigation, scope],
+      [navigation, scope], [navigation, scope], [navigation, scope], [navigation, undefined], [navigation, scope],
     ]);
     expect(channelAgents.mock.calls).toEqual(Array.from({ length: 3 }, () => [viewer.domainId]));
     prefs.mockRejectedValueOnce(storageError);

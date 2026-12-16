@@ -257,7 +257,9 @@ export class AgentRuntime {
   async initialize() {
     runtimeLogging.initialize({ directory: process.env.AGENT_RUNTIME_LOG_DIR || path.join(this.options.root, "logs"), level: process.env.LOG_LEVEL });
     await this.store.initialize();
-    await this.store.backfillToolDisplay((engine, name, args) => toolDisplay(this.sessionEngines.plugin(engine), name, args));
+    await this.store.backfillToolDisplay((engine, name, args) =>
+      toolDisplay(this.options.engineRegistry.describe(engine), name, args),
+    );
     await this.models.initialize();
     runtimeLogging.attach(this.logs);
     if (!this.worker.development) {

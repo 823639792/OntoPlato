@@ -184,9 +184,9 @@
       },
       "candidates": {
         "component": "ObjectList",
-        "type": "platform:Application",
+        "type": "platform:RailDefault",
         "data": {
-          "rows": "available"
+          "rows": "candidates"
         },
         "state": {
           "category": "category",
@@ -216,8 +216,26 @@
                 "operation": "add",
                 "labelKey": "action.add",
                 "icon": "plus",
+                "when": {
+                  "field": "railDefault",
+                  "equals": false
+                },
                 "disabledWhen": {
                   "field": "railFixed",
+                  "equals": true
+                }
+              },
+              {
+                "kind": "operation",
+                "operation": "add",
+                "labelKey": "action.added",
+                "icon": "check",
+                "when": {
+                  "field": "railDefault",
+                  "equals": true
+                },
+                "disabledWhen": {
+                  "field": "railDefault",
                   "equals": true
                 }
               }
@@ -245,7 +263,8 @@
         "action.moveUp": "上移",
         "action.moveDown": "下移",
         "action.remove": "移出默认",
-        "action.add": "加入默认"
+        "action.add": "加入默认",
+        "action.added": "已加"
       },
       "en": {
         "panel.title": "Rail defaults",
@@ -260,7 +279,8 @@
         "action.moveUp": "Move up",
         "action.moveDown": "Move down",
         "action.remove": "Remove from defaults",
-        "action.add": "Add to defaults"
+        "action.add": "Add to defaults",
+        "action.added": "Added"
       },
       "zh-TW": {
         "panel.title": "左欄預設顯示",
@@ -275,7 +295,8 @@
         "action.moveUp": "上移",
         "action.moveDown": "下移",
         "action.remove": "移出預設",
-        "action.add": "加入預設"
+        "action.add": "加入預設",
+        "action.added": "已加入"
       },
       "ja": {
         "panel.title": "サイドバーの既定表示",
@@ -290,7 +311,8 @@
         "action.moveUp": "上へ移動",
         "action.moveDown": "下へ移動",
         "action.remove": "既定から外す",
-        "action.add": "既定に追加"
+        "action.add": "既定に追加",
+        "action.added": "追加済み"
       },
       "de": {
         "panel.title": "Standards der Seitenleiste",
@@ -305,7 +327,8 @@
         "action.moveUp": "Nach oben",
         "action.moveDown": "Nach unten",
         "action.remove": "Aus Standards entfernen",
-        "action.add": "Zu Standards hinzufügen"
+        "action.add": "Zu Standards hinzufügen",
+        "action.added": "Hinzugefügt"
       },
       "fr": {
         "panel.title": "Éléments par défaut de la barre latérale",
@@ -320,7 +343,8 @@
         "action.moveUp": "Monter",
         "action.moveDown": "Descendre",
         "action.remove": "Retirer des éléments par défaut",
-        "action.add": "Ajouter aux éléments par défaut"
+        "action.add": "Ajouter aux éléments par défaut",
+        "action.added": "Ajouté"
       },
       "it": {
         "panel.title": "Predefiniti della barra laterale",
@@ -335,7 +359,8 @@
         "action.moveUp": "Sposta su",
         "action.moveDown": "Sposta giù",
         "action.remove": "Rimuovi dai predefiniti",
-        "action.add": "Aggiungi ai predefiniti"
+        "action.add": "Aggiungi ai predefiniti",
+        "action.added": "Aggiunto"
       },
       "ar": {
         "panel.title": "العناصر الافتراضية في الشريط الجانبي",
@@ -350,7 +375,8 @@
         "action.moveUp": "نقل لأعلى",
         "action.moveDown": "نقل لأسفل",
         "action.remove": "إزالة من الافتراضي",
-        "action.add": "إضافة إلى الافتراضي"
+        "action.add": "إضافة إلى الافتراضي",
+        "action.added": "تمت الإضافة"
       }
     }
   }

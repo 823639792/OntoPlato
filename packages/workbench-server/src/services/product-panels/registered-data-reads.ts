@@ -25,6 +25,9 @@ import { workflowDataReadRegistrations } from "../workflow/panel-reads";
 import { agentDefinitionDataReadRegistrations } from "./agent-definition-directory";
 import { agentSessionDataReadRegistrations } from "./agent-session-panel";
 import { applicationGalleryDataReadRegistration } from "../applications/gallery";
+import {
+  railDefaultCandidatesDataReadRegistration, railDefaultsDataReadRegistration,
+} from "../applications/rail-defaults";
 import { applicationCatalogueDataReadRegistrations } from "./application-catalogue";
 import { assetGraphDataReadRegistrations } from "./asset-graph-read";
 import { productCatalogueDataReadRegistrations } from "./catalog-reads";
@@ -40,6 +43,8 @@ export const registeredDataReads: readonly RegisteredDataReadRegistration[] = [
   ...customerDataReadRegistrations,
   ...applicationCatalogueDataReadRegistrations,
   applicationGalleryDataReadRegistration,
+  railDefaultsDataReadRegistration,
+  railDefaultCandidatesDataReadRegistration,
   ...agentDefinitionDataReadRegistrations,
   ...agentDefinitionDirectoryReadRegistrations,
   ...agentDefinitionFormReadRegistrations,

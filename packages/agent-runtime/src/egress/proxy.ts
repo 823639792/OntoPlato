@@ -1,12 +1,14 @@
 import { chmod, chown } from "node:fs/promises";
 import http, { type IncomingMessage, type OutgoingHttpHeaders, type ServerResponse } from "node:http";
 import https from "node:https";
-import type { AddressInfo, Socket } from "node:net";
+import net, { type AddressInfo, type Socket } from "node:net";
 import tls from "node:tls";
 import type { AgentSessionRef, AgentUserRecipient } from "@ontomato/contracts/agent-channel";
 import {
   evaluateEgressPolicy,
   normalizeEgressHost,
+  parseIpLiteral,
+  requiresEgressHttpMethodInspection,
   type EgressDecisionSource,
   type EgressSourceKind,
 } from "@ontomato/contracts/sandbox-egress";
@@ -58,6 +60,7 @@ export interface SandboxEgressProxyOptions {
   readonly hostResolver?: HostResolver;
   readonly allowLoopbackForTests?: boolean;
   readonly upstreamCaForTests?: string;
+  readonly ipDialOverrideForTests?: (ip: string) => ResolvedAddress | null;
 }
 
 interface TunnelMetadata {
@@ -79,11 +82,19 @@ const HOP_BY_HOP_HEADERS = new Set([
   "upgrade",
 ]);
 
-/**
- * Standard proxy and ephemeral CA environment variables injected into every sandboxed
- * agent engine and standalone code execution.
- */
-export function egressEnvironment(proxyUrl: string, caBundlePath: string): Record<string, string> {
+/** Default CA trust environment variables injected when not explicitly supplied by the execution. */
+export function egressCaEnvironment(caBundlePath: string): Record<string, string> {
+  return {
+    SSL_CERT_FILE: caBundlePath,
+    REQUESTS_CA_BUNDLE: caBundlePath,
+    CURL_CA_BUNDLE: caBundlePath,
+    NODE_EXTRA_CA_CERTS: caBundlePath,
+    GIT_SSL_CAINFO: caBundlePath,
+  };
+}
+
+/** Mandatory HTTP/HTTPS proxy routing variables enforced on every sandboxed execution. */
+export function egressProxyEnvironment(proxyUrl: string): Record<string, string> {
   return {
     HTTP_PROXY: proxyUrl,
     HTTPS_PROXY: proxyUrl,
@@ -92,12 +103,22 @@ export function egressEnvironment(proxyUrl: string, caBundlePath: string): Recor
     NO_PROXY: "127.0.0.1,localhost,::1",
     no_proxy: "127.0.0.1,localhost,::1",
     NODE_USE_ENV_PROXY: "1",
-    SSL_CERT_FILE: caBundlePath,
-    REQUESTS_CA_BUNDLE: caBundlePath,
-    CURL_CA_BUNDLE: caBundlePath,
-    NODE_EXTRA_CA_CERTS: caBundlePath,
-    GIT_SSL_CAINFO: caBundlePath,
   };
+}
+
+/**
+ * Standard proxy and ephemeral CA environment variables injected into every sandboxed
+ * agent engine and standalone code execution.
+ */
+export function egressEnvironment(proxyUrl: string, caBundlePath: string): Record<string, string> {
+  return {
+    ...egressCaEnvironment(caBundlePath),
+    ...egressProxyEnvironment(proxyUrl),
+  };
+}
+
+function formatHostForUrl(host: string): string {
+  return host.includes(":") ? `[${host}]` : host;
 }
 
 /**
@@ -125,26 +146,9 @@ function prepareUpstreamHeaders(params: {
     }
     if (value !== undefined) outgoing[key] = value;
   }
-  outgoing.host = params.port === defaultPort ? params.host : `${params.host}:${params.port}`;
+  const formattedHost = formatHostForUrl(params.host);
+  outgoing.host = params.port === defaultPort ? formattedHost : `${formattedHost}:${params.port}`;
   return outgoing;
-}
-
-function pinnedLookup(resolved: ResolvedAddress) {
-  return (
-    _hostname: string,
-    options:
-      | { all?: boolean }
-      | ((err: NodeJS.ErrnoException | null, address: unknown, family?: number) => void),
-    callback?: (err: NodeJS.ErrnoException | null, address: unknown, family?: number) => void,
-  ) => {
-    const cb = typeof options === "function" ? options : callback!;
-    const all = typeof options === "object" && options !== null && options.all === true;
-    if (all) {
-      cb(null, [{ address: resolved.address, family: resolved.family }]);
-    } else {
-      cb(null, resolved.address, resolved.family);
-    }
-  };
 }
 
 function parseConnectAuthority(raw: string | undefined): { host: string; port: number } | null {
@@ -168,6 +172,7 @@ function parseConnectAuthority(raw: string | undefined): { host: string; port: n
 }
 
 function writeConnectRejection(socket: Socket, statusCode: number, reasonPhrase: string, message: string): void {
+  if (socket.destroyed || socket.writableEnded) return;
   const body = Buffer.from(message, "utf8");
   const response = [
     `HTTP/1.1 ${statusCode} ${reasonPhrase}`,
@@ -188,6 +193,7 @@ export class SandboxEgressProxy {
   private readonly hostResolver: HostResolver;
   private readonly allowLoopbackForTests: boolean;
   private readonly upstreamCaForTests?: string;
+  private readonly ipDialOverrideForTests?: (ip: string) => ResolvedAddress | null;
   private readonly tunnelMeta = new WeakMap<Socket, TunnelMetadata>();
 
   constructor(
@@ -199,6 +205,14 @@ export class SandboxEgressProxy {
     this.hostResolver = options.hostResolver ?? defaultHostResolver;
     this.allowLoopbackForTests = options.allowLoopbackForTests ?? false;
     this.upstreamCaForTests = options.upstreamCaForTests;
+    this.ipDialOverrideForTests = options.ipDialOverrideForTests;
+  }
+
+  private resolveDialAddress(resolved: ResolvedAddress): ResolvedAddress {
+    if (this.ipDialOverrideForTests) {
+      return this.ipDialOverrideForTests(resolved.address) ?? resolved;
+    }
+    return resolved;
   }
 
   /** Binds a dedicated proxy instance onto a Unix socket mounted into an nsjail sandbox. */
@@ -312,6 +326,250 @@ export class SandboxEgressProxy {
     return { server, close };
   }
 
+  private createSocketAbort(socket: Socket, runSignal?: AbortSignal) {
+    const controller = new AbortController();
+    const abort = () => {
+      if (!controller.signal.aborted) controller.abort();
+    };
+    if (runSignal?.aborted || socket.destroyed) {
+      abort();
+    } else {
+      runSignal?.addEventListener("abort", abort, { once: true });
+      socket.once("close", abort);
+    }
+    return {
+      signal: controller.signal,
+      cleanup: () => {
+        runSignal?.removeEventListener("abort", abort);
+        socket.off("close", abort);
+      },
+    };
+  }
+
+  private startTlsMitm(
+    clientSocket: Socket,
+    head: Buffer,
+    target: { host: string; port: number; resolved: ResolvedAddress },
+    resolveContext: EgressContextResolver,
+    innerTlsServer: http.Server,
+    track: (socket: Socket) => void,
+    runSignal?: AbortSignal,
+  ): void {
+    const leaf = this.ca.leafCredentials(target.host);
+    clientSocket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+    // Restore any pipelined ClientHello wire bytes onto the raw TCP socket BEFORE wrapping in TLSSocket.
+    if (head.length > 0) {
+      clientSocket.unshift(head);
+    }
+    const tlsSocket = new tls.TLSSocket(clientSocket, {
+      isServer: true,
+      key: leaf.key,
+      cert: leaf.cert,
+    });
+    track(tlsSocket);
+    const onAbort = () => {
+      if (!tlsSocket.destroyed) tlsSocket.destroy();
+      if (!clientSocket.destroyed) clientSocket.destroy();
+    };
+    if (runSignal?.aborted) {
+      onAbort();
+      return;
+    }
+    runSignal?.addEventListener("abort", onAbort, { once: true });
+    tlsSocket.once("close", () => runSignal?.removeEventListener("abort", onAbort));
+    tlsSocket.on("error", () => {
+      if (!clientSocket.destroyed) clientSocket.destroy();
+    });
+    this.tunnelMeta.set(tlsSocket, {
+      host: target.host,
+      port: target.port,
+      resolved: target.resolved,
+      resolveContext,
+    });
+    innerTlsServer.emit("connection", tlsSocket);
+  }
+
+  private openPassthroughTunnel(params: {
+    clientSocket: Socket;
+    head: Buffer;
+    ctx: EgressRequestContext;
+    host: string;
+    port: number;
+    resolved: ResolvedAddress;
+    decisionSource: EgressDecisionSource;
+    matchedRule: string | null;
+    approverUserId: string | null;
+    started: number;
+    track: (socket: Socket) => void;
+  }): Promise<void> {
+    const {
+      clientSocket,
+      head,
+      ctx,
+      host,
+      port,
+      resolved,
+      decisionSource,
+      matchedRule,
+      approverUserId,
+      started,
+      track,
+    } = params;
+
+    if (clientSocket.destroyed || ctx.signal?.aborted) {
+      if (!clientSocket.destroyed) clientSocket.destroy();
+      return Promise.resolve();
+    }
+
+    const dial = this.resolveDialAddress(resolved);
+
+    return new Promise<void>((resolve) => {
+      let settled = false;
+      let connected = false;
+
+      const upstreamSocket = net.connect({
+        host: dial.address,
+        port,
+        family: dial.family,
+        allowHalfOpen: true,
+      });
+      track(upstreamSocket);
+
+      const teardown = () => {
+        ctx.signal?.removeEventListener("abort", onAbort);
+      };
+
+      const onAbort = () => {
+        upstreamSocket.destroy();
+        if (!clientSocket.destroyed) clientSocket.destroy();
+      };
+      ctx.signal?.addEventListener("abort", onAbort, { once: true });
+
+      const finishBeforeConnect = (statusCode: number | null, errorCode: string | null, rejectStatus?: number, rejectMessage?: string) => {
+        if (settled) return;
+        settled = true;
+        upstreamSocket.setTimeout(0);
+        void this.safeRecord(ctx, {
+          method: "CONNECT",
+          scheme: "https",
+          host,
+          port,
+          path: "",
+          decision: "allow",
+          decisionSource,
+          matchedRule,
+          approverUserId,
+          statusCode,
+          durationMs: performance.now() - started,
+          errorCode,
+        }).finally(() => {
+          teardown();
+          if (rejectStatus && rejectMessage && !clientSocket.destroyed) {
+            writeConnectRejection(
+              clientSocket,
+              rejectStatus,
+              rejectStatus === 504 ? "Gateway Timeout" : "Bad Gateway",
+              rejectMessage,
+            );
+          } else if (!clientSocket.destroyed) {
+            clientSocket.destroy();
+          }
+          resolve();
+        });
+      };
+
+      upstreamSocket.setTimeout(UPSTREAM_IDLE_TIMEOUT_MS, () => {
+        upstreamSocket.destroy();
+        if (!connected) {
+          finishBeforeConnect(504, "UPSTREAM_TIMEOUT", 504, "Upstream connection timed out");
+        } else if (!clientSocket.destroyed) {
+          clientSocket.destroy();
+        }
+      });
+
+      clientSocket.once("close", (hadError) => {
+        if (!upstreamSocket.destroyed) {
+          if (!connected || hadError) {
+            upstreamSocket.destroy();
+          } else if (!upstreamSocket.writableEnded) {
+            upstreamSocket.end();
+          }
+        }
+        teardown();
+        if (!settled) {
+          settled = true;
+          resolve();
+        }
+      });
+
+      upstreamSocket.once("error", (error) => {
+        const code = (error as NodeJS.ErrnoException).code ?? "UPSTREAM_ERROR";
+        if (!connected) {
+          finishBeforeConnect(null, code, 502, `Upstream connection error (${code})`);
+        } else {
+          teardown();
+          if (!clientSocket.destroyed) clientSocket.destroy();
+        }
+      });
+
+      upstreamSocket.once("close", (hadError) => {
+        teardown();
+        if (connected && !clientSocket.destroyed) {
+          if (hadError) {
+            clientSocket.destroy();
+          } else if (!clientSocket.writableEnded) {
+            clientSocket.end();
+          }
+        }
+      });
+
+      upstreamSocket.once("connect", () => {
+        if (settled || clientSocket.destroyed || ctx.signal?.aborted) {
+          upstreamSocket.destroy();
+          teardown();
+          if (!settled) {
+            settled = true;
+            resolve();
+          }
+          return;
+        }
+        connected = true;
+        settled = true;
+        upstreamSocket.pause();
+        void this.safeRecord(ctx, {
+          method: "CONNECT",
+          scheme: "https",
+          host,
+          port,
+          path: "",
+          decision: "allow",
+          decisionSource,
+          matchedRule,
+          approverUserId,
+          statusCode: null,
+          durationMs: performance.now() - started,
+          errorCode: null,
+        }).finally(() => {
+          if (clientSocket.destroyed || upstreamSocket.destroyed || ctx.signal?.aborted) {
+            upstreamSocket.destroy();
+            if (!clientSocket.destroyed) clientSocket.destroy();
+            teardown();
+            resolve();
+            return;
+          }
+          clientSocket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+          if (head.length > 0) {
+            upstreamSocket.write(head);
+          }
+          clientSocket.pipe(upstreamSocket);
+          upstreamSocket.pipe(clientSocket);
+          upstreamSocket.resume();
+          resolve();
+        });
+      });
+    });
+  }
+
   private async handleConnect(
     req: IncomingMessage,
     clientSocket: Socket,
@@ -324,101 +582,218 @@ export class SandboxEgressProxy {
     const ctx = resolveContext();
     clientSocket.on("error", () => {});
 
-    const authority = parseConnectAuthority(req.url);
-    const rawHost = authority?.host ?? "";
-    const port = authority?.port ?? 443;
-    const safePort = Number.isInteger(port) && port >= 1 && port <= 65535 ? port : 443;
-    const safeHost = normalizeEgressHost(rawHost) ?? INVALID_EGRESS_HOST;
-
-    if (!this.egressStore.deployment.enabled) {
-      const msg = egressDenialMessage(ctx.language, "deployment_disabled", {
-        method: "CONNECT",
-        host: safeHost,
-        path: "/",
-      });
-      ctx.onDenied?.(msg);
-      await this.safeRecord(ctx, {
-        method: "CONNECT",
-        scheme: "https",
-        host: safeHost,
-        port: safePort,
-        path: "/",
-        decision: "deny",
-        decisionSource: "deployment_disabled",
-        matchedRule: null,
-        approverUserId: null,
-        statusCode: 403,
-        durationMs: performance.now() - started,
-        errorCode: "DEPLOYMENT_DISABLED",
-      });
-      writeConnectRejection(clientSocket, 403, "Forbidden", msg);
+    let handedOff = false;
+    let failed = false;
+    const abortClient = () => {
+      if (!handedOff && !clientSocket.destroyed) {
+        clientSocket.destroy();
+      }
+    };
+    if (ctx.signal?.aborted) {
+      abortClient();
       return;
     }
+    ctx.signal?.addEventListener("abort", abortClient, { once: true });
 
-    const validation = await validateAndResolveEgressTarget(
-      rawHost,
-      port,
-      this.egressStore.deployment.allowPrivateNetworks,
-      this.hostResolver,
-      this.allowLoopbackForTests,
-      443,
-    );
-    if (!validation.ok) {
-      const decisionSource: EgressDecisionSource =
-        validation.reason === "private_network_blocked"
-          ? "private_network_blocked"
-          : validation.reason === "invalid_target"
-            ? "invalid_target"
-            : "default_policy";
-      const status = validation.reason === "dns_failed" ? 502 : 403;
-      const reasonPhrase = status === 502 ? "Bad Gateway" : "Forbidden";
-      const msg =
-        validation.reason === "dns_failed"
-          ? `DNS resolution failed for ${validation.host}: ${validation.detail}`
-          : egressDenialMessage(ctx.language, decisionSource, {
-              method: "CONNECT",
-              host: validation.host,
-              path: "/",
-            });
-      if (validation.reason !== "dns_failed") ctx.onDenied?.(msg);
-      await this.safeRecord(ctx, {
+    try {
+      const authority = parseConnectAuthority(req.url);
+      const rawHost = authority?.host ?? "";
+      const port = authority?.port ?? 443;
+      const safePort = Number.isInteger(port) && port >= 1 && port <= 65535 ? port : 443;
+      const safeHost = normalizeEgressHost(rawHost) ?? INVALID_EGRESS_HOST;
+
+      if (!this.egressStore.deployment.enabled) {
+        const msg = egressDenialMessage(ctx.language, "deployment_disabled", {
+          method: "CONNECT",
+          host: safeHost,
+          path: "",
+        });
+        ctx.onDenied?.(msg);
+        await this.safeRecord(ctx, {
+          method: "CONNECT",
+          scheme: "https",
+          host: safeHost,
+          port: safePort,
+          path: "",
+          decision: "deny",
+          decisionSource: "deployment_disabled",
+          matchedRule: null,
+          approverUserId: null,
+          statusCode: 403,
+          durationMs: performance.now() - started,
+          errorCode: "DEPLOYMENT_DISABLED",
+        });
+        handedOff = true;
+        writeConnectRejection(clientSocket, 403, "Forbidden", msg);
+        return;
+      }
+
+      const validation = await validateAndResolveEgressTarget(
+        rawHost,
+        port,
+        this.egressStore.deployment.allowPrivateNetworks,
+        this.hostResolver,
+        this.allowLoopbackForTests,
+        443,
+      );
+      if (clientSocket.destroyed || ctx.signal?.aborted) return;
+
+      if (!validation.ok) {
+        const decisionSource: EgressDecisionSource =
+          validation.reason === "private_network_blocked"
+            ? "private_network_blocked"
+            : validation.reason === "invalid_target"
+              ? "invalid_target"
+              : "default_policy";
+        const status = validation.reason === "dns_failed" ? 502 : 403;
+        const reasonPhrase = status === 502 ? "Bad Gateway" : "Forbidden";
+        const msg =
+          validation.reason === "dns_failed"
+            ? `DNS resolution failed for ${validation.host}: ${validation.detail}`
+            : egressDenialMessage(ctx.language, decisionSource, {
+                method: "CONNECT",
+                host: validation.host,
+                path: "",
+              });
+        if (validation.reason !== "dns_failed") ctx.onDenied?.(msg);
+        await this.safeRecord(ctx, {
+          method: "CONNECT",
+          scheme: "https",
+          host: validation.host,
+          port: validation.port,
+          path: "",
+          decision: "deny",
+          decisionSource,
+          matchedRule: null,
+          approverUserId: null,
+          statusCode: status,
+          durationMs: performance.now() - started,
+          errorCode: validation.reason.toUpperCase(),
+        });
+        handedOff = true;
+        writeConnectRejection(clientSocket, status, reasonPhrase, msg);
+        return;
+      }
+
+      const domainPolicy = await this.egressStore.getDomainPolicy(ctx.domainId);
+      if (clientSocket.destroyed || ctx.signal?.aborted) return;
+
+      // Terminate TLS ONLY when effective rules restrict this target by HTTP method.
+      if (requiresEgressHttpMethodInspection(this.egressStore.deployment, domainPolicy, validation.host)) {
+        handedOff = true;
+        ctx.signal?.removeEventListener("abort", abortClient);
+        this.startTlsMitm(clientSocket, head, validation, resolveContext, innerTlsServer, track, ctx.signal);
+        return;
+      }
+
+      // No method-level restriction applies: decide at CONNECT time and forward encrypted TLS verbatim.
+      const evaluation = evaluateEgressPolicy(this.egressStore.deployment, domainPolicy, {
+        host: validation.host,
         method: "CONNECT",
-        scheme: "https",
+      });
+
+      let allowed = evaluation.action === "allow";
+      let decisionSource: EgressDecisionSource = evaluation.source;
+      let matchedRule: string | null = evaluation.matchedRule;
+      let approverUserId: string | null = null;
+
+      if (evaluation.action === "ask") {
+        if (!ctx.interactive) {
+          allowed = false;
+          decisionSource = "approval_unavailable";
+        } else {
+          const socketAbort = this.createSocketAbort(clientSocket, ctx.signal);
+          try {
+            const outcome = await this.approvals.requestApproval({
+              ...ctx.interactive,
+              language: ctx.language,
+              target: { method: "CONNECT", host: validation.host, path: "" },
+              signal: socketAbort.signal,
+            });
+            allowed = outcome.allowed;
+            decisionSource = outcome.decisionSource;
+            approverUserId = outcome.approverUserId;
+          } finally {
+            socketAbort.cleanup();
+          }
+        }
+      }
+
+      if (clientSocket.destroyed || ctx.signal?.aborted) return;
+
+      // Re-evaluate after interactive approval so newly added deny or method-restricted rules apply immediately.
+      if (allowed && evaluation.action === "ask") {
+        const latestPolicy = await this.egressStore.getDomainPolicy(ctx.domainId);
+        if (clientSocket.destroyed || ctx.signal?.aborted) return;
+        if (requiresEgressHttpMethodInspection(this.egressStore.deployment, latestPolicy, validation.host)) {
+          handedOff = true;
+          ctx.signal?.removeEventListener("abort", abortClient);
+          this.startTlsMitm(clientSocket, head, validation, resolveContext, innerTlsServer, track, ctx.signal);
+          return;
+        }
+        const latestEvaluation = evaluateEgressPolicy(this.egressStore.deployment, latestPolicy, {
+          host: validation.host,
+          method: "CONNECT",
+        });
+        if (latestEvaluation.action === "deny") {
+          allowed = false;
+          decisionSource = latestEvaluation.source;
+          matchedRule = latestEvaluation.matchedRule;
+          approverUserId = null;
+        }
+      }
+
+      if (!allowed) {
+        const msg = egressDenialMessage(ctx.language, decisionSource, {
+          method: "CONNECT",
+          host: validation.host,
+          path: "",
+        });
+        ctx.onDenied?.(msg);
+        await this.safeRecord(ctx, {
+          method: "CONNECT",
+          scheme: "https",
+          host: validation.host,
+          port: validation.port,
+          path: "",
+          decision: "deny",
+          decisionSource,
+          matchedRule,
+          approverUserId,
+          statusCode: 403,
+          durationMs: performance.now() - started,
+          errorCode: decisionSource.toUpperCase(),
+        });
+        handedOff = true;
+        writeConnectRejection(clientSocket, 403, "Forbidden", msg);
+        return;
+      }
+
+      handedOff = true;
+      ctx.signal?.removeEventListener("abort", abortClient);
+      await this.openPassthroughTunnel({
+        clientSocket,
+        head,
+        ctx,
         host: validation.host,
         port: validation.port,
-        path: "/",
-        decision: "deny",
+        resolved: validation.resolved,
         decisionSource,
-        matchedRule: null,
-        approverUserId: null,
-        statusCode: status,
-        durationMs: performance.now() - started,
-        errorCode: validation.reason.toUpperCase(),
+        matchedRule,
+        approverUserId,
+        started,
+        track,
       });
-      writeConnectRejection(clientSocket, status, reasonPhrase, msg);
-      return;
-    }
-
-    const leaf = this.ca.leafCredentials(validation.host);
-    clientSocket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
-    const tlsSocket = new tls.TLSSocket(clientSocket, {
-      isServer: true,
-      key: leaf.key,
-      cert: leaf.cert,
-    });
-    track(tlsSocket);
-    tlsSocket.on("error", () => {
-      if (!clientSocket.destroyed) clientSocket.destroy();
-    });
-    this.tunnelMeta.set(tlsSocket, {
-      host: validation.host,
-      port: validation.port,
-      resolved: validation.resolved,
-      resolveContext,
-    });
-    innerTlsServer.emit("connection", tlsSocket);
-    if (head.length > 0) {
-      tlsSocket.unshift(head);
+    } catch (error) {
+      failed = true;
+      throw error;
+    } finally {
+      ctx.signal?.removeEventListener("abort", abortClient);
+      // On cancellation or early normal return before handoff, close clientSocket immediately;
+      // on thrown errors let the outer CONNECT catch handler write its 502 response and close.
+      if (!handedOff && !failed && !clientSocket.destroyed) {
+        clientSocket.destroy();
+      }
     }
   }
 
@@ -598,7 +973,7 @@ export class SandboxEgressProxy {
     try {
       let parsed: URL;
       try {
-        parsed = new URL(req.url || "/", `https://${meta.host}:${meta.port}`);
+        parsed = new URL(req.url || "/", `https://${formatHostForUrl(meta.host)}:${meta.port}`);
       } catch {
         const msg = egressDenialMessage(ctx.language, "invalid_target", {
           method,
@@ -783,6 +1158,8 @@ export class SandboxEgressProxy {
 
     if (requestSignal.aborted) return Promise.resolve();
 
+    const dial = this.resolveDialAddress(resolved);
+
     return new Promise<void>((resolve) => {
       let settled = false;
       let recorded = false;
@@ -808,18 +1185,20 @@ export class SandboxEgressProxy {
       };
 
       const headers = prepareUpstreamHeaders({ host, port, scheme, headers: req.headers });
+      const isIpHost = parseIpLiteral(host) !== null;
       const requestOptions: https.RequestOptions = {
         agent: false,
-        hostname: host,
+        hostname: dial.address,
         port,
+        family: dial.family,
         path: upstreamPath,
         method,
         headers,
-        lookup: pinnedLookup(resolved) as unknown as https.RequestOptions["lookup"],
         ...(scheme === "https"
           ? {
-              servername: host,
+              ...(isIpHost ? {} : { servername: host }),
               rejectUnauthorized: true,
+              checkServerIdentity: (_hostname, cert) => tls.checkServerIdentity(host, cert),
               ...(this.upstreamCaForTests ? { ca: this.upstreamCaForTests } : {}),
             }
           : {}),
