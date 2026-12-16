@@ -12,13 +12,17 @@ BEGIN;
 
 UPDATE sys_application
 SET kind = 'product', domain_id = NULL,
+    names = '{"zh-CN":"格物","en":"Metron"}'::json,
+    descriptions = '{"zh-CN":"本体数据治理智能体：把数据源、证据、本体工作稿与发布收进一个智能体工作台。","en":"Metron — ontology data governance agent: data sources, evidence, ontology drafts and releases in one agent workbench."}'::json,
     entry_path = '/applications/app-datagov-workbench',
     entry = jsonb_set(entry::jsonb, '{path}', '"/applications/app-datagov-workbench"'::jsonb)::json,
     panel_uses = jsonb_set(
         jsonb_set(
-            jsonb_set(panel_uses::jsonb, '{0,path}', '"/applications/app-datagov-workbench"'::jsonb),
-            '{0,id}', '"datagov-workbench-main"'::jsonb),
-        '{0,pageKey}', '"datagov-workbench-main"'::jsonb)::json
+            jsonb_set(
+                jsonb_set(panel_uses::jsonb, '{0,path}', '"/applications/app-datagov-workbench"'::jsonb),
+                '{0,id}', '"datagov-workbench-main"'::jsonb),
+            '{0,pageKey}', '"datagov-workbench-main"'::jsonb),
+        '{0,names}', '{"zh-CN":"格物工作台","en":"Metron workbench"}'::jsonb)::json
 WHERE id = 'app-datagov-workbench';
 
 -- The panel use id and pageKey must be <panelId>-main for the entry to resolve.
