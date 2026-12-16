@@ -4,7 +4,7 @@ import { appIcon, mountPanel, usePanelContext } from "@ontomato/sdk/panel";
 /*
  * Built-in rail defaults panel: the domain's default applications and agents (`platform:RailDefault.list`), in the
  * order everyone sees them in the platform rail, and the applications and agents an administrator can add, read
- * through the application gallery's own `platform:Application.available`.
+ * through the rail default owner's `candidates` read, which marks the gallery rows that are already defaults.
  */
 await mountPanel({
   setup() {

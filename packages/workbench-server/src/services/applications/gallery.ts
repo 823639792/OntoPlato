@@ -17,7 +17,7 @@ const GALLERY_RAIL_ORDER = ["top", "shortcuts", "builders", "apps", "bottom"] as
 const logger = createLogger("application-catalogue");
 
 type ApplicationGalleryParams = { category?: string; search?: string; favoritesOnly?: boolean };
-function prepareApplicationGalleryRead(
+export function applicationGalleryRead(
   owner: ProductOwner, viewer: AssistantCredentials, params: ApplicationGalleryParams,
 ) {
   const category = params.category ?? "all";
@@ -148,5 +148,5 @@ async function applicationGalleryAgents(owner: ProductOwner, viewer: AssistantCr
 
 export const applicationGalleryDataReadRegistration = ownerReadRegistration(
   APPLICATION, "available",
-  ({ owner, credentials, params }) => prepareApplicationGalleryRead(owner, credentials, params),
+  ({ owner, credentials, params }) => applicationGalleryRead(owner, credentials, params),
 );

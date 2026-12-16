@@ -31,6 +31,17 @@ export const auditAndSettingsTypes: Readonly<Record<string, OwnerObjectDeclarati
         requiredParams: ["targetGroup"], result: sdkResults.panelRecordList,
         meaning: "The domain’s effective rail defaults in display order, including unavailable items. Each row points to the referenced application or agent definition.",
       },
+      candidates: {
+        source: "type", parameterMode: "fixed",
+        params: { category: "applicationGalleryCategory", search: "keyword" },
+        result: sdkResults.panelRecordQuery,
+        meaning: "Applications and agents the administrator can add to the rail defaults, using the application gallery’s candidates. Each row reports whether it is already a rail default.",
+        outputs: {
+          openPath: { kind: "scalar", type: "string" },
+          railDefault: { kind: "scalar", type: "boolean" },
+          railFixed: { kind: "scalar", type: "boolean" },
+        },
+      },
     },
     operations: [ADD_RAIL_DEFAULT, REMOVE_RAIL_DEFAULT, MOVE_RAIL_DEFAULT],
   },
