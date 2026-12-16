@@ -70,6 +70,8 @@ export default {
     "discard": "Abandonner",
     "unsavedChanges": "Modifications non enregistrées",
     "formChangedCount": "{count} modification | {count} modifications",
+    "pinToRail": "Épingler à la barre latérale",
+    "unpinFromRail": "Désépingler (retire aussi des favoris)",
     "openInNewTab": "S'ouvre dans un nouvel onglet",
     "pages": "Pages",
     "agentPlatform": "Plateforme d'agents",

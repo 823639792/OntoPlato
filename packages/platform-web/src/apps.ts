@@ -34,6 +34,8 @@ export interface PlatformAppDeclaration {
   singleEntry?: boolean;
   /** The address its rail row opens: the first page the account may open, or the entry the declaration names. */
   home?: string;
+  /** The address the catalog's `applicationOpenAddress` contract assigns to this application. */
+  openAddress: string;
   /** An external application: its fixed address, or the host's resolver for a signed jump; the rail opens it. */
   href?: string;
   open?: () => void;
@@ -70,9 +72,7 @@ export function railApp(
   open: () => void,
 ): PlatformApp {
   const isExternal = Boolean(declaration.href || declaration.open);
-  const standaloneTarget = !isExternal && allowsStandalone(declaration)
-    ? (declaration.home || declaration.prefix)
-    : undefined;
+  const standaloneTarget = !isExternal && allowsStandalone(declaration) ? declaration.openAddress : undefined;
   return {
     id: declaration.id,
     label: declaration.label,

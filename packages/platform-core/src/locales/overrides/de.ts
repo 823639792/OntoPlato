@@ -70,6 +70,8 @@ export default {
     "discard": "Verwerfen",
     "unsavedChanges": "Nicht gespeicherte Änderungen",
     "formChangedCount": "{count} Änderung | {count} Änderungen",
+    "pinToRail": "In der Seitenleiste anheften",
+    "unpinFromRail": "Anheften lösen (entfernt auch aus den Favoriten)",
     "openInNewTab": "Wird in einem neuen Tab geöffnet",
     "pages": "Seiten",
     "agentPlatform": "Agentenplattform",

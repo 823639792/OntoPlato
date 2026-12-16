@@ -113,14 +113,14 @@ async function readAgents() {
 }
 
 /**
- * The reader dragged their own favorites of one kind into a new order; the whole list is written back. A drag builds on
- * the order the rail shows, so a second drag before the first is saved keeps the first one.
+ * Writes the reader's whole favorites list after a rail edit. A later edit builds on the optimistic list of the one
+ * before it, so a second drag, pin or unpin before the first save returns does not lose the first change.
  */
-async function reorderRailFavorites(kind: HomeItemRef["kind"], ids: string[]) {
+async function writeRailFavorites(next: HomeItemRef[]) {
   const seq = ++favoritesSaveSeq;
-  favorites.value = reorderFavorites(favorites.value ?? confirmedFavorites, kind, ids);
+  favorites.value = next;
   try {
-    const saved = await saveFavorites(favorites.value);
+    const saved = await saveFavorites(next);
     if (seq !== favoritesSaveSeq) return;
     confirmedFavorites = saved;
     favorites.value = saved;
@@ -131,6 +131,27 @@ async function reorderRailFavorites(kind: HomeItemRef["kind"], ids: string[]) {
     const reason = (error instanceof Error ? error.message : String(error)).trim();
     ElMessage.error(reason || t("platform.dataUnreachable"));
   }
+}
+
+/** The reader dragged their own favorites of one kind into a new order. */
+async function reorderRailFavorites(kind: HomeItemRef["kind"], ids: string[]) {
+  await writeRailFavorites(reorderFavorites(favorites.value ?? confirmedFavorites, kind, ids));
+}
+
+const sameFavorite = (left: HomeItemRef, right: HomeItemRef) => left.kind === right.kind && left.id === right.id;
+
+/** Pins a temporary row by appending it to the same favorites the home and the application gallery show. */
+async function pinRailFavorite(item: HomeItemRef) {
+  const current = favorites.value ?? confirmedFavorites;
+  if (current.some(existing => sameFavorite(existing, item))) return;
+  await writeRailFavorites([...current, item]);
+}
+
+/** Unpins a personal row by removing it from the same favorites; the row becomes temporary while it is still open. */
+async function unpinRailFavorite(item: HomeItemRef) {
+  const current = favorites.value ?? confirmedFavorites;
+  if (!current.some(existing => sameFavorite(existing, item))) return;
+  await writeRailFavorites(current.filter(existing => !sameFavorite(existing, item)));
 }
 
 const shortcutReadFailure = computed(() => {
@@ -270,6 +291,8 @@ const labels = computed(() => ({
   signOut: t("platform.signOut"),
   opensInNewTab: t("platform.openInNewTab"),
   openStandalone: t("platform.openStandalone"),
+  pinToRail: t("platform.pinToRail"),
+  unpinFromRail: t("platform.unpinFromRail"),
   pages: t("platform.pages"),
   save: t("platform.save"),
   discard: t("platform.discard"),
@@ -439,6 +462,8 @@ const blocked = computed(() => {
     @select-app="selectRailApp"
     @rail-visible="railVisible = $event"
     @reorder-favorites="reorderRailFavorites"
+    @pin-favorite="pinRailFavorite"
+    @unpin-favorite="unpinRailFavorite"
   >
     <template v-if="$slots['application-identity']" #application-identity="scope">
       <slot name="application-identity" v-bind="scope" />

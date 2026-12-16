@@ -168,6 +168,8 @@ export default {
   },
   "platform": {
     "openStandalone": "Open standalone",
+    "pinToRail": "Pin to sidebar",
+    "unpinFromRail": "Unpin (also removes from favorites)",
     "serviceName": "Ontomato",
     "confirmOperationTotal": "{total} affected in total",
     "confirmUploadFile": "File: {name} ({size})",

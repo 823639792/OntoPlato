@@ -139,6 +139,76 @@ describe("platform rail", () => {
     expect(collapsed.querySelectorAll("a.rail-standalone")).toHaveLength(0);
   });
 
+  it("gives each row at most two hover actions with pin only on temporary and personal rows", async () => {
+    const onPin = vi.fn();
+    const onUnpin = vi.fn();
+    const onSelect = vi.fn();
+    const actionApps: PlatformApp[] = [
+      { id: "temp", label: "Temporary", icon: "pages", rail: "applications", temporary: true, standaloneHref: "https://example.test/#/temp?standalone=1" },
+      { id: "mine", label: "Mine", icon: "pages", rail: "applications", personal: true, standaloneHref: "https://example.test/#/mine?standalone=1" },
+      { id: "domain", label: "Domain default", icon: "pages", rail: "applications", standaloneHref: "https://example.test/#/domain?standalone=1" },
+      { id: "plain", label: "Plain", icon: "pages", rail: "applications" },
+      { id: "external", label: "External mine", icon: "pages", rail: "applications", personal: true, href: "https://external.example.test/" },
+    ];
+    const root = await mount(PlatformRail, {
+      apps: actionApps,
+      activeAppId: "temp",
+      account,
+      preferences: preferences(),
+      labels: { ...labels, pinToRail: "Pin to sidebar", unpinFromRail: "Unpin (also removes from favorites)" },
+      collapsed: false,
+      onPin,
+      onUnpin,
+      onSelectApp: onSelect,
+    });
+    const item = (id: string) => root.querySelector<HTMLElement>(`li[data-app-id="${id}"]`)!;
+
+    for (const id of ["temp", "mine", "domain", "plain", "external"]) {
+      expect(item(id).querySelectorAll(".rail-action").length).toBeLessThanOrEqual(2);
+    }
+    const temporaryPin = item("temp").querySelector<HTMLButtonElement>(".rail-pin")!;
+    expect(temporaryPin.getAttribute("aria-label")).toBe("Temporary · Pin to sidebar");
+    expect(item("temp").querySelector(".rail-unpin")).toBeNull();
+    expect(item("temp").querySelector(".rail-standalone")).not.toBeNull();
+    expect(item("temp").querySelector(".rail-temporary-dot")).not.toBeNull();
+    expect(item("temp").querySelector(".rail-item")!.classList.contains("action-count-2")).toBe(true);
+
+    const personalUnpin = item("mine").querySelector<HTMLButtonElement>(".rail-unpin")!;
+    expect(personalUnpin.getAttribute("aria-label")).toBe("Mine · Unpin (also removes from favorites)");
+    expect(personalUnpin.querySelector("svg")?.getAttribute("fill")).toBe("currentColor");
+    expect(item("mine").querySelector(".rail-standalone")).not.toBeNull();
+    expect(item("mine").querySelector(".rail-temporary-dot")).toBeNull();
+
+    expect(item("domain").querySelector(".rail-pin")).toBeNull();
+    expect(item("domain").querySelector(".rail-standalone")).not.toBeNull();
+    expect(item("domain").querySelector(".rail-item")!.classList.contains("action-count-1")).toBe(true);
+    expect(item("plain").querySelector(".rail-actions")).toBeNull();
+    expect(item("external").querySelector(".rail-row.external")).not.toBeNull();
+    expect(item("external").querySelector(".rail-external")).not.toBeNull();
+    expect(item("external").querySelector(".rail-unpin")).not.toBeNull();
+
+    temporaryPin.click();
+    personalUnpin.click();
+    expect(onPin).toHaveBeenCalledWith("temp");
+    expect(onUnpin).toHaveBeenCalledWith("mine");
+    expect(onSelect).not.toHaveBeenCalled();
+  });
+
+  it("shows no row actions while the rail is collapsed", async () => {
+    const root = await mount(PlatformRail, {
+      apps: [
+        { id: "temp", label: "Temporary", icon: "pages", rail: "applications", temporary: true, standaloneHref: "https://example.test/#/temp?standalone=1" },
+        { id: "mine", label: "Mine", icon: "pages", rail: "applications", personal: true, standaloneHref: "https://example.test/#/mine?standalone=1" },
+      ],
+      activeAppId: "temp",
+      account,
+      preferences: preferences(),
+      labels,
+      collapsed: true,
+    });
+    expect(root.querySelectorAll(".rail-action")).toHaveLength(0);
+  });
+
   it("draws no external application when the edition has none", async () => {
     const root = await mount(PlatformRail, { apps: reducedApps, activeAppId: "agents", account, preferences: preferences(), labels, collapsed: false });
     expect(root.querySelector(".rail-row.external")).toBeNull();

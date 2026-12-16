@@ -70,6 +70,8 @@ export default {
     "discard": "捨棄",
     "unsavedChanges": "有未儲存的變更",
     "formChangedCount": "已修改 {count} 項",
+    "pinToRail": "固定到左欄",
+    "unpinFromRail": "取消固定（同時取消收藏）",
     "openInNewTab": "在新分頁開啟",
     "pages": "頁面",
     "agentPlatform": "智能體平台",

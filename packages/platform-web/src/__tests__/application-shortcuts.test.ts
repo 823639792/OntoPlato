@@ -1,7 +1,7 @@
 import {expect,it} from 'vitest';
 import type {HomeItemRef} from '@ontomato/contracts/platform-home';
-import {agentBuilderShortcut, railEntries, reorderFavorites} from '../application-shortcuts';
-import type {PlatformAppDeclaration} from '../apps';
+import {agentBuilderShortcut, railEntries, readTemporaryRailItems, rememberTemporaryRailItem, reorderFavorites} from '../application-shortcuts';
+import {railApp, type PlatformAppDeclaration} from '../apps';
 import {catalogPartition} from '../native-layouts';
 import {appDeclarations} from '../partition';
 import {catalogFixture, closedAccess, generatedNavigation} from './fixtures';
@@ -9,7 +9,7 @@ import {panelEntryApplication, useApplicationCatalog} from '../catalog';
 import {platformRoutes} from '@ontomato/platform-shell/routes';
 
 const app = (id: string, rail: PlatformAppDeclaration['rail']): PlatformAppDeclaration =>
-  ({id, label: id, icon: 'pages', category: 'business', prefix: '/' + id, rail});
+  ({id, label: id, icon: 'pages', category: 'business', prefix: '/' + id, openAddress: '/' + id, rail});
 const application = (id: string): HomeItemRef => ({kind: 'application', id});
 const agentRef = (id: string): HomeItemRef => ({kind: 'agent', id});
 const ids = (entries: ReturnType<typeof railEntries>, section: string) =>
@@ -36,6 +36,106 @@ it('lists the domain defaults before the reader\'s favorites, skipping what is f
   expect(ids(entries, 'top')).toEqual(['home']);
   expect(entries.filter(entry => entry.personal).map(entry => entry.kind === 'application' ? entry.app.id : entry.agent.id))
     .toEqual(['app-x', 'a-1']);
+});
+
+it('shows one temporary row at the end of each group, replacing it with the current off-rail one and keeping it elsewhere', () => {
+  const apps = [
+    app('home', 'top'), app('default-app', 'shortcuts'), app('my-app', 'shortcuts'),
+    app('temp-a', 'shortcuts'), app('temp-b', 'shortcuts'),
+  ];
+  const agents = [
+    {id: 'a-default', name: 'Default agent', icon: null},
+    {id: 'a-mine', name: 'My agent', icon: null},
+    {id: 'a-temp', name: 'Temporary agent', icon: null},
+  ];
+  const facts = {
+    apps,
+    agents,
+    defaults: [application('default-app'), agentRef('a-default')],
+    favorites: [application('my-app'), agentRef('a-mine')],
+  };
+  const entries = railEntries({
+    ...facts,
+    temporary: {application: 'temp-a', agent: 'a-temp'},
+    current: {applicationId: 'temp-a', agentId: 'a-temp'},
+  });
+  expect(ids(entries, 'applications')).toEqual(['default-app', 'my-app', 'temp-a']);
+  expect(ids(entries, 'agents')).toEqual(['a-default', 'a-mine', 'a-temp']);
+  expect(entries.filter(entry => entry.temporary).map(entry => entry.kind)).toEqual(['application', 'agent']);
+
+  const replaced = railEntries({
+    ...facts,
+    temporary: {application: 'temp-a'},
+    current: {applicationId: 'temp-b'},
+  });
+  expect(ids(replaced, 'applications')).toEqual(['default-app', 'my-app', 'temp-b']);
+
+  const elsewhere = railEntries({
+    ...facts,
+    temporary: {application: 'temp-a'},
+    current: {applicationId: 'my-app'},
+  });
+  expect(ids(elsewhere, 'applications')).toEqual(['default-app', 'my-app', 'temp-a']);
+});
+
+it('recomputes whether a remembered or current row is temporary instead of duplicating formal rows', () => {
+  const apps = [app('home', 'top'), app('temp-a', 'shortcuts'), app('other', 'shortcuts')];
+  const facts = {apps, agents: [], defaults: [] as HomeItemRef[], favorites: [] as HomeItemRef[]};
+
+  const formal = railEntries({
+    ...facts,
+    favorites: [application('temp-a')],
+    temporary: {application: 'temp-a'},
+    current: {applicationId: 'temp-a'},
+  });
+  expect(ids(formal, 'applications')).toEqual(['temp-a']);
+  expect(formal.some(entry => entry.temporary)).toBe(false);
+
+  const asDefault = railEntries({
+    ...facts,
+    defaults: [application('temp-a')],
+    temporary: {application: 'temp-a'},
+    current: {applicationId: 'temp-a'},
+  });
+  expect(ids(asDefault, 'applications')).toEqual(['temp-a']);
+  expect(asDefault.some(entry => entry.temporary)).toBe(false);
+
+  const removedWhileOpen = railEntries({
+    ...facts,
+    temporary: {application: 'other'},
+    current: {applicationId: 'temp-a'},
+  });
+  expect(ids(removedWhileOpen, 'applications')).toEqual(['temp-a']);
+  expect(removedWhileOpen.find(entry => entry.section === 'applications')?.temporary).toBe(true);
+
+  const fixed = railEntries({
+    ...facts,
+    temporary: {application: 'home'},
+    current: {applicationId: 'home'},
+  });
+  expect(fixed.filter(entry => entry.temporary)).toEqual([]);
+});
+
+it('uses the catalog open address for standalone opening rather than the first admitted page', () => {
+  const row = railApp({
+    id: 'app-open', label: 'Open', icon: 'pages', category: 'business', prefix: '/applications/app-open',
+    home: '/applications/app-open/tasks', openAddress: '/applications/app-open', rail: 'shortcuts', allowStandalone: true,
+  }, 'applications', false, () => {});
+  expect(row.standaloneHref).toContain('#/applications/app-open?standalone=1');
+  expect(row.standaloneHref).not.toContain('/applications/app-open/tasks');
+});
+
+it('remembers only one temporary row per group in this tab and isolates another login', () => {
+  const values = new Map<string, string>();
+  const storage = {
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => { values.set(key, value); },
+  };
+  expect(rememberTemporaryRailItem('login-a', 'application', 'app-a', storage)).toEqual({application: 'app-a'});
+  expect(rememberTemporaryRailItem('login-a', 'application', 'app-b', storage)).toEqual({application: 'app-b'});
+  expect(rememberTemporaryRailItem('login-a', 'agent', 'agent-a', storage)).toEqual({application: 'app-b', agent: 'agent-a'});
+  expect(readTemporaryRailItems('login-a', storage)).toEqual({application: 'app-b', agent: 'agent-a'});
+  expect(readTemporaryRailItems('login-b', storage)).toEqual({});
 });
 
 it('reorders the dragged kind among the slots it held, leaving every other favorite in place', () => {
