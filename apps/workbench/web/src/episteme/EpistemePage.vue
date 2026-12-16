@@ -1023,7 +1023,7 @@ v-if="uploadQuality" :quality="uploadQuality.quality" :passages="uploadQuality.p
       <template #footer><div class="knowledge-dialog-footer"><el-button v-if="dialog === 'space' && editingSpace?.can_delete" class="space-delete" type="danger" plain :icon="Trash2" :disabled="busy" @click="deleteSpace">{{ text('删除知识空间', 'Delete knowledge space') }}</el-button><span v-else-if="dialog === 'space' && editingSpace?.can_delete === false" class="space-protected">{{ text('默认“我的知识空间”不能删除', 'The default personal knowledge space cannot be deleted') }}</span><div class="knowledge-dialog-actions"><el-button :disabled="busy" @click="discardDialog">{{ t('cancel') }}</el-button><el-button type="primary" :loading="busy" :disabled="dialog === 'upload' && !files.length && !reprocessVersion" @click="run(saveDialog)">{{ busy && dialog === 'upload' ? t('uploadingFile') : reprocessVersion && dialog === 'upload' ? text('创建新版本', 'Create new version') : t(dialog === 'upload' ? 'upload' : 'save') }}</el-button></div></div></template>
     </el-dialog>
   </div></main>
-  <el-dialog :model-value="!!editingDocument" fullscreen :show-close="false" :close-on-click-modal="false" :close-on-press-escape="false" :before-close="closeDocumentEditor" destroy-on-close class="knowledge-editor-dialog" :title="text('在线编辑', 'Online editing')">
+  <el-dialog :model-value="!!editingDocument" :show-close="false" :close-on-click-modal="false" :close-on-press-escape="false" :before-close="closeDocumentEditor" destroy-on-close class="knowledge-editor-dialog" :title="text('在线编辑', 'Online editing')">
     <KnowledgeDocumentEditor v-if="editingDocument" ref="documentEditor" :key="`${editingDocument.id}:${editingDocument.versionId}`" :document-id="editingDocument.id" :version-id="editingDocument.versionId" :api="api" :headers="headers" @close="closeDocumentEditor()" @saved="savedDocumentEdit" />
   </el-dialog>
 </template>
@@ -1209,5 +1209,26 @@ v-if="uploadQuality" :quality="uploadQuality.quality" :passages="uploadQuality.p
 
 
 <style>
-.knowledge-editor-dialog .el-dialog__body { height: calc(100dvh - 95px); padding-top: 0; }
+.el-dialog.knowledge-editor-dialog {
+  --knowledge-editor-gap: 24px;
+  display: flex;
+  flex-direction: column;
+  width: calc(100% - var(--knowledge-editor-gap) * 2);
+  min-width: 0;
+  max-width: none;
+  height: calc(100dvh - var(--knowledge-editor-gap) * 2);
+  margin: var(--knowledge-editor-gap) auto;
+  overflow: hidden;
+}
+.knowledge-editor-dialog .el-dialog__header { display: none; }
+.knowledge-editor-dialog .el-dialog__body {
+  flex: 1;
+  min-height: 0;
+  padding: var(--spacing-lg) !important;
+  overflow: hidden;
+}
+@media (max-width: 600px) {
+  .el-dialog.knowledge-editor-dialog { --knowledge-editor-gap: 8px; }
+  .knowledge-editor-dialog .el-dialog__body { padding: var(--spacing-md) !important; }
+}
 </style>
