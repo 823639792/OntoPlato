@@ -374,10 +374,11 @@ class UnifiedQueryEntryContractTest {
             helper.readVectorFile(*args)
             raise AssertionError("oversize")
         except helper.VectorFileTooLarge:
-            response.raw.read.assert_not_called()
+            response.iter_content.assert_not_called()
         response.headers["X-Ontomato-File-Bytes"] = "4"
-        response.raw.read.return_value = bytes([0, 255, 10, 33])
+        response.iter_content.return_value = iter([bytes([0, 255]), bytes([10, 33])])
         assert helper.readVectorFile(*args) == bytes([0, 255, 10, 33])
+        response.raw.read.assert_not_called()
         req = helper.requests.post.call_args
         assert req.args[0] == "http://ontology/internal/ontology/query/vector-attachment"
         assert req.kwargs["stream"] and not req.kwargs["allow_redirects"]

@@ -1,4 +1,5 @@
 """Ontology-owned HTTP helper. The runtime only supplies its private binding."""
+import io
 import json
 import os
 from pathlib import Path
@@ -519,12 +520,16 @@ def readVectorFile(className, attrName, objectId, fileId) -> bytes:
         if remaining is not None and size > remaining:
             raise VectorFileTooLarge("This attachment exceeds the memory available for this execution.")
         try:
-            data = response.raw.read(size, decode_content=True)
+            # CPython shares the backing bytes with getvalue(). Allocate once before reading
+            # so a chunked response never needs a second file-sized buffer for a join.
+            with io.BytesIO(bytes(size)) as data:
+                for chunk in response.iter_content(io.DEFAULT_BUFFER_SIZE):
+                    data.write(chunk)
+                if data.tell() != size:
+                    raise RuntimeError("Incomplete attachment response")
+                return data.getvalue()
         except MemoryError as error:
             raise VectorFileTooLarge("This attachment exceeds the memory available for this execution.") from error
-        if len(data) != size:
-            raise RuntimeError("Incomplete attachment response")
-        return data
 
 
 def appendVector(className, attrName, objectId, text, fileBase64=None, fileName="document.txt"):
