@@ -5,6 +5,12 @@ import { sandboxEgressMessages } from "./sandbox-egress";
 export const en = {
   ...sandboxEgressMessages.en,
   "panels.appBuilder.packageNoDependencies": "None",
+  "panels.market.unmappedInput": "Connect the input “{name}” to enable this operation.",
+  "panels.market.missingInputs": "Missing inputs: {names}",
+  "panels.market.apply": "Install or upgrade packages",
+  "panels.market.uninstall": "Uninstall package",
+  "panels.market.exportApplication": "Export application package",
+  "panels.market.localMaintenance": "Transfer to local maintenance",
   "panels.appBuilder.exportPackage": "Export application package",
   "panels.appBuilder.importPackage": "Import application package",
   "panels.appBuilder.packageImported": "Application imported as a private draft. Review dependencies and preview before publishing.",
