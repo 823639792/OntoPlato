@@ -1,17 +1,19 @@
 <script setup lang="ts">
-import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, inject, nextTick, onBeforeUnmount, onMounted, provide, ref, watch } from "vue";
 import { ArrowDown, CircleAlert, Clock } from "lucide-vue-next";
 import type { AgentHostAgent } from "@ontomato/contracts/agent-host";
 import type { PlatformErrorBody } from "@ontomato/contracts/error-body";
 import { ErrorDisplay } from "@ontomato/foundation-ui/data-state";
+import { confirmDanger } from "@ontomato/foundation-ui/overlay";
 import type { ShellFeedbackPort } from "../types";
-import { shellContextKey } from "../context";
+import { promptRefillKey, shellContextKey } from "../context";
 import type { ConversationItem } from "../view";
 import ShellComposer from "./ShellComposer.vue";
+import UserPromptActions from "./UserPromptActions.vue";
 import MessageAttachments from "./MessageAttachments.vue";
 import { createAttachmentTray, type AttachmentTray } from "../composer-attachments";
 import type { ComposerEntry } from "../page-composer-entry";
-import { writtenText } from "../page-context";
+import { writtenUserText } from "../page-context";
 import { conversationSendErrorDisplayLabels } from "../conversation-send-error";
 import ShellQuestions from "./ShellQuestions.vue";
 import ShellResponse from "./ShellResponse.vue";
@@ -30,11 +32,15 @@ const props = defineProps<{
   historyRevision: number;
   sendError: PlatformErrorBody | null;
   pendingInput: string | null;
+  pendingInputAnswer?: boolean;
   revealLatestInput?: number;
   customInput?: (text: string) => boolean;
   busy: boolean;
   /** A panel's conversation entry for the composer here; see ShellComposer. */
   entry?: ComposerEntry | null;
+  overlayRoot?: HTMLElement | null;
+  overlayOpen?: boolean;
+  draftScope: string;
   /** A message is on its way: the composer holds the next one until it has arrived. */
   sending: boolean;
   feedback?: ShellFeedbackPort;
@@ -63,16 +69,7 @@ const sendErrorLabels = computed(() => props.sendError
 const questionHome = ref<HTMLElement | null>(null);
 const questionTarget = computed(() => props.questionDock ?? questionHome.value);
 /** The reader's message as written: the page or file line it carries is the agent's, not shown in the bubble. */
-const written = (text: string) => writtenText(text, {
-  page: labels.value.pageContext,
-  pageAddress: labels.value.pageContextAddress,
-  selection: labels.value.selectionContext,
-  highlight: labels.value.highlightContext,
-  state: labels.value.stateContext,
-  forms: labels.value.formsContext,
-  file: labels.value.fileContext,
-  closed: labels.value.pageContextClosed,
-});
+const written = (text: string) => writtenUserText(text, labels.value);
 
 const scroller = ref<HTMLElement | null>(null);
 const content = ref<HTMLElement | null>(null);
@@ -87,6 +84,9 @@ const stick = ref(true);
 const pinned = ref(false);
 /** The message on its way starts a new turn: it was sent while nothing ran, so it is not an input to a running reply. */
 const pendingTurn = ref(false);
+const pendingDisplayText = computed(() => props.pendingInput === null
+  ? ""
+  : props.pendingInputAnswer ? props.pendingInput : written(props.pendingInput));
 let observer: ResizeObserver | null = null;
 let lastScrollTop = 0;
 /** The gap left above the pinned question, the thread's own top padding. */
@@ -97,6 +97,7 @@ const empty = computed(
   () => !props.loading && !props.loadError && props.items.length === 0 && !props.pendingInput,
 );
 const emptyComposer = ref<InstanceType<typeof ShellComposer> | null>(null);
+const composer = ref<InstanceType<typeof ShellComposer> | null>(null);
 const starterPrompts = computed(() =>
   props.showStarterPrompts && !props.collapsed && !props.sending
     ? (props.agent?.starterPrompts ?? [])
@@ -107,6 +108,39 @@ function pickStarterPrompt(prompt: string) {
   draft.value = prompt;
   void nextTick(() => emptyComposer.value?.focus());
 }
+
+const overwriteConfirmations = new Set<ReturnType<typeof confirmDanger>>();
+const cancelledOverwriteConfirmations = new WeakSet<ReturnType<typeof confirmDanger>>();
+function cancelOverwriteConfirmations() {
+  for (const confirmation of [...overwriteConfirmations]) {
+    overwriteConfirmations.delete(confirmation);
+    cancelledOverwriteConfirmations.add(confirmation);
+    confirmation.cancel?.();
+  }
+}
+
+async function refillPrompt(text: string) {
+  const current = composer.value?.currentText() ?? draft.value ?? "";
+  if (current.trim() !== "" && current !== text) {
+    const confirmedScope = props.draftScope;
+    const confirmation = confirmDanger(labels.value.overwriteDraftMessage, labels.value.overwriteDraftTitle, {
+      confirmButtonText: labels.value.overwriteDraftConfirm,
+      cancelButtonText: labels.value.cancel,
+      ...(props.overlayRoot?.isConnected ? { appendTo: props.overlayRoot } : {}),
+    });
+    overwriteConfirmations.add(confirmation);
+    const confirmed = await confirmation.finally(() => overwriteConfirmations.delete(confirmation));
+    if (!confirmed || cancelledOverwriteConfirmations.has(confirmation)) return;
+    const now = composer.value?.currentText() ?? draft.value ?? "";
+    if (now !== current || props.draftScope !== confirmedScope) return;
+  }
+  if (composer.value) composer.value.replaceText(text);
+  else draft.value = text;
+}
+provide(promptRefillKey, refillPrompt);
+
+watch(() => props.overlayOpen, open => { if (open === false) cancelOverwriteConfirmations(); });
+
 const lastItem = computed(() => props.items.at(-1));
 /** A run is admitted but has produced no assistant message yet. */
 const waiting = computed(
@@ -190,7 +224,10 @@ onMounted(() => {
   if (content.value) observer.observe(content.value);
   if (scroller.value) observer.observe(scroller.value);
 });
-onBeforeUnmount(() => observer?.disconnect());
+onBeforeUnmount(() => {
+  observer?.disconnect();
+  cancelOverwriteConfirmations();
+});
 
 // The empty/conversation branch can replace these elements after the component has mounted.
 watch([content, scroller], ([el, outer], [previous, previousOuter]) => {
@@ -315,10 +352,11 @@ async function send(text: string) {
             <div v-if="item.kind === 'user'" class="user-turn" :class="{ queued: item.queued }" :data-pin="item.key === pinTarget || undefined">
               <MessageAttachments v-if="item.attachments" :files="item.attachments" />
               <div v-if="item.answer" class="user-bubble">
-                <QuestionAnswer :text="written(item.text)" :question="item.question" />
+                <QuestionAnswer :text="item.text" :question="item.question" />
               </div>
               <slot v-else-if="customInput?.(written(item.text))" name="input" :input-id="item.key" :text="written(item.text)" :queued="Boolean(item.queued)" />
               <div v-else class="user-bubble">{{ written(item.text) }}</div>
+              <UserPromptActions v-if="!item.answer" :text="written(item.text)" @refill="refillPrompt" />
               <div v-if="item.queued" class="user-queued" role="status" aria-live="polite">
                 <Clock :size="12" aria-hidden="true" />
                 <span>{{ labels.queuedWaiting }}</span>
@@ -328,8 +366,9 @@ async function send(text: string) {
             <ShellResponse v-else :item="item" :session-id="sessionId" :feedback="feedback" />
           </template>
           <div v-if="pendingInput !== null" class="user-turn" :data-pin="pinTarget === PENDING || undefined">
-            <slot v-if="customInput?.(written(pendingInput))" name="input" :input-id="null" :text="written(pendingInput)" :queued="false" />
-            <div v-else class="user-bubble pending">{{ written(pendingInput) }}</div>
+            <slot v-if="customInput?.(pendingDisplayText)" name="input" :input-id="null" :text="pendingDisplayText" :queued="false" />
+            <div v-else class="user-bubble pending">{{ pendingDisplayText }}</div>
+            <UserPromptActions v-if="!pendingInputAnswer" :text="pendingDisplayText" @refill="refillPrompt" />
           </div>
           <div v-if="waiting" class="waiting" aria-live="polite" :aria-label="labels.working">
             <span class="dot" /><span class="dot" /><span class="dot" />
@@ -350,7 +389,7 @@ async function send(text: string) {
         <div ref="questionHome" style="display: contents" />
         <div v-if="$slots['composer-context']" class="composer-context"><slot name="composer-context" /></div>
         <div @click="expandFromComposer">
-          <ShellComposer :key="composerKey" v-model:draft="draft" :busy="busy" :sending="sending" :disabled="!agent?.enabled" :floating="collapsed" :min-lines="collapsed ? 1 : undefined" :labels="labels" :tray="tray" :entry="entry" @send="send" @stop="emit('stop')" />
+          <ShellComposer ref="composer" :key="composerKey" v-model:draft="draft" :busy="busy" :sending="sending" :disabled="!agent?.enabled" :floating="collapsed" :min-lines="collapsed ? 1 : undefined" :labels="labels" :tray="tray" :entry="entry" @send="send" @stop="emit('stop')" />
         </div>
         <ErrorDisplay v-if="sendError" class="send-error" :error="sendError" :labels="sendErrorLabels" />
       </div>
@@ -458,10 +497,35 @@ async function send(text: string) {
 }
 .history-more button:disabled { cursor: default; }
 .user-turn {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: flex-end;
   gap: 4px;
+}
+.prompt-actions {
+  position: absolute;
+  top: calc(100% - 4px);
+  inset-inline-end: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--transition-fast);
+}
+.user-turn:hover .prompt-actions,
+.user-turn:focus-within .prompt-actions,
+.prompt-actions.feedback {
+  opacity: 1;
+  pointer-events: auto;
+}
+@media (hover: none) {
+  .prompt-actions {
+    opacity: 1;
+    pointer-events: auto;
+  }
 }
 .user-queued {
   display: inline-flex;
