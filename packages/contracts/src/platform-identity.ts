@@ -61,6 +61,21 @@ export function isPanelApplication(app: Pick<CatalogApplication, "entry">): bool
   return app.entry.renderer === "panels";
 }
 
+/** Whether an application is opened at its platform entry (`applicationRootPath`): panel applications and connected ones. */
+export function opensAtApplicationRoot(app: Pick<CatalogApplication, "kind" | "entry">): boolean {
+  return app.kind === "connected" || isPanelApplication(app);
+}
+
+/**
+ * The address that opens an application, wherever a page leads to it: an external application's launcher, the platform
+ * entry of one opened there, or the application's declared home.
+ */
+export function applicationOpenAddress(app: Pick<CatalogApplication, "id" | "kind" | "entry">): string {
+  if (app.entry.path.startsWith("/__external/") || app.kind === "link") return app.entry.path;
+  if (opensAtApplicationRoot(app)) return applicationRootPath(app.id);
+  return app.entry.home ?? app.entry.path;
+}
+
 export function isPlatformCatalogApplication(app: Pick<CatalogApplication, "kind" | "entry">): boolean {
   return app.kind !== "hosted" && (app.kind !== "product" || isPanelApplication(app));
 }

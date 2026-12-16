@@ -1,11 +1,10 @@
-import type { z } from "zod";
 import { localizedApplicationText } from "@ontomato/contracts/application-metadata";
 import { dashboardCardPrimaryKey, type DashboardCardKind, type MetricReferenceEntry } from "@ontomato/contracts/dashboard";
 import type { PlatformErrorBody } from "@ontomato/contracts/error-body";
 import { panelAddress } from "@ontomato/contracts/panel-host";
 import type { PanelRecord } from "@ontomato/contracts/panel-projection";
 import { favoriteTargetGroupSchema, type FavoriteTargetGroup, type HomePinnedObject } from "@ontomato/contracts/platform-home";
-import { applicationRootPath, isPanelApplication } from "@ontomato/contracts/platform-identity";
+import { applicationOpenAddress } from "@ontomato/contracts/platform-identity";
 import { AGENT_DEFINITION, AGENT_SESSION, APPLICATION, DASHBOARD, DASHBOARD_CARD, FAVORITE, PRODUCT_PANEL } from "@ontomato/contracts/platform-object-types";
 import { findCurrentProduct } from "../../infrastructure/product-current";
 import { resolveLocale, tForLocale } from "../../i18n";
@@ -176,12 +175,6 @@ export function isExcludedFavoriteApplication(id: string): boolean {
 }
 
 const favoriteText = (locale: string | undefined, key: string) => tForLocale(locale, `panels.favorite.${key}`);
-
-function resolveApplicationOpenPath(app: z.infer<typeof applicationNavigationFactsSchema>[number]): string {
-  if (app.entry.path.startsWith("/__external/") || app.kind === "link") return app.entry.path;
-  if (isPanelApplication(app) || app.kind === "connected") return applicationRootPath(app.id);
-  return app.entry.home ?? app.entry.path;
-}
 
 function customerObjectOpenPath(className: string, primaryKey: string): string {
   return panelAddress("/home/object-detail", { selected: { className, primaryKey } });
@@ -418,7 +411,7 @@ async function planFavoriteList({
             const available = Boolean(app && !isExcludedFavoriteApplication(app.id));
             const label = app ? (localizedApplicationText(app.names, language) ?? app.id) : item.id;
             const description = app ? localizedApplicationText(app.descriptions, language) : undefined;
-            const openPath = app ? resolveApplicationOpenPath(app) : "";
+            const openPath = app ? applicationOpenAddress(app) : "";
             rows.push({
               className: APPLICATION,
               primaryKey: item.id,

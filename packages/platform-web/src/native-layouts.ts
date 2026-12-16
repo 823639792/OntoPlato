@@ -1,6 +1,6 @@
 import { platformRoutes } from "@ontomato/platform-shell/routes";
 import { panelUsePath } from "@ontomato/contracts/panel-host";
-import { applicationRootPath, isPanelApplication, isPlatformCatalogApplication, type CatalogApplication } from "@ontomato/contracts/platform-identity";
+import { applicationRootPath, isPanelApplication, isPlatformCatalogApplication, opensAtApplicationRoot, type CatalogApplication } from "@ontomato/contracts/platform-identity";
 import { localizedApplicationText } from "@ontomato/contracts/application-metadata";
 import type { AppPartition } from "./partition";
 
@@ -56,13 +56,13 @@ export const nativeLayouts: Record<string, NativeLayout> = Object.fromEntries(la
 
 export function catalogPartition(applications: import("@ontomato/contracts/platform-identity").CatalogApplication[], locale: string,
   renderers: Record<string, NativeLayout> = {}): AppPartition[] {
-  return applications.filter(app => isPlatformCatalogApplication(app) && (app.kind === "connected" || isPanelApplication(app)
+  return applications.filter(app => isPlatformCatalogApplication(app) && (opensAtApplicationRoot(app)
     || Boolean(nativeLayouts[app.entry.renderer!] || renderers[app.entry.renderer!])
     || Boolean(app.panelUses?.length)
     || Boolean(app.framePanelId))).map((app) => {
     const embedded = app.kind === "connected";
     const panels = isPanelApplication(app);
-    const applicationRoute = embedded || panels;
+    const applicationRoute = opensAtApplicationRoot(app);
     const hasLegacyLayout = Boolean(nativeLayouts[app.entry.renderer!] || renderers[app.entry.renderer!]);
     const detailLoaded = app.panelUses !== undefined;
     // Entry names, icons and menu placement are entry-table facts: use them only after the application's detail arrived.
