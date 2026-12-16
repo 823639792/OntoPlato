@@ -201,6 +201,7 @@ POST /domain/update	login-or-service-token	super-admin
 POST /dsl/executeV0	login-or-service-token	handler-owned
 POST /dsl/executeV1	login-or-service-token	handler-owned
 POST /dsl/getNodeIds	login-or-service-token	handler-owned
+POST /episteme/access	login-or-service-token	handler-owned
 POST /episteme/candidates	login-or-service-token	handler-owned
 POST /episteme/check-object	login-or-service-token	handler-owned
 POST /episteme/claim-current	login-or-service-token	handler-owned
