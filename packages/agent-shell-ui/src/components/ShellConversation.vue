@@ -2,6 +2,8 @@
 import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { ArrowDown, CircleAlert, Clock } from "lucide-vue-next";
 import type { AgentHostAgent } from "@ontomato/contracts/agent-host";
+import type { PlatformErrorBody } from "@ontomato/contracts/error-body";
+import { ErrorDisplay } from "@ontomato/foundation-ui/data-state";
 import type { ShellFeedbackPort } from "../types";
 import { shellContextKey } from "../context";
 import type { ConversationItem } from "../view";
@@ -10,6 +12,7 @@ import MessageAttachments from "./MessageAttachments.vue";
 import { createAttachmentTray, type AttachmentTray } from "../composer-attachments";
 import type { ComposerEntry } from "../page-composer-entry";
 import { writtenText } from "../page-context";
+import { conversationSendErrorDisplayLabels } from "../conversation-send-error";
 import ShellQuestions from "./ShellQuestions.vue";
 import ShellResponse from "./ShellResponse.vue";
 import AgentAvatar from "./AgentAvatar.vue";
@@ -25,7 +28,7 @@ const props = defineProps<{
   loadingOlder: boolean;
   olderError: string | null;
   historyRevision: number;
-  sendError: string | null;
+  sendError: PlatformErrorBody | null;
   pendingInput: string | null;
   revealLatestInput?: number;
   customInput?: (text: string) => boolean;
@@ -54,6 +57,9 @@ watch(() => props.agent?.id, () => tray.clear());
 watch(() => props.sessionId, (_, previous) => { if (previous !== null) tray.clear(); });
 const shell = inject(shellContextKey)!;
 const labels = computed(() => shell.labels.value);
+const sendErrorLabels = computed(() => props.sendError
+  ? conversationSendErrorDisplayLabels(props.sendError, labels.value)
+  : labels.value.errorDetails ?? {});
 const questionHome = ref<HTMLElement | null>(null);
 const questionTarget = computed(() => props.questionDock ?? questionHome.value);
 /** The reader's message as written: the page or file line it carries is the agent's, not shown in the bubble. */
@@ -267,6 +273,7 @@ async function send(text: string) {
         <div ref="questionHome" style="display: contents" />
         <div v-if="$slots['composer-context']" class="composer-context"><slot name="composer-context" /></div>
         <ShellComposer ref="emptyComposer" :key="composerKey" v-model:draft="draft" :busy="busy" :sending="sending" :disabled="!agent?.enabled" autofocus :labels="labels" :tray="tray" :entry="entry" @send="send" @stop="emit('stop')" />
+        <ErrorDisplay v-if="sendError" class="send-error" :error="sendError" :labels="sendErrorLabels" />
         <div v-if="starterPrompts.length" class="starter-prompts">
           <button
             v-for="(prompt, index) in starterPrompts"
@@ -279,7 +286,6 @@ async function send(text: string) {
             {{ prompt }}
           </button>
         </div>
-        <p v-if="sendError" class="send-error" role="alert"><CircleAlert :size="14" />{{ sendError }}</p>
       </div>
     </div>
     <template v-else>
@@ -341,12 +347,12 @@ async function send(text: string) {
         >
           <ArrowDown :size="16" />
         </button>
-        <p v-if="sendError" class="send-error" role="alert"><CircleAlert :size="14" />{{ sendError }}</p>
         <div ref="questionHome" style="display: contents" />
         <div v-if="$slots['composer-context']" class="composer-context"><slot name="composer-context" /></div>
         <div @click="expandFromComposer">
           <ShellComposer :key="composerKey" v-model:draft="draft" :busy="busy" :sending="sending" :disabled="!agent?.enabled" :floating="collapsed" :min-lines="collapsed ? 1 : undefined" :labels="labels" :tray="tray" :entry="entry" @send="send" @stop="emit('stop')" />
         </div>
+        <ErrorDisplay v-if="sendError" class="send-error" :error="sendError" :labels="sendErrorLabels" />
       </div>
     </template>
     <Teleport v-if="questionTarget" :to="questionTarget">
@@ -580,12 +586,8 @@ async function send(text: string) {
   cursor: pointer;
 }
 .send-error {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin: 0 0 8px 12px;
-  color: var(--el-color-danger);
-  font-size: var(--text-sm);
+  margin: 0 12px 8px;
+  padding-top: 0;
 }
 /* The host's line about what a message carries; the composer under it keeps its own geometry. */
 .composer-context {
@@ -595,7 +597,7 @@ async function send(text: string) {
   display: none;
 }
 .empty .send-error {
-  margin-top: 10px;
+  margin: 10px 0 0;
 }
 .starter-prompts {
   display: flex;

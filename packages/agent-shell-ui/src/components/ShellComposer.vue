@@ -449,13 +449,13 @@ const showImageAsFileHint = computed(() =>
 );
 
 function openPicker() {
-  if (props.disabled) return;
+  if (props.disabled || props.sending) return;
   attachNotice.value = attachOff.value;
   if (!attachOff.value) picker.value?.click();
 }
 
 function addFiles(files: FileList | readonly File[] | null | undefined) {
-  if (!attach.value || !files?.length || props.disabled) return;
+  if (!attach.value || !files?.length || props.disabled || props.sending) return;
   attachNotice.value = attachOff.value;
   void attach.value.tray.add([...files]);
 }
@@ -479,7 +479,7 @@ const carriesFiles = (event: DragEvent) => Boolean(attach.value && event.dataTra
 function dragOver(event: DragEvent) {
   if (!carriesFiles(event)) return;
   event.preventDefault();
-  dropping.value = true;
+  dropping.value = !props.sending && !props.disabled;
 }
 function dropped(event: DragEvent) {
   dropping.value = false;
@@ -613,7 +613,8 @@ defineExpose({ focus: () => input.value?.focus() });
             :class="{ off: attachOff }"
             :title="attachTitle"
             :aria-label="attachTitle"
-            :aria-disabled="attachOff || disabled || undefined"
+            :disabled="sending"
+            :aria-disabled="attachOff || disabled || sending || undefined"
             @click="openPicker"
           >
             <Paperclip :size="16" aria-hidden="true" />
