@@ -17,9 +17,10 @@ import { zhCN } from "../../../i18n/locales/zh-CN";
 import { zhTW } from "../../../i18n/locales/zh-TW";
 import {
   applyMarketFromSource, browseMarketCatalog, computeMarketCatalogPlan, downloadMarketBundle,
-  prepareMarketCatalogPlanForm, prepareMarketSourceForm, prepareMarketUpgradeForm,
+  preflightMarketSource, prepareMarketCatalogPlanForm, prepareMarketSourceForm, prepareMarketUpgradeForm,
   readMarketCatalogEntry, readMarketCatalogVersions,
 } from "../catalog";
+import { applicationMarketOwner } from "../../app-builder/market-owner";
 import {
   createMarketPackage, MARKET_PACKAGE_BYTE_LIMIT,
   projectMarketIndexEntry, type MarketIndex, type MarketKind, type MarketSource,
@@ -617,11 +618,16 @@ describe("catalog details, archived lookup, direct upgrade, and data cleanup", (
   });
 
   it("enforces market.read / market.change and owner capability boundaries", async () => {
-    const skill = buildArtifact({ id: "example:skill:only-bundle", kind: "skill", version: "1.0.0", source: "public" });
-    const index: MarketIndex = { source: "public", entries: [skill.entry] };
+    const plugin = buildArtifact({
+      id: "example:identity-plugin:only-bundle",
+      kind: "identity-plugin",
+      version: "1.0.0",
+      source: "public",
+    });
+    const index: MarketIndex = { source: "public", entries: [plugin.entry] };
     const fetchMock = mockFetch(async input => {
       if (String(input).endsWith("/index.json")) return new Response(JSON.stringify(index), { status: 200 });
-      return binaryResponse(skill.bytes);
+      return binaryResponse(plugin.bytes);
     });
     const deps = { env: makeEnv({ includePrivate: false }), fetch: fetchMock };
 
@@ -629,20 +635,20 @@ describe("catalog details, archived lookup, direct upgrade, and data cleanup", (
       canRead: true, canChange: false, scope: domainScope, installations: [],
     });
     const catalog = await browseMarketCatalog(readerCreds, {}, deps);
-    expect(catalog.items[0]).toMatchObject({ id: "example:skill:only-bundle", installSupported: false });
+    expect(catalog.items[0]).toMatchObject({ id: "example:identity-plugin:only-bundle", installSupported: false });
     const query = panelRecordQuerySchema.parse(marketCatalogQueryResult(catalog.items, catalog.canChange, catalog.diagnostics, "en"));
     expect(query.rows[0]!.fields.installSupported).toBe(false);
     const planForm = panelFormDescriptionSchema.parse(
-      await prepareMarketCatalogPlanForm(readerCreds, { source: "public", id: "example:skill:only-bundle" }, {}, deps),
+      await prepareMarketCatalogPlanForm(readerCreds, { source: "public", id: "example:identity-plugin:only-bundle" }, {}, deps),
     );
     expect(planForm.save.operation).toBe("market.downloadBundle");
     await expect(downloadMarketBundle(readerCreds, {
-      source: "public", id: "example:skill:only-bundle", version: "1.0.0", platformVersion: "5.0.0", scope: "domain",
+      source: "public", id: "example:identity-plugin:only-bundle", version: "1.0.0", platformVersion: "5.0.0", scope: "deployment",
     }, deps)).resolves.toMatchObject({ mime: "application/zip" });
     await expect(applyMarketFromSource(caller, {
       operation: "install", source: "public",
-      artifact: { id: "example:skill:only-bundle", version: "1.0.0" },
-      coordinates: [{ source: "public", id: "example:skill:only-bundle", version: "1.0.0" }],
+      artifact: { id: "example:identity-plugin:only-bundle", version: "1.0.0" },
+      coordinates: [{ source: "public", id: "example:identity-plugin:only-bundle", version: "1.0.0" }],
     }, deps)).rejects.toMatchObject({ status: 403, code: "MANAGEMENT_FORBIDDEN" });
 
     vi.spyOn(installationStore, "readMarketAccess").mockResolvedValue({
@@ -650,8 +656,17 @@ describe("catalog details, archived lookup, direct upgrade, and data cleanup", (
     });
     await expect(applyMarketFromSource(caller, {
       operation: "install", source: "public",
-      artifact: { id: "example:skill:only-bundle", version: "1.0.0" },
-      coordinates: [{ source: "public", id: "example:skill:only-bundle", version: "1.0.0" }],
+      artifact: { id: "example:identity-plugin:only-bundle", version: "1.0.0" },
+      coordinates: [{ source: "public", id: "example:identity-plugin:only-bundle", version: "1.0.0" }],
+    }, deps)).rejects.toMatchObject({ status: 422, code: "MARKET_SCOPE_UNSUPPORTED" });
+
+    vi.spyOn(installationStore, "readMarketAccess").mockResolvedValue({
+      canRead: true, canChange: true, scope: { kind: "deployment" }, installations: [],
+    });
+    await expect(applyMarketFromSource(caller, {
+      operation: "install", source: "public",
+      artifact: { id: "example:identity-plugin:only-bundle", version: "1.0.0" },
+      coordinates: [{ source: "public", id: "example:identity-plugin:only-bundle", version: "1.0.0" }],
     }, deps)).rejects.toMatchObject({ status: 422, code: "MARKET_OWNER_UNAVAILABLE" });
 
     vi.spyOn(installationStore, "readMarketAccess").mockResolvedValue({
@@ -660,7 +675,7 @@ describe("catalog details, archived lookup, direct upgrade, and data cleanup", (
     await expect(browseMarketCatalog(readerCreds, {}, deps))
       .rejects.toMatchObject({ status: 403, code: "MANAGEMENT_FORBIDDEN" });
     await expect(downloadMarketBundle(readerCreds, {
-      source: "public", id: "example:skill:only-bundle", version: "1.0.0", platformVersion: "5.0.0", scope: "domain",
+      source: "public", id: "example:identity-plugin:only-bundle", version: "1.0.0", platformVersion: "5.0.0", scope: "deployment",
     }, deps)).rejects.toMatchObject({ status: 403, code: "MANAGEMENT_FORBIDDEN" });
 
     const { marketPanelOperations } = await import("../panel-capability");
@@ -674,14 +689,14 @@ describe("catalog details, archived lookup, direct upgrade, and data cleanup", (
     })).toBeDefined();
     expect(applySource.availability?.refuse({
       shared: undefined,
-      facts: { change: true, installSupported: false, kind: "skill", installUnavailableReason: "No market owner supports skill" },
+      facts: { change: true, installSupported: false, kind: "identity-plugin", installUnavailableReason: "No market owner supports identity-plugin" },
       target: null,
       params: {},
       locale: "en",
-    })).toEqual({ reason: "No market owner supports skill" });
+    })).toEqual({ reason: "No market owner supports identity-plugin" });
   });
 
-  it("registers only the simplified S2 market reads matching the platform read contracts", async () => {
+  it("registers the declared market reads matching the platform read contracts", async () => {
     const { MARKET } = await import("@ontomato/contracts/market");
     const { productCatalogueTypes } = await import("@ontomato/contracts/read-owners/products");
     const { marketDataReads } = await import("../panel-capability");
@@ -690,12 +705,15 @@ describe("catalog details, archived lookup, direct upgrade, and data cleanup", (
     expect(registered).toEqual(declared);
     expect(declared).toEqual([
       "access",
+      "adoptable",
       "catalog",
       "catalogEntry",
       "catalogPlan",
       "catalogVersions",
       "inventory",
       "prepare",
+      "prepareAdopt",
+      "prepareAdoptSource",
       "prepareSource",
       "prepareUpgrade",
       "uninstallPreflight",
@@ -796,6 +814,137 @@ describe("catalog details, archived lookup, direct upgrade, and data cleanup", (
         affected: { objectTypes: [MARKET, APPLICATION] },
       });
     } finally {
+      applySpy.mockRestore();
+    }
+  });
+
+  it("reuses already-installed dependencies during online preflight and install even when their catalog version is archived (P1-5)", async () => {
+    const comp = buildArtifact({
+      id: "example:component-package:charts",
+      kind: "component-package",
+      version: "1.2.0",
+      source: "public",
+      provides: ["@example/charts:Chart"],
+    });
+    const archivedCompEntry = {
+      ...comp.entry,
+      versions: comp.entry.versions.map(release => ({ ...release, archived: true })),
+    };
+    const appInput = {
+      key: "charts-pkg",
+      title: "Charts",
+      type: "package" as const,
+      id: "example:component-package:charts",
+      versionRange: "^1.0.0",
+      scopes: ["deployment" as const, "domain" as const],
+      uses: ["@example/charts:Chart"],
+      required: true,
+      usePoints: ["projections/chart.json#/componentId"],
+    };
+    const app = buildArtifact({
+      id: "example:application:charts-app",
+      kind: "application",
+      version: "1.0.0",
+      source: "public",
+      inputs: [appInput],
+    });
+    const index: MarketIndex = { source: "public", entries: [archivedCompEntry, app.entry] };
+    const fetchedUrls: string[] = [];
+    const fetchMock = mockFetch(async input => {
+      const url = String(input);
+      fetchedUrls.push(url);
+      if (url.endsWith("/index.json")) return new Response(JSON.stringify(index), { status: 200 });
+      if (url.endsWith(`/${app.entry.versions[0]!.artifact.path}`)) return new Response(new Uint8Array(app.bytes), { status: 200 });
+      return new Response("unexpected artifact download", { status: 404 });
+    });
+    const deps = { env: makeEnv({ includePrivate: false }), fetch: fetchMock };
+    vi.spyOn(installationStore, "readMarketAccess").mockResolvedValue({
+      canRead: true, canChange: true, scope: domainScope, installations: [],
+    });
+
+    const installedTarget = {
+      id: "@example/charts",
+      scope: { kind: "deployment" as const },
+      installationId: "99999999-9999-4999-8999-999999999999",
+    };
+    const candidatesSpy = vi.spyOn(applicationMarketOwner, "installedPackageCandidates").mockResolvedValue(
+      new Map([["charts-pkg", [{
+        target: installedTarget,
+        label: "@example/charts (Deployment)",
+        package: { id: "example:component-package:charts", version: "1.2.0", provides: ["@example/charts:Chart"] },
+      }]]]),
+    );
+    const preflightSpy = vi.spyOn(marketInstaller, "preflight").mockResolvedValue([{
+      artifact: { id: app.entry.id, version: "1.0.0" },
+      title: app.entry.versions[0]!.title,
+      description: app.entry.versions[0]!.description,
+      scope: domainScope,
+      inputs: [{
+        key: "charts-pkg",
+        title: "Charts",
+        type: "package",
+        required: true,
+        usePoints: appInput.usePoints,
+        candidates: [{ target: installedTarget, label: "@example/charts (Deployment)", version: "1.2.0" }],
+        selected: installedTarget,
+      }],
+      issues: [],
+      impacts: [],
+    }]);
+    const applySpy = vi.spyOn(marketInstaller, "apply").mockResolvedValue({
+      completed: [{
+        installation: {
+          instanceId: "88888888-8888-4888-8888-888888888888",
+          id: app.entry.id,
+          title: app.entry.versions[0]!.title,
+          version: "1.0.0",
+          platformRange: "^5.0.0",
+          checksum: "sha256:" + "0".repeat(64),
+          sourceLevel: "public",
+          acquisition: "source",
+          scope: domainScope,
+          inputs: {},
+          products: [],
+          grants: [],
+        },
+        restartRequired: false,
+      }],
+    });
+    try {
+      // Online preflight succeeds and downloads ONLY the application (never the archived installed dependency).
+      const pre = await preflightMarketSource(caller, {
+        operation: "install",
+        source: "public",
+        id: app.entry.id,
+        version: "1.0.0",
+      }, deps);
+      expect(pre.coordinates).toEqual([{ source: "public", id: app.entry.id, version: "1.0.0" }]);
+      expect(pre.plan[0]!.issues).toEqual([]);
+      expect(candidatesSpy).toHaveBeenCalledTimes(1);
+      expect(fetchedUrls.some(url => url.includes("component-package"))).toBe(false);
+
+      // Online apply also succeeds with the exact same single-root coordinates.
+      const applied = await applyMarketFromSource(caller, {
+        operation: "install",
+        source: "public",
+        artifact: { id: app.entry.id, version: "1.0.0" },
+        coordinates: pre.coordinates,
+      }, deps);
+      expect(applied.completed).toHaveLength(1);
+      expect(applySpy).toHaveBeenCalledTimes(1);
+      expect(preflightSpy).toHaveBeenCalledTimes(1);
+
+      // Offline planning for another environment still requires expanding the full dependency graph independently.
+      await expect(computeMarketCatalogPlan(readerCreds, {
+        source: "public",
+        id: app.entry.id,
+        version: "1.0.0",
+        platformVersion: "5.1.0",
+        scope: "domain",
+      }, deps)).rejects.toMatchObject({ status: 409, code: "MARKET_DEPENDENCY_CONFLICT" });
+    } finally {
+      candidatesSpy.mockRestore();
+      preflightSpy.mockRestore();
       applySpy.mockRestore();
     }
   });

@@ -3,8 +3,8 @@ import semver from "semver";
 import type { RuntimeJsonObject } from "@ontomato/contracts/agent-runtime-values";
 import type {
   MarketApplyRequest, MarketApplyResponse, MarketApplySourceRequest, MarketCatalogCoordinate,
-  MarketCatalogPlanRequestBody, MarketDependencyConflictDetails, MarketInstallation, MarketKind,
-  MarketPreflightResponse, MarketScope,
+  MarketCatalogPlanRequestBody, MarketDependencyConflictDetails, MarketInputTarget, MarketInstallation, MarketKind,
+  MarketPreflightResponse, MarketScope, MarketSourcePreflightRequest, MarketUpgradeCandidatesResponse,
 } from "@ontomato/contracts/market";
 import { PANEL_UPLOAD_MAX_FILES } from "@ontomato/contracts/panel-upload";
 import { readBuildInfo } from "../../content/build-info";
@@ -13,26 +13,30 @@ import type { AssistantCredentials } from "../../utils/assistant-credentials";
 import { HttpError } from "../../utils/errors";
 import { readFirstPublicationOptions } from "../product-governance/authorization";
 import { marketBuiltinMap } from "./builtins";
-import { planMarketCatalog } from "./catalog-plan";
+import { planMarketCatalog, type MarketCatalogPlanRequest } from "./catalog-plan";
+import { marketRequirementRefusal } from "./dependencies";
 import { javaMarketInstallations } from "./installation-store";
 import {
   compareMarketVersions, MARKET_PACKAGE_BYTE_LIMIT, MarketPackageError, MarketPlatformVersionError,
   marketKindOf, marketPlatformCore, supportsMarketPlatform,
   type MarketIndex, type MarketIndexEntry, type MarketIndexVersion, type MarketPackage, type MarketSource,
 } from "./manifest";
+import type { MarketActor, MarketOwnerInputCandidate } from "./owners";
 import {
   describeMarketCatalogPlan, describeMarketSourcePrepare, describeMarketUpgrade, marketDraftRequest,
 } from "./panel-forms";
 import { fetchMarketArtifact, fetchMarketIndex, marketSourcesAvailability, type MarketSourceFetchDeps } from "./sources";
 import { marketText } from "./text";
 import {
-  formatMarketPlanProblem, hasMarketOwner, installerActor, marketInstaller, marketReaderAccess, type MarketCaller,
+  formatMarketPlanProblem, getMarketOwner, hasMarketOwner, installerActor, marketInstaller, marketReaderAccess,
+  type MarketCaller,
 } from "./use-cases";
 
 export interface MarketCatalogBrowseQuery {
   source?: MarketSource | "all";
   search?: string;
   kind?: MarketKind | "all";
+  deploymentOnly?: boolean;
 }
 
 export interface MarketCatalogItemSummary {
@@ -103,8 +107,20 @@ export function currentPlatformCompatibility(range: string, buildVersion = readB
   return semver.parse(buildVersion) ? supportsMarketPlatform(range, buildVersion) : null;
 }
 
+export const DEPLOYMENT_MARKET_KINDS: ReadonlySet<MarketKind> = new Set([
+  "component-package",
+  "identity-plugin",
+  "data-adapter",
+  "execution-engine-adapter",
+]);
+
+export function scopeSupportsMarketKind(kind: MarketKind, scope: MarketScope["kind"]): boolean {
+  if (scope === "deployment") return DEPLOYMENT_MARKET_KINDS.has(kind);
+  return kind === "application" || kind === "component-package" || kind === "skill";
+}
+
 export function naturalMarketScope(kind: MarketKind, callerScope: MarketScope["kind"]): MarketScope["kind"] {
-  if (kind === "application") return "domain";
+  if (kind === "application" || kind === "skill") return "domain";
   if (kind === "identity-plugin" || kind === "data-adapter" || kind === "execution-engine-adapter") return "deployment";
   return callerScope;
 }
@@ -151,7 +167,19 @@ function safeArtifactFilename(id: string, version: string, prefix = ""): string 
   return `${prefix}${id.replaceAll(":", "-")}-${version}.zip`;
 }
 
-function ownerUnavailableReason(kind: MarketKind, locale?: string): string | undefined {
+export function scopeUnsupportedReason(
+  kind: MarketKind,
+  scope: MarketScope["kind"],
+  locale?: string,
+): string | undefined {
+  if (scopeSupportsMarketKind(kind, scope)) return undefined;
+  if (scope === "domain") return marketText(locale, "deploymentOnlyScope");
+  return marketText(locale, kind === "skill" ? "skillScope" : "applicationScope");
+}
+
+function ownerUnavailableReason(kind: MarketKind, scope: MarketScope["kind"], locale?: string): string | undefined {
+  const scopeReason = scopeUnsupportedReason(kind, scope, locale);
+  if (scopeReason) return scopeReason;
   return hasMarketOwner(kind) ? undefined : marketText(locale, "ownerUnavailable", { kind });
 }
 
@@ -245,6 +273,7 @@ export async function browseMarketCatalog(
       continue;
     }
     for (const entry of visibleIndexEntries(result.index)) {
+      if (query.deploymentOnly && !DEPLOYMENT_MARKET_KINDS.has(entry.kind)) continue;
       if (query.kind && query.kind !== "all" && entry.kind !== query.kind) continue;
       const latestActive = entry.versions.find(item => !item.archived);
       const exactIdMatch = needle.length > 0 && needle === entry.id.toLowerCase();
@@ -257,7 +286,7 @@ export async function browseMarketCatalog(
         ].join("\n").toLowerCase();
         if (!haystack.includes(needle)) continue;
       }
-      const unavailableReason = ownerUnavailableReason(entry.kind, credentials.locale);
+      const unavailableReason = ownerUnavailableReason(entry.kind, access.scope.kind, credentials.locale);
       const installed = installedFactsFor(access.installations, entry.id);
       items.push({
         source: result.source,
@@ -304,7 +333,7 @@ export async function readMarketCatalogEntry(
   }
   const buildVersion = readBuildInfo().version;
   const release = resolveRequestedRelease(entry, ref.version?.trim() || undefined, buildVersion, credentials.locale);
-  const unavailableReason = ownerUnavailableReason(entry.kind, credentials.locale);
+  const unavailableReason = ownerUnavailableReason(entry.kind, access.scope.kind, credentials.locale);
   const installed = installedFactsFor(access.installations, entry.id);
   return {
     canChange: access.canChange,
@@ -327,7 +356,7 @@ export async function readMarketCatalogVersions(
   ref: { source: MarketSource; id: string },
   deps: MarketSourceFetchDeps = {},
 ) {
-  await marketReaderAccess(credentials);
+  const access = await marketReaderAccess(credentials);
   if (marketBuiltinMap().has(ref.id)) {
     throw new HttpError(404, marketText(credentials.locale, "catalogEntryNotFound"), "MARKET_ENTRY_NOT_FOUND");
   }
@@ -341,12 +370,50 @@ export async function readMarketCatalogVersions(
   return {
     source: ref.source,
     entry: publicEntryHeader(entry),
-    installSupported: ownerUnavailableReason(entry.kind, credentials.locale) === undefined,
+    installSupported: ownerUnavailableReason(entry.kind, access.scope.kind, credentials.locale) === undefined,
     versions: entry.versions.map(release => ({
       ...publicRelease(release),
       recommended: release.version === recommended.version,
       compatible: currentPlatformCompatibility(release.platformRange, buildVersion),
     })),
+  };
+}
+
+function sameInputTarget(a: MarketInputTarget, b: MarketInputTarget): boolean {
+  const sameScope = a.scope.kind === b.scope.kind
+    && (a.scope.kind !== "domain" || (b.scope.kind === "domain" && a.scope.domainId === b.scope.domainId));
+  if (!sameScope) return false;
+  if (a.installationId && b.installationId) return a.installationId === b.installationId;
+  return a.id === b.id && a.installationId === b.installationId;
+}
+
+function createInstalledDependencyMatcher(
+  actor: MarketActor,
+  choices?: MarketApplyRequest["choices"],
+): MarketCatalogPlanRequest["isInstalledSatisfied"] {
+  const cache = new Map<string, Promise<ReadonlyMap<string, readonly MarketOwnerInputCandidate[]>>>();
+  return async (from, input, allPackageInputs) => {
+    const owner = getMarketOwner(marketKindOf(from.id));
+    if (!owner?.installedPackageCandidates) return false;
+    const cacheKey = `${from.id}@${from.version}`;
+    let pending = cache.get(cacheKey);
+    if (!pending) {
+      pending = owner.installedPackageCandidates(actor, allPackageInputs);
+      cache.set(cacheKey, pending);
+    }
+    const candidatesByKey = await pending;
+    const qualified = (candidatesByKey.get(input.key) ?? []).filter(candidate =>
+      !candidate.unavailable
+      && candidate.package?.id === input.id
+      && marketRequirementRefusal(candidate.package, input, candidate.target.scope.kind) === undefined);
+    if (!qualified.length) return false;
+    const explicitInputs = choices?.[from.id]?.inputs;
+    if (explicitInputs && Object.hasOwn(explicitInputs, input.key)) {
+      const requested = explicitInputs[input.key];
+      if (!requested) return false;
+      return qualified.some(candidate => sameInputTarget(candidate.target, requested));
+    }
+    return true;
   };
 }
 
@@ -356,6 +423,7 @@ async function runPlanOnIndexes(
   rootIndex: MarketIndex,
   publicUnavailableReason: string | undefined,
   locale: string | undefined,
+  isInstalledSatisfied?: MarketCatalogPlanRequest["isInstalledSatisfied"],
 ): Promise<MarketCatalogPlanResult> {
   let planned: Awaited<ReturnType<typeof planMarketCatalog>>;
   try {
@@ -363,6 +431,7 @@ async function runPlanOnIndexes(
       root: { source: request.source, id: request.id, version: request.version },
       platformVersion: request.platformVersion,
       scope: request.scope,
+      ...(isInstalledSatisfied && { isInstalledSatisfied }),
     });
   } catch (error) {
     if (error instanceof HttpError && error.code === "MARKET_DEPENDENCY_CONFLICT" && request.source === "private" && publicUnavailableReason) {
@@ -383,7 +452,7 @@ async function runPlanOnIndexes(
   }
   const steps: MarketCatalogPlanStepSummary[] = planned.map(step => {
     const found = releaseOf(indexes, step)!;
-    const unavailableReason = ownerUnavailableReason(found.entry.kind, locale);
+    const unavailableReason = ownerUnavailableReason(found.entry.kind, step.scope, locale);
     return {
       source: step.source,
       id: step.id,
@@ -510,6 +579,10 @@ async function resolveAndFetchForSourceInstall(
   const actor = await installerActor(caller);
   const { locale } = actor.credentials;
   const rootKind = marketKindOf(request.artifact.id);
+  const scopeReason = scopeUnsupportedReason(rootKind, actor.scope.kind, locale);
+  if (scopeReason) {
+    throw new HttpError(422, scopeReason, "MARKET_SCOPE_UNSUPPORTED");
+  }
   if (!hasMarketOwner(rootKind)) {
     throw new HttpError(422, marketText(locale, "ownerUnavailable", { kind: rootKind }), "MARKET_OWNER_UNAVAILABLE");
   }
@@ -532,6 +605,7 @@ async function resolveAndFetchForSourceInstall(
     root: { source: request.source, id: request.artifact.id, version: request.artifact.version },
     platformVersion: readBuildInfo().version,
     scope: actor.scope.kind,
+    isInstalledSatisfied: createInstalledDependencyMatcher(actor, request.choices),
   }).catch(error => {
     if (error instanceof MarketPackageError) {
       throw new HttpError(409, marketText(locale, "sourceSnapshotChanged"), "MARKET_SOURCE_SNAPSHOT_CHANGED");
@@ -618,21 +692,22 @@ export async function prepareMarketSourceForm(
   let plan: MarketPreflightResponse = [];
   let coordinates: MarketCatalogCoordinate[] = [];
   let problem: string | undefined;
-  const unavailableReason = ownerUnavailableReason(entry.kind, locale);
+  const unavailableReason = ownerUnavailableReason(entry.kind, actor.scope.kind, locale);
   if (unavailableReason) {
     problem = unavailableReason;
   } else {
     try {
+      const draftRequest = marketDraftRequest(incoming, { id: entry.id, version: selectedRelease.version }, undefined);
       const catalogPlan = await runPlanOnIndexes({
         source: target.source, id: entry.id, version: selectedRelease.version,
         platformVersion: buildVersion, scope: actor.scope.kind,
-      }, indexes, rootIndex, publicUnavailableReason, locale);
+      }, indexes, rootIndex, publicUnavailableReason, locale, createInstalledDependencyMatcher(actor, draftRequest.choices));
       enforceBundleFileCount(catalogPlan.steps.length, catalogPlan.crossScopeSteps, locale);
       coordinates = catalogPlan.steps.map(({ source, id, version }) => ({ source, id, version }));
       const downloaded = await downloadVerifiedCoordinates(indexes, coordinates, locale, deps);
       plan = await marketInstaller.preflight(
         actor,
-        marketDraftRequest(incoming, { id: entry.id, version: selectedRelease.version }, undefined),
+        draftRequest,
         downloaded.map(item => item.package),
       );
     } catch (error) {
@@ -640,6 +715,7 @@ export async function prepareMarketSourceForm(
     }
   }
   const publication = actor.scope.kind === "domain"
+    && (entry.kind === "application" || entry.kind === "component-package")
     ? await readFirstPublicationOptions(caller.credentials) : undefined;
   return describeMarketSourcePrepare({
     source: target.source, entry, selectedVersion: selectedRelease.version,
@@ -647,13 +723,11 @@ export async function prepareMarketSourceForm(
   });
 }
 
-export async function prepareMarketUpgradeForm(
-  caller: MarketCaller,
+async function discoverUpgradeCandidates(
+  actor: Awaited<ReturnType<typeof installerActor>>,
   instanceId: string,
-  incoming: RuntimeJsonObject,
-  deps: MarketSourceFetchDeps = {},
+  deps: MarketSourceFetchDeps,
 ) {
-  const actor = await installerActor(caller);
   const { locale } = actor.credentials;
   const installation = await javaMarketInstallations.get(actor.credentials, instanceId);
   const availability = marketSourcesAvailability(deps.env);
@@ -699,6 +773,86 @@ export async function prepareMarketUpgradeForm(
   }
   candidates.sort((left, right) => compareMarketVersions(right.release.version, left.release.version));
   const recommended = candidates.find(candidate => candidate.compatible !== false);
+  return { installation, indexes, sourceErrors, publicUnavailableReason, buildVersion, candidates, recommended, duplicateVersionConflict };
+}
+
+export async function listMarketUpgradeCandidates(
+  caller: MarketCaller,
+  instanceId: string,
+  deps: MarketSourceFetchDeps = {},
+): Promise<MarketUpgradeCandidatesResponse> {
+  const actor = await installerActor(caller);
+  const { installation, candidates, recommended, sourceErrors } = await discoverUpgradeCandidates(actor, instanceId, deps);
+  return {
+    installation,
+    recommendedVersion: recommended?.release.version ?? null,
+    candidates: candidates.map(({ source, release, compatible }) => ({
+      source,
+      version: release.version,
+      platformRange: release.platformRange,
+      title: release.title,
+      description: release.description,
+      compatible,
+    })),
+    sourceErrors,
+  };
+}
+
+export async function preflightMarketSource(
+  caller: MarketCaller,
+  request: MarketSourcePreflightRequest,
+  deps: MarketSourceFetchDeps = {},
+): Promise<{
+  source: MarketSource;
+  artifact: { id: string; version: string };
+  coordinates: MarketCatalogCoordinate[];
+  plan: MarketPreflightResponse;
+}> {
+  const actor = await installerActor(caller);
+  const { locale } = actor.credentials;
+  const rootKind = marketKindOf(request.id);
+  const scopeReason = scopeUnsupportedReason(rootKind, actor.scope.kind, locale);
+  if (scopeReason) {
+    throw new HttpError(422, scopeReason, "MARKET_SCOPE_UNSUPPORTED");
+  }
+  if (!hasMarketOwner(rootKind)) {
+    throw new HttpError(422, marketText(locale, "ownerUnavailable", { kind: rootKind }), "MARKET_OWNER_UNAVAILABLE");
+  }
+  if (request.operation === "install") ensureNotBuiltinForNewInstall(request.id, locale);
+  const { indexes, rootIndex, publicUnavailableReason } = await fetchIndexesForRoot(request.source, locale, deps);
+  const catalogPlan = await runPlanOnIndexes({
+    source: request.source,
+    id: request.id,
+    version: request.version,
+    platformVersion: readBuildInfo().version,
+    scope: actor.scope.kind,
+  }, indexes, rootIndex, publicUnavailableReason, locale, createInstalledDependencyMatcher(actor, request.choices));
+  enforceBundleFileCount(catalogPlan.steps.length, catalogPlan.crossScopeSteps, locale);
+  const coordinates = catalogPlan.steps.map(({ source, id, version }) => ({ source, id, version }));
+  const downloaded = await downloadVerifiedCoordinates(indexes, coordinates, locale, deps);
+  const applyRequest: MarketApplyRequest = request.operation === "upgrade"
+    ? { operation: "upgrade", instanceId: request.instanceId, artifact: { id: request.id, version: request.version }, choices: request.choices }
+    : { operation: "install", artifact: { id: request.id, version: request.version }, choices: request.choices };
+  const plan = await marketInstaller.preflight(actor, applyRequest, downloaded.map(item => item.package));
+  return {
+    source: request.source,
+    artifact: { id: request.id, version: request.version },
+    coordinates,
+    plan,
+  };
+}
+
+export async function prepareMarketUpgradeForm(
+  caller: MarketCaller,
+  instanceId: string,
+  incoming: RuntimeJsonObject,
+  deps: MarketSourceFetchDeps = {},
+) {
+  const actor = await installerActor(caller);
+  const { locale } = actor.credentials;
+  const {
+    installation, indexes, sourceErrors, publicUnavailableReason, buildVersion, candidates, recommended, duplicateVersionConflict,
+  } = await discoverUpgradeCandidates(actor, instanceId, deps);
   const requestedVersion = typeof incoming.version === "string" && incoming.version.trim()
     ? incoming.version.trim()
     : undefined;
@@ -715,7 +869,7 @@ export async function prepareMarketUpgradeForm(
   let plan: MarketPreflightResponse = [];
   let coordinates: MarketCatalogCoordinate[] = [];
   let problem: string | undefined = duplicateVersionConflict;
-  const unavailableReason = ownerUnavailableReason(marketKindOf(installation.id), locale);
+  const unavailableReason = ownerUnavailableReason(marketKindOf(installation.id), actor.scope.kind, locale);
   if (unavailableReason) {
     problem = unavailableReason;
   } else if (!selected) {
@@ -735,16 +889,18 @@ export async function prepareMarketUpgradeForm(
     const rootIndex = indexes.find(index => index.source === selected.source)!;
     const planIndexes = selected.source === "public" ? [rootIndex] : indexes;
     try {
+      const draftRequest = marketDraftRequest(incoming, { id: installation.id, version: selected.release.version }, instanceId);
       const catalogPlan = await runPlanOnIndexes({
         source: selected.source, id: installation.id, version: selected.release.version,
         platformVersion: buildVersion, scope: actor.scope.kind,
-      }, planIndexes, rootIndex, selected.source === "private" ? publicUnavailableReason : undefined, locale);
+      }, planIndexes, rootIndex, selected.source === "private" ? publicUnavailableReason : undefined, locale,
+      createInstalledDependencyMatcher(actor, draftRequest.choices));
       enforceBundleFileCount(catalogPlan.steps.length, catalogPlan.crossScopeSteps, locale);
       coordinates = catalogPlan.steps.map(({ source, id, version }) => ({ source, id, version }));
       const downloaded = await downloadVerifiedCoordinates(planIndexes, coordinates, locale, deps);
       plan = await marketInstaller.preflight(
         actor,
-        marketDraftRequest(incoming, { id: installation.id, version: selected.release.version }, instanceId),
+        draftRequest,
         downloaded.map(item => item.package),
       );
     } catch (error) {

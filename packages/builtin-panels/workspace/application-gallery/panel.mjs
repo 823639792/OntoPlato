@@ -12,7 +12,7 @@ import {
  * - Market: one merged installable catalog (`platform:Market.catalog`, `panelRecordQuery` with owner
  *   diagnostics) behind the "installable" switch, and the domain installation inventory behind "installed".
  * Everything is assembled from official SDK components (`InfoBanner`, `ObjectList`, `FileUploadControl`,
- * `ObjectForm`, `OperationButton`, `SectionGroup`, `PageHeader`); no business data is drawn in the template.
+ * `ObjectForm`, `OperationButton`, `SectionGroup`, `SegmentedControl`, `PageHeader`); no business data is drawn in the template.
  */
 
 const CATEGORIES = ["all", "business", "agents", "build", "admin"];
@@ -20,6 +20,11 @@ const VIEWS = ["gallery", "market"];
 const MARKET_TABS = ["installable", "installed"];
 const CATALOG_KINDS = ["all", "application", "component-package", "skill", "identity-plugin", "data-adapter", "execution-engine-adapter"];
 const CATALOG_SOURCES = ["all", "public", "private"];
+const ADOPT_KINDS = ["all", "component-package", "skill", "application"];
+const ADOPT_VERIFICATION_OPTIONS = [
+  { value: "source", labelKey: "adopt.verify.source" },
+  { value: "file", labelKey: "adopt.verify.file" },
+];
 
 await mountPanel({
   setup() {
@@ -30,6 +35,7 @@ await mountPanel({
     const marketCatalogRef = ref(null);
     const marketInventoryRef = ref(null);
     const maintainableRef = ref(null);
+    const adoptableAssetsRef = ref(null);
 
     // ---- Gallery filters (preserved) ----
     const category = computed(() => {
@@ -190,7 +196,8 @@ await mountPanel({
       });
     }
 
-    function onSourceInstallApplied() {
+    function onSourceInstallApplied(_ref, saved) {
+      captureInstallGuidance(saved);
       closeCatalogDetail();
       refreshMarket();
       applicationsRef.value?.refresh?.();
@@ -202,6 +209,49 @@ await mountPanel({
         // Clear dirty state once the archive download has succeeded so leaving the detail does not prompt.
         instance.forms.discard("offlinePlanForm");
       }
+    }
+
+    // ---- Skill adoption guidance: the owner receipt carries the message and the agents that can select it ----
+    const skillGuidance = ref([]);
+
+    function guidanceTarget(target) {
+      if (!target || typeof target !== "object") return null;
+      if (typeof target.className !== "string" || typeof target.primaryKey !== "string") return null;
+      return {
+        className: target.className,
+        primaryKey: target.primaryKey,
+        label: typeof target.label === "string" && target.label ? target.label : target.primaryKey,
+        editable: target.editable === false ? false : undefined,
+      };
+    }
+
+    function installGuidanceEntries(saved) {
+      const completed = saved?.data?.completed;
+      if (!Array.isArray(completed)) return [];
+      return completed.flatMap((receipt) => {
+        const guidance = receipt?.guidance;
+        if (!guidance || typeof guidance !== "object" || typeof guidance.message !== "string" || !guidance.message) return [];
+        return [{
+          message: guidance.message,
+          settingsPath: typeof guidance.settingsPath === "string" ? guidance.settingsPath : "",
+          targets: Array.isArray(guidance.targets) ? guidance.targets.map(guidanceTarget).filter(Boolean) : [],
+        }];
+      });
+    }
+
+    function captureInstallGuidance(saved) {
+      skillGuidance.value = installGuidanceEntries(saved);
+    }
+
+    function agentSettingsAddress(target) {
+      const params = new URLSearchParams();
+      params.set("selected", target.primaryKey);
+      params.set("tab", "capabilities");
+      return `/agents/settings/detail?${params.toString()}`;
+    }
+
+    function dismissSkillGuidance() {
+      skillGuidance.value = [];
     }
 
     // ---- Instance flows: upgrade (source or file) and uninstall, all keyed by activeInstanceId ----
@@ -231,7 +281,8 @@ await mountPanel({
       instance.state.set("activeInstanceId", null);
     }
 
-    function onUpgradeApplied() {
+    function onUpgradeApplied(_ref, saved) {
+      captureInstallGuidance(saved);
       closeUpgradeDialog();
       refreshMarket();
       applicationsRef.value?.refresh?.();
@@ -299,8 +350,115 @@ await mountPanel({
       instance.state.set("activeInstanceId", null);
     }
 
-    function onInstallApplied() {
+    function onInstallApplied(_ref, saved) {
+      captureInstallGuidance(saved);
       closeFileDialog();
+      refreshMarket();
+      applicationsRef.value?.refresh?.();
+      maintainableRef.value?.refresh?.();
+    }
+
+    // ---- Domain adoption flow: select one unmanaged local asset, verify it, then adopt it in place ----
+    const adoptDialogOpen = computed({
+      get: () => values.value.adoptDialogOpen === true,
+      set: (value) => {
+        instance.state.set("adoptDialogOpen", Boolean(value));
+      },
+    });
+    const adoptVerification = computed({
+      get: () => values.value.adoptVerification === "file" ? "file" : "source",
+      set: (value) => {
+        instance.state.set("adoptVerification", value === "file" ? "file" : "source");
+      },
+    });
+    const adoptStagedReceipts = usePanelOutput("adoptPackages", "receipts");
+    const hasAdoptStagedPackage = computed(() => Array.isArray(adoptStagedReceipts.value) && adoptStagedReceipts.value.length > 0);
+    const stagedAdoptReceiptsKey = computed(() => (
+      Array.isArray(adoptStagedReceipts.value)
+        ? JSON.stringify(adoptStagedReceipts.value.map(receipt => (
+          receipt && typeof receipt === "object" && typeof receipt.uploadId === "string" ? receipt.uploadId : receipt
+        )))
+        : ""
+    ));
+
+    function adoptAssetParts(key) {
+      if (typeof key !== "string") return null;
+      const separator = key.indexOf(":");
+      if (separator <= 0 || separator === key.length - 1) return null;
+      const kind = key.slice(0, separator);
+      if (!ADOPT_KINDS.slice(1).includes(kind)) return null;
+      return { kind, assetId: key.slice(separator + 1) };
+    }
+
+    const adoptAssetKey = computed(() => {
+      const selected = values.value.selectedAdoptAsset;
+      return selected && typeof selected === "object" && typeof selected.primaryKey === "string" ? selected.primaryKey : null;
+    });
+    const adoptAssetSelected = computed(() => adoptAssetParts(adoptAssetKey.value) !== null);
+    const selectedAdoptableKey = computed(() => adoptAssetKey.value ?? "none");
+
+    watch(adoptAssetKey, (key) => {
+      instance.forms.discard("adoptForm");
+      instance.forms.discard("adoptSourceForm");
+      const parts = adoptAssetParts(key);
+      instance.state.setState({
+        adoptKind: parts?.kind ?? null,
+        adoptAssetId: parts?.assetId ?? null,
+      });
+    }, { immediate: true, flush: "sync" });
+
+    watch(stagedAdoptReceiptsKey, (next, previous) => {
+      if (next !== previous) instance.forms.discard("adoptForm");
+    }, { flush: "sync" });
+
+    const adoptKindFilterValue = computed({
+      get: () => {
+        const raw = values.value.adoptKindFilter;
+        return typeof raw === "string" && ADOPT_KINDS.includes(raw) ? raw : "all";
+      },
+      set: (value) => {
+        instance.state.setState({
+          adoptKindFilter: ADOPT_KINDS.includes(value) ? value : "all",
+          selectedAdoptAsset: null,
+        });
+      },
+    });
+
+    function resetAdoptDialogState() {
+      instance.forms.discard("adoptForm");
+      instance.forms.discard("adoptSourceForm");
+      instance.state.setState({
+        selectedAdoptAsset: null,
+        adoptKind: null,
+        adoptAssetId: null,
+        adoptKindFilter: "all",
+      });
+    }
+
+    function openAdoptDialog() {
+      resetAdoptDialogState();
+      adoptVerification.value = "source";
+      adoptDialogOpen.value = true;
+    }
+
+    function closeAdoptDialog() {
+      adoptDialogOpen.value = false;
+      resetAdoptDialogState();
+    }
+
+    function onAdoptDialogClosed() {
+      resetAdoptDialogState();
+    }
+
+    function selectAdoptVerification(next) {
+      if (adoptVerification.value === next) return;
+      instance.forms.discard("adoptForm");
+      instance.forms.discard("adoptSourceForm");
+      adoptVerification.value = next;
+    }
+
+    function onAdoptApplied() {
+      closeAdoptDialog();
       refreshMarket();
       applicationsRef.value?.refresh?.();
       maintainableRef.value?.refresh?.();
@@ -355,6 +513,7 @@ await mountPanel({
       marketCatalogRef,
       marketInventoryRef,
       maintainableRef,
+      adoptableAssetsRef,
       categories: CATEGORIES,
       category,
       searchText,
@@ -387,6 +546,9 @@ await mountPanel({
       closeCatalogDetail,
       onSourceInstallApplied,
       onBundleDownloaded,
+      skillGuidance,
+      agentSettingsAddress,
+      dismissSkillGuidance,
       upgradeDialogOpen,
       uninstallDialogOpen,
       onInventoryRowAction,
@@ -402,6 +564,19 @@ await mountPanel({
       openFileInstall,
       onFileDialogClosed,
       onInstallApplied,
+      adoptKinds: ADOPT_KINDS,
+      adoptDialogOpen,
+      adoptVerification,
+      adoptVerificationOptions: ADOPT_VERIFICATION_OPTIONS,
+      adoptKindFilterValue,
+      adoptAssetSelected,
+      selectedAdoptableKey,
+      stagedAdoptReceiptsKey,
+      hasAdoptStagedPackage,
+      openAdoptDialog,
+      onAdoptDialogClosed,
+      selectAdoptVerification,
+      onAdoptApplied,
       exportDialogOpen,
       onMaintainableRowAction,
       onExportDialogClosed,
