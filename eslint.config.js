@@ -181,14 +181,8 @@ export default [
   {
     // Every .mjs here runs on Node (build, packaging and development entries, their tests, and
     // the skill script sources): add only the Node globals.
-    files: ["scripts/**/*.mjs", "apps/*/*.mjs", "apps/praxis/scripts/**/*.mjs", "packages/builtin-panels/index.mjs", "packages/skill-scripts/**/*.mjs", "packages/agent-runtime/src/**/*.mjs", "packages/contracts/scripts/**/*.mjs", "packages/apps-sdk/*.mjs", "packages/apps-sdk/scripts/**/*.mjs", "packages/apps-sdk/examples/**/*.mjs"],
+    files: ["scripts/**/*.mjs", "apps/*/*.mjs", "services/*/*.mjs", "apps/praxis/scripts/**/*.mjs", "packages/builtin-panels/index.mjs", "packages/skill-scripts/**/*.mjs", "packages/agent-runtime/src/**/*.mjs", "packages/contracts/scripts/**/*.mjs", "packages/apps-sdk/*.mjs", "packages/apps-sdk/scripts/**/*.mjs", "packages/apps-sdk/examples/**/*.mjs"],
     languageOptions: { globals: globals.node },
-  },
-  {
-    // Fusion acceptance scripts run in a Node container with Playwright's browser globals.
-    files: ["scripts/fusion/*.cjs"],
-    languageOptions: { globals: { ...globals.node, ...globals.browser } },
-    rules: { "no-empty": ["error", { allowEmptyCatch: true }] },
   },
   {
     // A built-in panel's module is the same author module a registered panel ships: it runs in the
