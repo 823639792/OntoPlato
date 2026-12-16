@@ -22,7 +22,9 @@ async function readKnowledgeResponse(response: Response, locale?: string): Promi
   try { result = JSON.parse(text); } catch { /* An upstream refusal can have an empty or non-JSON body. */ }
   if (!response.ok) {
     if (response.status === 413) throw epistemeError(413, "KNOWLEDGE_UPLOAD_LIMIT", locale);
-    throw new HttpError(response.status, result?.error?.message ?? result?.message ?? "Knowledge service request failed", refusalCode(result));
+    const message = result?.error?.message ?? result?.message ?? result?.error;
+    if (typeof message !== "string") throw epistemeError(response.status, "KNOWLEDGE_REQUEST_FAILED", locale);
+    throw localizedKnowledgeError(new HttpError(response.status, message, refusalCode(result)), locale);
   }
   if (!result || typeof result !== "object") throw epistemeError(502, "KNOWLEDGE_INVALID_RESPONSE", locale);
   return result;
