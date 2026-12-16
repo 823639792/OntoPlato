@@ -23,7 +23,7 @@ import type { PlatformShownPage } from "./PlatformLayout.vue";
 import { appDeclarations } from "./partition";
 import { catalogPartition, type NativeLayout } from "./native-layouts";
 import type { PlatformBrand } from "@ontomato/platform-shell";
-import { isPanelApplication } from "@ontomato/contracts/platform-identity";
+import { agentOpenAddress, allowsStandalone, isPanelApplication } from "@ontomato/contracts/platform-identity";
 import { platformRoutes } from "@ontomato/platform-shell/routes";
 import { builtinApplicationForPath, panelEntryApplication, resetApplicationCatalog, useApplicationCatalog } from "./catalog";
 import { ApiRequestError, nodeApiRequest } from "@ontomato/platform-core";
@@ -71,6 +71,7 @@ const shortcutReadError = ref<string | null>(null);
 /** The agents the conversation application offers the reader; the rail names those the defaults or favorites list. */
 const railAgents = ref<RailAgent[]>([]);
 const agentsReadError = ref<string | null>(null);
+let agentsReadSeq = 0;
 
 async function readShortcuts() {
   const readSeq = favoritesSaveSeq;
@@ -97,30 +98,45 @@ async function readShortcuts() {
 const conversationApplicationId = computed(() =>
   host.access.canEnter(platformRoutes.chat.path) ? appAt(declarations.value, platformRoutes.chat.path)?.id ?? null : null);
 async function readAgents() {
+  const seq = ++agentsReadSeq;
   const applicationId = conversationApplicationId.value;
   if (!applicationId) {
     railAgents.value = [];
+    agentsReadError.value = null;
     return;
   }
   try {
     const agents = await readConversationAgents(applicationId);
-    railAgents.value = agents.filter(agent => agent.enabled).map(agent => ({ id: agent.id, name: agent.name, icon: agent.icon }));
+    if (seq !== agentsReadSeq) return;
+    railAgents.value = agents.filter(agent => agent.enabled).map(agent => {
+      // Where the agent opens and whether it may open standalone follow its own application, as everywhere else.
+      const application = catalog.mergedApplications.value.find(app => app.id === agent.applicationId) ?? null;
+      return {
+        id: agent.id,
+        name: agent.name,
+        icon: agent.icon,
+        ...(application && allowsStandalone(application)
+          ? { standaloneAddress: agentOpenAddress({ id: agent.id, applicationId: agent.applicationId }, application) }
+          : {}),
+      };
+    });
     agentsReadError.value = null;
   } catch (error) {
+    if (seq !== agentsReadSeq) return;
     console.error(error);
     agentsReadError.value = (error instanceof Error ? error.message : String(error)).trim();
   }
 }
 
 /**
- * The reader dragged their own favorites of one kind into a new order; the whole list is written back. A drag builds on
- * the order the rail shows, so a second drag before the first is saved keeps the first one.
+ * Writes the reader's whole favorites list after a rail edit. A later edit builds on the optimistic list of the one
+ * before it, so a second drag, pin or unpin before the first save returns does not lose the first change.
  */
-async function reorderRailFavorites(kind: HomeItemRef["kind"], ids: string[]) {
+async function writeRailFavorites(next: HomeItemRef[]) {
   const seq = ++favoritesSaveSeq;
-  favorites.value = reorderFavorites(favorites.value ?? confirmedFavorites, kind, ids);
+  favorites.value = next;
   try {
-    const saved = await saveFavorites(favorites.value);
+    const saved = await saveFavorites(next);
     if (seq !== favoritesSaveSeq) return;
     confirmedFavorites = saved;
     favorites.value = saved;
@@ -131,6 +147,27 @@ async function reorderRailFavorites(kind: HomeItemRef["kind"], ids: string[]) {
     const reason = (error instanceof Error ? error.message : String(error)).trim();
     ElMessage.error(reason || t("platform.dataUnreachable"));
   }
+}
+
+/** The reader dragged their own favorites of one kind into a new order. */
+async function reorderRailFavorites(kind: HomeItemRef["kind"], ids: string[]) {
+  await writeRailFavorites(reorderFavorites(favorites.value ?? confirmedFavorites, kind, ids));
+}
+
+const sameFavorite = (left: HomeItemRef, right: HomeItemRef) => left.kind === right.kind && left.id === right.id;
+
+/** Pins a temporary row by appending it to the same favorites the home and the application gallery show. */
+async function pinRailFavorite(item: HomeItemRef) {
+  const current = favorites.value ?? confirmedFavorites;
+  if (current.some(existing => sameFavorite(existing, item))) return;
+  await writeRailFavorites([...current, item]);
+}
+
+/** Unpins a personal row by removing it from the same favorites; the row becomes temporary while it is still open. */
+async function unpinRailFavorite(item: HomeItemRef) {
+  const current = favorites.value ?? confirmedFavorites;
+  if (!current.some(existing => sameFavorite(existing, item))) return;
+  await writeRailFavorites(current.filter(existing => !sameFavorite(existing, item)));
 }
 
 const shortcutReadFailure = computed(() => {
@@ -183,6 +220,25 @@ const partition = computed(() => catalogPartition(catalog.mergedApplications.val
 
 const declarations = computed<PlatformAppDeclaration[]>(() =>
   appDeclarations(host.navigation.value, host.access, partition.value, (key) => t(key)),
+);
+/**
+ * Single shell-level reload for every server-supplied resource whose payload depends on the active UI locale
+ * (navigation catalog, cached application entry tables, and rail agents). Home shortcuts hold ID references only.
+ */
+function refreshLocalizedShellData() {
+  const tasks: Promise<unknown>[] = [catalog.refreshLoaded()];
+  if (railVisible.value) {
+    tasks.push(readAgents());
+  }
+  return Promise.all(tasks);
+}
+watch(
+  () => host.preferences.locale.value,
+  (next, previous) => {
+    if (previous !== undefined && next !== previous) {
+      void refreshLocalizedShellData();
+    }
+  },
 );
 watch([railVisible, conversationApplicationId], ([visible]) => {
   if (visible) void readAgents();
@@ -270,6 +326,8 @@ const labels = computed(() => ({
   signOut: t("platform.signOut"),
   opensInNewTab: t("platform.openInNewTab"),
   openStandalone: t("platform.openStandalone"),
+  pinToRail: t("platform.pinToRail"),
+  unpinFromRail: t("platform.unpinFromRail"),
   pages: t("platform.pages"),
   save: t("platform.save"),
   discard: t("platform.discard"),
@@ -439,6 +497,8 @@ const blocked = computed(() => {
     @select-app="selectRailApp"
     @rail-visible="railVisible = $event"
     @reorder-favorites="reorderRailFavorites"
+    @pin-favorite="pinRailFavorite"
+    @unpin-favorite="unpinRailFavorite"
   >
     <template v-if="$slots['application-identity']" #application-identity="scope">
       <slot name="application-identity" v-bind="scope" />

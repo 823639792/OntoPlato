@@ -1,11 +1,12 @@
+import type { AgentHostAgent } from "./agent-host";
 import { z } from "zod";
-import { applicationMetadataSchema } from "./application-metadata";
+import { applicationCategorySchema, applicationMetadataSchema } from "./application-metadata";
 import { applicationEntryRootsChangedSchema } from "./entry-dependencies";
 import { applicationMenuEntrySchema, panelApplicationEntryUseSchema } from "./product-panels";
 
 const names = applicationMetadataSchema.shape.names;
 const sequence = z.string().regex(/^[0-9]+$/).refine((value) => BigInt(value) <= 9223372036854775807n);
-const categories = z.enum(["business", "build", "admin"]);
+const categories = applicationCategorySchema;
 /**
  * Where an application sits in the rail: the platform's navigation (`top`), only through the domain's defaults or a
  * reader's favorites (`shortcuts`), the builders, ontology and operations (`apps`), or settings above the account
@@ -59,6 +60,35 @@ export function applicationRootPath(applicationId: string): string {
 
 export function isPanelApplication(app: Pick<CatalogApplication, "entry">): boolean {
   return app.entry.renderer === "panels";
+}
+
+/** Whether an application is opened at its platform entry (`applicationRootPath`): panel applications and connected ones. */
+export function opensAtApplicationRoot(app: Pick<CatalogApplication, "kind" | "entry">): boolean {
+  return app.kind === "connected" || isPanelApplication(app);
+}
+
+/**
+ * The address that opens an application, wherever a page leads to it: an external application's launcher, the platform
+ * entry of one opened there, or the application's declared home.
+ */
+export function applicationOpenAddress(app: Pick<CatalogApplication, "id" | "kind" | "entry">): string {
+  if (app.entry.path.startsWith("/__external/") || app.kind === "link") return app.entry.path;
+  if (opensAtApplicationRoot(app)) return applicationRootPath(app.id);
+  return app.entry.home ?? app.entry.path;
+}
+
+/**
+ * The address that opens an agent, wherever a page leads to it: the agent platform's conversation with that agent,
+ * or the application the agent belongs to. Agents without a resolvable application (system-level agents) keep their
+ * own conversation.
+ */
+export function agentOpenAddress(
+  agent: Pick<AgentHostAgent, "id" | "applicationId">,
+  application: Pick<CatalogApplication, "id" | "kind" | "entry"> | null | undefined,
+): string {
+  const agentChat = `/agents/chat?agentId=${encodeURIComponent(agent.id)}`;
+  if (agent.applicationId === "agents") return agentChat;
+  return application ? applicationOpenAddress(application) : agentChat;
 }
 
 export function isPlatformCatalogApplication(app: Pick<CatalogApplication, "kind" | "entry">): boolean {

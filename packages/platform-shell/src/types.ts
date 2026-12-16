@@ -16,6 +16,8 @@ export interface PlatformApp {
    * other personal rows of its section, and those beyond the first five fold under "More".
    */
   personal?: boolean;
+  /** The row is this tab's temporary row for something open that is not on the rail. */
+  temporary?: boolean;
   /**
    * An external application's fixed address; it opens in a new tab and is never the current application.
    */
@@ -114,6 +116,10 @@ export interface PlatformShellLabels {
   opensInNewTab?: string;
   /** Accessible name and tooltip of the expanded-rail button that opens an application in a standalone tab. */
   openStandalone?: string;
+  /** Accessible name and tooltip of the button that pins a temporary row into the reader's favorites. */
+  pinToRail?: string;
+  /** Accessible name and tooltip of the button that unpins a personal row and removes its favorite. */
+  unpinFromRail?: string;
   /** The application panel's navigation landmark. */
   pages: string;
   /** The page header's own actions: shown only for a page that hands over a draft. */

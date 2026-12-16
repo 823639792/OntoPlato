@@ -31,20 +31,22 @@ export function partitionOf(): readonly AppPartition[] {
   return [
     {
       id: "browser",
-      labelKey: "platform.objectBrowser",
+      label: "Object browser",
       icon: "objects",
       category: "business",
       prefix: "/browser",
+      openAddress: "/browser",
       sections: [
-        { key: "browser:pages", titleKey: "platform.objectBrowser", paths: ["/ontology/playground", "/browser/data"] },
+        { key: "browser:pages", titleKey: "nav.dataBrowser", paths: ["/ontology/playground", "/browser/data"] },
       ],
     },
     {
       id: "ontology",
-      labelKey: "platform.ontologyManager",
+      label: "Ontology manager",
       icon: "ontology",
       category: "build",
       prefix: "/ontology",
+      openAddress: "/ontology",
       sections: [
         { key: "ontology:model", titleKey: "nav.groupOntology", paths: ["/ontology/objects"] },
         { key: "ontology:knowledge", titleKey: "nav.groupKnowledge", paths: ["/ontology/knowledge"] },
