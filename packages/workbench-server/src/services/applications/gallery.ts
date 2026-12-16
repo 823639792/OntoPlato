@@ -1,6 +1,6 @@
 import type { PanelRecord } from "@ontomato/contracts/panel-projection";
 import { AGENT_DEFINITION, APPLICATION } from "@ontomato/contracts/platform-object-types";
-import { applicationRootPath, isPanelApplication } from "@ontomato/contracts/platform-identity";
+import { applicationOpenAddress } from "@ontomato/contracts/platform-identity";
 import { localizedApplicationText } from "@ontomato/contracts/application-metadata";
 import { resolveLocale, tForLocale } from "../../i18n";
 import type { AssistantCredentials } from "../../platform/agent-runtime/runtime";
@@ -64,11 +64,7 @@ function prepareApplicationGalleryRead(
         if (queryText && !`${label}\n${description ?? ""}`.toLocaleLowerCase().includes(queryText)) {
           return undefined;
         }
-        const openPath = app.entry.path.startsWith("/__external/") || app.kind === "link"
-          ? app.entry.path
-          : isPanelApplication(app) || app.kind === "connected"
-            ? applicationRootPath(app.id)
-            : (app.entry.home ?? app.entry.path);
+        const openPath = applicationOpenAddress(app);
         return {
           primaryKey: app.id,
           className: APPLICATION,
