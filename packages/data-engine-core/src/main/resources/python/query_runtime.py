@@ -14,17 +14,22 @@ parameters = json.loads(Path("parameters.json").read_text(encoding="utf-8")) if 
 identity = json.loads(Path("identity.json").read_text(encoding="utf-8")) if Path("identity.json").exists() else {}
 
 
-def _call(path, body):
+def _request(path, body, **options):
     headers = {"Accept-Language": os.environ.get("ONTOMATO_LANGUAGE", "en")}
     if _token:
         headers["tk"] = _token
     for _name, _header in (("ONTOMATO_SESSION_ID", "X-Ontomato-Session-Id"), ("ONTOMATO_RUN_ID", "X-Ontomato-Run-Id"), ("ONTOMATO_CORRELATION_ID", "X-Correlation-Id")):
         if os.environ.get(_name):
             headers[_header] = os.environ[_name]
-    response = requests.post(_target + path, json=body, headers=headers, timeout=120, allow_redirects=False)
-    if not response.ok:
+    response = requests.post(_target + path, json=body, headers=headers, timeout=120,
+                             allow_redirects=False, **options)
+    if not 200 <= response.status_code < 300:
         raise RuntimeError("Ontology request failed (%s): %s" % (response.status_code, response.text))
-    result = response.json()
+    return response
+
+
+def _call(path, body):
+    result = _request(path, body).json()
     if result.get("error") or result.get("success") is False:
         raise RuntimeError(str(result.get("error") or result.get("message")))
     return result
@@ -478,6 +483,37 @@ def deleteEdge(relationName, sourceClassName, sourceObjId, targetClassName, targ
     """
     return write_operation("deleteEdge", relationName=relationName, sourceClassName=sourceClassName,
                            sourceObjId=sourceObjId, targetClassName=targetClassName, targetObjId=targetObjId)
+
+
+class VectorFileTooLarge(RuntimeError):
+    """The selected attachment cannot fit in the current execution."""
+
+
+def readVectorFile(className, attrName, objectId, fileId) -> bytes:
+    """Read one attached original as bytes under this execution's row and detail permissions.
+
+    Args:
+        className: Class owning the object.
+        attrName: Enabled vector attribute on the object.
+        objectId: Object primary key.
+        fileId: Last segment of the selected attachment path, including its stored suffix.
+            Do not pass a URL or directory. Select the attachment explicitly even for a single file.
+    """
+    import resource
+
+    body = dict(className=className, attrName=attrName, objectId=objectId, fileId=fileId)
+    with _request("/ontology/query/vector-attachment", body, stream=True) as response:
+        size = int(response.headers["X-Ontomato-File-Bytes"])
+        limit = resource.getrlimit(resource.RLIMIT_AS)[0]
+        if limit != resource.RLIM_INFINITY and size > limit:
+            raise VectorFileTooLarge("This attachment exceeds the memory available for this execution.")
+        try:
+            data = response.raw.read(size, decode_content=True)
+        except MemoryError as error:
+            raise VectorFileTooLarge("This attachment exceeds the memory available for this execution.") from error
+        if len(data) != size:
+            raise RuntimeError("Incomplete attachment response")
+        return data
 
 
 def appendVector(className, attrName, objectId, text, fileBase64=None, fileName="document.txt"):

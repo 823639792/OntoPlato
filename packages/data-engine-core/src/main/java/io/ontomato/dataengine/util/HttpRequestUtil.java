@@ -311,6 +311,10 @@ public class HttpRequestUtil {
         return normalized;
     }
 
+    public static String vectorResourceUrl(DataRagConfig config, String path) {
+        return config.getCardBaseUrl() + "/vectorResource/resource/" + path;
+    }
+
     private static JSONObject formatVectorEntry(JSONObject row, DataRagConfig dataRagConfig, Map<String, String> vectorPathNames) {
 		String rawPath = row.getString("path");
 		String name = VectorResource.normalizeName(row.getString("name"));
@@ -322,7 +326,7 @@ public class HttpRequestUtil {
 		} else {
 			row.remove("name");
 		}
-		row.put("path", dataRagConfig.getCardBaseUrl() + "/vectorResource/resource/" + rawPath);
+		row.put("path", vectorResourceUrl(dataRagConfig, rawPath));
 		return row;
     }
 

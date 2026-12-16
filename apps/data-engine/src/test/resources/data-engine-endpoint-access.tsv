@@ -363,6 +363,7 @@ POST /ontology/query/metrics/search	login-or-service-token	handler-owned
 POST /ontology/query/outputs	login-or-service-token	handler-owned
 POST /ontology/query/outputs/{id}/cancel	login-or-service-token	handler-owned
 POST /ontology/query/schema	login-or-service-token	handler-owned
+POST /ontology/query/vector-attachment	login-or-service-token	python-execution-grant:read/write/trial+DETAIL+row+current-scope-attachment
 POST /ontology/retrieval-callers	login-or-service-token	service-token
 POST /ontology/retrieval-callers/{id}/close-scope	login-or-service-token	service-token
 POST /ontology/retrievals/skill-runs	login-or-service-token	handler-owned

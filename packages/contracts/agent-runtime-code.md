@@ -75,8 +75,8 @@ non-root worker UID; otherwise fail closed. Kill escaped descendants by owned UI
 as well as process group. UID allocations survive restart and are not recycled
 in this batch. Native developer mode explicitly skips UID isolation and logs that
 fact; Darwin/Windows retain their existing reduced resource-limit behavior.
-No namespace/cgroup/egress implementation is introduced. Unix-readable OS files
-and container-reachable network remain accessible under the approved boundary.
+Production Python workers run in an isolated namespace. Ontology callbacks use
+the local relay. External HTTP traffic goes through the sandbox egress proxy.
 
 Limits retain per-process CPU/address space, per-UID process count, per-file
 size, wall time and output collection size. They are not aggregate memory/CPU or
@@ -107,8 +107,17 @@ print(json.dumps({"answer": rows}, ensure_ascii=False))
 [Function files](function-package.md) are mounted together and Java starts
 `main.py`. The helper's `query(dsl)` takes one nonempty DSL object and returns
 the rows from the single result table. It queries `POST /ontology/query/execute-dsl`
-using the current execution credential. Read Functions receive query and
-distinct-value permissions with delegation disabled.
+using the current execution credential. Read Functions receive query,
+distinct-value and attachment read permissions with delegation disabled.
+
+`readVectorFile` uses `POST /ontology/query/vector-attachment` through that
+relay. It requires a Python read or write execution grant, including Action
+trials. The body contains `className`, `attrName`, `objectId` and `fileId`.
+Java checks row visibility, detail access and current attachment ownership.
+The response is binary. `X-Ontomato-File-Bytes` declares the original length
+across the relay so the helper can check the execution memory limit before
+reading it. Browser sessions and generic exploration or generation tokens
+cannot use this callback.
 
 Final execution starts with a fresh query-status marker and authorized queries;
 it does not inherit exploration outputs/completeness. Preserve zero-row partial
