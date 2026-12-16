@@ -1,4 +1,5 @@
 {
+  "category": "build",
   "entry": {
     "path": "/applications/app-datagov-workbench",
     "renderer": "panels"
@@ -12,7 +13,7 @@
       "zh-CN": "在当前域管理数据源、证据、本体工作稿及发布。",
       "en": "Govern data sources, evidence, ontology drafts and releases in the current domain."
     },
-    "icon": "app-window",
+    "icon": "governance",
     "groups": []
   },
   "panelUses": [
