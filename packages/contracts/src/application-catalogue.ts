@@ -28,6 +28,7 @@ const summary = applicationMetadataSchema.pick({ names: true, descriptions: true
   id: productCurrentIdParamsSchema.shape.id,
   source: z.enum(["builtin", "domain"]),
   canMaintain: z.boolean(),
+  managed: z.boolean().optional(),
   myPermissionLabel: z.string().optional(),
   canEditEntries: z.boolean(),
   canCopy: z.boolean(),
@@ -59,6 +60,7 @@ export const applicationCatalogueRecordSchema = summary
   }).partial())
   .extend(applicationMetadataSchema.shape)
   .extend({
+    managedReason: z.string().min(1).optional(),
     canReadPolicies: z.boolean().optional(),
     domainPolicyId: z.string().min(1).optional(),
   })
