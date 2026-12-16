@@ -28,8 +28,8 @@ export const DEFAULT_LOCALE = 'zh-CN'
 export const LOCALES = [
   {
     code: 'zh-CN',
-    label: '简体中文',
-    englishLabel: 'Simplified Chinese',
+    label: '简体',
+    englishLabel: 'Simplified',
     htmlLang: 'zh-CN',
     antd: 'zh_CN',
     dayjs: 'zh-cn',
@@ -37,8 +37,8 @@ export const LOCALES = [
   },
   {
     code: 'zh-TW',
-    label: '繁體中文',
-    englishLabel: 'Traditional Chinese',
+    label: '繁体',
+    englishLabel: 'Traditional',
     htmlLang: 'zh-Hant-TW',
     antd: 'zh_TW',
     dayjs: 'zh-tw',
