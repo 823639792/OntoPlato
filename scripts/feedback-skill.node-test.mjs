@@ -65,6 +65,7 @@ test("submitFeedback sends an anonymous CloudEvent with SHA-256 claimHash and de
     async (baseUrl) => {
       const receipt = await submitFeedback(
         {
+          reporterName: "Example User",
           situation: "Refreshing a dashboard clears the selected date filter.",
           want: "Keep dashboard filter selections in URL query parameters.",
           why: "Users can refresh without re-filtering and share filtered views.",
@@ -100,6 +101,7 @@ test("submitFeedback sends an anonymous CloudEvent with SHA-256 claimHash and de
       assert.equal(submitReq.body.specversion, "1.0");
       assert.equal(submitReq.body.id, receipt.feedbackId);
       assert.equal(submitReq.body.type, "ontoplato.feedback.submitted");
+      assert.equal(submitReq.body.data.reporterName, "Example User");
       assert.equal(submitReq.body.data.productVersion, "5.0.0-ci12345");
       assert.equal(
         submitReq.body.data.claimHash,
@@ -129,9 +131,9 @@ test("submitFeedback rejects missing fields and surfaces HTTP errors clearly", a
               want: "B",
               why: "C",
               productVersion: "5.0.0-test",
-              endpoint: `${baseUrl}/events`,
+              reporterName: null,
             },
-            { env: {} },
+            { env: { ONTOMATO_FEEDBACK_ENDPOINT: `${baseUrl}/events` } },
           ),
         /Feedback submission rejected \(HTTP 403\): Blocked by sandbox egress policy/,
       );
@@ -156,6 +158,7 @@ test("built bilingual submit.mjs CLI scripts accept @file payloads and print rec
   fs.writeFileSync(
     payloadFile,
     JSON.stringify({
+      reporterName: null,
       situation: "Exporting a table to CSV produces garbled Chinese headers in Excel.",
       want: "Include a UTF-8 BOM when exporting CSV files.",
       why: "Business users open exported CSV files directly in Excel.",

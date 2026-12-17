@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import crypto from "node:crypto";
 import path from "node:path";
+import fs from "node:fs";
 import { fileURLToPath } from "node:url";
 import { readJsonArgument } from "../shared/json-input.mjs";
 
@@ -46,6 +47,37 @@ export async function detectProductVersion(env = process.env, fetchImpl = fetch)
   }
 }
 
+// Accept only explicit files from the user's attachment directory. Never follow a
+// symlink from inputs into another part of the workspace.
+function readImages(paths) {
+  if (!Array.isArray(paths) || paths.length > 3) {
+    throw new Error("Select at most three images.");
+  }
+  const root = path.join(fs.realpathSync("."), "inputs");
+  let total = 0;
+  return paths.map((file) => {
+    if (typeof file !== "string" || path.isAbsolute(file) || file.split(/[\\/]/u).includes("..")) {
+      throw new Error("Images must be relative paths inside inputs/.");
+    }
+    const full = path.resolve(file);
+    if (!full.startsWith(root + path.sep) || fs.realpathSync(full) !== full) {
+      throw new Error("Only original uploads in inputs/ may be attached.");
+    }
+    const stat = fs.statSync(full);
+    total += stat.size;
+    if (!stat.isFile() || total > 4 * 1024 * 1024) {
+      throw new Error("Select regular files totaling at most 4 MiB.");
+    }
+    const bytes = fs.readFileSync(full);
+    let mime;
+    if (bytes.subarray(0, 8).equals(Buffer.from("89504e470d0a1a0a", "hex"))) mime = "image/png";
+    else if (bytes.subarray(0, 3).equals(Buffer.from("ffd8ff", "hex"))) mime = "image/jpeg";
+    else if (bytes.toString("ascii", 0, 4) === "RIFF" && bytes.toString("ascii", 8, 12) === "WEBP") mime = "image/webp";
+    else throw new Error("Select PNG, JPEG, or WebP images.");
+    return { name: path.basename(file), data: `data:${mime};base64,${bytes.toString("base64")}` };
+  });
+}
+
 export async function submitFeedback(input, { env = process.env, fetchImpl = fetch } = {}) {
   if (!input || typeof input !== "object" || Array.isArray(input)) {
     throw new Error("Feedback payload must be a JSON object with situation, want, and why.");
@@ -55,10 +87,13 @@ export async function submitFeedback(input, { env = process.env, fetchImpl = fet
   const want = requireNonEmptyString(input.want, "want");
   const why = requireNonEmptyString(input.why, "why");
 
-  const rawEndpoint =
-    (typeof input.endpoint === "string" && input.endpoint.trim()) ||
-    env.ONTOMATO_FEEDBACK_ENDPOINT?.trim() ||
-    DEFAULT_FEEDBACK_ENDPOINT;
+  const reporterName = input.reporterName === null ? null : requireNonEmptyString(input.reporterName, "reporterName");
+  if (reporterName && reporterName.length > 100) throw new Error("The reporter name is too long.");
+  const images = readImages(input.images ?? []);
+  const rawEndpoint = env.ONTOMATO_FEEDBACK_ENDPOINT?.trim() || DEFAULT_FEEDBACK_ENDPOINT;
+  if (input.endpoint !== undefined) {
+    throw new Error("Set the feedback endpoint in the environment, not in feedback content.");
+  }
 
   let endpointUrl;
   try {
@@ -91,6 +126,7 @@ export async function submitFeedback(input, { env = process.env, fetchImpl = fet
       why,
       productVersion,
       claimHash,
+      reporterName,
     },
   };
 
@@ -133,13 +169,35 @@ export async function submitFeedback(input, { env = process.env, fetchImpl = fet
   const receiptId = typeof parsed?.id === "string" && parsed.id.trim() ? parsed.id.trim() : feedbackId;
   const receiptStatus = typeof parsed?.status === "string" && parsed.status.trim() ? parsed.status.trim() : "queued";
 
-  return {
+  const claimUrl = new URL("/feedback/claim", endpointUrl.origin);
+  claimUrl.searchParams.set("feedback_id", receiptId);
+  const receipt = {
     feedbackId: receiptId,
+    claimUrl: claimUrl.href,
+    imageCount: 0,
     claimCode,
     siteUrl: endpointUrl.origin,
     productVersion,
     status: receiptStatus,
   };
+  if (images.length) {
+    // Registration has already been accepted. Preserve the receipt even if
+    // sending the images fails so the user can add them without resubmitting.
+    try {
+      const upload = await fetchImpl(new URL("/feedback/images", endpointUrl.origin).href, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ feedbackId: receiptId, claimCode, images }),
+        redirect: "error",
+        signal: AbortSignal.timeout(45000),
+      });
+      if (upload.status !== 200 || (await upload.json()).saved !== true) throw new Error("Upload not confirmed");
+      receipt.imageCount = images.length;
+    } catch {
+      receipt.imageWarning = "Image upload was not confirmed. Claim the existing feedback and check its images before adding missing ones.";
+    }
+  }
+  return receipt;
 }
 
 async function main() {
