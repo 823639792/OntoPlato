@@ -9,6 +9,8 @@ const webRoot = fileURLToPath(new URL(".", import.meta.url));
 export default defineConfig(({ command, mode }) => {
   const env = { ...loadEnv(mode, fileURLToPath(new URL("../../../", import.meta.url)), ""), ...process.env };
   const prefix = env.PUBLIC_BASE_PATH || "";
+  const webPort = Number(env.WEB_PORT) || 5173;
+  const gatewayPort = Number(env.GATEWAY_PORT) || 8080;
   return {
     base: command === "serve" ? `${prefix}/` : "./",
     plugins: workbenchBrowserPlugins({ entryRecovery: entryRecoveryPlugin }),
@@ -22,10 +24,10 @@ export default defineConfig(({ command, mode }) => {
       emptyOutDir: true,
     },
     server: {
-      port: 5173,
+      port: webPort,
       host: "0.0.0.0",
       strictPort: true,
-      hmr: { clientPort: 8080, path: "__hmr/workbench" },
+      hmr: { clientPort: gatewayPort, path: "__hmr/workbench" },
       fs: {
         allow: [searchForWorkspaceRoot(webRoot)],
       },
