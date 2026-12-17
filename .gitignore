@@ -36,3 +36,4 @@ docs/.vitepress/dist/
 
 # Per-session scratch files (probes, screenshots) never belong to the repository
 .codex-tmp/
+.codebuddy/
