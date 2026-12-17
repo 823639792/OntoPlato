@@ -13,7 +13,7 @@ import org.junit.jupiter.api.Test;
 
 class PraxisRuntimeHelperTest {
   @Test
-  void helpersChooseThePraxisAuthHeaderFromTheInjectedCallerCredential() throws Exception {
+  void helpersUseTheServerInjectedPraxisUrlAndLocalCallbackToken() throws Exception {
     Path workspace = Files.createTempDirectory("praxis-runtime-helper");
     try (InputStream helper = getClass().getResourceAsStream("/python/query_runtime.py")) {
       assertNotNull(helper);
@@ -91,7 +91,8 @@ class PraxisRuntimeHelperTest {
         assert calls[0]["method"] == "POST"
         assert calls[0]["url"] == "http://workbench:3000/api/praxis/runs"
         assert calls[0]["headers"]["tk"] == "caller-token"
-        assert calls[0]["headers"]["Authorization"] == "Bearer caller-token"
+        assert "Authorization" not in calls[0]["headers"]
+        assert "X-API-Key" not in calls[0]["headers"]
         assert calls[0]["headers"]["x-ontomato-domain-id"] == "domain-1"
         assert calls[0]["body"]["requester"] == "xg.pangchao"
         assert calls[0]["body"]["assignments"]["s2"] == "xg.pangchao"
@@ -119,19 +120,11 @@ class PraxisRuntimeHelperTest {
         assert calls[10]["body"] == {"message": "answered", "selectedOption": 1}
 
         os.environ.pop("ONTOMATO_CALLER_TK")
-        os.environ["ONTOMATO_CALLER_APIKEY"] = "api-key"
-        q.praxis_list_runs()
-        api_key_headers = calls[-1]["headers"]
-        assert api_key_headers["X-API-Key"] == "api-key"
-        assert "tk" not in api_key_headers
-        assert "Authorization" not in api_key_headers
-
-        os.environ["ONTOMATO_CALLER_TK"] = "caller-token"
         try:
             q.praxis_list_runs()
-            raise AssertionError("conflicting credentials must fail")
+            raise AssertionError("missing caller credential must fail")
         except RuntimeError as error:
-            assert "conflicting caller credentials" in str(error)
+            assert "caller credential" in str(error)
         print("ok")
         """, StandardCharsets.UTF_8);
 

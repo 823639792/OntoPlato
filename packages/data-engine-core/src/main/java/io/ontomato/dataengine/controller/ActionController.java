@@ -1307,7 +1307,7 @@ public class ActionController {
 	 * the HTTP authentication filter, while interactive calls keep using a login token.
 	 */
 	private ActionCallerCredential callerCredential(jakarta.servlet.http.HttpServletRequest request) {
-		if (ApiKeyRequest.current() != null) {
+		if (ApiKeyRequest.from(request) != null) {
 			String header = ssoProps == null || !StringUtils.hasText(ssoProps.getApiKeyHeaderName())
 					? "X-API-Key"
 					: ssoProps.getApiKeyHeaderName();
