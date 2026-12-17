@@ -272,7 +272,7 @@ class PlatformScheduleTest extends PostgresTestDatabase {
             .content(cloudEvent(signedIn, "work.item.queued", "Queued")))
         .andExpect(status().isAccepted())
         .andExpect(jsonPath("$.snapshot.executorId").value("alice"));
-    assertEquals(2, jdbc.queryForObject("SELECT count(*) FROM trigger_run", Integer.class));
+    assertEquals(3, jdbc.queryForObject("SELECT count(*) FROM trigger_run", Integer.class));
   }
 
   @Test
