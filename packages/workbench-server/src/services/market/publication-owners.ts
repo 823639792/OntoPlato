@@ -1,7 +1,9 @@
 import { inspectApplicationPayload } from "../app-builder/application-package";
-import { validateApplicationInputs } from "../app-builder/market-inputs";
+import { validateApplicationInputs, validateApplicationProvides } from "../app-builder/market-inputs";
 import { readCurrentAppSdkRelease } from "../app-builder/sdk";
-import { inspectComponentPackage } from "../component-packages/release";
+import { inspectMarketComponentPackage } from "../component-packages/market-owner";
+import { inspectMarketSkillPackage } from "../skills/market-owner";
+import { inspectJavaPluginPackage } from "./java-plugin-package";
 import { MarketPackageError, type MarketKind, type MarketPackage } from "./manifest";
 
 /** An owner's offline check of its original payload and the market declarations that describe it. */
@@ -14,13 +16,28 @@ const owners: Partial<Record<MarketKind, MarketPublicationOwner>> = {
     async inspectPayload({ manifest, files }) {
       const { manifest: sdk } = await readCurrentAppSdkRelease();
       const application = inspectApplicationPayload(files, sdk);
+      validateApplicationProvides(application, manifest.provides);
       validateApplicationInputs(application, manifest.inputs);
     },
   },
   "component-package": {
-    async inspectPayload({ files }) {
-      const [first, ...rest] = [...files].map(([path, bytes]) => ({ path, bytes: new Uint8Array(bytes) }));
-      await inspectComponentPackage({ mode: "inspect", files: [first, ...rest] });
+    async inspectPayload(pack) {
+      await inspectMarketComponentPackage(pack);
+    },
+  },
+  skill: {
+    inspectPayload(pack) {
+      inspectMarketSkillPackage(pack);
+    },
+  },
+  "identity-plugin": {
+    inspectPayload(pack) {
+      inspectJavaPluginPackage(pack, { checkApiCompatibility: true });
+    },
+  },
+  "data-adapter": {
+    inspectPayload(pack) {
+      inspectJavaPluginPackage(pack, { checkApiCompatibility: true });
     },
   },
 };

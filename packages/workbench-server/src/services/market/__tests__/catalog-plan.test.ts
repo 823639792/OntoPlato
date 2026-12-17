@@ -68,20 +68,32 @@ describe("market catalog dependency plan", () => {
     });
   });
 
-  it("skips archived versions by default and permits an explicit archived version", async () => {
+  it("skips archived dependency versions, omits optional dependencies, and still plans an explicitly selected archived root", async () => {
+    const optionalInput: PackageInput = {
+      ...demand(sharedId),
+      required: false,
+      disableWhenMissing: ["run"],
+    };
     const indexes = [{
       source: "public" as const,
       entries: [
-        entry("public", rootId, [{ inputs: [demand(dependencyId)] }]),
+        entry("public", rootId, [
+          { version: "0.9.0", archived: true, inputs: [demand(dependencyId)] },
+          { version, inputs: [demand(dependencyId), optionalInput] },
+        ]),
         entry("public", dependencyId, [{ version: "2.0.0", archived: true }, { version }]),
+        entry("public", sharedId),
       ],
     }];
     await expect(planMarketCatalog(indexes, request("public"))).resolves.toMatchObject([
-      { id: dependencyId, version }, { id: rootId },
+      { id: dependencyId, version }, { id: rootId, version },
     ]);
     await expect(planMarketCatalog(indexes, {
-      ...request("public"), versions: new Map([[dependencyId, "2.0.0"]]),
-    })).resolves.toMatchObject([{ id: dependencyId, version: "2.0.0" }, { id: rootId }]);
+      ...request("public"),
+      root: { source: "public", id: rootId, version: "0.9.0" },
+    })).resolves.toMatchObject([
+      { id: dependencyId, version }, { id: rootId, version: "0.9.0" },
+    ]);
   });
 
   it("rejects the same coordinate in two indexes even when one occurrence is archived", async () => {
@@ -125,21 +137,39 @@ describe("market catalog dependency plan", () => {
     });
   });
 
-  it("refuses root and dependency selections from a publisher active in both sources", async () => {
+  it("allows the same publisher across sources and refuses only full package IDs active in both sources", async () => {
     const publicRoot = entry("public", rootId, [{ inputs: [demand(dependencyId)] }]);
     const publicDependency = entry("public", dependencyId);
-    const otherPrivateRoot = entry("private", "example:skill:other");
-    const otherPrivateDependency = entry("private", "vendor:skill:other");
+    const otherPrivateSamePublisher = entry("private", "example:skill:other");
+    const otherPrivateDepPublisher = entry("private", "vendor:skill:other");
     const publicIndex = { source: "public" as const, entries: [publicRoot, publicDependency] };
+
+    // Same publisher may maintain distinct public and private packages concurrently.
     await expect(planMarketCatalog([publicIndex, {
-      source: "private", entries: [otherPrivateRoot],
-    }], request("public"))).rejects.toThrow("Publisher example has unarchived versions in both market sources");
+      source: "private", entries: [otherPrivateSamePublisher, otherPrivateDepPublisher],
+    }], request("public"))).resolves.toMatchObject([
+      { id: dependencyId, source: "public", version },
+      { id: rootId, source: "public", version },
+    ]);
+
+    // Same full package ID unarchived in both sources is refused as root or dependency.
     await expect(planMarketCatalog([publicIndex, {
-      source: "private", entries: [otherPrivateDependency],
+      source: "private", entries: [entry("private", rootId, [{ version: "2.0.0" }])],
+    }], request("public"))).rejects.toThrow(`Market package ${rootId} has unarchived versions in both market sources`);
+    await expect(planMarketCatalog([publicIndex, {
+      source: "private", entries: [entry("private", dependencyId, [{ version: "2.0.0" }])],
     }], request("public"))).rejects.toMatchObject({
       code: "MARKET_DEPENDENCY_CONFLICT",
-      message: expect.stringContaining("Publisher vendor has unarchived versions in both market sources"),
-      details: { id: dependencyId, reason: "publisherSourceConflict", publisher: "vendor" },
+      message: expect.stringContaining(`Market package ${dependencyId} has unarchived versions in both market sources`),
+      details: { id: dependencyId, reason: "packageSourceConflict" },
     });
+
+    // Archiving the old source's version of that ID clears the conflict.
+    await expect(planMarketCatalog([publicIndex, {
+      source: "private", entries: [entry("private", rootId, [{ version: "0.9.0", archived: true }])],
+    }], request("public"))).resolves.toMatchObject([
+      { id: dependencyId, source: "public", version },
+      { id: rootId, source: "public", version },
+    ]);
   });
 });

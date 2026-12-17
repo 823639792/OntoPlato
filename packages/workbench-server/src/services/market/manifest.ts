@@ -11,7 +11,6 @@ export const MARKET_PACKAGE_BYTE_LIMIT = 256 * 1024 * 1024;
 
 const slug = "[a-z0-9]+(?:[-_.][a-z0-9]+)*";
 const marketId = marketIdSchema;
-const publisherSchema = z.string().regex(new RegExp(`^${slug}$`, "u"));
 export { marketSourceLevelSchema } from "@ontomato/contracts/market";
 const text = z.string().min(1).refine(value => value.trim() === value && value.length > 0);
 const textList = z.array(text).min(1);
@@ -69,7 +68,7 @@ const releaseFields = {
   platformRange: versionRange,
   title: text,
   description: text,
-  provides: textList,
+  provides: z.array(text),
   inputs,
 };
 const maintainer = z.object({ name: text, contact: text }).strict();
@@ -127,7 +126,6 @@ export const marketIndexSchema = z.object({
   return index;
 });
 
-export const marketPublishersSchema = z.array(publisherSchema);
 export const marketIndexChangesSchema = z.object({
   maintainers: z.array(z.object({ id: marketId, maintainer }).strict()).default([]),
   archive: z.array(marketCoordinateSchema).default([]),
@@ -321,6 +319,49 @@ export function marketManifestEntries(archive: ReadonlyMap<string, Uint8Array>) 
   return [...archive].filter(([path]) => path.split("/").at(-1) === MARKET_MANIFEST_NAME);
 }
 
+/**
+ * Detects whether a set of non-directory archive or upload paths declares a top-level market manifest:
+ * - archive root (`ontoplato-market.json`), or
+ * - single wrapping top-level directory (`<dir>/ontoplato-market.json` when `allowTopLevelDirectory` is enabled
+ *   and every entry resides under `<dir>/`).
+ * Nested resource files such as `assets/ontoplato-market.json` are never treated as market manifests.
+ */
+export function hasTopLevelMarketManifest(
+  entryPaths: Iterable<string>,
+  options: { allowTopLevelDirectory?: boolean } = {},
+): boolean {
+  const allowTopLevelDirectory = options.allowTopLevelDirectory ?? true;
+  const normalized: string[] = [];
+  for (const rawPath of entryPaths) {
+    const cleaned = rawPath.replace(/^\.\/+/u, "").replace(/\/+$/u, "");
+    if (cleaned.length > 0) normalized.push(cleaned);
+  }
+  if (!normalized.length) return false;
+  if (normalized.includes(MARKET_MANIFEST_NAME)) return true;
+  if (!allowTopLevelDirectory) return false;
+  const firstSlash = normalized[0]!.indexOf("/");
+  if (firstSlash <= 0) return false;
+  const prefix = normalized[0]!.slice(0, firstSlash + 1);
+  if (!normalized.every(path => path.startsWith(prefix))) return false;
+  return normalized.includes(`${prefix}${MARKET_MANIFEST_NAME}`);
+}
+
+/** Fast check used by legacy manual ZIP upload entrypoints to detect market-packaged archives. */
+export function hasMarketManifest(
+  bytes: Buffer,
+  options: { allowTopLevelDirectory?: boolean } = {},
+): boolean {
+  try {
+    const paths = new AdmZip(bytes)
+      .getEntries()
+      .filter(entry => !entry.isDirectory)
+      .map(entry => entry.entryName);
+    return hasTopLevelMarketManifest(paths, options);
+  } catch {
+    return false;
+  }
+}
+
 export function createMarketPackage(payload: ReadonlyMap<string, Uint8Array>, declaration: unknown, source: MarketSource,
   prefix = "",
 ): Buffer {
@@ -337,8 +378,13 @@ export function createMarketPackage(payload: ReadonlyMap<string, Uint8Array>, de
   return bytes;
 }
 
-export function readMarketPackage(bytes: Buffer): MarketPackage {
-  const archive = readMarketArchive(bytes);
+export function isMarketBundleArchive(archive: ReadonlyMap<string, Uint8Array>): boolean {
+  return archive.size > 0
+    && marketManifestEntries(archive).length === 0
+    && [...archive.keys()].every(path => /^[^/]+\.zip$/iu.test(path));
+}
+
+export function parseMarketPackageArchive(archive: ReadonlyMap<string, Uint8Array>): MarketPackage {
   const manifests = marketManifestEntries(archive);
   if (manifests.length !== 1) throw new MarketPackageError(`Expected one ${MARKET_MANIFEST_NAME} in the ZIP`);
   const [[path, manifestBytes]] = manifests;
@@ -356,4 +402,8 @@ export function readMarketPackage(bytes: Buffer): MarketPackage {
     throw new MarketPackageError("Market package payload checksum does not match");
   }
   return { manifest, files };
+}
+
+export function readMarketPackage(bytes: Buffer): MarketPackage {
+  return parseMarketPackageArchive(readMarketArchive(bytes));
 }

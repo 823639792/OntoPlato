@@ -334,10 +334,10 @@ export const panelReadParameterSchemas = {
   stagedFiles: panelFilesInputSchema,
   uuid: z.string().uuid(),
   marketSource: marketSourceLevelSchema,
+  marketCatalogSource: z.enum(["all", "public", "private"]),
   marketKind: z.union([z.literal("all"), marketKindSchema]),
   marketPackageId: marketIdSchema,
   marketVersion: z.string().min(1),
-  marketIncludeArchived: z.boolean(),
   productScope: productCatalogQuerySchema.shape.scope.removeDefault(),
   productSort: productCatalogQuerySchema.shape.sort.removeDefault(),
   productTemplate: productPanelCatalogQuerySchema.shape.template.unwrap(),
@@ -428,6 +428,7 @@ export function panelReadInputMatches(parameter: PanelReadParameterId, input: Re
   switch (parameter) {
     case "uuid":
     case "marketSource":
+    case "marketCatalogSource":
     case "marketKind":
     case "marketPackageId":
     case "marketVersion":
@@ -488,7 +489,6 @@ export function panelReadInputMatches(parameter: PanelReadParameterId, input: Re
     case "productTemplate":
     case "productProjectionStandalone":
     case "favoritesOnly":
-    case "marketIncludeArchived":
       return input?.kind === "scalar" && input.type === "boolean";
     case "size":
     case "offset":
@@ -630,6 +630,8 @@ export function validatePanelStagedReads(
       const names = declaration.parameterMode === "fixed" ? Object.keys(declaration.params) : Object.keys(data.params);
       for (const name of names) {
         const source = authoredReadParameterSource(data.params, name, member);
+        const required = declaration.parameterMode === "fixed" && declaration.requiredParams?.includes(name) === true;
+        if (!source && !required) continue;
         const binding = source && "input" in source ? member.inputs?.[source.input] : source;
         const initialType = binding && "output" in binding
           ? projectionOf(binding.output.member)?.outputs[binding.output.name] : undefined;

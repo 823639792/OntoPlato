@@ -9,7 +9,7 @@ import { extractPanelReferenceEdges, extractProjectionReferenceEdges } from "@on
 import type { ProductStorageBatchUpsertItem } from "@ontomato/contracts/java-product-storage";
 import { parseComponentPackageRef, parseComponentReference } from "@ontomato/contracts/component-reference";
 import { APPLICATION, AGENT_DEFINITION, OBJECT_TYPE, PRODUCT_PANEL, PRODUCT_PROJECTION, SDK_COMPONENT } from "@ontomato/contracts/platform-object-types";
-import type { MarketIssue } from "@ontomato/contracts/market";
+import type { MarketInputTarget, MarketInstallation, MarketIssue } from "@ontomato/contracts/market";
 import { transaction } from "../../infrastructure/postgres-transaction";
 import { findCurrentProducts } from "../../infrastructure/product-current";
 import { lockProducts } from "../../infrastructure/product-write-lock";
@@ -22,9 +22,12 @@ import type { AssistantOwner } from "../assistant/store";
 import { assistantName } from "../assistant/labels";
 import { assistantStore } from "../assistant/store";
 import { fromJavaMarketInstallation, javaMarketInstallationSchema, marketDependencyInventory } from "../market/installation-store";
-import type { MarketManifest } from "../market/manifest";
+import { marketKindOf, type MarketManifest, type MarketPackageInput } from "../market/manifest";
 import { marketText } from "../market/text";
-import { marketRequestedInput, type MarketInstallContext, type MarketOwner, type MarketOwnerInputCandidate } from "../market/owners";
+import {
+  marketRequestedInput, type MarketActor, type MarketInstallContext, type MarketOwner, type MarketOwnerInputCandidate,
+} from "../market/owners";
+import { componentPackageDependencyTarget } from "../component-packages/market-owner";
 import { createOntologyModelReadAdapter } from "../ontology-model/model-reads";
 import { PlatformOntologyOwnerReaders } from "../platform-ontology/owners";
 import { decideObjects, readObjectRanges } from "../product-governance/authorization";
@@ -33,11 +36,15 @@ import { applicationCatalogueClient } from "../product-panels/application-catalo
 import { readAuthorComponentCatalogue } from "../product-panels/component-catalogue";
 import { publishCurrentProductChanges, requireOrdinaryProjection, validateApplicationPanelReferences, validateProjectionForSave } from "../product-panels/current";
 import { validateCurrentProductReferences } from "../product-panels/references";
+import { skillDependencyTarget } from "../skills/market-owner";
 import { skillManager } from "../skills/skill-manager";
 import { readSkillView } from "../skills/view";
 import { applyPackageRelocation, inspectApplicationPayload, type InspectedApplicationPackage, type PackageSource } from "./application-package";
 import { verifyApplicationComponentDependencies } from "./component-dependencies";
-import { bindApplicationInputs, validateApplicationInputs } from "./market-inputs";
+import {
+  bindApplicationInputs, findComponentPackageRootProduct, installedApplicationMembers,
+  validateApplicationInputs, validateApplicationProvides,
+} from "./market-inputs";
 import { assertNoForeignResourceOwnership, deleteBuilderRecords } from "./project-service";
 import { appBuilderProjectStore, type OwnedResourceRef } from "./project-store";
 import { readCurrentAppSdkRelease } from "./sdk";
@@ -48,8 +55,108 @@ export function applicationMarketCall(operation: string, appId: string, credenti
     `/internal/platform/applications/${encodeURIComponent(appId)}/market/${operation}`, body, credentials);
 }
 
+export async function readApplicationExportDependencies(
+  appId: string,
+  references: readonly { kind: string; id: string }[],
+  draft: boolean,
+  credentials: AssistantCredentials,
+): Promise<MarketInstallation[]> {
+  if (!references.length) return [];
+  const raw = await applicationMarketCall("export-dependencies", appId, credentials, { references, draft });
+  return z.array(javaMarketInstallationSchema).parse(raw).map(fromJavaMarketInstallation);
+}
+
 export function installedApplicationId(products: readonly { kind: string; id: string; ownership: string }[]) {
   return products.find(product => product.kind === "APPLICATION" && product.ownership === "installed")?.id;
+}
+
+export function applicationDependencyTarget(installation: MarketInstallation): MarketInputTarget {
+  return {
+    id: installation.id,
+    scope: installation.scope,
+    installationId: installation.instanceId,
+  };
+}
+
+async function resolveInstalledPackageCandidates(
+  marketActor: MarketActor,
+  packageInputs: readonly MarketPackageInput[],
+  preloaded?: {
+    components?: ReadonlyMap<string, { label: string; packageName?: string }>;
+  },
+): Promise<{
+  candidates: Map<string, readonly MarketOwnerInputCandidate[]>;
+  inventory: readonly MarketInstallation[];
+}> {
+  const candidates = new Map<string, readonly MarketOwnerInputCandidate[]>();
+  if (!packageInputs.length) {
+    return { candidates, inventory: [] };
+  }
+  const actor = requireDomain({ actor: marketActor });
+  const inventory = await marketDependencyInventory(marketActor.credentials);
+  const needsComponents = packageInputs.some(input => marketKindOf(input.id) === "component-package");
+  const components = needsComponents
+    ? (preloaded?.components ?? await readAuthorComponentCatalogue(actor, marketActor.credentials))
+    : new Map<string, { label: string; packageName?: string }>();
+  const componentPackages = new Set(
+    [...components.values()].flatMap(entry => entry.packageName ? [entry.packageName] : []),
+  );
+  const needsSkills = packageInputs.some(input => marketKindOf(input.id) === "skill");
+  const visibleSkills = needsSkills
+    ? new Set((await readSkillView(actor.domainId, marketActor.credentials)).registry.getSkills().map(entry => entry.skill.name))
+    : undefined;
+
+  for (const input of packageInputs) {
+    const family = marketKindOf(input.id);
+    const choices: MarketOwnerInputCandidate[] = [];
+    for (const record of inventory.filter(record => record.id === input.id)) {
+      if (family === "component-package") {
+        const root = findComponentPackageRootProduct(record.products);
+        if (!root || !componentPackages.has(root.id)) continue;
+        const provides = [...new Set(record.products
+          .filter(product => product.ownership === "installed" && product.kind === "COMPONENT" && components.has(product.id))
+          .flatMap(product => {
+            const ref = parseComponentReference(product.id);
+            return [
+              product.id,
+              ...(product.sourceId ? [product.sourceId] : []),
+              ...(ref.source === "domain-package" || ref.source === "platform-package"
+                ? [ref.declarationId, ref.memberName]
+                : []),
+            ];
+          }))];
+        const scopeLabel = marketText(marketActor.credentials.locale, record.scope.kind);
+        choices.push({
+          label: `${parseComponentPackageRef(root.id).name} (${scopeLabel})`,
+          target: componentPackageDependencyTarget(record),
+          package: { id: record.id, version: record.version, provides },
+        });
+      } else if (family === "skill" && record.scope.kind === "domain") {
+        const skillProduct = record.products.find(product => product.ownership === "installed" && product.kind === "SKILL");
+        if (!skillProduct || !visibleSkills?.has(skillProduct.id)) continue;
+        const provides = [...new Set([skillProduct.id, ...(skillProduct.sourceId ? [skillProduct.sourceId] : [])])];
+        choices.push({
+          label: record.title ?? skillProduct.id,
+          target: skillDependencyTarget(record),
+          package: { id: record.id, version: record.version, provides },
+        });
+      } else if (family === "application" && record.scope.kind === "domain") {
+        const id = installedApplicationId(record.products)!;
+        const application = await applicationCatalogueClient(marketActor.credentials).record(id).catch(error => {
+          if (error instanceof HttpError && (error.status === 403 || error.status === 404)) return null;
+          throw error;
+        });
+        if (!application) continue;
+        choices.push({
+          label: application.names[marketActor.credentials.locale ?? "en"] ?? Object.values(application.names)[0] ?? id,
+          target: applicationDependencyTarget(record),
+          package: { id: record.id, version: record.version, provides: installedApplicationMembers(record.products) },
+        });
+      }
+    }
+    candidates.set(input.key, choices);
+  }
+  return { candidates, inventory };
 }
 
 function requireDomain(context: Pick<MarketInstallContext, "actor">): AssistantOwner {
@@ -59,9 +166,15 @@ function requireDomain(context: Pick<MarketInstallContext, "actor">): AssistantO
   return { userId: context.actor.userId, domainId: context.actor.scope.domainId };
 }
 
+interface PreparedApplicationInstall {
+  pack: InspectedApplicationPackage;
+  installations: ReadonlyMap<string, MarketInstallation>;
+}
+
 async function inspect(context: MarketInstallContext) {
   const { manifest: sdk } = await readCurrentAppSdkRelease();
   const pack = inspectApplicationPayload(context.package.files, sdk, context.actor.credentials.locale);
+  validateApplicationProvides(pack, context.package.manifest.provides);
   validateApplicationInputs(pack, context.package.manifest.inputs);
   for (const projection of pack.source.projections) requireOrdinaryProjection(projection.input);
   return pack;
@@ -180,56 +293,39 @@ function definitionChanges(products: readonly { kind: string; id: string }[]) {
 
 export const applicationMarketOwner: MarketOwner = {
   recording: "transactional",
+  dependencyTarget: applicationDependencyTarget,
+
+  async installedPackageCandidates(marketActor, inputs) {
+    return (await resolveInstalledPackageCandidates(marketActor, inputs)).candidates;
+  },
 
   async preflight(context) {
     const actor = requireDomain(context);
     const prepared = await inspect(context);
-    const packageInputs = context.package.manifest.inputs.filter(input => input.type === "package");
-    const inventory = packageInputs.length ? await marketDependencyInventory(context.actor.credentials) : [];
+    const packageInputs = context.package.manifest.inputs.filter(
+      (input): input is MarketPackageInput => input.type === "package",
+    );
     const componentInputs = context.package.manifest.inputs.some(input =>
-      input.type === "package" && input.id.includes(":component-package:") ||
-      input.type === "site" && ["COMPONENT", "COMPONENT_PACKAGE"].includes(input.inputType));
+      (input.type === "package" && marketKindOf(input.id) === "component-package")
+      || (input.type === "site" && ["COMPONENT", "COMPONENT_PACKAGE"].includes(input.inputType)));
     const components = componentInputs ? await readAuthorComponentCatalogue(actor, context.actor.credentials) : new Map();
     const componentPackages = new Set([...components.values()].flatMap(entry => entry.packageName ? [entry.packageName] : []));
-    const candidates = new Map<string, readonly MarketOwnerInputCandidate[]>();
+    const { candidates: packageCandidates, inventory } = await resolveInstalledPackageCandidates(
+      context.actor,
+      packageInputs,
+      { components },
+    );
+    const candidates = new Map<string, readonly MarketOwnerInputCandidate[]>(packageCandidates);
     for (const input of context.package.manifest.inputs) {
-      if (input.type === "site") {
-        const options = input.inputType === "COMPONENT" ? [...components].map(([id, entry]) => ({ id, label: entry.label }))
-          : input.inputType === "COMPONENT_PACKAGE" ? [...componentPackages].map(id => ({ id, label: parseComponentPackageRef(id).name }))
-          : await nativeChoices(input, context, actor);
-        candidates.set(input.key, options.map(({ id, label, ...availability }) => {
-          const deployment = input.inputType === "COMPONENT_PACKAGE" && parseComponentPackageRef(id).scope === "platform" ||
-            input.inputType === "COMPONENT" && parseComponentReference(id).source === "platform-package";
-          return { label, ...availability, target: { id, scope: deployment ? { kind: "deployment" } : context.actor.scope } };
-        }));
-      } else {
-        const family = input.id.split(":")[1];
-        const choices: MarketOwnerInputCandidate[] = [];
-        for (const record of inventory.filter(record => record.id === input.id)) {
-          if (family === "component-package") {
-            const root = record.products.find(product => product.kind === "COMPONENT_PACKAGE");
-            if (!root || !componentPackages.has(root.id)) continue;
-            const provides = record.products.filter(product => product.kind === "COMPONENT" && components.has(product.id))
-              .flatMap(product => {
-                const ref = parseComponentReference(product.id);
-                return ref.source === "domain-package" || ref.source === "platform-package"
-                  ? [product.id, ref.memberName] : [product.id];
-              });
-            choices.push({ label: parseComponentPackageRef(root.id).name, target: { id: root.id, scope: record.scope, installationId: record.instanceId },
-              package: { id: record.id, version: record.version, provides } });
-          } else if (family === "application" && record.scope.kind === "domain") {
-            const id = installedApplicationId(record.products)!;
-            const application = await applicationCatalogueClient(context.actor.credentials).record(id).catch(error => {
-              if (error instanceof HttpError && (error.status === 403 || error.status === 404)) return null;
-              throw error;
-            });
-            if (!application) continue;
-            choices.push({ label: application.names[context.actor.credentials.locale ?? "en"] ?? Object.values(application.names)[0] ?? id, target: { id, scope: record.scope, installationId: record.instanceId },
-              package: { id: record.id, version: record.version, provides: application.panelUses.map(entry => entry.id) } });
-          }
-        }
-        candidates.set(input.key, choices);
-      }
+      if (input.type !== "site") continue;
+      const options = input.inputType === "COMPONENT" ? [...components].map(([id, entry]) => ({ id, label: entry.label }))
+        : input.inputType === "COMPONENT_PACKAGE" ? [...componentPackages].map(id => ({ id, label: parseComponentPackageRef(id).name }))
+        : await nativeChoices(input, context, actor);
+      candidates.set(input.key, options.map(({ id, label, ...availability }) => {
+        const deployment = input.inputType === "COMPONENT_PACKAGE" && parseComponentPackageRef(id).scope === "platform" ||
+          input.inputType === "COMPONENT" && parseComponentReference(id).source === "platform-package";
+        return { label, ...availability, target: { id, scope: deployment ? { kind: "deployment" } : context.actor.scope } };
+      }));
     }
     const issues: MarketIssue[] = [];
     if (context.previous) {
@@ -241,14 +337,24 @@ export const applicationMarketOwner: MarketOwner = {
       if (removed.size) issues.push(...await useIssues(context.actor.credentials,
         installedApplicationId(context.previous.products)!, context.previous.products, removed));
     }
-    return { prepared, candidates, issues, impacts: [] };
+    const preparedInstall: PreparedApplicationInstall = {
+      pack: prepared,
+      installations: new Map(inventory.map(record => [record.instanceId, record])),
+    };
+    return { prepared: preparedInstall, candidates, issues, impacts: [] };
   },
 
   async installOrReplace(command) {
     const actor = requireDomain(command);
     const { credentials } = command.actor;
-    const pack = command.prepared as InspectedApplicationPackage;
-    const deps = new Map([...command.dependencies].map(([key, record]) => [key, record.products[0].id]));
+    const { pack, installations } = command.prepared as PreparedApplicationInstall;
+    const deps = new Map(command.dependencies);
+    for (const input of command.package.manifest.inputs) {
+      if (input.type !== "package" || deps.has(input.key)) continue;
+      const installationId = command.installation.inputs[input.key]?.installationId;
+      const installed = installationId ? installations.get(installationId) : undefined;
+      if (installed) deps.set(input.key, installed);
+    }
     const files = bindApplicationInputs(pack, command.package.manifest.inputs, command.installation.inputs, deps);
     const source = parseApplicationSource(files, credentials.locale);
     if (source.kind !== "panel-app") throw new HttpError(400, "Missing application source", "MARKET_PACKAGE_INVALID");

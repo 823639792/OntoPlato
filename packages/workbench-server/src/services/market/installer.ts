@@ -22,8 +22,11 @@ interface PlannedPackage {
 }
 
 function sameTarget(a: MarketInputTarget, b: MarketInputTarget): boolean {
-  return a.id === b.id && a.installationId === b.installationId && a.scope.kind === b.scope.kind &&
+  const sameScope = a.scope.kind === b.scope.kind &&
     (a.scope.kind !== "domain" || (b.scope.kind === "domain" && a.scope.domainId === b.scope.domainId));
+  if (!sameScope) return false;
+  if (a.installationId && b.installationId) return a.installationId === b.installationId;
+  return a.id === b.id && a.installationId === b.installationId;
 }
 
 function inputIssue(input: MarketPackage["manifest"]["inputs"][number], code: string, message: string): MarketIssue {
@@ -56,7 +59,7 @@ export class MarketInstaller {
     acquisition: MarketAcquisition): Promise<MarketApplyResponse> {
     const plan = await this.plan(actor, request, packages);
     if (plan.some(item => item.step.issues.length)) {
-      throw new HttpError(409, "Resolve market preflight issues before applying the packages", "MARKET_PREFLIGHT_BLOCKED",
+      throw new HttpError(409, marketText(actor.credentials.locale, "applyPreflightBlocked"), "MARKET_PREFLIGHT_BLOCKED",
         { plan: plan.map(item => item.step) });
     }
     const completed: MarketInstallReceipt[] = [];
@@ -76,7 +79,13 @@ export class MarketInstaller {
         if (input.planned) {
           const dependency = installed.get(input.planned.id)!;
           dependencies.set(input.key, dependency);
-          inputs.push([input.key, { ...details, id: dependency.id, scope: dependency.scope, installationId: dependency.instanceId }]);
+          const dependencyOwner = this.owners.get(marketKindOf(dependency.id));
+          const target = dependencyOwner?.dependencyTarget?.(dependency) ?? {
+            id: dependency.id,
+            scope: dependency.scope,
+            installationId: dependency.instanceId,
+          };
+          inputs.push([input.key, { ...target, ...details }]);
         }
       }
       const installation = {
@@ -86,13 +95,13 @@ export class MarketInstaller {
       };
       let ownerApplied = false;
       try {
-        const { restartRequired, ...facts } = await owner.installOrReplace({ ...context, prepared, installation, dependencies });
+        const { restartRequired, guidance, ...facts } = await owner.installOrReplace({ ...context, prepared, installation, dependencies });
         ownerApplied = true;
         const record = { ...installation, ...facts };
         const saved = owner.recording === "transactional" ? record :
           await this.storage.save(actor.credentials, record, context.previous !== undefined);
         installed.set(id, saved);
-        completed.push({ installation: saved, restartRequired });
+        completed.push({ installation: saved, restartRequired, ...(guidance && { guidance }) });
       } catch (cause) {
         throw new MarketApplyFailure(completed, step.artifact, ownerApplied, cause);
       }
@@ -109,10 +118,10 @@ export class MarketInstaller {
     const { owner, context } = await this.uninstallContext(actor, instanceId);
     const check = await owner.preflightUninstall(context);
     if (check.issues.length) {
-      throw new HttpError(409, "Resolve market uninstall preflight issues before removing the package",
+      throw new HttpError(409, marketText(actor.credentials.locale, "uninstallPreflightBlocked"),
         "MARKET_PREFLIGHT_BLOCKED", { installation: context.installation, ...check });
     }
-    const { restartRequired } = await owner.uninstall(context);
+    const { restartRequired, guidance } = await owner.uninstall(context);
     if (owner.recording === "after-owner") {
       try {
         await this.storage.delete(actor.credentials, instanceId);
@@ -121,7 +130,7 @@ export class MarketInstaller {
         throw new MarketApplyFailure([], { id, version }, true, cause);
       }
     }
-    return { instanceId, restartRequired };
+    return { instanceId, restartRequired, ...(guidance && { guidance }) };
   }
 
   private async uninstallContext(actor: MarketActor, instanceId: string): Promise<{
@@ -147,12 +156,24 @@ export class MarketInstaller {
     }
     const available = packages.map(item => item.manifest);
     const drafts = new Map<MarketPackage, PlannedPackage>();
+    let scopedInstallations: readonly MarketInstallation[] | undefined;
+    const findSingleInstancePrevious = async (packageFile: MarketPackage): Promise<MarketInstallation | undefined> => {
+      if (packageFile === root && previous) return previous;
+      if (packageFile.manifest.kind === "application") return undefined;
+      scopedInstallations ??= (await this.storage.list(actor.credentials))?.installations ?? [];
+      const existing = scopedInstallations.find(item => item.id === packageFile.manifest.id);
+      if (existing && existing.version === packageFile.manifest.version
+          && existing.checksum !== packageFile.manifest.checksum) {
+        throw new HttpError(409, marketText(locale, "upgradeMismatch"), "MARKET_UPGRADE_MISMATCH");
+      }
+      return existing;
+    };
     const graph = await resolveMarketDependencies(root, packages, actor.scope.kind, this.platformVersion(), async packageFile => {
       let draft = drafts.get(packageFile);
       if (!draft) {
         draft = await this.preflightPackage({
           actor, package: packageFile, available,
-          previous: packageFile === root ? previous : undefined,
+          previous: await findSingleInstancePrevious(packageFile),
           choices: request.choices?.[packageFile.manifest.id] ?? {},
         });
         drafts.set(packageFile, draft);

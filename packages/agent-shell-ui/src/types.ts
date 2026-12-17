@@ -50,6 +50,7 @@ export interface RegisteredConversation {
   olderError: string | null;
   sendError: PlatformErrorBody | null;
   pendingInput: string | null;
+  pendingInputAnswer?: boolean;
   historyRevision: number;
 }
 
@@ -417,6 +418,11 @@ export interface ShellLabels {
   copy: string;
   copied: string;
   copyFailedManual: string;
+  copyPrompt: string;
+  editPrompt: string;
+  overwriteDraftTitle: string;
+  overwriteDraftMessage: string;
+  overwriteDraftConfirm: string;
   like: string;
   dislike: string;
   feedbackReason: string;
