@@ -4,10 +4,9 @@ Thank you for helping improve OntoPlato. Bug reports with clear reproduction ste
 
 ## Before you start
 
-- **Questions and ideas**: open a thread in [GitHub Discussions](https://github.com/ontomato-ai/OntoPlato/discussions).
-- **Bugs**: open a [GitHub Issue](https://github.com/ontomato-ai/OntoPlato/issues) with the OntoPlato version or commit, reproduction steps, expected vs. actual behavior, and relevant logs.
+- **Questions, bugs, and feature requests**: [open a GitHub issue](https://github.com/ontomato-ai/OntoPlato/issues/new/choose) in English or Chinese. Describe your goal, what happened, and what you expected. For bugs, include reproduction steps and the version if known. Remove personal data, credentials, and private business information from any screenshots.
 - **Security vulnerabilities**: do **not** report them publicly; follow [SECURITY.md](SECURITY.md).
-- **Larger changes** (a new feature, an interface contract change, or an ontology format change): start as a discussion or an issue so the design is aligned before writing code.
+- **Larger changes** (a new feature, an interface contract change, or an ontology format change): open an issue so the design is aligned before writing code.
 
 ## Making a change
 
