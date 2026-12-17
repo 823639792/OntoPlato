@@ -13,7 +13,7 @@ import org.junit.jupiter.api.Test;
 
 class PraxisRuntimeHelperTest {
   @Test
-  void helpersUseTheServerInjectedPraxisUrlAndCallerToken() throws Exception {
+  void helpersChooseThePraxisAuthHeaderFromTheInjectedCallerCredential() throws Exception {
     Path workspace = Files.createTempDirectory("praxis-runtime-helper");
     try (InputStream helper = getClass().getResourceAsStream("/python/query_runtime.py")) {
       assertNotNull(helper);
@@ -21,6 +21,7 @@ class PraxisRuntimeHelperTest {
     }
     Files.writeString(workspace.resolve("helper_test.py"), """
         import json
+        import os
         import sys
         import types
 
@@ -116,6 +117,21 @@ class PraxisRuntimeHelperTest {
         assert calls[9]["body"]["verdict"] == "approve"
         assert calls[10]["url"].endswith("/runs/run-1/work-items/item-1/answer")
         assert calls[10]["body"] == {"message": "answered", "selectedOption": 1}
+
+        os.environ.pop("ONTOMATO_CALLER_TK")
+        os.environ["ONTOMATO_CALLER_APIKEY"] = "api-key"
+        q.praxis_list_runs()
+        api_key_headers = calls[-1]["headers"]
+        assert api_key_headers["X-API-Key"] == "api-key"
+        assert "tk" not in api_key_headers
+        assert "Authorization" not in api_key_headers
+
+        os.environ["ONTOMATO_CALLER_TK"] = "caller-token"
+        try:
+            q.praxis_list_runs()
+            raise AssertionError("conflicting credentials must fail")
+        except RuntimeError as error:
+            assert "conflicting caller credentials" in str(error)
         print("ok")
         """, StandardCharsets.UTF_8);
 

@@ -5,7 +5,7 @@
 
 ## 身份与失败
 
-- 运行时注入 `ONTOMATO_PRAXIS_URL`、当前用户的 `ONTOMATO_CALLER_TK` 和域请求头。
+- 运行时注入 `ONTOMATO_PRAXIS_URL`、域请求头，以及二者之一的调用凭据：交互登录使用 `ONTOMATO_CALLER_TK`，后台 API Key 调用使用 `ONTOMATO_CALLER_APIKEY`。`praxis_*` 脚手架会自动选择对应的 Praxis 认证头。
 - `requester`、`assignedBy`、`decider` 和 Case actor 都来自当前登录人。不要把
   caller token 声明成 Action 参数，也不要冒充其他主体。
 - helper 成功时直接返回 Praxis 的 JSON 对象或数组，没有 `{success, data}` 包装。

@@ -63,8 +63,9 @@ You can use the following tools in the process of generating a write function:
 
 When the Action must start or advance an OntoPlato workflow, use the helpers in `query_runtime`; do not
 hard-code a Praxis host, port, domain header, or caller token. The platform injects
-`ONTOMATO_PRAXIS_URL` and the current signed-in user's `ONTOMATO_CALLER_TK`; both are runtime
-credentials and must never be declared as Action parameters or printed.
+`ONTOMATO_PRAXIS_URL` and one caller credential: `ONTOMATO_CALLER_TK` for an interactive login
+token or `ONTOMATO_CALLER_APIKEY` for a background API key. Both are runtime credentials and must
+never be declared as Action parameters or printed.
 
 ```python
 # ontomato-python:2

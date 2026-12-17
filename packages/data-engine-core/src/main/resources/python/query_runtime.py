@@ -38,16 +38,20 @@ def _call(path, body):
 
 def _praxis_call(method, path, body=None, query=None):
     base = os.environ.get("ONTOMATO_PRAXIS_URL", "").rstrip("/")
-    caller_token = os.environ.get("ONTOMATO_CALLER_TK", "")
+    caller_token = os.environ.get("ONTOMATO_CALLER_TK", "").strip()
+    caller_api_key = os.environ.get("ONTOMATO_CALLER_APIKEY", "").strip()
     if not base:
         raise RuntimeError("Praxis is unavailable: ONTOMATO_PRAXIS_URL is not configured")
-    if not caller_token:
-        raise RuntimeError("Praxis requires a signed-in caller token")
-    headers = {
-        "Accept-Language": os.environ.get("ONTOMATO_LANGUAGE", "en"),
-        "Authorization": "Bearer " + caller_token,
-        "tk": caller_token,
-    }
+    if caller_token and caller_api_key:
+        raise RuntimeError("Praxis received conflicting caller credentials")
+    if not caller_token and not caller_api_key:
+        raise RuntimeError("Praxis requires a caller token or API key")
+    headers = {"Accept-Language": os.environ.get("ONTOMATO_LANGUAGE", "en")}
+    if caller_token:
+        headers["Authorization"] = "Bearer " + caller_token
+        headers["tk"] = caller_token
+    else:
+        headers["X-API-Key"] = caller_api_key
     domain_id = identity.get("domainId")
     if domain_id:
         headers["x-ontomato-domain-id"] = str(domain_id)
