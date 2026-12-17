@@ -121,6 +121,7 @@ export async function submitFeedback(input, { env = process.env, fetchImpl = fet
       productVersion,
       claimHash,
       reporterName,
+      ...(images.length ? { images } : {}),
     },
   };
 
@@ -163,35 +164,17 @@ export async function submitFeedback(input, { env = process.env, fetchImpl = fet
   const receiptId = typeof parsed?.id === "string" && parsed.id.trim() ? parsed.id.trim() : feedbackId;
   const receiptStatus = typeof parsed?.status === "string" && parsed.status.trim() ? parsed.status.trim() : "queued";
 
-  const claimUrl = new URL("/feedback/claim", endpointUrl.origin);
-  claimUrl.searchParams.set("feedback_id", receiptId);
-  const receipt = {
+  const claimUrl = new URL(endpointUrl.origin);
+  claimUrl.hash = "/applications/app-b304e44e-8dbd-4d96-befe-5d3818429a73/mine?feedback_id=" + encodeURIComponent(receiptId);
+  return {
     feedbackId: receiptId,
     claimUrl: claimUrl.href,
-    imageCount: 0,
+    imageCount: images.length,
     claimCode,
     siteUrl: endpointUrl.origin,
     productVersion,
     status: receiptStatus,
   };
-  if (images.length) {
-    // Registration has already been accepted. Preserve the receipt even if
-    // sending the images fails so the user can add them without resubmitting.
-    try {
-      const upload = await fetchImpl(new URL("/feedback/images", endpointUrl.origin).href, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ feedbackId: receiptId, claimCode, images }),
-        redirect: "error",
-        signal: AbortSignal.timeout(45000),
-      });
-      if (upload.status !== 200 || (await upload.json()).saved !== true) throw new Error("Upload not confirmed");
-      receipt.imageCount = images.length;
-    } catch {
-      receipt.imageWarning = "Image upload was not confirmed. Claim the existing feedback and check its images before adding missing ones.";
-    }
-  }
-  return receipt;
 }
 
 async function main() {

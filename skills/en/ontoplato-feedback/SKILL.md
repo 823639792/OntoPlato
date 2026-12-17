@@ -35,7 +35,7 @@ Inline JSON also works. Supply all three descriptions. Set `reporterName` to the
 
 ## Receipt and follow-up
 
-- Report the feedback ID, claim link, one-time claim code and confirmed image count. An accepted request is queued for registration. If the receipt contains `imageWarning`, explain that the upload is unconfirmed. Check the original feedback and add any missing images there. Do not resubmit the whole report.
+- Report the feedback ID, claim link, one-time claim code and submitted image count. The images and text are sent in the same request. An accepted request is queued for registration.
 - Employees open the receipt link, sign in with WeCom, select the feedback domain, check the ID and enter the code in My feedback. They can then track progress and add screenshots.
 - Customers should privately give both the ID and code to their delivery contact and keep the ID for follow-up. Staff submitting for a customer claim the report themselves. Keep codes out of group chats, public issues and tickets.
 - Report failures honestly. Never bypass the sandbox egress policy.
