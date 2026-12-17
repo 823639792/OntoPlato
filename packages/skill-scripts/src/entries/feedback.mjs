@@ -50,11 +50,8 @@ export async function detectProductVersion(env = process.env, fetchImpl = fetch)
 // Accept only explicit files from the user's attachment directory. Never follow a
 // symlink from inputs into another part of the workspace.
 function readImages(paths) {
-  if (!Array.isArray(paths) || paths.length > 3) {
-    throw new Error("Select at most three images.");
-  }
+  if (!Array.isArray(paths)) throw new Error("Expected a list of uploaded images.");
   const root = path.join(fs.realpathSync("."), "inputs");
-  let total = 0;
   return paths.map((file) => {
     if (typeof file !== "string" || path.isAbsolute(file) || file.split(/[\\/]/u).includes("..")) {
       throw new Error("Images must be relative paths inside inputs/.");
@@ -64,16 +61,14 @@ function readImages(paths) {
       throw new Error("Only original uploads in inputs/ may be attached.");
     }
     const stat = fs.statSync(full);
-    total += stat.size;
-    if (!stat.isFile() || total > 4 * 1024 * 1024) {
-      throw new Error("Select regular files totaling at most 4 MiB.");
-    }
+    if (!stat.isFile()) throw new Error("Select an uploaded file.");
     const bytes = fs.readFileSync(full);
     let mime;
     if (bytes.subarray(0, 8).equals(Buffer.from("89504e470d0a1a0a", "hex"))) mime = "image/png";
     else if (bytes.subarray(0, 3).equals(Buffer.from("ffd8ff", "hex"))) mime = "image/jpeg";
     else if (bytes.toString("ascii", 0, 4) === "RIFF" && bytes.toString("ascii", 8, 12) === "WEBP") mime = "image/webp";
-    else throw new Error("Select PNG, JPEG, or WebP images.");
+    else if (["GIF87a", "GIF89a"].includes(bytes.toString("ascii", 0, 6))) mime = "image/gif";
+    else throw new Error("Select PNG, JPEG, GIF, or WebP images.");
     return { name: path.basename(file), data: `data:${mime};base64,${bytes.toString("base64")}` };
   });
 }
@@ -88,7 +83,6 @@ export async function submitFeedback(input, { env = process.env, fetchImpl = fet
   const why = requireNonEmptyString(input.why, "why");
 
   const reporterName = input.reporterName === null ? null : requireNonEmptyString(input.reporterName, "reporterName");
-  if (reporterName && reporterName.length > 100) throw new Error("The reporter name is too long.");
   const images = readImages(input.images ?? []);
   const rawEndpoint = env.ONTOMATO_FEEDBACK_ENDPOINT?.trim() || DEFAULT_FEEDBACK_ENDPOINT;
   if (input.endpoint !== undefined) {

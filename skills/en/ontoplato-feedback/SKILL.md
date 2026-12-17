@@ -9,7 +9,7 @@ description: Submit an OntoPlato issue or suggestion with screenshots selected b
 
 Ask what happened, what the user expected, and how the problem affects their work. Ask employees for their WeCom name. Staff submitting for a customer should use their own name. Customers without a company account can omit their name. Access requires a verified account and a successful claim.
 
-Only attach original images the user explicitly selected from this conversation's uploads in `inputs/`. Accept up to three PNG, JPEG, or WebP files totaling at most 4 MiB. Never scan for other files or include generated outputs, account details, secrets, customer data or query results. Ask the user to redact sensitive information from screenshots first.
+Only attach original images the user explicitly selected from this conversation's uploads in `inputs/`. Use PNG, JPEG, GIF, or WebP images. Never scan for other files or include generated outputs, account details, secrets, customer data or query results. Ask the user to redact sensitive information from screenshots first.
 
 Show the three descriptions, reporter name, product version (detected automatically), and the selected images for confirmation. Wait for explicit consent before sending. If the content or attachments change, confirm the final selection again.
 
