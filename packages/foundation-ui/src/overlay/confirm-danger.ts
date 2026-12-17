@@ -22,6 +22,7 @@ export function confirmDanger(
     // calls `doClose()` without emitting an action, hiding the prompt and leaving its Promise unsettled forever.
     closeOnHashChange: false,
     ...options,
+    confirmButtonType: "danger",
     confirmButtonClass,
     cancelButtonClass,
     autofocus: false,
