@@ -68,3 +68,17 @@ Node 服务读取仓根 `.env`（进程环境变量优先级更高），运行�
 工作树标识：Compose 项目名与数据卷名由产品根的 realpath 派生（`<basename>-dev-<hash8>`），服务和数据卷带有 `dev.stack.root` 和 `dev.stack.product` 标签；不同 worktree 即使目录基名相同也互相隔离。目录移动后可用 `docker volume ls --filter label=dev.stack.product=<name>` 查旧卷；旧卷不会自动迁移或删除，建库初始化脚本（`deploy/initdb.sh`）仅在空卷首次初始化时执行。
 
 端口约定：Node（`3000`）与统一前端（`5173`）固定；PostgreSQL 使用 `POSTGRES_PORT`（默认 `5432`），Java 使用 `.env` 中的 `SERVER_PORT`（默认 `18087`）。`pnpm dev:up` 的浏览器入口为 `http://localhost:8080/`，本体管理器位于 `/#/ontology`。`PUBLIC_BASE_PATH` 会同时为页面与 API 加前缀。Docker 直接以固定版本的 Nginx 基础镜像挂载共用路由模板，本地开发无需构建产品镜像。
+
+## Windows 原生开发（不使用 Docker/WSL）
+
+适用于只能使用 Windows、且开发机不方便安装 Docker 或 WSL 的场景。该入口只面向开发测试：不使用 nsjail、不分配 UID、不做网络隔离，工具和数据库都放在工程目录内，不写系统 PATH、注册表或 Windows 服务。
+
+1. 先执行 `pnpm install`，再准备工程内工具：执行 `pnpm dev:native:setup`。脚本会把 Node 24、pnpm 9、Temurin JDK 21、PortableGit、uv 和 pi 引擎准备到 `.build/tools`，Python 3.10 venv 在 `.build/agent-runtime-venv`，许可证与第三方声明在 `.build/licenses`、`.build/notices`；Maven 由 `mvnw.cmd` 自动下载，缓存放在 `.build/cache`。
+2. 准备 PostgreSQL 18：下载 EDB 的 Windows x64 binaries ZIP，解压到 `.build/tools/postgresql`，或执行 `node scripts/setup-native.mjs --pg-zip <zip路径>`。不注册 Windows 服务，数据目录是 `data/local-dev/pgdata`，监听 `127.0.0.1:55432`（避免与系统 PostgreSQL 的 5432 冲突），由普通 PowerShell 用户执行 `initdb`/`pg_ctl`。
+3. 准备 pgvector：Windows 上没有随附安装包。把可信构建产物 `vector.dll` 放到 `.build/tools/postgresql/lib`，把 `vector.control` 和 `vector--*.sql` 放到 `.build/tools/postgresql/share/extension`。`setup` 只检查，不下载来路不明的 DLL。
+4. 初始化数据库：`setup` 会创建 `ontoplato` 和 `ontoplato_engine`，并在后者执行 `CREATE EXTENSION IF NOT EXISTS vector`。如果扩展缺失，会给出上面的 drop-in 路径提示。
+5. 启动：`pnpm dev:native`。它会依次启动本地 PostgreSQL、Java、agent-runtime、Workbench、Vite 和 Node 网关，浏览器访问 `http://127.0.0.1:8080/`。日志在 `.build/dev-native/logs`，管理员密码位置与 Docker 入口一致（`.secrets/auth.env`）。
+6. 运维子命令：`pnpm dev:native down` 结束进程树并停止本地 PostgreSQL；`node scripts/dev-native.mjs status` 查看记录；`node scripts/dev-native.mjs logs [java|runtime|workbench|web|gateway]` 查看日志；`--skip-runtime` 可跳过运行时启动。
+7. 需要在当前 PowerShell 会话手工运行依赖工具时，执行 `. .\scripts\native-env.ps1`，它只修改当前会话环境。
+
+限制：首版只支持默认 `pi` 引擎；`read/write/edit/bash` 中的 bash 依赖 PortableGit；`data-gov-api`、`sync-engine`、Redis、其他执行引擎、Docker 镜像构建和 Testcontainers 测试不在原生入口范围内。生产环境仍使用 Docker 编排。

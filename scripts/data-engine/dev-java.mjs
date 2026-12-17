@@ -139,12 +139,15 @@ export function startDevJava(
     "-B",
     "-ntp",
     "-DskipTests",
+    "-Dmaven.test.skip=true",
     "-pl",
     relative(app.repoRoot, appDir),
     "-am",
     ...profiles.map((profile) => `-P${profile}`),
-    "spring-boot:run",
+    // Passed as a real argument rather than through MAVEN_OPTS so a checkout path with spaces stays intact.
+    ...(env.MAVEN_REPO_LOCAL ? [`-Dmaven.repo.local=${env.MAVEN_REPO_LOCAL}`] : []),
     `-Dspring-boot.run.additional-classpath-elements=${join(appDir, ".dev", "conf")}`,
+    "spring-boot:run",
     ...userArgs,
   ];
   const invocation = mavenInvocation(wrapper, args);

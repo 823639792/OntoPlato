@@ -5,8 +5,9 @@ import { javaBuiltinApplications, prepareBuiltinPanels } from "./workbench/built
 
 /** Use the selected workspace's members and the same validation as the image stager. */
 export async function prepareDevelopmentPanels(root) {
+  // Windows resolves pnpm.cmd through cmd.exe; without a shell execFile reports ENOENT.
   const members = JSON.parse(execFileSync("pnpm", ["-r", "list", "--depth", "-1", "--json"], {
-    cwd: root, encoding: "utf8", maxBuffer: 16 * 1024 * 1024,
+    cwd: root, encoding: "utf8", maxBuffer: 16 * 1024 * 1024, shell: process.platform === "win32",
   })).map(project => ({ name: project.name, absolute: project.path }));
   const server = members.find(member => member.name === "@ontomato/workbench-server");
   if (!server) throw new Error("The selected workspace has no workbench server");

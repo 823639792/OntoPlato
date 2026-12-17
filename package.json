@@ -15,6 +15,8 @@
     "dev:status": "node scripts/dev-stack.mjs . status",
     "dev:logs": "node scripts/dev-stack.mjs . logs",
     "dev:agent-runtime": "node scripts/dev-command.mjs runtime",
+    "dev:native": "node scripts/dev-native.mjs",
+    "dev:native:setup": "node scripts/setup-native.mjs",
     "dev:praxis": "pnpm --filter @ontomato/praxis start",
     "typecheck": "pnpm -r --if-present typecheck && pnpm --filter @ontomato/workbench typecheck:web",
     "test": "node scripts/ci-node-tests.mjs all --workers=2",
