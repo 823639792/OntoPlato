@@ -56,6 +56,7 @@ export function createSessionEngineSandboxFactory(store: RuntimeStore, root: str
   };
 }
 
+export { createHostSessionSandboxFactory } from "./sandbox/host";
 export { destroySessionSandbox, openCodeSandbox, openSessionSandbox } from "./sandbox/launch";
 export type {
   CodeSandboxOptions,

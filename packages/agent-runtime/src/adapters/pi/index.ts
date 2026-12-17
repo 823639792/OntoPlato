@@ -1,4 +1,5 @@
 import { access } from "node:fs/promises";
+import { createServer, type AddressInfo, type Socket } from "node:net";
 import { z } from "zod";
 import type {
   RuntimeImage, RuntimeMessage, RuntimeText, RuntimeToolDisplay,
@@ -11,8 +12,9 @@ import {
 } from "../contract";
 import { PiEvents } from "./events";
 import { PiTransport, deferred, type PiBridgeFrame, type PiRpcFrame } from "./transport";
+import { piProgram } from "../../native-paths";
 
-const program = "/usr/local/lib/ontomato-pi/import.mjs";
+const program = piProgram();
 const text = (value: string): RuntimeText => ({ type: "text", text: value });
 
 function notification(message: Extract<RuntimeMessage, { role: "notification" }>) {
@@ -61,6 +63,7 @@ class PiSession implements HarnessSession {
     readonly engineRef: string,
     private readonly process: HarnessProcess,
     private readonly transport: PiTransport,
+    private readonly cleanup?: () => void,
   ) {}
 
   async startTurn(turn: HarnessTurnRequest): Promise<HarnessTurnResult> {
@@ -130,8 +133,12 @@ class PiSession implements HarnessSession {
   }
 
   async close() {
-    this.process.stdin.end();
-    await this.process.exited;
+    try {
+      this.process.stdin.end();
+      await this.process.exited;
+    } finally {
+      this.cleanup?.();
+    }
   }
 
   private ordered(active: ActiveTurn, operation: () => Promise<void>) {
@@ -228,35 +235,106 @@ class PiSession implements HarnessSession {
   }
 }
 
+const BRIDGE_TIMEOUT_MS = 30_000;
+const INIT_TIMEOUT_MS = 30_000;
+
+function withTimeout<T>(operation: Promise<T>, milliseconds: number, message: string) {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(message)), milliseconds);
+    timer.unref();
+    operation.then(
+      (value) => { clearTimeout(timer); resolve(value); },
+      (error) => { clearTimeout(timer); reject(error); },
+    );
+  });
+}
+
+function withAbort<T>(operation: Promise<T>, signal: AbortSignal, message: string) {
+  if (signal.aborted) return Promise.reject(new Error(message));
+  return new Promise<T>((resolve, reject) => {
+    const abort = () => reject(new Error(message));
+    signal.addEventListener("abort", abort, { once: true });
+    operation.then(
+      (value) => { signal.removeEventListener("abort", abort); resolve(value); },
+      (error) => { signal.removeEventListener("abort", abort); reject(error); },
+    );
+  });
+}
+
+async function openBridge() {
+  const server = createServer();
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => resolve());
+  });
+  let connection: Socket | undefined;
+  const accepted = new Promise<Socket>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("PI bridge connection timed out")), BRIDGE_TIMEOUT_MS);
+    timer.unref();
+    server.once("connection", (socket) => {
+      clearTimeout(timer);
+      connection = socket;
+      resolve(socket);
+    });
+    server.once("error", reject);
+  });
+  // The caller may abandon this bridge, for example when spawn throws before accept; keep the
+  // timeout rejection handled so it cannot surface as an unhandled rejection and stop the runtime.
+  accepted.catch(() => {});
+  return {
+    port: (server.address() as AddressInfo).port,
+    accept: () => accepted,
+    close: () => {
+      connection?.destroy();
+      server.close();
+    },
+  };
+}
+
 async function open(request: HarnessOpenRequest): Promise<HarnessSession> {
   request.signal.throwIfAborted();
-  const process = request.sandbox.spawn("/usr/local/bin/node", [program], {});
-  const abort = () => process.kill();
+  const bridge = process.platform === "win32" ? await openBridge() : undefined;
+  let processHandle: HarnessProcess;
+  try {
+    processHandle = request.sandbox.spawn(
+      "/usr/local/bin/node",
+      [program],
+      bridge ? { ONTOMATO_PI_BRIDGE_PORT: String(bridge.port) } : {},
+    );
+  } catch (error) {
+    bridge?.close();
+    throw error;
+  }
+  const abort = () => processHandle.kill();
   request.signal.addEventListener("abort", abort, { once: true });
   let session: PiSession | undefined;
-  const transport = new PiTransport(
-    process, process.channel,
-    frame => session?.onRpc(frame),
-    frame => {
-      if (!session) throw new Error("PI bridge request before open");
-      session.onFrame(frame);
-    },
-  );
   try {
+    const channel = bridge
+      ? await withAbort(bridge.accept(), request.signal, "PI session open aborted")
+      : processHandle.channel;
+    const transport = new PiTransport(
+      processHandle, channel,
+      frame => session?.onRpc(frame),
+      frame => {
+        if (!session) throw new Error("PI bridge request before open");
+        session.onFrame(frame);
+      },
+    );
     const { engineRef, previousContext, directories, model, prompt, tools, engineTools } = request;
     transport.send({
       type: "init",
       data: { engineRef, previousContext, directories, model, prompt, tools: sortToolDeclarations(tools), engineTools },
     });
-    const reply = await transport.rpc("get_state");
+    const reply = await withTimeout(transport.rpc("get_state"), INIT_TIMEOUT_MS, "PI engine did not answer get_state");
     if (!reply.success) throw new Error(reply.error);
     const state = z.object({ sessionId: z.string(), sessionFile: z.string() }).parse(reply.data);
     if (engineRef !== null && state.sessionId !== engineRef) throw new Error("PI returned a different session ID");
-    session = new PiSession(state.sessionId, process, transport);
+    session = new PiSession(state.sessionId, processHandle, transport, () => bridge?.close());
     return session;
   } catch (error) {
-    process.kill();
-    await process.exited;
+    processHandle.kill();
+    await processHandle.exited.catch(() => {});
+    bridge?.close();
     throw error;
   } finally {
     request.signal.removeEventListener("abort", abort);

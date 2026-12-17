@@ -5,7 +5,6 @@ import {
   type SpawnOptions,
 } from "node:child_process";
 import {
-  chmod,
   chown,
   lstat,
   mkdir,
@@ -23,6 +22,7 @@ import {
   codeExecutionVirtualAddressSpaceBytes,
   type CodeLimits,
 } from "@ontomato/contracts/agent-runtime-code";
+import { chmodBestEffort } from "./native-paths";
 
 export interface WorkerPolicy {
   development: boolean;
@@ -72,7 +72,7 @@ async function ownTree(directory: string, uid: number) {
   } else if (!stat.isFile())
     throw new Error("Worker workspace contains a non-regular file");
   await chown(directory, uid, uid);
-  await chmod(directory, stat.isDirectory() ? 0o700 : 0o600);
+  await chmodBestEffort(directory, stat.isDirectory() ? 0o700 : 0o600);
 }
 export async function workerIdentity(policy: WorkerPolicy, workspace: string) {
   assertWorkerPolicy(policy);
@@ -90,7 +90,7 @@ export async function workerIdentity(policy: WorkerPolicy, workspace: string) {
     uid,
     release: async () => {
       await chown(workspace, 0, 0);
-      await chmod(workspace, 0o700);
+      await chmodBestEffort(workspace, 0o700);
     },
   };
 }
@@ -114,7 +114,7 @@ export async function workerAssets(
       await writeFile(to, await readFile(from), { mode: 0o600 });
     else throw new Error("Provider asset must be a regular file");
     if (!policy.development) await chown(to, 0, uid!);
-    await chmod(to, stat.isDirectory() ? 0o550 : 0o440);
+    await chmodBestEffort(to, stat.isDirectory() ? 0o550 : 0o440);
   }
   await copy(source, destination);
 }
@@ -122,7 +122,7 @@ export async function removeWorkerFiles(directory: string) {
   async function writable(file: string) {
     const stat = await lstat(file);
     if (stat.isSymbolicLink()) return;
-    await chmod(file, stat.isDirectory() ? 0o700 : 0o600);
+    await chmodBestEffort(file, stat.isDirectory() ? 0o700 : 0o600);
     if (stat.isDirectory())
       for (const name of await readdir(file))
         await writable(path.join(file, name));

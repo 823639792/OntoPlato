@@ -26,6 +26,7 @@ import { egressEnvironment } from "./egress";
 import { openSkillCallback } from "./skill-callback";
 import { removeWorkerFiles } from "./worker";
 import { historyHandoff } from "./history-handoff";
+import { toGitBashPath } from "./native-paths";
 
 export interface SessionEngineEgressBinding {
   readonly caBundlePath: string;
@@ -193,16 +194,20 @@ export class SessionEngines {
           previousContext: imports ? history : null,
           sandbox: {
             spawn(command, args, env) {
+              const nativePaths = process.platform === "win32";
+              const joinPath = (...parts: string[]) => nativePaths ? path.join(...parts) : path.posix.join(...parts);
               const child = processSpace.spawn(command, args, {
                 ...env,
-                BASH_ENV: path.posix.join(directories.state, bashEnvironmentFile),
+                BASH_ENV: nativePaths
+                  ? toGitBashPath(path.join(directories.state, bashEnvironmentFile))
+                  : path.posix.join(directories.state, bashEnvironmentFile),
                 ONTOMATO_SKILL_SCENARIO: "platform",
                 ONTOMATO_SESSION_ID: id,
                 ONTOMATO_LANGUAGE: request.language,
                 ONTOMATO_WORKSPACE: directories.workspace,
-                ONTOMATO_SOURCE_DIR: path.posix.join(directories.workspace, "work"),
-                ONTOMATO_OUTPUT_DIR: path.posix.join(directories.workspace, "outputs"),
-                PYTHONPATH: directories.skills.map(skill => path.posix.join(skill.directory, "python")).join(":"),
+                ONTOMATO_SOURCE_DIR: joinPath(directories.workspace, "work"),
+                ONTOMATO_OUTPUT_DIR: joinPath(directories.workspace, "outputs"),
+                PYTHONPATH: directories.skills.map(skill => joinPath(skill.directory, "python")).join(path.delimiter),
                 ONTOMATO_ASSISTANT_SESSION_ID: id,
                 ONTOMATO_AGENT_COMMAND_URL: callbackUrl + "/commands",
                 ...businessCallbackEnvironment(callbackUrl, token),

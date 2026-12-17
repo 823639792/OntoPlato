@@ -679,8 +679,14 @@ async def main() -> None:
     print(json.dumps({"control": control.getsockname()[1], "data": data.getsockname()[1]}), flush=True)
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
-    for received in (signal.SIGTERM, signal.SIGINT):
-        loop.add_signal_handler(received, stop.set)
+    try:
+        for received in (signal.SIGTERM, signal.SIGINT):
+            loop.add_signal_handler(received, stop.set)
+    except NotImplementedError:
+        # Windows' Proactor loop does not implement signal handlers; the parent process still
+        # terminates the gateway, but a console Ctrl-C should also drain the servers gracefully.
+        for received in (signal.SIGTERM, signal.SIGINT):
+            signal.signal(received, lambda *_args: loop.call_soon_threadsafe(stop.set))
     await stop.wait()
     for server in servers:
         await server.shutdown()

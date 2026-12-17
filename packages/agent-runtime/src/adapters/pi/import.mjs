@@ -1,5 +1,5 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { Socket } from "node:net";
+import { connect, Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -12,7 +12,17 @@ export const {
   createReadToolDefinition, createWriteToolDefinition,
 } = await import(sdk.href);
 
-export const bridge = new Socket({ fd: 3, readable: true, writable: true });
+// Windows has no inherited fd 3, so the host passes an explicit loopback port instead.
+const bridgePort = Number(process.env.ONTOMATO_PI_BRIDGE_PORT);
+export const bridge = Number.isInteger(bridgePort) && bridgePort > 0
+  ? connect(bridgePort, "127.0.0.1")
+  : new Socket({ fd: 3, readable: true, writable: true });
+bridge.on("error", error => {
+  process.stderr.write(`PI bridge error: ${error.message}\n`);
+  // The bridge carries the whole control channel; without it every request would wait forever.
+  // Fail fast so the host observes the exit instead of hanging on replies that cannot arrive.
+  process.exit(1);
+});
 const pending = new Map();
 let nextId = 0;
 let receiveInit;

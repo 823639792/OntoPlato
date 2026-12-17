@@ -1,5 +1,4 @@
 import {
-  chmod,
   lstat,
   mkdir,
   mkdtemp,
@@ -20,6 +19,7 @@ import {
 } from "@ontomato/contracts/agent-runtime-skills";
 import type { RuntimeRegisteredSkill } from "@ontomato/contracts/agent-runtime";
 import { RuntimeStore, canonical, digest } from "./store";
+import { chmodBestEffort } from "./native-paths";
 import { RuntimeError } from "./errors";
 
 export interface RuntimeHost {
@@ -134,10 +134,12 @@ export class SkillRegistry {
       try {
         await rename(temp, directory);
       } catch (e) {
-        if (
-          !["EEXIST", "ENOTEMPTY"].includes((e as { code?: string }).code ?? "")
-        )
-          throw e;
+        // POSIX reports EEXIST/ENOTEMPTY when the digest directory is already
+        // installed; Windows reports EPERM/EACCES for the same replacement.
+        const code = (e as { code?: string }).code ?? "";
+        if (!["EEXIST", "ENOTEMPTY", "EPERM", "EACCES"].includes(code)) throw e;
+        const existing = await lstat(directory).catch(() => null);
+        if (!existing?.isDirectory()) throw e;
       }
     } finally {
       await rm(temp, { recursive: true, force: true });
@@ -185,8 +187,8 @@ async function makeSkillReadable(directory: string): Promise<void> {
   for (const entry of await readdir(directory, { withFileTypes: true })) {
     const file = path.join(directory, entry.name);
     if (entry.isDirectory()) await makeSkillReadable(file);
-    else if (entry.isFile()) await chmod(file, 0o444);
+    else if (entry.isFile()) await chmodBestEffort(file, 0o444);
     else throw new Error(`Unexpected file in published skill: ${file}`);
   }
-  await chmod(directory, 0o755);
+  await chmodBestEffort(directory, 0o755);
 }

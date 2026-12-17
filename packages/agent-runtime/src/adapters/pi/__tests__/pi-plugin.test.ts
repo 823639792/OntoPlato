@@ -515,7 +515,8 @@ describe("PI 1.4.0 RPC plugin", () => {
     await session.close();
   });
 
-  it("stops native bash during execution and leaves it without a result", async () => {
+  // Windows has no POSIX job control, so the native bash cancellation path is only covered on POSIX hosts.
+  it.skipIf(process.platform === "win32")("stops native bash during execution and leaves it without a result", async () => {
     await configure(() => ({
       status: "tool", name: "bash", id: "call_bash",
       args: { command: "sleep 60 & echo $!; wait" },

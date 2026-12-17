@@ -1,7 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import {
-  chmod,
   link,
   mkdir,
   open,
@@ -13,6 +12,7 @@ import {
   stat,
 } from "node:fs/promises";
 import path from "node:path";
+import { chmodBestEffort } from "./native-paths";
 import type { RuntimeFileMetadata } from "@ontomato/contracts/agent-runtime-artifacts";
 
 /** The media type of a workspace file, judged by its name. */
@@ -64,7 +64,7 @@ export class ArtifactFiles {
   /** Link the immutable blob into a session workspace without copying its bytes. */
   async link(metadata: RuntimeFileMetadata, destination: string) {
     const source = this.blob(metadata.sha256);
-    await chmod(source, 0o444);
+    await chmodBestEffort(source, 0o444);
     const expected = await stat(source);
     try {
       await link(source, destination);

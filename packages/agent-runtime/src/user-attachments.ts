@@ -1,5 +1,5 @@
 import { constants } from "node:fs";
-import { chmod, lstat, open, writeFile } from "node:fs/promises";
+import { lstat, open, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { RuntimeImage, RuntimeMessage, RuntimeText } from "@ontomato/contracts/agent-runtime-messages";
 import {
@@ -9,6 +9,7 @@ import {
 } from "@ontomato/contracts/user-attachments";
 import { RuntimeError } from "./errors";
 import { mediaType } from "./files";
+import { chmodBestEffort } from "./native-paths";
 import { hostOwnedDirectory, isHostOwnedDirectory } from "./session-file";
 
 const invalidName = () => new RuntimeError(400, "INVALID_ATTACHMENT_NAME", "Expected a relative file name without '..'");
@@ -38,12 +39,12 @@ export async function writeUserAttachment(workspace: string, rawName: string, by
     const stored = numbered(name, index);
     const file = path.join(directory, stored);
     try {
-      await writeFile(file, bytes, { flag: "wx", mode: 0o444 });
+      await writeFile(file, bytes, { flag: "wx", mode: process.platform === "win32" ? 0o644 : 0o444 });
     } catch (error) {
       if ((error as { code?: string }).code === "EEXIST") continue;
       throw error;
     }
-    await chmod(file, 0o444);
+    await chmodBestEffort(file, 0o444);
     return { path: `${USER_ATTACHMENT_DIRECTORY}/${stored}`, name, size: bytes.length, mediaType: mediaType(stored) };
   }
 }

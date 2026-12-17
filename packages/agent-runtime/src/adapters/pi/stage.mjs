@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { appendFileSync, cpSync, mkdirSync, readdirSync, readFileSync, realpathSync } from "node:fs";
+import { appendFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -13,7 +13,19 @@ const adapterDir = dirname(fileURLToPath(import.meta.url));
 const adapterManifest = JSON.parse(readFileSync(join(adapterDir, "package.json"), "utf8"));
 const expectedVersion = adapterManifest.dependencies["@earendil-works/pi-coding-agent"];
 
-const piRoot = realpathSync(join(adapterDir, "node_modules/@earendil-works/pi-coding-agent"));
+function packageRoot(entry, name) {
+  let current = dirname(entry);
+  while (current !== dirname(current)) {
+    const manifest = join(current, "package.json");
+    if (existsSync(manifest) && JSON.parse(readFileSync(manifest, "utf8")).name === name) {
+      return realpathSync(current);
+    }
+    current = dirname(current);
+  }
+  throw new Error(`Could not locate the package root for ${name}`);
+}
+
+const piRoot = packageRoot(fileURLToPath(import.meta.resolve("@earendil-works/pi-coding-agent")), "@earendil-works/pi-coding-agent");
 const piPackageJson = join(piRoot, "package.json");
 
 mkdirSync(join(targetDir, "node_modules/@earendil-works"), { recursive: true });
