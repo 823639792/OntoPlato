@@ -6,6 +6,12 @@ import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+import {
+  buildOutputsReusable,
+  fingerprintBuildInputs,
+  forgetBuildOutputs,
+  recordBuildOutputs,
+} from "./dev-build-cache.mjs";
 import { runtimeEnvironment, startDockerRuntime, waitForRuntime } from "./dev-runtime.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -13,16 +19,87 @@ const WINDOWS = process.platform === "win32";
 const SKILL_BUILDERS = [
   "packages/skill-scripts/build.mjs",
 ];
+const SKILLS_BUILD_NAME = "skills";
+const SKILLS_BUILD_INPUTS = [
+  "package.json",
+  "pnpm-lock.yaml",
+  "packages/skill-scripts",
+  "packages/contracts",
+  "packages/markdown",
+  "skills",
+];
+const SKILLS_BUILD_OUTPUTS = [
+  "skills/zh/ontoplato-app-builder/scripts/ontomato.mjs",
+  "skills/en/ontoplato-app-builder/scripts/ontomato.mjs",
+  "skills/zh/ontoplato-report/scripts/render.cjs",
+  "skills/en/ontoplato-report/scripts/render.cjs",
+  "skills/en/ontoplato-panel-builder/scripts/current-sdk.mjs",
+];
+const PANELS_BUILD_NAME = "panels";
+const PANELS_BUILD_INPUTS = [
+  "package.json",
+  "pnpm-workspace.yaml",
+  "pnpm-lock.yaml",
+  "apps/workbench/package.json",
+  "packages/agent-shell-ui",
+  "packages/apps-sdk",
+  "packages/builtin-panels",
+  "packages/contracts",
+  "packages/design-tokens",
+  "packages/foundation-ui",
+  "packages/markdown",
+  "packages/panel-runtime",
+  "packages/platform-auth",
+  "packages/platform-core",
+  "packages/data-engine-core/src/main/resources/applications",
+  "skills/en/ontoplato-panel-builder/scripts",
+  "scripts/workbench",
+  "scripts/dev-panels.mjs",
+];
 
-/** Build generated workbench skill bundles before local dev server startup. */
+function panelBuildOutputs(root) {
+  const outputs = ["dist/apps-sdk/current.json", "dist/builtin-panels/index.json"];
+  try {
+    const { version } = JSON.parse(readFileSync(join(root, "dist/apps-sdk/current.json"), "utf8"));
+    if (typeof version === "string" && version) {
+      outputs.push(`dist/apps-sdk/${version}/sdk.json`, `dist/apps-sdk/${version}/components.json`);
+    }
+  } catch {
+    // A missing or unreadable current.json already fails the freshness check.
+  }
+  return outputs;
+}
+
+/** Build generated workbench skill bundles before local dev server startup; true when rebuilt. */
 export function buildWorkbenchSkills(root = ROOT) {
+  const fingerprint = fingerprintBuildInputs(root, SKILLS_BUILD_INPUTS);
+  if (buildOutputsReusable({
+    root, name: SKILLS_BUILD_NAME, fingerprint, outputs: SKILLS_BUILD_OUTPUTS,
+  })) return false;
+  forgetBuildOutputs({ root, name: SKILLS_BUILD_NAME });
   for (const script of SKILL_BUILDERS) {
     execFileSync(process.execPath, [join(root, script)], { cwd: root, stdio: "inherit" });
   }
+  // The build writes generated files under skills/, so record the post-build metadata.
+  recordBuildOutputs({
+    root, name: SKILLS_BUILD_NAME,
+    fingerprint: fingerprintBuildInputs(root, SKILLS_BUILD_INPUTS),
+  });
+  return true;
 }
 
-/** Prepare deployment-owned panels before the server can replace their database collection. */
+/** Fingerprint of every input that can change the generated Apps SDK and built-in panel outputs. */
+export function workbenchPanelsFingerprint(root = ROOT) {
+  return fingerprintBuildInputs(root, PANELS_BUILD_INPUTS);
+}
+
+/** Prepare deployment-owned panels before the server can replace their database collection; true when rebuilt. */
 export function buildWorkbenchPanels(root) {
+  const fingerprint = workbenchPanelsFingerprint(root);
+  if (buildOutputsReusable({
+    root, name: PANELS_BUILD_NAME, fingerprint, outputs: panelBuildOutputs(root),
+  })) return false;
+  forgetBuildOutputs({ root, name: PANELS_BUILD_NAME });
   const require = createRequire(join(root, "apps/workbench/package.json"));
   const product = JSON.parse(readFileSync(join(root, "package.json"), "utf8")).name;
   execFileSync(process.execPath, [join(root, "apps/workbench/node_modules/@ontomato/apps-sdk/build.mjs"),
@@ -32,6 +109,8 @@ export function buildWorkbenchPanels(root) {
   });
   execFileSync(process.execPath, ["--import", pathToFileURL(require.resolve("tsx/esm")).href,
     join(ROOT, "scripts/dev-panels.mjs"), root], { cwd: root, stdio: "inherit" });
+  recordBuildOutputs({ root, name: PANELS_BUILD_NAME, fingerprint });
+  return true;
 }
 
 // Pure: mode + product -> the child's env/tool/args/cwd.
@@ -66,9 +145,9 @@ export function configuration(mode, { root }, inherited = process.env) {
   return { env, tool, args, cwd };
 }
 
-export async function waitForWorkbench(url, timeout = 300_000) {
+export async function waitForWorkbench(url, timeout = 300_000, shouldStop = () => false) {
   const deadline = Date.now() + timeout;
-  while (Date.now() < deadline) {
+  while (!shouldStop() && Date.now() < deadline) {
     try {
       const response = await fetch(new URL("/api/health", url), {
         signal: AbortSignal.timeout(2000),
@@ -79,6 +158,7 @@ export async function waitForWorkbench(url, timeout = 300_000) {
     }
     await new Promise((resolve) => setTimeout(resolve, 500));
   }
+  if (shouldStop()) throw new Error("Workbench startup cancelled");
   throw new Error(`Workbench did not become ready at ${url} within ${timeout / 1000}s`);
 }
 

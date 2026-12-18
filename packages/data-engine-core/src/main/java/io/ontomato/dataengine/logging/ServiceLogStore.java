@@ -12,20 +12,17 @@ import java.time.Instant;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.LongConsumer;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.core.*;
 import org.apache.logging.log4j.core.appender.AbstractAppender;
 import org.apache.logging.log4j.core.appender.AsyncAppender;
-import org.apache.logging.log4j.core.appender.db.ColumnMapping;
 import org.apache.logging.log4j.core.appender.db.jdbc.AbstractConnectionSource;
 import org.apache.logging.log4j.core.appender.db.jdbc.ConnectionSource;
-import org.apache.logging.log4j.core.appender.db.jdbc.JdbcAppender;
 import org.apache.logging.log4j.core.appender.rewrite.RewriteAppender;
 import org.apache.logging.log4j.core.config.AppenderRef;
-import org.apache.logging.log4j.core.config.Configuration;
 import org.apache.logging.log4j.core.config.Property;
 import org.apache.logging.log4j.core.filter.AbstractFilter;
-import org.apache.logging.log4j.core.layout.AbstractStringLayout;
 import org.apache.logging.log4j.message.StringMapMessage;
 import org.springframework.stereotype.Component;
 
@@ -43,7 +40,7 @@ public final class ServiceLogStore {
   private String table;
   private String cleanupTable;
   private AsyncAppender async;
-  private JdbcAppender jdbc;
+  private ServiceJdbcAppender jdbc;
   private AbstractAppender dropped;
   private ScheduledFuture<?> retry;
 
@@ -115,34 +112,91 @@ public final class ServiceLogStore {
     long now = System.currentTimeMillis(), previous = lastWarning.get();
     if (now - previous >= 60000 && lastWarning.compareAndSet(previous, now)) ServiceLogEvents.localWarning(message);
   }
-  static JdbcAppender createJdbcAppender(Configuration configuration, String table, ConnectionSource connectionSource) {
-    var builder = JdbcAppender.newBuilder();
-    builder.setName("ServiceJdbc"); builder.setConfiguration(configuration); builder.setIgnoreExceptions(true);
-    builder.setTableName(table); builder.setBufferSize(POLICY.getIntValue("batchRows"));
-    builder.setImmediateFail(true); builder.setReconnectIntervalMillis(POLICY.getLongValue("reconnectIntervalMs"));
-    builder.setConnectionSource(connectionSource);
-    String[][] columns = {{"id", "id"}, {"time", "time"}, {"level", "level"}, {"module", "module"}, {"instance_id", "instanceId"}, {"correlation_id", "correlationId"}, {"domain_id", "domainId"}, {"user_id", "userId"}, {"run_id", "runId"}, {"session_id", "sessionId"}, {"line", "line"}};
-    // Log4j 2.24.3 drops the appender layout on buffered flush; bind each column from the event instead.
-    builder.setColumnMappings(Arrays.stream(columns).map(pair -> ColumnMapping.newBuilder()
-      .setName(pair[0]).setLayout(new AbstractStringLayout(StandardCharsets.UTF_8) {
-        @Override public String toSerializable(LogEvent event) { return ((StringMapMessage) event.getMessage()).get(pair[1]); }
-      }).setParameter(pair[0].equals("id") ? "?::uuid" : pair[0].equals("time") ? "?::timestamptz" : "?").build()).toArray(ColumnMapping[]::new));
-    return builder.build();
+  private static final List<String> LOG_COLUMNS = List.of("id", "time", "level", "module", "instance_id", "correlation_id", "domain_id", "user_id", "run_id", "session_id", "line");
+  private static final List<String> LOG_FIELDS = List.of("id", "time", "level", "module", "instanceId", "correlationId", "domainId", "userId", "runId", "sessionId", "line");
+
+  /**
+   * Buffered best-effort PostgreSQL sink. A failed batch is dropped and the sink backs off until
+   * the reconnect interval passes: Log4j's stock JDBC appender retries its retained buffer on every
+   * following event, so after one ambiguous commit (timeout after the server committed) its retries
+   * hit the same primary key forever and flood both the service log and PostgreSQL.
+   */
+  static final class ServiceJdbcAppender extends AbstractAppender {
+    private final String table;
+    private final ConnectionSource connectionSource;
+    private final int batchRows;
+    private final long reconnectIntervalMs;
+    private final List<Map<Integer, Object>> buffer = new ArrayList<>();
+    private volatile LongConsumer failureListener = dropped -> {};
+    private long droppedRows;
+    private long resumeAt;
+
+    ServiceJdbcAppender(String table, ConnectionSource connectionSource) {
+      super("ServiceJdbc", null, null, true, Property.EMPTY_ARRAY);
+      this.table = table;
+      this.connectionSource = connectionSource;
+      this.batchRows = POLICY.getIntValue("batchRows");
+      this.reconnectIntervalMs = POLICY.getLongValue("reconnectIntervalMs");
+    }
+
+    void setFailureListener(LongConsumer listener) { failureListener = listener; }
+
+    @Override public void append(LogEvent event) {
+      if (!(event.getMessage() instanceof StringMapMessage message)) return;
+      synchronized (this) {
+        if (System.currentTimeMillis() < resumeAt) { dropped(1); return; }
+        Map<Integer, Object> row = new LinkedHashMap<>();
+        for (int i = 0; i < LOG_FIELDS.size(); i++) row.put(i + 1, message.get(LOG_FIELDS.get(i)));
+        buffer.add(row);
+        if (buffer.size() >= batchRows || event.isEndOfBatch()) flush();
+      }
+    }
+
+    synchronized void flush() {
+      if (buffer.isEmpty()) return;
+      List<Map<Integer, Object>> batch = new ArrayList<>(buffer);
+      buffer.clear();
+      String sql = "insert into " + table + " (" + String.join(",", LOG_COLUMNS) + ") values "
+        + "(?::uuid,?::timestamptz,?,?,?,?,?,?,?,?,?) on conflict (id) do nothing";
+      try (Connection connection = connectionSource.getConnection(); PreparedStatement statement = connection.prepareStatement(sql)) {
+        for (Map<Integer, Object> row : batch) {
+          statement.clearParameters();
+          for (int i = 1; i <= LOG_FIELDS.size(); i++) {
+            Object value = row.get(i);
+            if (value == null) statement.setNull(i, Types.VARCHAR); else statement.setObject(i, value);
+          }
+          statement.addBatch();
+        }
+        statement.executeBatch();
+      } catch (SQLException | RuntimeException error) {
+        resumeAt = System.currentTimeMillis() + reconnectIntervalMs;
+        dropped(batch.size());
+      }
+    }
+
+    private void dropped(long rows) {
+      droppedRows += rows;
+      failureListener.accept(droppedRows);
+    }
+
+    @Override public boolean stop(long timeout, TimeUnit timeUnit) {
+      flush();
+      return super.stop(timeout, timeUnit);
+    }
+  }
+
+  static ServiceJdbcAppender createJdbcAppender(String table, ConnectionSource connectionSource) {
+    return new ServiceJdbcAppender(table, connectionSource);
   }
   private void installSink() {
     LoggerContext context = (LoggerContext) LogManager.getContext(false);
     var configuration = context.getConfiguration();
     if (configuration.getAppender("ServiceEvents") == null) throw new IllegalStateException("Common logging configuration is required");
-    jdbc = createJdbcAppender(configuration, table, new AbstractConnectionSource() {
+    jdbc = createJdbcAppender(table, new AbstractConnectionSource() {
       @Override public Connection getConnection() throws SQLException { return pool.getConnection(); }
       @Override public String toString() { return "Ontology service log connection"; }
     });
-    jdbc.setHandler(new ErrorHandler() {
-      @Override public void error(String message) { failed(); }
-      @Override public void error(String message, Throwable error) { failed(); }
-      @Override public void error(String message, LogEvent event, Throwable error) { failed(); }
-      private void failed() { warn("PG log batch failed; up to " + POLICY.getIntValue("batchRows") + " records may be missing; stdout and file logging continue"); }
-    });
+    jdbc.setFailureListener(total -> warn("PG log sink dropped " + total + " records after failed batches or during backoff; stdout and file logging continue"));
     jdbc.start(); configuration.addAppender(jdbc);
     AtomicLong lost = new AtomicLong();
     dropped = new AbstractAppender("ServiceLogDropped", null, null, true, Property.EMPTY_ARRAY) {

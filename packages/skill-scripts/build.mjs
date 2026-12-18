@@ -157,7 +157,9 @@ function writeOrCheck(targetPath, expectedBuffer, stale) {
     return;
   }
   fs.mkdirSync(path.dirname(targetPath), { recursive: true });
-  fs.writeFileSync(targetPath, buf);
+  if (!fs.existsSync(targetPath) || !fs.readFileSync(targetPath).equals(buf)) {
+    fs.writeFileSync(targetPath, buf);
+  }
 }
 
 function walkFiles(dir, baseDir = dir) {

@@ -28,8 +28,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.sql.DataSource;
 import org.apache.logging.log4j.Level;
+import org.apache.logging.log4j.core.LogEvent;
 import org.apache.logging.log4j.core.appender.db.jdbc.AbstractConnectionSource;
-import org.apache.logging.log4j.core.config.DefaultConfiguration;
 import org.apache.logging.log4j.core.impl.Log4jLogEvent;
 import org.apache.logging.log4j.message.SimpleMessage;
 import org.apache.logging.log4j.message.StringMapMessage;
@@ -51,7 +51,7 @@ class ServiceLogJdbcTest {
   @ValueSource(booleans = {false, true})
   void bufferedWritesBindEveryColumnIncludingMissingContext(boolean endOfBatch) throws Exception {
     RecordingJdbc database = new RecordingJdbc();
-    var appender = ServiceLogStore.createJdbcAppender(new DefaultConfiguration(), "ontology_service_log", database);
+    var appender = ServiceLogStore.createJdbcAppender("ontology_service_log", database);
     int count = endOfBatch ? 2 : ServiceLogFormat.DEFAULTS.getJSONObject("postgres").getIntValue("batchRows");
     List<Map<Integer, Object>> expected = new ArrayList<>();
     appender.start();
@@ -78,6 +78,64 @@ class ServiceLogJdbcTest {
     } finally {
       appender.stop();
     }
+  }
+
+  @Test
+  void stopWithTimeoutFlushesBufferedRows() throws Exception {
+    RecordingJdbc database = new RecordingJdbc();
+    var appender = ServiceLogStore.createJdbcAppender("ontology_service_log", database);
+    long start = 1793232000000L;
+    appender.start();
+    try {
+      appender.append(diagnosticEvent(start, false));
+      assertTrue(database.executedRows.isEmpty());
+      appender.stop(1000, TimeUnit.MILLISECONDS);
+      assertEquals(1, database.executedRows.size());
+    } finally {
+      appender.stop();
+    }
+  }
+
+  @Test
+  void failedBatchIsDroppedSoItsRowsAreNotRetriedForever() throws Exception {
+    RecordingJdbc database = new RecordingJdbc();
+    var appender = ServiceLogStore.createJdbcAppender("ontology_service_log", database);
+    int batchRows = ServiceLogFormat.DEFAULTS.getJSONObject("postgres").getIntValue("batchRows");
+    long start = 1793232000000L;
+    List<Long> droppedTotals = new ArrayList<>();
+    appender.setFailureListener(total -> droppedTotals.add(total));
+    appender.start();
+    try {
+      database.failNextBatch = 1;
+      appender.append(diagnosticEvent(start, true));
+      assertTrue(database.executedRows.isEmpty());
+      assertEquals(List.of(1L), droppedTotals);
+
+      // Rows arriving during backoff are counted as dropped instead of being queued.
+      appender.append(diagnosticEvent(start + 1000, true));
+      assertEquals(List.of(1L, 2L), droppedTotals);
+
+      // Once the reconnect interval passes, the next batch must contain only new rows.
+      ReflectionTestUtils.setField(appender, "resumeAt", 0L);
+      for (int row = 0; row < batchRows; row++) appender.append(diagnosticEvent(start + 60_000 + row, false));
+      assertEquals(batchRows, database.executedRows.size());
+      assertEquals(List.of(1L, 2L), droppedTotals);
+      String failedTime = ServiceLogFormat.time(start);
+      assertTrue(database.executedRows.stream().noneMatch(row -> failedTime.equals(row.get(2))));
+    } finally {
+      appender.stop();
+    }
+  }
+
+  private static LogEvent diagnosticEvent(long timeMillis, boolean endOfBatch) {
+    var context = new SortedArrayStringMap();
+    for (String field : List.of("correlationId", "domainId", "userId", "runId", "sessionId"))
+      context.putValue(field, field + "-" + timeMillis);
+    var event = ServiceLogPolicy.create().rewrite(Log4jLogEvent.newBuilder()
+      .setLoggerName("jdbc.binding").setLevel(Level.WARN).setTimeMillis(timeMillis)
+      .setContextData(context).setMessage(new SimpleMessage("diagnostic line\n第二行")).build());
+    event.setEndOfBatch(endOfBatch);
+    return event;
   }
 
   @Test
@@ -431,6 +489,7 @@ class ServiceLogJdbcTest {
   private static final class RecordingJdbc extends AbstractConnectionSource {
     private final Connection connection = mock(Connection.class);
     private final List<Map<Integer, Object>> executedRows = new ArrayList<>();
+    int failNextBatch;
 
     RecordingJdbc() throws SQLException {
       DatabaseMetaData databaseMetaData = mock(DatabaseMetaData.class);
@@ -459,6 +518,11 @@ class ServiceLogJdbcTest {
         .when(insert).setNull(anyInt(), anyInt());
       doAnswer(call -> { batch.add(new LinkedHashMap<>(parameters)); return null; }).when(insert).addBatch();
       when(insert.executeBatch()).thenAnswer(call -> {
+        if (failNextBatch > 0) {
+          failNextBatch--;
+          batch.clear();
+          throw new SQLException("simulated commit timeout");
+        }
         executedRows.addAll(batch);
         int[] counts = new int[batch.size()];
         Arrays.fill(counts, 1);

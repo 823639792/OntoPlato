@@ -1,7 +1,7 @@
 // Native Windows development orchestrator. It replaces dev:up without Docker:
 // project-owned PostgreSQL, Java, agent-runtime, Workbench, Vite and the local gateway run as
 // ordinary child processes. State and logs stay under .build; database data stays under data/.
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { connect } from "node:net";
@@ -141,7 +141,7 @@ function spawnTool(name, paths, cwd, tool, args, env) {
 function killTree(pid) {
   if (!pid) return;
   if (WINDOWS) {
-    spawn("taskkill", ["/pid", String(pid), "/T", "/F"], { stdio: "ignore", windowsHide: true }).unref();
+    spawnSync("taskkill", ["/pid", String(pid), "/T", "/F"], { stdio: "ignore", windowsHide: true, timeout: 15_000 });
     return;
   }
   try {
@@ -161,24 +161,26 @@ async function portOpen(port, host = "127.0.0.1", timeout = 500) {
   });
 }
 
-async function waitForPort(port, label, timeout = 300_000) {
+async function waitForPort(port, label, timeout = 300_000, shouldStop = () => false) {
   const deadline = Date.now() + timeout;
-  while (Date.now() < deadline) {
+  while (!shouldStop() && Date.now() < deadline) {
     if (await portOpen(port)) return;
     await sleep(200);
   }
+  if (shouldStop()) throw new Error(`${label} startup cancelled`);
   throw new Error(`${label} did not listen on 127.0.0.1:${port} within ${timeout / 1000}s`);
 }
 
-async function waitForHealth(url, label, timeout = 300_000) {
+async function waitForHealth(url, label, timeout = 300_000, shouldStop = () => false) {
   const deadline = Date.now() + timeout;
-  while (Date.now() < deadline) {
+  while (!shouldStop() && Date.now() < deadline) {
     try {
       const response = await fetch(new URL("/health", url), { signal: AbortSignal.timeout(1000) });
       if (response.ok) return;
     } catch { /* still starting */ }
     await sleep(300);
   }
+  if (shouldStop()) throw new Error(`${label} startup cancelled`);
   throw new Error(`${label} did not become healthy at ${url}/health within ${timeout / 1000}s`);
 }
 
@@ -193,9 +195,24 @@ function startRuntime(paths, env) {
   return spawnTool("runtime", paths, join(ROOT, "apps", "agent-runtime"), "tsx", ["src/index.ts"], env);
 }
 
+function appendNodeOption(value, option) {
+  const current = typeof value === "string" ? value.trim() : "";
+  if (current.split(/\s+/u).includes(option)) return current;
+  return current ? `${current} ${option}` : option;
+}
+
+function workbenchCrashLog(paths) {
+  return join(paths.root, ".build", "dev-native", "workbench-crash.log");
+}
+
 function startWorkbench(paths, env) {
   const settings = configuration("server", PRODUCT, env);
-  return spawnTool("workbench", paths, settings.cwd, settings.tool, settings.args, settings.env);
+  return spawnTool("workbench", paths, settings.cwd, settings.tool, settings.args, {
+    ...settings.env,
+    // Print "Thrown at" frames for uncaught non-Error values as well.
+    NODE_OPTIONS: appendNodeOption(settings.env.NODE_OPTIONS, "--trace-uncaught"),
+    WORKBENCH_CRASH_LOG: workbenchCrashLog(paths),
+  });
 }
 
 function startWeb(paths, env) {
@@ -227,6 +244,16 @@ async function preflight(paths, inherited) {
   ensureDatabases(paths, databaseEnvironment);
 }
 
+async function responds(url, timeout = 1500) {
+  try {
+    const response = await fetch(url, { signal: AbortSignal.timeout(timeout) });
+    await response.body?.cancel().catch(() => {});
+    return response.ok;
+  } catch {
+    return false;
+  }
+}
+
 async function up(paths, options) {
   const ports = nativePorts();
   const occupied = [];
@@ -245,6 +272,7 @@ async function up(paths, options) {
   process.stdout.write("[dev-native] PostgreSQL ready\n");
   // Logs are append-only and a Java run can produce tens of megabytes per day; start each run fresh.
   try { rmSync(paths.logs, { recursive: true, force: true }); } catch { /* a leftover process may still hold a log open */ }
+  try { rmSync(workbenchCrashLog(paths), { force: true }); } catch { /* keep the previous crash log if it cannot be removed */ }
   const env = nativeEnvironment(paths.root, baseEnvironment);
   env.ONTOMATO_ENGINE_ROOT ||= paths.enginesDirectory;
   env.AGENT_RUNTIME_PYTHON ||= paths.venvPython;
@@ -260,36 +288,236 @@ async function up(paths, options) {
   env.GATEWAY_HOST = "127.0.0.1";
   env.GATEWAY_PORT = String(ports.gateway);
 
-  const state = [];
+  const stopping = { value: false };
+  const services = new Map();
+  const stateSnapshot = () => [...services.values()]
+    .filter((service) => service.child?.pid)
+    .map((service) => ({ name: service.name, pid: service.child.pid, log: service.log }));
+  const saveState = () => writeState(paths, stateSnapshot());
+
+  function launch(service) {
+    service.launchedAt = Date.now();
+    const started = service.start();
+    service.generation = (service.generation ?? 0) + 1;
+    service.child = started.child;
+    service.log = started.log;
+    const child = started.child;
+    child.once("exit", (code, signal) => {
+      if (service.child !== child || stopping.value) return;
+      fail(service, `exited unexpectedly (code=${code ?? "null"}, signal=${signal ?? "null"})`);
+    });
+    saveState();
+    return service.generation;
+  }
+
+  function scheduleRestart(service) {
+    if (stopping.value || service.restartTimer) return;
+    const delay = Math.min(1000 * 2 ** Math.min(service.attempts, 5), 30_000);
+    service.attempts += 1;
+    process.stdout.write(`[dev-native] restarting ${service.name} in ${delay}ms (log ${service.log})\n`);
+    service.restartTimer = setTimeout(() => {
+      service.restartTimer = null;
+      if (stopping.value) return;
+      try { launch(service); }
+      catch (error) {
+        process.stderr.write(`[dev-native] failed to start ${service.name}: ${error instanceof Error ? error.message : String(error)}\n`);
+        scheduleRestart(service);
+        return;
+      }
+      waitHealthy(service);
+    }, delay);
+  }
+
+  function fail(service, reason) {
+    if (stopping.value) return;
+    const child = service.child;
+    service.healthy = false;
+    service.failures = 0;
+    service.unhealthySince = null;
+    service.child = null;
+    service.generation = (service.generation ?? 0) + 1;
+    process.stdout.write(`[dev-native] ${service.name} ${reason}; restarting\n`);
+    if (child?.pid) killTree(child.pid);
+    saveState();
+    scheduleRestart(service);
+  }
+
+  function waitServiceReady(service, generation, timeout = service.timeout) {
+    return service.ready(
+      () => stopping.value || service.generation !== generation,
+      timeout,
+    );
+  }
+
+  function waitHealthy(service) {
+    const generation = service.generation;
+    void waitServiceReady(service, generation).then(() => {
+      if (stopping.value || service.generation !== generation || !service.child) return;
+      service.healthy = true;
+      service.failures = 0;
+      service.unhealthySince = null;
+      service.attempts = 0;
+      saveState();
+      process.stdout.write(`[dev-native] ${service.name} is ready again (pid ${service.child.pid})\n`);
+    }).catch(() => {
+      if (stopping.value || service.generation !== generation) return;
+      fail(service, `did not become ready within ${service.timeout / 1000}s`);
+    });
+  }
+
+  function register(name, start, ready, check, timeout, grace = timeout, unhealthyGrace = 30_000) {
+    const service = { name, start, ready, check, timeout, grace, unhealthyGrace, healthy: false, failures: 0, unhealthySince: null, attempts: 0, polling: false, restartTimer: null, child: null, log: null, generation: 0, launchedAt: 0 };
+    services.set(name, service);
+    return service;
+  }
+
+  async function waitForLaunchedChild(service, deadline) {
+    while (!stopping.value && !service.child) {
+      if (Date.now() >= deadline) {
+        throw new Error(`${service.name} did not become ready within ${service.timeout / 1000}s`);
+      }
+      await sleep(100);
+    }
+    if (stopping.value) throw new Error(`${service.name} startup cancelled`);
+  }
+
+  async function startInitial(service) {
+    const deadline = Date.now() + service.timeout;
+    launch(service);
+    for (;;) {
+      const generation = service.generation;
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) {
+        throw new Error(`${service.name} did not become ready within ${service.timeout / 1000}s`);
+      }
+      try {
+        await waitServiceReady(service, generation, remaining);
+      } catch (error) {
+        if (stopping.value) throw error;
+        if (service.generation === generation) throw error;
+        await waitForLaunchedChild(service, deadline);
+        continue;
+      }
+      if (stopping.value) throw new Error(`${service.name} startup cancelled`);
+      if (service.generation !== generation || !service.child) {
+        await waitForLaunchedChild(service, deadline);
+        continue;
+      }
+      service.healthy = true;
+      service.failures = 0;
+      service.unhealthySince = null;
+      service.attempts = 0;
+      saveState();
+      return;
+    }
+  }
+
+  const java = register(
+    "java",
+    () => startJava(paths, env),
+    (shouldStop, timeout) => waitForHealth(`http://127.0.0.1:${ports.java}`, "Java data-engine", timeout, shouldStop),
+    () => responds(`http://127.0.0.1:${ports.java}/health`),
+    600_000,
+  );
+  const runtime = options.skipRuntime ? null : register(
+    "runtime",
+    () => startRuntime(paths, env),
+    (shouldStop, timeout) => waitForHealth(`http://127.0.0.1:${ports.runtime}`, "agent-runtime", timeout, shouldStop),
+    () => responds(`http://127.0.0.1:${ports.runtime}/health`),
+    180_000,
+  );
+  const getWorkbench = () => register(
+    "workbench",
+    () => startWorkbench(paths, env),
+    (shouldStop, timeout) => waitForWorkbench(`http://127.0.0.1:${ports.workbench}`, timeout, shouldStop),
+    () => responds(`http://127.0.0.1:${ports.workbench}/api/health`),
+    600_000,
+    600_000,
+    60_000,
+  );
+  const getWeb = () => register(
+    "web",
+    () => startWeb(paths, env),
+    (shouldStop, timeout) => waitForPort(ports.web, "Vite", timeout, shouldStop),
+    () => portOpen(ports.web),
+    120_000,
+  );
+  const getGateway = () => register(
+    "gateway",
+    () => spawnLogged("gateway", paths, env.NODE, [join(ROOT, "scripts", "dev-gateway.mjs")], { cwd: ROOT, env }),
+    (shouldStop, timeout) => waitForPort(ports.gateway, "Dev gateway", timeout, shouldStop),
+    () => portOpen(ports.gateway),
+    60_000,
+  );
+
+  const monitor = setInterval(() => {
+    if (stopping.value) return;
+    for (const service of services.values()) {
+      if (!service.child || service.polling) continue;
+      // A wrapper such as tsx watch can stay alive after its server child dies; start polling
+      // even before first readiness once the service's startup grace has passed. Startup grace
+      // defaults to the readiness timeout so a slow cold start is not killed by this monitor.
+      if (!service.healthy && Date.now() - service.launchedAt < service.grace) continue;
+      service.polling = true;
+      const generation = service.generation;
+      void service.check().then((ok) => {
+        if (stopping.value || service.generation !== generation || !service.child) return;
+        if (ok) {
+          service.failures = 0;
+          service.unhealthySince = null;
+          return;
+        }
+        service.failures += 1;
+        service.unhealthySince ??= Date.now();
+        // Tolerate transient downtime such as a dev watcher reloading its server child.
+        if (Date.now() - service.unhealthySince >= service.unhealthyGrace) {
+          fail(service, `stopped responding to health checks for ${Math.round(service.unhealthyGrace / 1000)}s`);
+        }
+      }).catch(() => {}).finally(() => { service.polling = false; });
+    }
+  }, 2000);
+  monitor.unref?.();
+
+  const startedAt = Date.now();
+  const secondsSince = (from = startedAt) => ((Date.now() - from) / 1000).toFixed(1);
+
   try {
     process.stdout.write("[dev-native] starting Java data-engine...\n");
-    const java = startJava(paths, env);
-    state.push({ name: "java", pid: java.child.pid, log: java.log });
-    await waitForHealth(`http://127.0.0.1:${ports.java}`, "Java data-engine", 600_000);
+    const javaStart = startInitial(java);
+    // javaStart is awaited after the resource preparation; keep an early failure handled meanwhile.
+    javaStart.catch(() => {});
 
-    if (!options.skipRuntime) {
-      const runtime = startRuntime(paths, env);
-      state.push({ name: "runtime", pid: runtime.child.pid, log: runtime.log });
-      await waitForHealth(`http://127.0.0.1:${ports.runtime}`, "agent-runtime", 180_000);
+    // Prepare generated Workbench resources while Java boots. Unchanged inputs are reused from
+    // .build/dev-native/build-cache; the Apps SDK build is the slow part on a cold cache.
+    const resourcesStarted = Date.now();
+    process.stdout.write("[dev-native] preparing Workbench resources (skills, Apps SDK, built-in panels)...\n");
+    const skillsBuilt = buildWorkbenchSkills(ROOT);
+    const panelsBuilt = buildWorkbenchPanels(ROOT);
+    process.stdout.write(
+      `[dev-native] Workbench resources ${skillsBuilt || panelsBuilt ? "prepared" : "reused"} in ${secondsSince(resourcesStarted)}s\n`,
+    );
+
+    await javaStart;
+    process.stdout.write(`[dev-native] Java data-engine ready in ${secondsSince()}s\n`);
+
+    if (runtime) {
+      process.stdout.write("[dev-native] starting agent-runtime...\n");
+      await startInitial(runtime);
+      process.stdout.write(`[dev-native] agent-runtime ready in ${secondsSince()}s\n`);
     }
 
-    buildWorkbenchSkills(ROOT);
-    buildWorkbenchPanels(ROOT);
-    const workbench = startWorkbench(paths, env);
-    state.push({ name: "workbench", pid: workbench.child.pid, log: workbench.log });
-    await waitForWorkbench(`http://127.0.0.1:${ports.workbench}`, 300_000);
+    const workbench = getWorkbench();
+    const web = getWeb();
+    const gateway = getGateway();
+    process.stdout.write("[dev-native] starting Workbench, Vite and gateway...\n");
+    await Promise.all([
+      startInitial(workbench),
+      startInitial(web),
+      startInitial(gateway),
+    ]);
+    process.stdout.write(`[dev-native] all services ready in ${secondsSince()}s\n`);
 
-    const web = startWeb(paths, env);
-    state.push({ name: "web", pid: web.child.pid, log: web.log });
-    await waitForPort(ports.web, "Vite");
-
-    const gateway = spawnLogged("gateway", paths, env.NODE, [join(ROOT, "scripts", "dev-gateway.mjs")], {
-      cwd: ROOT, env,
-    });
-    state.push({ name: "gateway", pid: gateway.child.pid, log: gateway.log });
-    await waitForPort(ports.gateway, "Dev gateway");
-
-    writeState(paths, state);
+    saveState();
     process.stdout.write(`[dev-native] Browser: http://127.0.0.1:${ports.gateway}/\n`);
     process.stdout.write(`[dev-native] Logs: ${paths.logs}\n`);
     process.stdout.write("[dev-native] Press Ctrl-C to stop. Database data is retained.\n");
@@ -299,7 +527,13 @@ async function up(paths, options) {
       process.once("SIGTERM", finish);
     });
   } finally {
-    await stopAll(paths, state);
+    stopping.value = true;
+    if (monitor) clearInterval(monitor);
+    for (const service of services.values()) {
+      if (service.restartTimer) clearTimeout(service.restartTimer);
+      service.restartTimer = null;
+    }
+    await stopAll(paths, stateSnapshot());
   }
 }
 

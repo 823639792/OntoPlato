@@ -2,12 +2,12 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { EventEmitter, once } from "node:events";
 import { createServer } from "node:http";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { buildWorkbenchPanels, configuration, holdForeground, start, waitForWorkbench } from "./dev-command.mjs";
+import { buildWorkbenchPanels, buildWorkbenchSkills, configuration, holdForeground, start, waitForWorkbench } from "./dev-command.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const ENTRY = fileURLToPath(import.meta.url).replace(/\.node-test\.mjs$/, ".mjs");
@@ -79,11 +79,56 @@ test("development resource preparation fails before panel staging when the SDK c
       writeFileSync("sdk-request.json", JSON.stringify({ args: process.argv.slice(2), facts: JSON.parse(process.env.APPS_SDK_BUILD) }));
       process.exit(7);
     `);
+    const stamp = join(root, ".build/dev-native/build-cache/panels.json");
+    mkdirSync(dirname(stamp), { recursive: true });
+    writeFileSync(stamp, '{"version":2,"fingerprint":"stale"}\n');
     assert.throws(() => buildWorkbenchPanels(root), /Command failed/);
+    assert.equal(existsSync(stamp), false);
     const record = JSON.parse(readFileSync(join(app, "sdk-request.json"), "utf8"));
     assert.deepEqual(record.facts, { product: "fixture-edition", release: false });
     assert.deepEqual(record.args, [join(root, "dist/apps-sdk")]);
   } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("workbench skill preparation skips the build when inputs and outputs are unchanged", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "dev-skills-cache-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  mkdirSync(join(root, "packages/skill-scripts"), { recursive: true });
+  mkdirSync(join(root, "packages/contracts"), { recursive: true });
+  mkdirSync(join(root, "packages/markdown"), { recursive: true });
+  writeFileSync(join(root, "package.json"), "{}\n");
+  writeFileSync(join(root, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n");
+  writeFileSync(join(root, "packages/contracts/input.txt"), "contracts\n");
+  writeFileSync(join(root, "packages/markdown/input.txt"), "markdown\n");
+  writeFileSync(join(root, "packages/skill-scripts/build.mjs"),
+    'import { appendFileSync, existsSync } from "node:fs";\nif (existsSync("fail-build")) process.exit(9);\nappendFileSync("builds.txt", "1\\n");\n');
+  for (const output of [
+    "skills/zh/ontoplato-app-builder/scripts/ontomato.mjs",
+    "skills/en/ontoplato-app-builder/scripts/ontomato.mjs",
+    "skills/zh/ontoplato-report/scripts/render.cjs",
+    "skills/en/ontoplato-report/scripts/render.cjs",
+    "skills/en/ontoplato-panel-builder/scripts/current-sdk.mjs",
+  ]) {
+    mkdirSync(join(root, dirname(output)), { recursive: true });
+    writeFileSync(join(root, output), "generated\n");
+  }
+  const builds = () => readFileSync(join(root, "builds.txt"), "utf8").trim().split("\n").length;
+
+  assert.equal(buildWorkbenchSkills(root), true);
+  assert.equal(builds(), 1);
+  assert.equal(buildWorkbenchSkills(root), false);
+  assert.equal(builds(), 1);
+
+  writeFileSync(join(root, "packages/contracts/input.txt"), "changed\n");
+  writeFileSync(join(root, "fail-build"), "");
+  const stamp = join(root, ".build/dev-native/build-cache/skills.json");
+  assert.equal(existsSync(stamp), true);
+  assert.throws(() => buildWorkbenchSkills(root), /Command failed/);
+  assert.equal(existsSync(stamp), false);
+  rmSync(join(root, "fail-build"));
+
+  assert.equal(buildWorkbenchSkills(root), true);
+  assert.equal(builds(), 2);
 });
 
 test("holdForeground forwards on Unix and only holds on Windows, then releases its listeners", () => {
