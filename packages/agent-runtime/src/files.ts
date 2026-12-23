@@ -46,19 +46,40 @@ export class ArtifactFiles {
     if (!/^[a-f0-9]{64}$/.test(hash)) throw new Error("Invalid content digest");
     return path.join(this.root, "sha256", hash.slice(0, 2), hash);
   }
+  private async blobMatches(target: string, bytes: Uint8Array, sha256: string): Promise<boolean> {
+    try {
+      const existing = await stat(target);
+      if (!existing.isFile() || existing.size !== bytes.byteLength) return false;
+      return createHash("sha256").update(await readFile(target)).digest("hex") === sha256;
+    } catch (error) {
+      if ((error as { code?: string }).code === "ENOENT") return false;
+      throw error;
+    }
+  }
   async put(bytes: Uint8Array, name: string): Promise<RuntimeFileMetadata> {
     const sha256 = createHash("sha256").update(bytes).digest("hex");
     const target = this.blob(sha256);
     await mkdir(path.dirname(target), { recursive: true, mode: 0o700 });
+    // A blob is immutable and content-addressed: an intact copy already completes the write.
+    if (await this.blobMatches(target, bytes, sha256))
+      return { sha256, size: bytes.byteLength, mediaType: mediaType(name) };
     const temp = target + "." + randomUUID();
-    const file = await open(temp, "wx", 0o444);
+    const file = await open(temp, "wx", 0o600);
     try {
       await file.writeFile(bytes);
       await file.sync();
     } finally {
       await file.close();
     }
-    await rename(temp, target);
+    try {
+      await rename(temp, target);
+    } catch (error) {
+      // On Windows a concurrent writer's read-only blob cannot be replaced; reuse it when it holds these bytes.
+      if (!(await this.blobMatches(target, bytes, sha256))) throw error;
+    } finally {
+      await rm(temp, { force: true }).catch(() => {});
+    }
+    await chmodBestEffort(target, 0o444);
     return { sha256, size: bytes.byteLength, mediaType: mediaType(name) };
   }
   /** Link the immutable blob into a session workspace without copying its bytes. */

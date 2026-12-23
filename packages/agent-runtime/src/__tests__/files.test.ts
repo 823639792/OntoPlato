@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, mkdir, readFile, readdir, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, expect, it } from "vitest";
@@ -25,6 +25,37 @@ it("links delivered artifacts without copying bytes and keeps them out of ordina
   await writeFile(path.join(workspace, "outputs", "ordinary.txt"), "ordinary");
   const scanned = await files.scan(workspace);
   expect(scanned.map((file) => file.path)).toEqual(["outputs/ordinary.txt"]);
+});
+
+it("reuses an intact blob when outputs repeat the same bytes and leaves no temporary files", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "artifact-files-duplicate-"));
+  directories.push(root);
+  const files = new ArtifactFiles(root);
+  const bytes = Buffer.from("identical model bytes");
+  const workspace = path.join(root, "session", "workspace");
+  await mkdir(path.join(workspace, "outputs", "round"), { recursive: true });
+  await writeFile(path.join(workspace, "outputs", "model.glb"), bytes);
+  await writeFile(path.join(workspace, "outputs", "round", "copy-1.glb"), bytes);
+  await writeFile(path.join(workspace, "outputs", "round", "copy-2.glb"), bytes);
+
+  const scanned = await files.scan(workspace);
+  expect(scanned.map((file) => file.path)).toEqual([
+    "outputs/model.glb",
+    "outputs/round/copy-1.glb",
+    "outputs/round/copy-2.glb",
+  ]);
+  expect(new Set(scanned.map((file) => file.sha256)).size).toBe(1);
+  const directory = path.join(root, "sha256", scanned[0]!.sha256.slice(0, 2));
+  expect(await readdir(directory)).toEqual([scanned[0]!.sha256]);
+  await expect(files.put(bytes, "again.glb")).resolves.toEqual({
+    sha256: scanned[0]!.sha256,
+    size: scanned[0]!.size,
+    mediaType: scanned[0]!.mediaType,
+  });
+  // A stored blob may carry the read-only attribute (Windows), which must not block a repeated write.
+  await chmod(path.join(root, "sha256", scanned[0]!.sha256.slice(0, 2), scanned[0]!.sha256), 0o444);
+  await expect(files.put(bytes, "readonly.glb")).resolves.toMatchObject({ sha256: scanned[0]!.sha256 });
+  expect(await readdir(directory)).toEqual([scanned[0]!.sha256]);
 });
 
 it("returns no files when the outputs directory is missing", async () => {
